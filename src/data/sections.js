@@ -340,38 +340,51 @@ const OPENING = {
  * income and can absorb a level that turns out to be four bays of munitions.
  */
 const NEAR = {
-  // Air and water, doubled. The opening runs one of each and both are the
-  // first things a growing silo runs out of.
-  4: [{ type: 'air_filtration', width: 2 }, { type: 'water_reclaimer', width: 2 }],
-  // What is eaten, and who patches you up.
-  5: [{ type: 'hydroponics', width: 3 }, { type: 'clinic', width: 1 }],
-  // The door. Nothing on the surface is reachable without both of these, and
-  // this is the level the whole outside half of the game is behind.
-  6: [{ type: 'airlock', width: 2 }, { type: 'suit_bay', width: 2 }],
-  // THE ECONOMY. Salvage, parts and the bay that keeps the building standing,
-  // seven levels down — the one level on this list that is not optional, and
-  // the reason the Uppers carry a Machine Level at all.
-  //
-  // The Maintenance Bay is here because decay is what actually kills an
-  // untouched silo and nothing in reach answered it. A crew walks the floors
-  // restoring `maintenanceRestorePerCyclePerCrew` to each of the six worst
-  // rooms, which at two mechanics is about seven condition a day per room
-  // against a working decay of under one — so one bay maintains the whole
-  // opening, and it was standing on floor 23 at the nearest. Measured with
-  // nobody able to reach it: an untouched silo's rooms fall from 62 condition
-  // to 25 by day 50 and 14 by day 100, generation reaches zero, the air follows
-  // it, and everybody suffocates around day 110 with 660 scrap in the bank.
-  7: [
-    { type: 'recycling', width: 2 },
-    { type: 'workshop', width: 2 },
-  ],
+  // THE BREAKER. Power is first because everything else on this list is dark
+  // without it: the opening generates 30 against 34 drawn, so a level of air
+  // and water behind the first seal was two rooms the silo could not switch on,
+  // and the first hall on the plan stood on floor 9. Opening a level has to
+  // light something. And water beside it, which the opening runs one of.
+  4: [{ type: 'generator_hall', width: 2 }, { type: 'water_reclaimer', width: 2 }, { type: 'residences', width: 1 }, null],
+  // What is eaten, who patches you up, and somewhere to sit down.
+  5: [{ type: 'hydroponics', width: 2 }, { type: 'clinic', width: 1 }, { type: 'cafeteria', width: 1 }, { type: 'residences', width: 1 }, null],
+  // THE GATE. Everything the surface half of the game needs is on this one
+  // level, so that the player who opens it can see the whole of what stands
+  // between them and the outside: a door, a suit bay, a rack, and one bench to
+  // work out how to use them.
+  6: [{ type: 'airlock', width: 2 }, { type: 'suit_bay', width: 2 }, { type: 'laboratory', width: 1 }, { type: 'armory', width: 1 }],
+  // THE ECONOMY. Salvage, parts, and the crew that walks the floors. Decay is
+  // what actually kills an untouched silo and nothing else in reach answers it.
+  7: [{ type: 'recycling', width: 2 }, { type: 'workshop', width: 2 }, { type: 'maintenance_bay', width: 1 }, null],
   // Where the people the silo is about to have will live and eat.
-  8: [{ type: 'cafeteria', width: 2 }, { type: 'residences', width: 2 }],
-  // Power, which is what everything above becomes once it is switched on.
-  9: [{ type: 'generator_hall', width: 3 }, { type: 'air_filtration', width: 1 }],
+  8: [{ type: 'residences', width: 2 }, { type: 'cafeteria', width: 1 }, { type: 'sheriffs_office', width: 1 }, { type: 'storage_depot', width: 1 }, null],
+  // The second plant, and the air for the people it lets you wake.
+  9: [{ type: 'generator_hall', width: 3 }, { type: 'air_filtration', width: 2 }, null],
   // And the bench, which is every floor below this one.
-  10: [{ type: 'laboratory', width: 2 }, { type: 'chem_lab', width: 2 }],
+  10: [{ type: 'laboratory', width: 2 }, { type: 'chem_lab', width: 2 }, { type: 'storage_depot', width: 1 }, null],
 };
+
+/**
+ * Who is asleep on the first levels. Authored with the rooms beside them: the
+ * four on level 4 are the crew for the hall on level 4.
+ */
+const NEAR_SLEEPERS = { 4: 4, 5: 3, 7: 4, 8: 5, 10: 4 };
+
+/**
+ * How many people are under on floor `n`.
+ *
+ * A fact about the building, like the rooms, so it is derived from the number
+ * and a save only has to remember who has been woken.
+ */
+export function sleepersOn(n) {
+  if (OPENING[n]) return 0;
+  if (NEAR[n]) return NEAR_SLEEPERS[n] || 0;
+  if (n > BAL.silo.totalFloors) return 0;
+  const S = BAL.sleepers;
+  const roll = (hash(n, 71) % 1000) / 1000;
+  if (roll >= S.chance) return 0;
+  return S.min + (hash(n, 72) % (S.max - S.min + 1));
+}
 
 /** Is this one of the levels the silo starts alive on? */
 export function isOpeningLevel(n) {
@@ -461,20 +474,15 @@ export function manifestFor(n) {
     let slot = 0;
     let salt = 0;
     for (const r of NEAR[n]) {
+      // A bare bay. Somebody stripped it before the seal went on, and it is the
+      // one place on the level that is yours to decide: building is priced at
+      // full cost against forty per cent to wake something that is standing, so
+      // an empty bay is the choice and not the bargain.
+      if (!r) { slot++; salt++; continue; }
       const def = getRoom(r.type);
       if (!def) continue;
-      const width = Math.max(1, Math.min(r.width, maxWidthOn(n, def)));
-      out.push({
-        type: r.type, slot, width,
-        level: 1 + ((n + salt) % BAL.silo.derelict.maxFoundLevel),
-        condition: conditionAt(n, salt),
-      });
-      slot += width;
-      salt++;
-    }
-    while (slot < BAL.silo.slotsPerFloor) {
-      out.push({ type: pick(LODGERS, n, salt), slot, width: 1, level: 1, condition: conditionAt(n, salt) });
-      slot++;
+      out.push({ type: r.type, slot, width: r.width, level: 1, condition: conditionAt(n, salt) });
+      slot += r.width;
       salt++;
     }
     return out;
@@ -512,7 +520,13 @@ export function manifestFor(n) {
   }
   while (slot < W) {
     const id = pick(lodgers, n, salt);
-    out.push({ type: id, slot, width: 1, level: 1, condition: conditionAt(n, salt) });
+    // A store level keeps its stores. Anywhere else, a lodger that came up as
+    // another Storage Depot is a bare bay instead: depots were the commonest
+    // room in the building, and a bay you can put something in is worth more
+    // to a player than the fifth identical cupboard.
+    if (id !== 'storage_depot' || section.key === 'storage') {
+      out.push({ type: id, slot, width: 1, level: 1, condition: conditionAt(n, salt) });
+    }
     slot++;
     salt++;
   }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#232729">
-<meta name="description" content="Deepwater — you are the mayor of Silo 12. A hundred and forty-four floors, forty-four people, and a sky that kills.">
+<meta name="description" content="Deepwater — you are the mayor of Silo 12. A hundred and forty-four levels, most of them dark, and twenty-two people looking at you.">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Deepwater">
@@ -14,6 +14,7 @@
 <link rel="stylesheet" href="./src/ui/styles.css">
 <link rel="stylesheet" href="./src/ui/title.css">
 <link rel="stylesheet" href="./src/ui/tutorial.css">
+<link rel="stylesheet" href="./src/ui/feel.css">
 <title>Deepwater — Silo 12</title>
 </head>
 <body>
@@ -59,13 +60,11 @@
       <div id="canvas-hint" class="canvas-hint"></div>
       <button id="crew-readout" class="crew-readout" type="button" hidden
               aria-label="Residents and how many are at a post"></button>
-      <!-- Pinch works, and nothing on a phone advertises that it does. Two
-           thumb-sized buttons say the cross-section is something you can lean
-           into, which is most of the point of having them. -->
-      <div class="zoom-pad">
-        <button id="zoom-in" class="zoom-btn" type="button" aria-label="Zoom in">+</button>
-        <button id="zoom-out" class="zoom-btn" type="button" aria-label="Zoom out">−</button>
-      </div>
+      <!-- One button: in the corridor, or far enough back to see the building.
+           Pinch does everything between. -->
+      <button id="btn-view" class="view-btn" type="button" aria-label="Step back and see the whole silo">⊟</button>
+      <!-- Whoever is waiting to see the mayor. See ui/callSheet.js. -->
+      <div id="door" class="door" hidden></div>
     </div>
     <div id="alert-rail" class="alert-rail" aria-live="polite"></div>
   </main>

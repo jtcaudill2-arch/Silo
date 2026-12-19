@@ -8,7 +8,7 @@
    `node tools/gen-precache.mjs`; don't hand-edit it, it will be overwritten.
    ========================================================================= */
 
-const VERSION = 'deepwater-b186369b924a';
+const VERSION = 'deepwater-240db812c98d';
 const CACHE = `${VERSION}`;
 
 /* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */
@@ -44,6 +44,7 @@ const PRECACHE = [
   './src/core/store.js',
   './src/data/artwork.js',
   './src/data/briefing.js',
+  './src/data/calls.js',
   './src/data/doctrine.js',
   './src/data/encounters.js',
   './src/data/events.js',
@@ -62,9 +63,12 @@ const PRECACHE = [
   './src/render/citizens.js',
   './src/render/depthgauge.js',
   './src/render/floors.js',
+  './src/render/fx.js',
+  './src/render/overlay.js',
   './src/render/portraits.js',
   './src/render/sprites.js',
   './src/sim/build.js',
+  './src/sim/calls.js',
   './src/sim/caretaker.js',
   './src/sim/combat.js',
   './src/sim/conquest.js',
@@ -75,19 +79,26 @@ const PRECACHE = [
   './src/sim/economy.js',
   './src/sim/events.js',
   './src/sim/expedition.js',
+  './src/sim/haul.js',
   './src/sim/jobs.js',
   './src/sim/military.js',
   './src/sim/order.js',
   './src/sim/population.js',
+  './src/sim/push.js',
   './src/sim/raid.js',
   './src/sim/research.js',
+  './src/sim/sleepers.js',
   './src/sim/unlocks.js',
   './src/sim/world.js',
   './src/ui/artwork.js',
   './src/ui/briefing.js',
+  './src/ui/callSheet.js',
   './src/ui/citizenCard.js',
+  './src/ui/coldOpen.js',
   './src/ui/dom.js',
   './src/ui/ending.js',
+  './src/ui/feel.css',
+  './src/ui/levelSheet.js',
   './src/ui/panels/airlock.js',
   './src/ui/panels/build.js',
   './src/ui/panels/log.js',
@@ -97,6 +108,7 @@ const PRECACHE = [
   './src/ui/panels/radio.js',
   './src/ui/panels/research.js',
   './src/ui/panels/resources.js',
+  './src/ui/portrait.js',
   './src/ui/returnReport.js',
   './src/ui/roomView.js',
   './src/ui/settings.js',
@@ -104,6 +116,7 @@ const PRECACHE = [
   './src/ui/styles.css',
   './src/ui/title.css',
   './src/ui/title.js',
+  './src/ui/touch.js',
   './src/ui/tutorial.css',
   './src/ui/tutorial.js',
 ];

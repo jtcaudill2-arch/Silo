@@ -123,6 +123,11 @@ export const BAL = {
       // curve, so a shallow floor is a few shifts and a floor in the Shaft
       // Floor is over a week of game time with the crew committed to it.
       maxDigCycles: 120,
+      // The first seven seals go inside a shift. Two shifts is three real
+      // minutes of watching a door, and these are the levels somebody opens in
+      // the same sitting they started the game in.
+      nearFloors: 10,
+      nearCycles: 1,
       ticksPerLaborHour: 1,
       shoringRequiredBelowFloor: 35,
       // Alloy is the second, and the one that bites. It was a flat 6 a floor,
@@ -333,6 +338,88 @@ export const BAL = {
   },
 
   // ------------------------------------------------------------ resources ---
+  /**
+   * The people behind the seals (sim/sleepers.js).
+   *
+   * Population was the wall nothing in the silo could climb: twenty-two people,
+   * four of them spare, and a birth every year or so, against levels that open
+   * at the rate scrap comes in. Every order in the game is filtered by whether
+   * there is anybody to crew it, so the silo ran out of hands in the first week
+   * and spent the next hundred days being told to wait for children.
+   *
+   * Food and water rather than scrap, because scrap is what opened the level and
+   * a price in the same coin is not a second decision. It was food and meds for
+   * one afternoon: nothing in reach makes meds, the opening sixty were gone by
+   * the clinic's first month, and from then on every sleeper in the building
+   * was behind a price nobody could pay. Two campaigns died of it.
+   */
+  sleepers: {
+    foodEach: 8,
+    waterEach: 8,
+    ageMin: 18,
+    ageMax: 44,
+    healthMin: 58,
+    healthMax: 86,
+    morale: 58,
+    orderBonus: 1.5,
+    // Below the authored levels: the share of levels with anybody on them, and
+    // how many. Sparse on purpose; most of the silo did not lie down, it left.
+    chance: 0.34,
+    min: 2,
+    max: 5,
+  },
+
+  /**
+   * Turning up (sim/haul.js). A crate by the door roughly every minute and a
+   * half, worth about a shift. A player who takes them as they come gets about
+   * twice what the same rooms make untouched, which is meant: it is the
+   * difference between running a silo and owning one.
+   */
+  haul: {
+    everyTicks: 85,
+    shifts: 1,
+    // What a crate is worth against what the room makes. Salvage over the odds
+    // because it is what everything is bought with; crop and water under,
+    // because they are what a silo should have to plan rather than tap for.
+    weight: { scrap: 1.4, research: 1.3, parts: 0.8, food: 0.5, water: 0.5 },
+    skill: 0.25,
+    min: { research: 2, scrap: 4, food: 6, water: 8, other: 2 },
+    // Rooms that make nothing and still have a till. Chits per crewed bay.
+    till: { cafeteria: 4 },
+  },
+
+  /** Asking for more than a shift (sim/push.js). */
+  push: {
+    shifts: 3,
+    baseRisk: 0.12,
+    riskPerPush: 0.16,
+    soundAbove: 60,
+    wornWeight: 0.8,
+    maxRisk: 0.85,
+    coolShifts: 4,
+    conditionHit: 22,
+    conditionFloor: 8,
+    healthHit: 34,
+    healthFloor: 10,
+    moraleHit: 12,
+  },
+
+  /**
+   * The mayor's door (sim/calls.js), in shifts of ninety seconds.
+   *
+   * The first one lands four or five minutes in, which is after somebody has
+   * lit a level and before they have decided what kind of game this is.
+   */
+  calls: {
+    firstAfter: 3,
+    gapMin: 4,
+    gapMax: 7,
+    waits: 10,
+    cool: 30,
+    introCalls: 4,
+    ignoredOrder: -1.5,
+  },
+
   resources: {
     // Starting stockpiles for a new game.
     start: {
@@ -397,6 +484,8 @@ export const BAL = {
     },
     // Shortage consequences, applied per game day.
     shortage: {
+      // The least of it, when nearly everybody is still being fed.
+      least: 0.2,
       starvation: { healthPerDay: -8, orderPerDay: -5, moralePerDay: -6 },
       dehydration: { healthPerDay: -11, orderPerDay: -4, moralePerDay: -5 },
       noMeds: { injuryHealMult: 0.15, radPermanentChance: 0.5 },
@@ -426,6 +515,10 @@ export const BAL = {
     // second source besides the surface — a silo that never digs and never
     // opens its airlock cannot finish the tree at all.
     artifactChance: 0.45,
+    // Levels this shallow are never bare: somebody lived on them, and opening
+    // one has to pay for opening the next or the first hour stops dead at the
+    // third door. Measured: 42 to open against 56 to 98 found.
+    neverBareAbove: 11,
     // Condition taken off a room on the floor above when a seal gives way.
     collapseConditionPerTier: [12, 20, 30, 40, 52, 68],
     // Air quality lost when whatever was sealed in there is still leaking.
@@ -767,6 +860,11 @@ export const BAL = {
       // it tapers to nothing rather than switching off at exactly zero, so
       // a silo slows as it fills instead of running flat into the wall.
       roomyBeds: 14,
+      // Days left in a falling food store at which births run at full pace, and
+      // at which they stop.
+      fallingDays: { full: 120, none: 40 },
+      // Share of the silo too young to work, likewise.
+      youngShare: { full: 0.34, none: 0.5 },
       gestationDays: 12, // ~1 game year
       // Growth is the arc now. The opening is a quarter of the silo it used
       // to be, and everything downstream — labs staffed, squads fielded, the
@@ -993,6 +1091,9 @@ export const BAL = {
 
   // ------------------------------------------------------------- order ---
   order: {
+    // What everybody at a post pays into the silo a day, in chits. Forty at
+    // work is ten a day, which is a rank on a small room every few days.
+    levyPerWorkerPerDay: 0.25,
     start: 64,
     max: 100,
     min: 0,
@@ -1251,6 +1352,46 @@ export const BAL = {
     // never taken. With it, 268 of 910. An order that can be followed is worth
     // more than the thing it asks for.
     hideoutWarnAt: 10,
+    // Nobody is told to strip rooms out of a silo they have only just started
+    // waking. Below this many open levels a dark room is the next thing to do.
+    hideoutFromLevel: 18,
+    // Parts in store under which a Workshop is worth its scrap. Two of them in
+    // the first quarter of an hour ate the whole salvage income and filled a
+    // shelf with two hundred parts nothing was asking for.
+    partsLow: 45,
+    // Build one only when the builders did not put one behind the next few doors.
+    buildPastLevels: 4,
+    doorsBeforeRanks: 10,
+    // Orders that mean "wait" sit under every order that means "do something".
+    labsDark: 28,
+    // The version with a button on it: which rooms a dark lab may be lit instead
+    // of, and which it never may.
+    labsPower: 61,
+    labsOver: ['residences', 'storage_depot', 'cafeteria', 'training_yard', 'holding_cells', 'sheriffs_office', 'armory', 'suit_bay', 'airlock', 'radio_room'],
+    labsUnder: ['water_reclaimer', 'hydroponics', 'air_filtration', 'recycling', 'workshop', 'heat_exchange', 'deep_mine', 'protein_vats', 'clinic'],
+    plantShortCrew: 91,
+    // ---- waking the silo ----
+    // The first order in the game, above everything but a raid: there is one
+    // thing to do on the first morning and it is a door.
+    firstSeal: 96,
+    cutting: 29,
+    wake: 89,
+    wakeFoodDays: 6,
+    wakeSpareBelow: 4,
+    // Share of the air ceiling at which the silo starts treating it as full.
+    airFullAt: 0.92,
+    // A rank that opens posts in the plant is crewed out of rooms at least this
+    // many places further down the staffing list than the plant is.
+    pullFromBelow: 4,
+    // Scrap income under this share of what the silo needs is worth pulling
+    // people out of lesser rooms for; so is a fuel store with fewer days in it.
+    brokeBelow: 0.6,
+    // Filters under which a silo with no Chem Lab is told to light one.
+    filtersLow: 34,
+    // And alloy, for a silo with no Foundry.
+    alloyLow: 50,
+    fuelDays: 45,
+    airForSleepers: 60,
     // The top of the shoring band, minus the floor's remaining integrity. A
     // fresh warning at 55 lands on 33 — just above digging, which is exactly
     // the trade being offered: hold what you have before you open more. A
@@ -2030,6 +2171,30 @@ export const BAL = {
   },
 
   // ---------------------------------------------------------- render ---
+  /**
+   * How it sits in the hand. Nothing here touches the simulation.
+   *
+   * The cross-section opened at "the whole silo across the screen", which on a
+   * phone is a bay sixty pixels wide and a person twelve pixels tall: you were
+   * looking at a diagram of a building with people in it. These are the numbers
+   * that put the player in the corridor instead.
+   */
+  feel: {
+    // How wide one bay is on a phone, in CSS pixels, when the player is
+    // standing close. Two and a half bays across a 390px screen, six floors
+    // down it. The far view is still one tap away.
+    bayWidthClose: 138,
+    // Above this many pixels per world unit there is room for signs on rooms.
+    tagScale: 1.35,
+    tapBox: 44,
+    floatMs: 1150,
+    // Hold this long on somebody to pick them up. Under a quarter of a second
+    // a slow tap picks people up by accident.
+    carryHoldMs: 280,
+    carryEdge: 64,
+    carryScrollPerMs: 0.16,
+  },
+
   render: {
     // Below this health a citizen is drawn limping rather than walking. It is
     // a rendering threshold, not a simulation one, but it decides what the
@@ -2127,7 +2292,7 @@ export const BAL = {
      * a person rather than a mark, which is what makes the art worth having
      * and the silo worth leaning into.
      */
-    maxZoom: 3,
+    maxZoom: 4,
     citizenFloorsRendered: 3,
     // ---- what people are doing when they are not at a post ----------------
     //
@@ -2174,7 +2339,8 @@ export const BAL = {
     // lane and costs nothing to compute, but pairing *every* neighbour made a
     // floor look like a staged crowd scene, so only some pairs strike up.
     talkWithinPx: 26,
-    talkPairFraction: 0.55,
+    talkStepInPx: 70, // and how far off they can be and still come over to
+    talkPairFraction: 0.3,
     // Night. Off-duty people on a floor with beds sleep through these shifts,
     // which is what finally makes the sleep frames reachable.
     nightShifts: [0, 1, 7],
@@ -2323,6 +2489,9 @@ export const BAL = {
   // change whether you can tell what happened. Appended as its own section
   // because the numbers above were tuned against a green suite.
   legibility: {
+    // What has to have happened before the shift report takes a line of the
+    // screen: somebody died, the lights went, a supply turned.
+    changeLineMinWeight: 50,
     // How many shift-report lines the shell keeps for the Log panel's
     // Changes tab. Deliberately small: this is "what just happened", and the
     // permanent record is the log itself.

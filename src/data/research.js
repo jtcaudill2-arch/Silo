@@ -384,7 +384,12 @@ export const RESEARCH = {
   // --------------------------------------------------------- surface ---
   env_suit_1: N({
     id: 'env_suit_1', branch: 'surface', name: 'Env-Suit I',
-    cost: 90, minCycles: 10,
+    // 45, from 90. The road to the first expedition is the longest wait in the
+    // opening, and the silo this game opens on has the airlock, the suit bay and
+    // the armoury standing dark on level 6 by the first hour. At 90 the squad
+    // was walking out five hours after that; it is most of the game's danger and
+    // it should not be behind a working day.
+    cost: 45, minCycles: 10,
     effects: { unlockRoom: ['airlock', 'suit_bay'], suitTier: 1 },
     desc: 'Sealed canvas and a scrubber. An hour outside, maybe two.',
   }),

@@ -32,15 +32,9 @@ import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
 import { autoAssign } from '../src/sim/jobs.js';
 import { topDirective } from '../src/sim/directives.js';
-import {
-  canBuild, build, canExcavate, startExcavation, canRepair, repair, canShore, shoreFloor,
-  canUpgrade, upgrade, canDemolish, demolish,
-} from '../src/sim/build.js';
-import { canStart } from '../src/sim/research.js';
-import { RESEARCH_LIST } from '../src/data/research.js';
 import { getRoom } from '../src/data/rooms.js';
-import { formSquad } from '../src/sim/military.js';
 import { inService } from '../src/sim/economy.js';
+import { obey } from './autopilot.mjs';
 import { BAL } from '../src/config/balance.js';
 
 const args = Object.fromEntries(
@@ -68,131 +62,6 @@ const fail = (m) => failures.push(m);
 const ok = (m) => console.log(`  ✓ ${m}`);
 
 registerCoreReducers();
-
-/**
- * First bay anywhere that will take this room type, or the reasons it can't
- * go anywhere. Reporting the real refusal matters: "nowhere to put it" and
- * "cannot afford it" call for completely different fixes, and guessing sent
- * me looking at the floor plan when the problem was the treasury.
- */
-function findSpot(state, type) {
-  const reasons = new Set();
-  for (const floor of state.silo.floors) {
-    if (!floor.excavated) continue;
-    for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
-      const check = canBuild(state, floor.n, slot, type);
-      if (check.ok) return { floor: floor.n, slot };
-      reasons.add(check.reason);
-    }
-  }
-  // "That bay is occupied" is noise when some other reason is the real one.
-  const real = [...reasons].filter((r) => !/occupied/i.test(r));
-  return { blocked: (real.length ? real : [...reasons]).join('; ') };
-}
-
-/**
- * Carry out one standing order, literally. Returns what happened, so the
- * report can show where an obedient player gets stuck rather than only that
- * they did.
- */
-function obey(state, d) {
-  // Stripping one out, which is the only order in the set that points at a
-  // seized room and does NOT mean restore it. Matched before the shape rule
-  // below, and carried on the directive rather than on its id for the same
-  // reason `wait` is: the verb is part of the order, not a name to look up.
-  if (d.demolish) {
-    const check = canDemolish(state, d.roomId);
-    if (!check.ok) return `refused: ${check.reason}`;
-    return { actions: demolish(state, d.roomId), note: 'stripped it out' };
-  }
-  // A seized room is a restore whatever the order calls itself. Every order
-  // that used to say "Build a X" now points at a dead X on an open level, or
-  // says to open the next level; both keep their own id, so this has to match
-  // on the shape rather than on the name.
-  if (d.roomId && state.silo.rooms[d.roomId]?.found) {
-    const check = canRepair(state, d.roomId);
-    if (!check.ok) return `refused: ${check.reason}`;
-    return { actions: repair(state, d.roomId), note: 'restored' };
-  }
-  if (d.floor != null && String(d.id).endsWith('_open')) {
-    const dig = canExcavate(state);
-    if (!dig.ok) return `refused: ${dig.reason}`;
-    return { actions: startExcavation(state), note: 'opened a level' };
-  }
-  if (!d) return 'nothing to do';
-
-  if (d.room) {
-    const spot = findSpot(state, d.room);
-    if (spot.blocked) return `refused (${d.room}): ${spot.blocked}`;
-    return { actions: build(state, spot.floor, spot.slot, d.room), note: `built ${d.room}` };
-  }
-
-  // An order that says to wait is an order, and obeying it means doing
-  // nothing today. Flagged on the directive rather than matched by id so a
-  // new hold-style order doesn't read as advice the player cannot follow.
-  if (d.wait) return 'nothing to do';
-
-  switch (d.id) {
-    // One action for both, which is the point of building found rooms out of
-    // the repair machinery: a level that came with a room in it hands over an
-    // ordinary room that happens to arrive at fifteen per cent, and putting it
-    // into service is paying its repair bill. Partial payment is allowed, so a
-    // silo that cannot afford the whole thing today finishes it over several.
-    case 'repair':
-    case 'restore': {
-      const check = canRepair(state, d.roomId);
-      if (!check.ok) return `refused: ${check.reason}`;
-      return { actions: repair(state, d.roomId), note: d.id === 'restore' ? 'restored' : 'repaired' };
-    }
-    // A rank on a room, which is the only order in the set that makes the silo
-    // better rather than keeping it alive. It goes through the same `canUpgrade`
-    // the panel does, so an order the silo cannot actually follow shows up here
-    // as a refusal rather than as a green run.
-    case 'power_rank':
-    case 'upgrade': {
-      const check = canUpgrade(state, d.roomId);
-      if (!check.ok) return `refused: ${check.reason}`;
-      const room = state.silo.rooms[d.roomId];
-      return { actions: upgrade(state, d.roomId), note: `upgraded to rank ${room.level + 1}` };
-    }
-    case 'shore': {
-      const check = canShore(state, d.floor);
-      if (!check.ok) return `refused: ${check.reason}`;
-      return { actions: shoreFloor(state, d.floor), note: `shored floor ${d.floor}` };
-    }
-    case 'staff':
-      return { actions: autoAssign(state), note: 'crewed empty posts' };
-    case 'dig_research': {
-      const check = canStart(state, d.research);
-      if (!check.ok) return `refused: ${check.reason}`;
-      return {
-        actions: [{ type: 'RESEARCH_SET_ACTIVE', active: { id: d.research, progress: 0, cycles: 0 } }],
-        note: `started ${d.research}`,
-      };
-    }
-    case 'research': {
-      // The order now names a project. Follow the one it named; fall back to
-      // the first startable only if it did not say (which it should always do
-      // — a research order that does not name a node is not an order).
-      const named = d.research && canStart(state, d.research).ok ? { id: d.research } : null;
-      const node = named || RESEARCH_LIST.find((n) => canStart(state, n.id).ok);
-      if (!node) return 'refused: nothing startable';
-      return {
-        actions: [{ type: 'RESEARCH_SET_ACTIVE', active: { id: node.id, progress: 0, cycles: 0 } }],
-        note: `started ${node.id}`,
-      };
-    }
-    case 'excavate': {
-      const dig = canExcavate(state);
-      if (!dig.ok) return `refused: ${dig.reason}`;
-      return { actions: startExcavation(state), note: 'started digging' };
-    }
-    case 'squad':
-      return { actions: formSquad(state), note: 'formed a squad' };
-    default:
-      return `no idea how to obey "${d.id}"`;
-  }
-}
 
 /**
  * How far the silo is from being able to pay for a room, as one number.
@@ -429,7 +298,10 @@ if (!s.research.completed.length) {
 // slack at all, so the original failure is still caught by this line and not
 // only by the death check underneath it. The savings-raid counter below is the
 // precise instrument; this is the coarse one.
-const SLACK = 2;
+// The slack on rooms and floors was two, against silos of twenty rooms. A silo
+// that opens dark stands at a hundred by day 200, so it is a tenth, with two as
+// the floor. Read a failure here as "eleven rooms in a hundred", not as "three".
+const SLACK = (n) => Math.max(2, Math.round(n * 0.1));
 const RESEARCH_MIN_FOR_SLACK = 5;
 for (const r of runs.slice(1)) {
   const worse = [];
@@ -438,10 +310,10 @@ for (const r of runs.slice(1)) {
   if (r.research < base.research - researchSlack) {
     worse.push(`${r.research} research against ${base.research}`);
   }
-  if (r.inService < base.inService - SLACK) {
+  if (r.inService < base.inService - SLACK(base.inService)) {
     worse.push(`${r.inService} rooms in service against ${base.inService} (${r.rooms} standing against ${base.rooms})`);
   }
-  if (r.floors < base.floors - SLACK) worse.push(`${r.floors} floors against ${base.floors}`);
+  if (r.floors < base.floors - SLACK(base.floors)) worse.push(`${r.floors} floors against ${base.floors}`);
   if (worse.length) {
     fail(
       `acting ${r.perDay}× a day did worse than acting ${REFERENCE}× a day: ${worse.join(', ')}. ` +

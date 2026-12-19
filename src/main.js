@@ -17,9 +17,10 @@ import { loadGame, Autosave, summarise } from './core/save.js';
 import { runCatchup } from './core/catchup.js';
 import { showReturnReport } from './ui/returnReport.js';
 import { showEnding } from './ui/ending.js';
-import { showBriefing } from './ui/briefing.js';
+import { runColdOpen } from './ui/coldOpen.js';
+import { bindCalls } from './ui/callSheet.js';
+import { openLevelSheet, openWakeSheet } from './ui/levelSheet.js';
 import { openTitle } from './ui/title.js';
-import { COLD_OPEN } from './data/briefing.js';
 import { ALERT_COACH, REPORT_COACH } from './data/tutorial.js';
 import { startTutorial } from './ui/tutorial.js';
 
@@ -27,6 +28,7 @@ import { SiloRenderer, syncPaletteFromCSS } from './render/canvas.js';
 import { DepthGauge } from './render/depthgauge.js';
 import { loadAtlas } from './render/sprites.js';
 import { deathMarkAt, citizenAt } from './render/citizens.js';
+import { bindTouch } from './ui/touch.js';
 import { fullName } from './sim/population.js';
 import { loadArtwork, primeRoomSkills } from './ui/artwork.js';
 import * as audio from './audio/audio.js';
@@ -89,8 +91,11 @@ async function main() {
   // "Begin again" from the ending screen sets this and reloads, because a
   // finished campaign must not be resumed — the alternative is reopening a
   // silo whose last log entry says everybody in it is dead.
-  const startFresh = localStorage.getItem('deepwater:newgame') === '1';
-  localStorage.removeItem('deepwater:newgame');
+  let startFresh = false;
+  try {
+    startFresh = localStorage.getItem('deepwater:newgame') === '1';
+    localStorage.removeItem('deepwater:newgame');
+  } catch { /* storage refused; there is nothing to begin again from */ }
   try {
     if (!startFresh) loaded = await loadGame(0);
   } catch (err) {
@@ -156,6 +161,19 @@ async function main() {
     gauge.resize();
   };
   window.addEventListener('resize', onResize);
+  // The lines above the silo come and go, and the canvas is whatever they leave.
+  // Without this the picture is stretched to fit and every tap lands a thumb's
+  // width below what it was aimed at.
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => {
+      const r = siloCanvas.getBoundingClientRect();
+      if (Math.round(r.width) === renderer.w && Math.round(r.height) === renderer.h) return;
+      if (r.width < 2 || r.height < 2) return;
+      onResize();
+      renderer.render(0, 0);
+      gauge.render(0);
+    }).observe(siloCanvas);
+  }
   window.addEventListener('orientationchange', onResize);
 
   // ---- shell --------------------------------------------------------------
@@ -210,47 +228,39 @@ async function main() {
         return;
       }
     }
-    if (hit.roomId) openRoom(store, hit.roomId, shell);
-    else store.dispatch({ type: 'UI_SET', ui: { cameraFloor: hit.floor } });
+    if (hit.roomId) { openRoom(store, hit.roomId, shell); return; }
+    store.dispatch({ type: 'UI_SET', ui: { cameraFloor: hit.floor } });
+    const floor = store.state.silo.floors[hit.floor - 1];
+    if (!floor) return;
+    if (!floor.excavated) {
+      // A door you can read the plan of. One being cut already says so itself.
+      if (store.state.silo.excavating?.floor !== hit.floor) openLevelSheet(store, shell, hit.floor);
+      return;
+    }
+    // A bare bay. The catalogue, and whatever is picked goes here.
+    if (hit.slot >= 0 && hit.slot < BAL.silo.slotsPerFloor) {
+      shell.pendingBay = { floor: hit.floor, slot: hit.slot };
+      shell.open('build');
+    }
   };
   shell.onAlertFloor = (floor, kind) => gauge.flag(floor, kind);
   shell.onFocusFloor = (n) => renderer.focusFloor(n);
+  shell.onFocusRoom = (room) => renderer.focusRoom(room);
 
-  // Zoom. Pinch is bound on the canvas itself; these are the visible half,
-  // because nothing on a phone advertises that a canvas can be pinched.
-  {
-    const zin = document.getElementById('zoom-in');
-    const zout = document.getElementById('zoom-out');
-    // Guarded, because the boot path may not fail over a control. The first
-    // version of this dereferenced both straight away, so deleting the markup
-    // threw here and the game never got past the title screen — a missing zoom
-    // button taking the whole silo with it. Pinch still works without them.
-    if (!zin || !zout) {
-      console.warn('[boot] no zoom controls in the markup; pinch still works');
-    } else {
-    const sync = () => {
-      zin.disabled = renderer.zoom >= BAL.render.maxZoom - 0.001;
-      zout.disabled = renderer.zoom <= 1.001;
-    };
-    const step = (mult) => {
-      renderer.setZoom(renderer.zoom * mult);
-      sync();
-    };
-    zin.addEventListener('click', () => step(1.5));
-    zout.addEventListener('click', () => step(1 / 1.5));
-    // The pinch changes it too, and the buttons have to agree about whether
-    // they are at the end of their travel.
-    renderer.onZoom = sync;
-    sync();
-    }
-  }
+  // Everything on the cross-section that answers a finger with something other
+  // than a panel: lighting a room, cutting a seal, taking a crate, picking
+  // somebody up. And the one view button. See ui/touch.js.
+  shell.renderer = renderer; // the guide rings signs the renderer drew
+  bindTouch({ store, shell, renderer });
+  bindCalls({ store, shell });
+  shell.onWakeSheet = (n) => openWakeSheet(store, shell, n);
   document
     .getElementById('btn-settings')
     .addEventListener('click', () => openSettings(store, game, shell));
   if (store.state.settings.largeText) document.documentElement.classList.add('large-text');
   shell.onOpenRoom = (roomId) => {
     const room = store.state.silo.rooms[roomId];
-    if (room) renderer.focusFloor(room.floor);
+    if (room) renderer.focusRoom(room);
     shell.close();
     openRoom(store, roomId, shell);
   };
@@ -365,26 +375,21 @@ async function main() {
   await title?.close();
   game.start();
 
-  // A new silo opens on two screens of the previous mayor's handover — who is
-  // handing over, and that the clock does not stop — with the silo paused
-  // behind it. That is all it does now: the teaching is the guided session
-  // below, on the real controls, one step at a time. The whole note is still
-  // in Settings for anybody who wants it.
+  // A new silo opens dark, with the player at the switch (ui/coldOpen.js). The
+  // clock is stopped behind it. The old handover letter is still in Settings.
   //
   // Read before the cold open writes it: a save that had already seen the
-  // handover before this build existed must not be handed a tutorial on
-  // day two hundred.
+  // opening before this build existed must not be handed a tutorial on day two
+  // hundred.
   const hadHandover = !!store.state.flags.tutorialSeen;
   if (isNewGame && !hadHandover) {
     shell.setSpeed(0);
-    await showBriefing({
-      sections: COLD_OPEN,
-      onDone: () => {
-        store.dispatch({ type: 'FLAG_SET', flags: { tutorialSeen: true } });
-        shell.setSpeed(1);
-      },
-    });
+    await runColdOpen({ store, renderer });
+    store.dispatch({ type: 'FLAG_SET', flags: { tutorialSeen: true } });
+    shell.setSpeed(1);
   }
+  // From here somebody is at the desk, and people can knock.
+  game.atDesk = true;
 
   // The guided first session. It spotlights the real control, waits for the
   // player to use it, and does not advance on a timer. Skippable at any step,
@@ -532,7 +537,7 @@ async function main() {
       onNewGame: () => {
         // A finished campaign is finished. Clearing the slot and reloading is
         // the only honest way back — resuming would resurrect a dead silo.
-        localStorage.setItem('deepwater:newgame', '1');
+        try { localStorage.setItem('deepwater:newgame', '1'); } catch { /* see boot */ }
         location.reload();
       },
     });

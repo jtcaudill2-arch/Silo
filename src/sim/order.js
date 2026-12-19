@@ -93,6 +93,22 @@ export function simulateDay(state) {
     }
     if (patches.length) actions.push({ type: 'CITIZENS_PATCH', patches, emit: false });
   }
+  // ---- the levy ----------------------------------------------------------
+  //
+  // Every rank on every room costs chits, and until this nothing inside the
+  // silo made one: the opening's 250 bought six ranks and after that a silo
+  // with 4,900 scrap and nobody trading could never improve a room again.
+  // Measured on seed 0x1234: two hundred days at twenty floors with the labs
+  // dark, a generator one rank short, and no way to buy it. So a silo has what
+  // every town has. Everybody who works pays a little in.
+  const paying = state.citizenIds.reduce((n, id) => n + (state.citizens[id]?.status === 'working' ? 1 : 0), 0);
+  if (paying > 0) {
+    actions.push({
+      type: 'RESOURCE_DELTA',
+      emit: false,
+      deltas: { chits: paying * BAL.order.levyPerWorkerPerDay },
+    });
+  }
   if (pe.chitsPerCitizenPerDay) {
     actions.push({
       type: 'RESOURCE_DELTA',

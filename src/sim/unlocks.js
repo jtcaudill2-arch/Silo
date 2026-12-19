@@ -57,7 +57,7 @@
  *      (55) and Antibiotics (70), and the cheapest one that opens a panel. It
  *      needs nothing from outside, which is what puts it ahead of the
  *      surface.
- *   3. Surface — the suit, or the door. Ninety points of research for
+ *   3. Surface — the suit, or the door. Forty-five points of research for
  *      Env-Suit I, then 260 scrap, 30 parts and 14 alloy for the Airlock. The
  *      panel is a ladder of bands with the dose and the suit tier each one
  *      costs, and the whole research tree turns artifact-gated shortly after

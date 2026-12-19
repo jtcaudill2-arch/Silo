@@ -15,7 +15,7 @@
 
 import { BAL, TIME } from '../config/balance.js';
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
 
 export const MIGRATIONS = {
   // 10 -> 11: Phase 2. Persistence added the catch-up bookkeeping, the audio
@@ -354,6 +354,18 @@ export const MIGRATIONS = {
       const room = state.silo?.rooms?.[c.job.roomId];
       if (!room || !(room.staff || []).includes(c.id)) c.job = null;
     }
+    return state;
+  },
+
+  // The mayor's door, and the people behind the seals.
+  //
+  // A silo from before this has levels open that were opened empty, and they
+  // stay empty: putting four strangers on a level the player has been living on
+  // for a year is a stranger thing to load into than not. Everything still
+  // sealed gets its sleepers when it opens, like any other.
+  21: (state) => {
+    state.calls ??= { pending: null, next: (state.clock?.cycle || 0) + 3, history: [], due: [], answered: 0 };
+    for (const f of state.silo?.floors || []) f.sleepers ??= 0;
     return state;
   },
 };

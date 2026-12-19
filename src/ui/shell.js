@@ -47,6 +47,7 @@ import {
   upgrade,
 } from '../sim/build.js';
 import { autoAssign } from '../sim/jobs.js';
+import { canWake, wake } from '../sim/sleepers.js';
 import { canStart as canStartResearch } from '../sim/research.js';
 import { getResearch } from '../data/research.js';
 import { liveResourceKeys, newlyUnlocked, unlockedIds, lockReason, announce } from '../sim/unlocks.js';
@@ -135,7 +136,8 @@ export class Shell {
     this.directiveText = document.getElementById('directive-text');
     this.directiveWhy = document.getElementById('directive-why');
     this.buildDirective();
-    this.directive.addEventListener('click', () => this.openDirective());
+    // The bar is one line and a button. Tapping the line opens the reason.
+    this.directive.addEventListener('click', () => this.toggleDirective());
 
     // ---- what just changed ------------------------------------------------
     // A shift report, one line, directly under the order it may well have
@@ -269,6 +271,7 @@ export class Shell {
 
   close() {
     const panel = this.panels.get(this.activePanel);
+    if (this.activePanel !== 'build') this.pendingBay = null;
     panel?.onClose?.(this.state);
     this.activePanel = null;
     this.host.hidden = true;
@@ -420,6 +423,18 @@ export class Shell {
       if (!bays.has(spot.floor)) bays.set(spot.floor, new Map());
       const side = spot.merge ? (spot.merge.newSlot < spot.slot ? -1 : 1) : 0;
       bays.get(spot.floor).set(spot.slot, side);
+    }
+
+    // They tapped the bay first and then chose what goes in it, so they have
+    // already answered "where".
+    const bay = this.pendingBay;
+    this.pendingBay = null;
+    if (bay && bays.get(bay.floor)?.has(bay.slot)) {
+      if (this.activePanel) this.close();
+      this.placement = { typeId, def, spots, bays, from: null };
+      this.placeAt(bay.floor, bay.slot);
+      this.placement = null;
+      return;
     }
 
     const from = this.activePanel;
@@ -585,8 +600,12 @@ export class Shell {
     this.directiveEyebrow = this.directive.querySelector('.directive-eyebrow');
     this.directiveMeta = el('span.directive-meta');
     this.directiveAct = el('span.directive-act');
+    this.directiveMore = el('span.directive-more', {
+      role: 'button', tabIndex: 0,
+      onclick: (e) => { e.stopPropagation(); this.toggleDirective(false); this.openDirective(); },
+    }, 'Open the panel');
     const main = el('span.directive-main');
-    main.append(this.directiveEyebrow, this.directiveText, this.directiveWhy, this.directiveMeta);
+    main.append(this.directiveEyebrow, this.directiveText, this.directiveWhy, this.directiveMeta, this.directiveMore);
     this.directive.append(main, this.directiveAct);
   }
 
@@ -611,12 +630,14 @@ export class Shell {
     this._directivePanel = d.panel;
     const key = `${d.id}|${d.why}|${d.blocked || ''}|${d.wait ? 'wait' : ''}`;
     if (this._directiveKey === key) return;
+    // A new order is a new sentence, and it starts shut.
+    if (this._directiveKey && this._directiveKey.split('|')[0] !== d.id) this.toggleDirective(false);
     this._directiveKey = key;
     this.directiveText.textContent = d.text;
     this.directiveWhy.textContent = d.why;
-    this.directive.classList.toggle('urgent', d.weight >= 85);
+    this.directive.classList.toggle('urgent', d.weight >= 85 && !d.calm && !d.wait);
     this.directive.classList.toggle('holding', !!d.wait);
-    this.directiveEyebrow.textContent = d.wait ? 'Standing order · hold' : 'Standing order';
+    this.directiveEyebrow.textContent = d.wait ? 'For now' : d.weight >= 85 && !d.calm ? 'Do this first' : 'Next';
 
     // ---- where, and what it is short of ----------------------------------
     clear(this.directiveMeta);
@@ -670,6 +691,9 @@ export class Shell {
     // `d.room` is gone: directives.js turns every order that wants a room into
     // a restore on a level that is open or an order to open the next one, since
     // the silo has no construction. Both verbs already exist below.
+    if (d.id === 'wake' && d.floor) return { label: 'Wake', run: () => this.onWakeSheet?.(d.floor) };
+    if (d.demolish && d.roomId) return { label: 'Look', run: () => this.onOpenRoom?.(d.roomId) };
+    if (d.room) return { label: 'Build', run: () => this.startPlacement(d.room) };
     if (d.floor && d.id?.endsWith('_open')) {
       return { label: 'Open', run: () => this.doExcavate() };
     }
@@ -678,7 +702,7 @@ export class Shell {
     // `scrap_income` — and only their verb changed, so matching on the id
     // would have left every one of them with no button at all.
     if (d.roomId && state.silo.rooms[d.roomId]?.found) {
-      return { label: 'Restore', run: () => this.doRepair(d.roomId) };
+      return { label: 'Light it', run: () => this.doRepair(d.roomId) };
     }
     if (d.id === 'repair' && d.roomId) return { label: 'Repair', run: () => this.doRepair(d.roomId) };
     // Same button, different word. Restoring a room a dig turned up runs the
@@ -690,6 +714,7 @@ export class Shell {
     }
     if (d.id === 'shore' && d.floor) return { label: 'Shore', run: () => this.doShore(d.floor) };
     if (d.id === 'staff') return { label: 'Crew', run: () => this.doAutoAssign() };
+    if (d.id === 'labs_power') return { label: 'Switch', run: () => this.store.dispatch({ type: 'SET_POWER_PRIORITY', order: d.order }) };
     if (d.id === 'excavate') return { label: 'Open', run: () => this.doExcavate() };
     // Both orders that name a node put it on the bench. "Open" left the player
     // in front of the whole tree holding the name of one of them.
@@ -718,6 +743,11 @@ export class Shell {
   }
 
   /** Tapping the bar itself: the panel that acts on the order, and the place. */
+  toggleDirective(open = !this.directive.classList.contains('open')) {
+    this.directive.classList.toggle('open', open);
+    this.directive.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
   openDirective() {
     const d = this._directive;
     const room = d?.roomId ? this.state.silo.rooms[d.roomId] : null;
@@ -737,14 +767,22 @@ export class Shell {
       toast(check.reason, 'bad');
       return;
     }
+    const waking = !!room?.found;
     this.store.dispatchAll(repair(state, roomId));
     const name = getRoom(room?.type)?.name || 'The room';
-    toast(
-      check.partial
-        ? `${name}: patched as far as the stores allow.`
-        : `${name} on floor ${room.floor} repaired.`
-    );
-    if (room) this.focusFloor(room.floor);
+    if (waking && !check.partial) {
+      // The lights come on and whoever was standing about walks in. Making the
+      // player go and press auto-assign after every room was the game asking
+      // them to do its filing; who stands where is still theirs to change, by
+      // picking somebody up.
+      const posted = autoAssign(this.state).filter((a) => a.type === 'CITIZEN_ASSIGN');
+      this.store.dispatchAll(posted);
+      const crew = this.state.silo.rooms[roomId]?.staff.length || 0;
+      if (getRoom(room.type)?.staff && !crew) toast(`${name} is lit. Nobody is free to stand in it.`, 'bad');
+    } else {
+      toast(check.partial ? `${name}: patched as far as the stores allow.` : `${name} on level ${room.floor} repaired.`);
+    }
+    if (room) (this.onFocusRoom ? this.onFocusRoom(room) : this.focusFloor(room.floor));
   }
 
   /**
@@ -755,6 +793,16 @@ export class Shell {
    * open a panel is a reading exercise, which is most of what "it feels like a
    * sit and wait game" was about.
    */
+  /** Bring the people on a level round, and put them to work. */
+  doWake(floor) {
+    const check = canWake(this.state, floor);
+    if (!check.ok) { toast(check.reason, 'bad'); return; }
+    this.store.dispatchAll(wake(this.state, floor));
+    this.store.dispatchAll(autoAssign(this.state).filter((a) => a.type === 'CITIZEN_ASSIGN'));
+    toast(check.n === 1 ? 'Somebody is awake.' : `${check.n} people are awake.`, 'good');
+    this.focusFloor(floor);
+  }
+
   doUpgrade(roomId) {
     const state = this.state;
     const room = state.silo.rooms[roomId];
@@ -830,7 +878,6 @@ export class Shell {
     }
     const floor = check.floor;
     this.store.dispatchAll(startExcavation(this.state));
-    toast(`The crew is opening floor ${floor}.`);
     if (floor) this.focusFloor(floor);
   }
 
@@ -893,18 +940,19 @@ export class Shell {
       clear(this.crewReadout);
       this.crewReadout.appendChild(work.part);
       this.crewReadout.appendChild(rest.part);
-      this.crewReadout.onclick = () => this.open('people');
+      // It asked for a panel called 'people', which does not exist, and so did nothing.
+      this.crewReadout.onclick = () => this.open('population');
       this._crewNodes = { work, rest };
     }
 
     const { work, rest } = this._crewNodes;
     work.n.textContent = String(atPosts);
-    work.label.textContent = 'at posts';
+    work.label.textContent = 'working';
     rest.n.textContent = String(off);
     // "off shift" was wrong, and wrong in a way that mattered: measured on a
     // day-220 silo, 53 of the 93 people inside were children, so a number
     // labelled "off shift" was mostly people who have never had a shift.
-    rest.label.textContent = 'not working';
+    rest.label.textContent = 'free';
     const adultsOff = off - children;
     this.crewReadout.title =
       `${inside} inside. ${atPosts} at a post, ${adultsOff} idle, ${children} too young to work` +
@@ -1276,9 +1324,6 @@ export class Shell {
         'Fix it with another Generator Hall, or by reordering the list.'
       );
     }
-    if (/excavated$/i.test(a.text)) {
-      return `Six more bays, empty. Nothing is built down there until you build it.`;
-    }
     if (/^Investigation/i.test(a.text)) {
       const inv = (state.order.investigations || [])[0];
       return inv
@@ -1607,7 +1652,9 @@ export class Shell {
       if (!best || weightOfChange(c) >= weightOfChange(best)) best = c;
     }
     const line = best || newest;
-    if (!line) {
+    // Only what is worth a strip of the screen. The rest is in the log, and the
+    // cross-section is what the player is looking at.
+    if (!line || !unread || weightOfChange(line) < BAL.legibility.changeLineMinWeight) {
       // Nothing has happened for most of a day. The bar has nothing to say and
       // says nothing, rather than repeating the last thing it said.
       this.changeLine.hidden = true;

@@ -292,6 +292,35 @@ export const SFX = {
     setTimeout(() => tone(300, 0.5, 0.12, 'sawtooth', 90), 60);
   },
 
+  // ---- the silo waking (phase: feel) ----
+  // A relay, the stutter of the tubes, and the hum settling.
+  light: () => {
+    thud(96, 0.16, 0.2);
+    for (const [ms, f] of [[90, 2100], [250, 1700], [300, 2400], [470, 1900]]) setTimeout(() => click(f, 0.025, 0.06), ms);
+    setTimeout(() => tone(118, 0.7, 0.07, 'triangle', 122), 480);
+  },
+  seal: () => {
+    thud(38, 1.1, 0.34);
+    setTimeout(() => tone(210, 0.9, 0.05, 'sawtooth', 58), 380);
+    setTimeout(() => hiss(1.2, 0.08), 420);
+    setTimeout(() => thud(46, 0.7, 0.26), 1250);
+  },
+  breaker: () => {
+    thud(60, 0.5, 0.36);
+    click(1400, 0.04, 0.14);
+    setTimeout(() => tone(48, 1.6, 0.14, 'triangle', 60), 120);
+  },
+  haul: () => {
+    tone(520, 0.06, 0.06, 'triangle', 780);
+    setTimeout(() => tone(980, 0.09, 0.05, 'triangle'), 55);
+  },
+  lift: () => tone(380, 0.08, 0.05, 'sine', 560),
+  drop: () => { thud(150, 0.12, 0.12); tone(560, 0.07, 0.04, 'sine', 420); },
+  knock: () => {
+    for (const ms of [0, 170, 340]) setTimeout(() => thud(130, 0.13, 0.26), ms);
+  },
+  win: () => [0, 80, 160].forEach((ms, i) => setTimeout(() => tone([523, 659, 880][i], 0.12, 0.07, 'triangle'), ms)),
+
   death: () => tone(196, 0.5, 0.08, 'sine', 147),
   birth: () => {
     tone(587, 0.12, 0.06, 'triangle');

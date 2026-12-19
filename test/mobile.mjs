@@ -305,13 +305,14 @@ try {
   if (ghosts.length) fail(`[hidden] elements still rendering: ${ghosts.slice(0, 5).join(', ')}`);
   else ok('nothing marked hidden is still on screen');
 
-  // ---- 4. the handover, by finger ------------------------------------------
-  await page.waitForSelector('.report.briefing', { timeout: 8000 });
-  const dots = await page.locator('.briefing-dots i').count();
-  for (let i = 1; i < dots; i++) await page.tap('.report-foot .btn.primary');
-  await page.tap('.report-foot .btn.primary');
-  await page.waitForSelector('.report.briefing', { state: 'detached', timeout: 4000 });
-  ok(`paged through the ${dots}-part handover by tapping`);
+  // ---- 4. the cold open, by finger -----------------------------------------
+  await page.waitForSelector('.cold-open', { timeout: 8000 });
+  for (let i = 0; i < 4; i++) { await page.touchscreen.tap(110, 220); await page.waitForTimeout(80); }
+  await page.waitForSelector('.cold-go.in', { timeout: 2000 });
+  await page.waitForTimeout(700);
+  await page.tap('.cold-go');
+  await page.waitForSelector('.cold-open', { state: 'detached', timeout: 9000 });
+  ok('threw the breaker with a thumb and the silo came on');
 
   // What the player meets on the first morning, counted as rendered rather
   // than as intent — the difference is the whole bug above.

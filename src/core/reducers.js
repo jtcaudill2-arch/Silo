@@ -206,6 +206,7 @@ const siloReducers = {
       // the player bought shoring on all 110 of them and got none of it.
       floor.shored = a.shored ?? true;
       floor.integrity = 100;
+      floor.sleepers = a.sleepers || 0;
     }
     state.silo.excavating = null;
 
@@ -291,7 +292,6 @@ const siloReducers = {
       text: o?.text || `Floor ${a.floor} is open. Six bays stripped to the shell, and a lighting circuit.`,
       data: { floor: a.floor },
     });
-    emit('alert', { kind: 'good', glyph: '⌗', text: `Floor ${a.floor} excavated`, floor: a.floor });
   },
 };
 
@@ -326,6 +326,25 @@ const citizenReducers = {
         c[k] = v;
       }
     }
+  },
+
+  // Somebody who arrived rather than was born: woken, rescued, taken in. The
+  // difference is one statistic, and it is the one the report reads out.
+  CITIZEN_JOIN(state, a) {
+    const c = a.citizen;
+    state.citizens[c.id] = c;
+    state.citizenIds.push(c.id);
+    state.stats.woken = (state.stats.woken || 0) + 1;
+    state.stats.peakPopulation = Math.max(state.stats.peakPopulation, state.citizenIds.length);
+  },
+
+  SLEEPERS_WAKE(state, a) {
+    const floor = state.silo.floors[a.floor - 1];
+    if (!floor) return;
+    floor.sleepers = 0;
+    state.stats.woken = (state.stats.woken || 0) + a.citizens.length;
+    for (const c of a.citizens) citizenReducers.CITIZEN_JOIN(state, { citizen: c });
+    emit('woken', { floor: a.floor, count: a.citizens.length });
   },
 
   CITIZEN_ADD(state, a) {
@@ -583,6 +602,9 @@ const orderReducers = {
   ORDER_STREAK(state, a) {
     state.order.daysBelowThreshold = a.days;
   },
+  DISSENT_BUMP(state, a) {
+    state.order.dissentPressure = Math.max(0, (state.order.dissentPressure || 0) + a.amount);
+  },
   DISSENT_SET(state, a) {
     state.order.dissentPressure = a.value;
   },
@@ -685,6 +707,34 @@ const researchReducers = {
 };
 
 // ------------------------------------------------------------------ log ---
+
+// The mayor's door (sim/calls.js).
+const callReducers = {
+  CALL_RAISE(state, a) {
+    const C = state.calls;
+    C.pending = a.call;
+    if (a.fromDue) C.due = (C.due || []).filter((d) => d.id !== a.fromDue);
+    emit('call', { id: a.call.id });
+  },
+  CALL_CLEAR(state, a) {
+    const C = state.calls;
+    const was = C.pending;
+    C.pending = null;
+    C.next = a.next;
+    if (was) {
+      C.history.push({
+        id: was.id, cycle: state.clock.cycle, day: state.clock.day,
+        choice: a.answered?.choice ?? null, label: a.answered?.label ?? null,
+      });
+      if (C.history.length > 60) C.history.shift();
+    }
+    if (a.answered) C.answered++;
+    if (a.due) C.due = [...(C.due || []), a.due];
+  },
+  CALL_DROP_DUE(state, a) {
+    state.calls.due = (state.calls.due || []).filter((d) => d.id !== a.id);
+  },
+};
 
 const logReducers = {
   LOG(state, a) {
@@ -1328,6 +1378,7 @@ export function registerCoreReducers() {
     ...militaryReducers,
     ...expeditionReducers,
     ...worldReducers,
+    ...callReducers,
     ...logReducers,
   });
 }

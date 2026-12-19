@@ -117,34 +117,34 @@ try {
   if (errors.length) fail(`console errors on boot:\n      ${errors.join('\n      ')}`);
   else ok('no console errors on boot');
 
-  // ---- 1b. the handover -----------------------------------------------------
-  // A new silo opens on the previous mayor's note with the clock stopped.
-  await page.waitForSelector('.report.briefing', { timeout: 8000 });
-  const brief = await page.evaluate(() => ({
-    heading: document.querySelector('.briefing .report-title')?.textContent || '',
-    paras: document.querySelectorAll('.briefing-para').length,
-    dots: document.querySelectorAll('.briefing-dots i').length,
+  // ---- 1b. the cold open ----------------------------------------------------
+  // A new silo opens dark, with the clock stopped and one thing to press.
+  await page.waitForSelector('.cold-open', { timeout: 8000 });
+  const cold = await page.evaluate(() => ({
+    lines: document.querySelectorAll('.cold-lines p').length,
     speed: window.DEEPWATER.store.state.settings.speed,
-    backDisabled: document.querySelector('.report-foot .btn.ghost:nth-of-type(2)')?.disabled,
+    dark: !!window.DEEPWATER.renderer.fx.blackout,
   }));
-  if (!brief.heading || !brief.paras) fail('the handover note showed no text');
-  else if (brief.speed !== 0) fail(`the handover did not stop the clock (speed ${brief.speed})`);
-  else ok(`handover opens paused: "${brief.heading}", ${brief.dots} sections`);
+  if (!cold.lines) fail('the cold open has nothing to say');
+  else if (cold.speed !== 0) fail(`the cold open did not stop the clock (speed ${cold.speed})`);
+  else if (!cold.dark) fail('the cold open left the lights on');
+  else ok(`a new silo opens dark and paused, with ${cold.lines} lines over it`);
 
-  // Paging forward reaches the last section, whose button takes the desk.
-  for (let i = 1; i < brief.dots; i++) await page.click('.report-foot .btn.primary');
-  const lastLabel = await page.$eval('.report-foot .btn.primary', (b) => b.textContent);
-  if (lastLabel !== 'Take the desk') fail(`last handover button reads "${lastLabel}"`);
-  else ok('handover pages through to "Take the desk"');
-  await page.click('.report-foot .btn.primary');
-  await page.waitForSelector('.report.briefing', { state: 'detached', timeout: 4000 });
-  const afterBrief = await page.evaluate(() => ({
+  // A tap hurries the lines along; nobody should have to wait out a sentence.
+  for (let i = 0; i < 4; i++) await page.mouse.click(120, 200);
+  await page.waitForSelector('.cold-go.in', { timeout: 2000 });
+  await page.waitForTimeout(700);
+  await page.click('.cold-go');
+  await page.waitForSelector('.cold-open', { state: 'detached', timeout: 9000 });
+  const lit = await page.evaluate(() => ({
     seen: window.DEEPWATER.store.state.flags.tutorialSeen,
     speed: window.DEEPWATER.store.state.settings.speed,
+    dark: !!window.DEEPWATER.renderer.fx.blackout,
   }));
-  if (!afterBrief.seen) fail('finishing the handover did not set tutorialSeen');
-  else if (afterBrief.speed !== 1) fail(`the silo did not resume after the handover (speed ${afterBrief.speed})`);
-  else ok('handover dismisses, marks itself seen, and resumes at 1×');
+  if (!lit.seen) fail('throwing the breaker did not set tutorialSeen');
+  else if (lit.speed !== 1) fail(`the silo did not start after the breaker (speed ${lit.speed})`);
+  else if (lit.dark) fail('the breaker was thrown and the lights are still off');
+  else ok('the breaker lights the silo, marks the opening seen, and starts the clock at 1×');
 
   // ---- 1c. the first morning is small -------------------------------------
   // The game has 13 resources, 9 panels, 29 rooms and 48 research nodes, and
@@ -168,12 +168,21 @@ try {
   if (!firstLook.order) fail('no standing order on the first morning');
   else ok(`standing order reads: "${firstLook.order}"`);
 
-  // Tapping the order opens the panel that acts on it.
-  await page.click('#directive');
+  // Tapping the order says why, and from there opens the panel that acts on it.
+  const skip = await page.$('.tut-skip');
+  if (skip) await skip.click();
+  await page.click('#directive-text');
+  const whyShown = await page.evaluate(() => {
+    const d = document.getElementById('directive');
+    return d.classList.contains('open') && document.getElementById('directive-why').offsetParent !== null;
+  });
+  if (!whyShown) fail('tapping the standing order did not say why');
+  await page.click('#directive .directive-more');
   await page.waitForSelector('#panel-host:not([hidden]) .panel-title', { timeout: 4000 });
   const opened = await page.$eval('.panel-title', (n) => n.textContent);
-  ok(`tapping the order opens ${opened}`);
+  ok(`tapping the order explains it, and from there opens ${opened}`);
   await page.click('.panel-close');
+  await page.click('#directive-text');
 
   // ---- 2. state is live ----------------------------------------------------
   const snap = await page.evaluate(() => {
@@ -543,26 +552,25 @@ try {
   const roomPoint = await page.evaluate(() => {
     const { renderer, store } = window.DEEPWATER;
     const room = Object.values(store.state.silo.rooms)[0];
-    renderer.focusFloor(room.floor, true);
+    renderer.focusRoom(room, true);
     renderer.render(16);
     const rect = renderer.canvas.getBoundingClientRect();
-    // Convert the room's world position back to client coords.
-    const SLOT_W = 64, FLOOR_H = 40, WORLD_W = 384;
-    const wx = (room.slot + room.width / 2) * SLOT_W;
-    const wy = (room.floor - 1) * FLOOR_H + FLOOR_H / 2;
+    // Back to client coords, off to one side and low: the middle of the top of a
+    // room is where its crate hangs, and that is a tap of its own.
+    const SLOT_W = 64, FLOOR_H = 40;
     return {
-      x: rect.left + rect.width / 2 + (wx - WORLD_W / 2) * renderer.scale,
-      y: rect.top + (wy - renderer.camY) * renderer.scale,
+      x: rect.left + renderer.toScreenX((room.slot + room.width * 0.2) * SLOT_W),
+      y: rect.top + renderer.toScreenY((room.floor - 1) * FLOOR_H + FLOOR_H * 0.7),
       type: room.type,
     };
   });
   await page.mouse.click(roomPoint.x, roomPoint.y);
   await page.waitForSelector('.modal', { timeout: 4000 });
   const modalTitle = await page.locator('.modal .panel-title').textContent();
-  // A room's panel is titled "<name> · Floor <n>"; a citizen card is a person's
+  // A room's panel is titled "<name> · Level <n>"; a citizen card is a person's
   // name. They were told apart by neither until the living became tappable and
   // this check started opening somebody's card and calling it a room.
-  if (!/Floor \d/.test(modalTitle)) {
+  if (!/Level \d/.test(modalTitle)) {
     fail(`tapping a room opened "${modalTitle}", which is not a room — a citizen standing in the ` +
       'bay took the tap meant for it');
   } else {
@@ -615,8 +623,8 @@ try {
       missed,
       free: free && {
         name: `${free.c.firstName} ${free.c.lastName}`,
-        x: rect.left + rect.width / 2 + (free.x - 384 / 2) * r.scale,
-        y: rect.top + (free.y - 7 - r.camY) * r.scale,
+        x: rect.left + r.toScreenX(free.x),
+        y: rect.top + r.toScreenY(free.y - 7),
       },
     };
   });
@@ -820,25 +828,68 @@ try {
         `(one 16ms frame at 4x: ${clocks.world}ms of silo, ${clocks.real}ms of interface)`);
     }
 
-    // And there is a way to get closer. A citizen is twelve pixels tall on a
-    // phone; without this every frame of baked art is too small to look at.
-    const zoom = await page.evaluate(() => {
+    // And one press steps back to see the whole width of it, and one press
+    // comes back. The game stands close by default now, so the way out is the
+    // control and the way in is where it starts.
+    const zoom = await page.evaluate(async () => {
       const r = window.DEEPWATER.renderer;
+      const btn = document.getElementById('btn-view');
+      const settle = () => new Promise((f) => setTimeout(f, 700));
       const before = r.scale;
-      document.getElementById('zoom-in')?.click();
-      const after = r.scale;
-      document.getElementById('zoom-out')?.click();
-      return { before, after, back: r.scale, hasButtons: !!document.getElementById('zoom-in') };
+      btn?.click(); await settle();
+      const far = r.scale;
+      btn?.click(); await settle();
+      return { before, far, back: r.scale, has: !!btn, whole: 384 * far <= r.w + 1 };
     });
-    if (!zoom.hasButtons) {
-      fail('there is no zoom control on the cross-section');
-    } else if (!(zoom.after > zoom.before)) {
-      fail(`zooming in left the scale at ${zoom.after} from ${zoom.before}`);
-    } else if (Math.abs(zoom.back - zoom.before) > 0.001) {
-      fail(`zooming in and out again left the scale at ${zoom.back}, not back at ${zoom.before}`);
+    if (!zoom.has) {
+      fail('there is no way to step back from the cross-section');
+    } else if (!(zoom.far < zoom.before) || !zoom.whole) {
+      fail(`stepping back went from ${zoom.before} to ${zoom.far}, which does not fit the silo on the screen`);
+    } else if (Math.abs(zoom.back - zoom.before) > 0.01) {
+      fail(`stepping back and in again left the scale at ${zoom.back}, not at ${zoom.before}`);
     } else {
-      ok(`the cross-section zooms: ${zoom.before.toFixed(2)} to ${zoom.after.toFixed(2)} and back`);
+      ok(`the cross-section steps back to the whole silo and in again: ${zoom.before.toFixed(2)} to ${zoom.far.toFixed(2)}`);
     }
+
+    // The picture is the size of the hole it is in. The lines above the silo
+    // come and go, and once nothing told the canvas: it was stretched to fit,
+    // and every tap landed a thumb's width below what it was aimed at.
+    const fit = await page.evaluate(async () => {
+      const line = document.getElementById('directive');
+      const r = window.DEEPWATER.renderer;
+      line.style.paddingBottom = '40px';
+      await new Promise((f) => setTimeout(f, 120));
+      const a = r.canvas.getBoundingClientRect().height - r.h;
+      line.style.paddingBottom = '';
+      await new Promise((f) => setTimeout(f, 120));
+      return { a, b: r.canvas.getBoundingClientRect().height - r.h };
+    });
+    if (Math.abs(fit.a) > 1 || Math.abs(fit.b) > 1) {
+      fail(`the canvas is ${fit.a}px and ${fit.b}px out from the space it has — taps miss by that much`);
+    } else ok('the canvas follows the space it is given, so a tap lands where it looks like it will');
+
+    // Things to put a finger on: a crate by a door, and somebody at yours.
+    const hands = await page.evaluate(async () => {
+      const { store, renderer } = window.DEEPWATER;
+      const { haulFor } = await import('./src/sim/haul.js');
+      const { CALLS } = await import('./src/data/calls.js');
+      const s = store.state;
+      const room = Object.values(s.silo.rooms).find((q) => q.type === 'hydroponics' && !q.found);
+      store.dispatch({ type: 'ROOM_PATCH', id: room.id, patch: { haulAt: 0, powered: true } });
+      renderer.focusRoom(room, true);
+      renderer.render(16);
+      const tag = renderer.tags.find((t) => t.kind === 'haul' && String(t.roomId) === String(room.id));
+      const food = s.resources.food;
+      const caps = s.caps.food;
+      s.resources.food = Math.min(food, caps - 100);
+      const was = s.resources.food;
+      if (tag) renderer.onTag(tag);
+      const after = store.state.resources.food;
+      return { ready: !!haulFor(s, room) || after > was, tag: !!tag, got: after - was, calls: Array.isArray(CALLS) ? CALLS.length : Object.keys(CALLS).length };
+    });
+    if (!hands.tag) fail('a room with a crate ready puts nothing on the screen to tap');
+    else if (!(hands.got > 0)) fail('tapping a crate put nothing in the store');
+    else ok(`tapping a crate puts it in the store (+${Math.round(hands.got)} food), and ${hands.calls} people have something to ask the mayor`);
     }
   }
 

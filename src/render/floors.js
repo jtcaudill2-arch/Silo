@@ -55,6 +55,57 @@ export function drawShaft(ctx, state, range, cam) {
   }
 }
 
+/**
+ * What is over it.
+ *
+ * A strip of the outside along the top of the building, because a silo whose
+ * roof is the edge of the canvas is not under anything. The hatch everybody
+ * talks about is on it, with a light over it that somebody keeps changing.
+ */
+export function drawSurface(ctx, state, cam) {
+  if ((cam._drawnCamY ?? cam.camY) >= 0) return;
+  const top = -FLOOR_H * 2.4;
+  ctx.fillStyle = '#24221c';
+  ctx.fillRect(-WORLD_W, top, WORLD_W * 3, -top);
+  const sky = sprites.frame('skyline');
+  if (sky) {
+    // Half size, because it is a long way off.
+    const w = sky.w / 2;
+    const h = sky.h / 2;
+    for (let x = -w; x < WORLD_W + w; x += w) sprites.draw(ctx, 'skyline', x, -h - 3, w, h);
+    ctx.fillStyle = 'rgba(30, 24, 16, 0.45)';
+    ctx.fillRect(-WORLD_W, top, WORLD_W * 3, -top);
+  }
+  // Ground, then the cap of the silo itself.
+  ctx.fillStyle = '#3a332a';
+  ctx.fillRect(-WORLD_W, -6, WORLD_W * 3, 6);
+  ctx.fillStyle = '#4d453a';
+  ctx.fillRect(-WORLD_W, -6, WORLD_W * 3, 1);
+  ctx.fillStyle = PALETTE.concrete;
+  ctx.fillRect(-4, -3, WORLD_W + 8, 3);
+  // The hatch, over the stair.
+  const m = stairX();
+  ctx.fillStyle = '#59646a';
+  ctx.fillRect(m - 13, -13, 26, 8);
+  ctx.fillStyle = '#79848a';
+  ctx.fillRect(m - 11, -16, 22, 3);
+  ctx.fillRect(m - 2, -19, 4, 3);
+  ctx.fillStyle = '#2b3134';
+  ctx.fillRect(m - 13, -6, 26, 1);
+  const on = state.settings.reducedMotion || Math.sin((cam.time || 0) / 900) > -0.55;
+  ctx.fillStyle = on ? PALETTE.sodium : '#5a4420';
+  ctx.fillRect(m + 16, -15, 2, 2);
+  ctx.fillStyle = '#59646a';
+  ctx.fillRect(m + 16, -13, 1, 8);
+  if (on) {
+    const g = ctx.createRadialGradient(m + 17, -14, 0.5, m + 17, -14, 18);
+    g.addColorStop(0, 'rgba(232, 163, 61, 0.4)');
+    g.addColorStop(1, 'rgba(232, 163, 61, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(m - 2, -33, 38, 33);
+  }
+}
+
 /** Where the shaft starts, in world units. Between slot 2 and slot 3. */
 export function stairLeft() {
   return Math.round(WORLD_W / 2 - BAL.render.stairWidth / 2);
@@ -133,7 +184,7 @@ export function drawStair(ctx, state, range) {
       ctx.fillRect(leftward ? x : x + tread - 1, y, 1, Math.round(rise));
     }
     // The landing, which is what the floor's corridor actually opens onto.
-    ctx.fillStyle = PALETTE.bone;
+    ctx.fillStyle = PALETTE.concreteLit;
     ctx.fillRect(left + 1, Math.round(fTop + FLOOR_H) - 2, w - 2, 1);
   }
 }
@@ -210,6 +261,8 @@ export function drawRoom(ctx, room, state, cam, flicker) {
   const tintKey = CATEGORY_TINT[def.category] || 'sodium';
   const tint = PALETTE[tintKey] || PALETTE.sodium;
 
+  if (room.found) { drawDerelict(ctx, room, def, x, y, w, h, state, cam); return; }
+
   ctx.fillStyle = running ? mix(PALETTE.concreteDeeper, tint, 0.16 * flicker) : PALETTE.concreteDeeper;
   ctx.fillRect(x, y, w, h);
 
@@ -245,7 +298,9 @@ export function drawRoom(ctx, room, state, cam, flicker) {
   ctx.font = '8px monospace';
   ctx.textBaseline = 'top';
   let mx = x + w - 8;
-  for (const m of marks) {
+  // Close up, overlay.js says the same thing in words.
+  const spelled = cam?.fx && cam.scale >= BAL.feel.tagScale;
+  for (const m of spelled ? [] : marks) {
     ctx.fillStyle = m.color;
     ctx.fillText(m.glyph, mx, y + 2);
     mx -= 9;
@@ -265,6 +320,272 @@ export function drawRoom(ctx, room, state, cam, flicker) {
     ctx.strokeStyle = PALETTE.sodium;
     ctx.lineWidth = 1;
     ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+  }
+}
+
+/**
+ * A room nobody has been in for forty years.
+ *
+ * It has to read as three things at a glance: what it was, that it is dead,
+ * and that it could be otherwise. So the machine is there in silhouette, the
+ * air in front of it is cold, and there is one emergency lamp still turning
+ * over in the corner, because something down here has kept a trickle.
+ */
+function drawDerelict(ctx, room, def, x, y, w, h, state, cam) {
+  ctx.fillStyle = '#121517';
+  ctx.fillRect(x, y, w, h);
+  if (sprites.isLoaded()) {
+    const name = fixtureAtLevel(def.id, room.level);
+    if (sprites.frame(name)) {
+      const bayW = w / room.width;
+      ctx.save();
+      ctx.globalAlpha = 0.34;
+      for (let i = 0; i < room.width; i++) sprites.draw(ctx, name, x + i * bayW, y, bayW, h);
+      ctx.restore();
+    }
+  }
+  ctx.fillStyle = 'rgba(14, 22, 30, 0.42)';
+  ctx.fillRect(x, y, w, h);
+
+  // What has come off the ceiling since.
+  const seed = hash(`${room.floor}:${room.slot}`);
+  for (let i = 0; i < 5 * room.width; i++) {
+    const rx = rand(seed + i * 131);
+    const rs = rand(seed + i * 977);
+    ctx.fillStyle = withAlpha(PALETTE.concrete, 0.5 + rs * 0.4);
+    ctx.fillRect(Math.round(x + 2 + rx * (w - 6)), y + h - 1 - (rs > 0.75 ? 2 : 1), rs > 0.6 ? 3 : 2, rs > 0.75 ? 2 : 1);
+  }
+
+  const still = state.settings?.reducedMotion;
+  const t = (cam?.time || 0) / 1000;
+  const beat = still ? 0.6 : Math.max(0, Math.sin(t * 2.1 + (seed % 7)));
+  const lx = x + (seed % 2 ? 6 : w - 6);
+  const glow = ctx.createRadialGradient?.(lx, y + 3, 1, lx, y + 3, 30);
+  if (glow) {
+    glow.addColorStop(0, `rgba(196, 70, 38, ${0.42 * beat + 0.06})`);
+    glow.addColorStop(1, 'rgba(196, 70, 38, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x, y, w, h);
+  }
+  ctx.fillStyle = beat > 0.3 ? '#e0623a' : '#5a2818';
+  ctx.fillRect(Math.round(lx) - 2, y + 1, 4, 2);
+
+  ctx.strokeStyle = withAlpha(PALETTE.concrete, 0.8);
+  ctx.lineWidth = 1;
+  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  if (state.ui.selectedRoom === room.id) {
+    ctx.strokeStyle = PALETTE.sodium;
+    ctx.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+  }
+}
+
+// --------------------------------------------------------------- the doors ---
+
+let sealArt = null;
+
+/**
+ * The bulkhead, drawn once into a strip and stamped a hundred and forty times.
+ *
+ * Three of them, so a column of sealed levels is a building with doors in it
+ * and not wallpaper. Everything is on the pixel grid the rooms are on.
+ */
+function sealTexture(n) {
+  if (typeof document === 'undefined') return null;
+  if (!sealArt) {
+    sealArt = [0, 1, 2].map((v) => {
+      const c = document.createElement('canvas');
+      c.width = WORLD_W;
+      c.height = FLOOR_H;
+      const g = c.getContext('2d');
+      const px = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+      px('#272d30', 0, 0, WORLD_W, FLOOR_H);
+      for (let x = 0; x < WORLD_W; x += 48) {
+        px('#2c3336', x + 2, 6, 44, FLOOR_H - 13);
+        px('#394145', x + 2, 6, 44, 1);
+        px('#1b1f21', x, 0, 1, FLOOR_H);
+        px('#343c40', x + 1, 0, 1, FLOOR_H);
+        // Bracing, one lean per plate.
+        for (let i = 0; i < 24; i++) px('#23292b', x + 12 + (((x / 48) + v) % 2 ? i : 23 - i), 8 + i, 2, 1);
+      }
+      for (const y of [0, FLOOR_H - 7]) {
+        px('#353d41', 0, y, WORLD_W, 5);
+        px('#465055', 0, y, WORLD_W, 1);
+        px('#1b1f21', 0, y + 5, WORLD_W, 1);
+        for (let x = 6; x < WORLD_W; x += 12) px('#59646a', x, y + 2, 2, 2);
+      }
+      // Forty years of one leak.
+      for (let i = 0; i < 26; i++) {
+        const x = Math.floor(rand(v * 97 + i * 13.7) * WORLD_W);
+        const l = 3 + Math.floor(rand(v * 31 + i * 7.3) * 20);
+        g.fillStyle = `rgba(150, 74, 40, ${0.14 + rand(i * 3.1 + v) * 0.22})`;
+        g.fillRect(x, 5, 1 + (i % 2), l);
+      }
+      // The door: chevrons either side of the seam, and the wheel across it.
+      const m = WORLD_W / 2;
+      px('#1d2123', m - 34, 5, 68, FLOOR_H - 11);
+      for (let y = 5; y < FLOOR_H - 6; y++) {
+        for (let x = 0; x < 10; x++) {
+          const on = ((x + y) >> 2) % 2 === 0;
+          px(on ? '#a97828' : '#22272a', m - 33 + x, y, 1, 1);
+          px(on ? '#a97828' : '#22272a', m + 32 - x, y, 1, 1);
+        }
+      }
+      px('#303739', m - 22, 6, 44, FLOOR_H - 13);
+      px('#3f484c', m - 22, 6, 44, 1);
+      px('#0c0e0f', m - 1, 5, 2, FLOOR_H - 11);
+      for (let a = 0; a < 64; a++) {
+        const th = (a / 64) * Math.PI * 2;
+        px('#79848a', Math.round(m + Math.cos(th) * 9 - 1), Math.round(18 + Math.sin(th) * 9 - 1), 2, 2);
+      }
+      for (let i = -8; i <= 8; i++) { px('#5f6a6f', m + i, 17, 1, 2); px('#5f6a6f', m - 1, 18 + i, 2, 1); }
+      px('#8f9aa0', m - 2, 16, 4, 4);
+      return c;
+    });
+  }
+  return sealArt[(n * 7 + (n >> 2)) % 3];
+}
+
+/**
+ * A sealed level, or one whose doors are on their way apart.
+ *
+ * Dimmer the further it is below the last one that is open. The next door is
+ * something you could put your hand on; the one ten down is a rumour; and by
+ * the bottom of the screen there is only the shaft.
+ */
+export function drawSeal(ctx, state, n, cam) {
+  const floor = state.silo.floors[n - 1];
+  const door = cam.fx?.doorway(n);
+  if (!floor || (floor.excavated && door == null)) return;
+  const art = sealTexture(n);
+  if (!art) return;
+  const y = (n - 1) * FLOOR_H;
+  const half = WORLD_W / 2;
+  const off = door == null ? 0 : Math.round(door * (half + 4));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, y, WORLD_W, FLOOR_H);
+  ctx.clip();
+  ctx.drawImage(art, 0, 0, half, FLOOR_H, -off, y, half, FLOOR_H);
+  ctx.drawImage(art, half, 0, half, FLOOR_H, half + off, y, half, FLOOR_H);
+  if (door == null) {
+    const below = n - 1 - lastExcavatedFloor(state);
+    const busy = state.silo.excavating?.floor === n;
+    if (below > 0) {
+      ctx.fillStyle = `rgba(10, 12, 13, ${Math.min(0.86, 0.34 + below * 0.13)})`;
+      ctx.fillRect(0, y, WORLD_W, FLOOR_H);
+    } else if (busy) {
+      drawCutter(ctx, y, cam);
+    }
+  } else if (door < 0.98) {
+    // Light through the gap, from this side.
+    ctx.fillStyle = `rgba(255, 214, 150, ${0.5 * (1 - door)})`;
+    ctx.fillRect(half - off - 1, y, 1, FLOOR_H);
+    ctx.fillRect(half + off, y, 1, FLOOR_H);
+  }
+  ctx.restore();
+}
+
+/** Somebody going through the seam with a torch, from the top down. */
+function drawCutter(ctx, y, cam) {
+  const t = (cam.time || 0) / 1000;
+  const m = WORLD_W / 2;
+  const at = 7 + ((t * 3) % (FLOOR_H - 16));
+  ctx.fillStyle = 'rgba(255, 170, 70, 0.85)';
+  ctx.fillRect(m - 1, y + 6, 2, at - 6);
+  const g = ctx.createRadialGradient(m, y + at, 0.5, m, y + at, 16 + Math.sin(t * 40) * 2);
+  g.addColorStop(0, 'rgba(255, 246, 214, 1)');
+  g.addColorStop(0.2, 'rgba(255, 196, 96, 0.8)');
+  g.addColorStop(1, 'rgba(255, 150, 40, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(m - 20, y, 40, FLOOR_H);
+  if (cam.fx && !cam.fx.reduced && Math.random() < 0.5) {
+    cam.fx.bits.push({
+      x: m, y: y + at, vx: (Math.random() - 0.5) * 70, vy: -20 - Math.random() * 30, g: 160,
+      t: 0, life: 260 + Math.random() * 260, c: 'spark', s: 1,
+    });
+  }
+}
+
+/** The berths: whoever is still under on this level, and the light on each. */
+export function drawBerths(ctx, state, n, cam) {
+  const floor = state.silo.floors[n - 1];
+  const count = floor?.excavated ? floor.sleepers || 0 : 0;
+  if (!count) return;
+  const base = (n - 1) * FLOOR_H + FLOOR_H - 3;
+  const show = Math.min(5, count);
+  const step = 11;
+  const x0 = WORLD_W - 6 - show * step;
+  const t = (cam.time || 0) / 1000;
+  for (let i = 0; i < show; i++) {
+    const x = x0 + i * step;
+    ctx.fillStyle = '#3c474d';
+    ctx.fillRect(x, base - 24, 9, 24);
+    ctx.fillStyle = '#566168';
+    ctx.fillRect(x, base - 24, 9, 1);
+    ctx.fillRect(x, base - 24, 1, 24);
+    const breath = state.settings.reducedMotion ? 0.7 : 0.6 + 0.3 * Math.sin(t * 1.1 + i * 1.7);
+    ctx.fillStyle = `rgba(112, 184, 220, ${breath})`;
+    ctx.fillRect(x + 2, base - 21, 5, 11);
+    // A face, more or less.
+    ctx.fillStyle = 'rgba(34, 54, 66, 0.85)';
+    ctx.fillRect(x + 3, base - 19, 3, 3);
+    ctx.fillRect(x + 2, base - 15, 5, 5);
+    ctx.fillStyle = (Math.floor(t * 2 + i) % 5) ? '#63b59e' : '#1f2b28';
+    ctx.fillRect(x + 4, base - 6, 1, 1);
+  }
+}
+
+/** The dark, wherever it has not been seen off yet. Over the rooms and people. */
+export function drawDark(ctx, state, range, cam) {
+  const fx = cam.fx;
+  if (!fx) return;
+  const black = fx.blackout;
+  if (black) {
+    const beat = fx.reduced ? 0.6 : 0.5 + 0.5 * Math.sin((cam.time || 0) / 700);
+    for (let n = range.from; n <= range.to; n++) {
+      const l = Math.max(0, Math.min(1, black[n] || 0));
+      if (l >= 1) continue;
+      const y = (n - 1) * FLOOR_H;
+      ctx.fillStyle = `rgba(6, 8, 9, ${(1 - l) * 0.9})`;
+      ctx.fillRect(-WORLD_W, y, WORLD_W * 3, FLOOR_H);
+      if (l > 0.05 || !state.silo.floors[n - 1]?.excavated) continue;
+      for (const lx of [40, 150, 234, 344]) {
+        const g = ctx.createRadialGradient(lx, y + 4, 0.5, lx, y + 4, 34);
+        g.addColorStop(0, `rgba(200, 62, 34, ${0.16 + 0.3 * beat})`);
+        g.addColorStop(1, 'rgba(200, 62, 34, 0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(lx - 34, y, 68, FLOOR_H);
+        ctx.fillStyle = '#e0623a';
+        ctx.fillRect(lx - 2, y + 2, 4, 2);
+      }
+    }
+  }
+  for (const [id] of fx.wakes) {
+    const room = state.silo.rooms[id];
+    if (!room || room.floor < range.from || room.floor > range.to) continue;
+    const l = fx.roomLight(id);
+    const x = room.slot * SLOT_W + GAP;
+    const y = (room.floor - 1) * FLOOR_H + GAP;
+    const w = room.width * SLOT_W - GAP * 2;
+    const h = FLOOR_H - 3 - GAP * 2;
+    if (l < 1) {
+      ctx.fillStyle = `rgba(6, 8, 9, ${(1 - l) * 0.88})`;
+      ctx.fillRect(x, y, w, h);
+    } else if (l > 1) {
+      ctx.fillStyle = `rgba(255, 224, 160, ${(l - 1) * 1.5})`;
+      ctx.fillRect(x, y, w, h);
+    }
+  }
+}
+
+/** Sparks and dust. */
+export function drawBits(ctx, cam) {
+  for (const b of cam.fx?.bits || []) {
+    if (b.t < 0) continue;
+    const a = 1 - b.t / b.life;
+    ctx.fillStyle = b.c === 'spark' ? `rgba(255, ${Math.round(170 + 70 * a)}, ${Math.round(80 + 100 * a)}, ${a})`
+      : `rgba(176, 168, 150, ${a * 0.45})`;
+    ctx.fillRect(b.x, b.y, b.s, b.s);
   }
 }
 

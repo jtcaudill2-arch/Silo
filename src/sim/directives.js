@@ -30,8 +30,9 @@ import {
   buildCostFor, describeCost, affordable, canDemolish,
 } from './build.js';
 import { hideouts, crimeOdds } from './order.js';
+import { canWake } from './sleepers.js';
 import { manifestFor } from '../data/sections.js';
-import { staffSlots, inService, roomCapability, computeCaps } from './economy.js';
+import { staffSlots, inService, roomCapability, computeCaps, orderedRoomIds, roomDraw } from './economy.js';
 import { readySquads } from './military.js';
 import { canLaunch } from './expedition.js';
 import { canLaunchRun, breachPierce } from './conquest.js';
@@ -102,7 +103,11 @@ function flow(state, key) {
 /** Days of stock left at the current rate, or Infinity if it isn't falling. */
 function runway(state, key) {
   const net = flow(state, key);
-  if (net >= 0) return Infinity;
+  // An empty tank that is not falling is not a tank that is fine. At zero the
+  // rooms that use it throttle to whatever comes in, the flow reads level, and
+  // this answered "for ever" — so the one order that would have saved a silo
+  // went quiet on the morning it ran dry. Half a day's draw is empty.
+  if (net >= 0) return (state.resources[key] ?? 0) < state.citizenIds.length * 0.5 ? 0 : Infinity;
   return (state.resources[key] ?? 0) / (-net * BAL.time.CYCLES_PER_DAY);
 }
 
@@ -278,6 +283,11 @@ function incomeRelief(state, key) {
 
 /** Is there anywhere at all this room could go right now? */
 function placeable(state, type) {
+  // Standing dark on a level that is open counts. This asked only about empty
+  // bays, which is the question for a silo that builds; in one that was
+  // inherited it kept the Airlock order off the bar for eight days with a dead
+  // airlock two levels up from the squad.
+  if (Object.values(state.silo.rooms).some((r) => r.type === type && r.found && canRepair(state, r.id).ok)) return true;
   for (const floor of state.silo.floors) {
     if (!floor.excavated) continue;
     for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
@@ -305,6 +315,34 @@ function doubled(cost) {
 function staffingRank(type) {
   const i = BAL.jobs.staffingPriority.indexOf(type);
   return i < 0 ? BAL.jobs.staffingPriority.length : i;
+}
+
+/**
+ * What could go dark so a laboratory does not, or null if nothing could.
+ *
+ * The note on `research_stalled` further down is right that the silo must not
+ * reshuffle the shed order for the player: raise one room and another goes
+ * under, and done carelessly the one that goes under is the pumps. This only
+ * ever offers rooms that cost nobody their life to switch off, names them in
+ * the order, and waits to be pressed. A hold with no button on it stood at the
+ * top of the bar for two hundred and seventy-five days of one campaign.
+ */
+function labPowerSwap(state, darkLabs) {
+  const ids = Object.values(state.silo.rooms).filter((r) => inService(r) && r.buildingUntilCycle === 0).map((r) => r.id);
+  const order = orderedRoomIds(state, ids);
+  const draw = (id) => roomDraw(state, state.silo.rooms[id], roomCapability(state, state.silo.rooms[id]));
+  const lab = darkLabs.slice().sort((a, b) => draw(a.id) - draw(b.id))[0];
+  if (!lab) return null;
+  const spare = new Set(D.labsOver);
+  const keep = order.filter((id) => id !== lab.id && !spare.has(state.silo.rooms[id].type));
+  const go = order.filter((id) => id !== lab.id && spare.has(state.silo.rooms[id].type));
+  const vital = keep.filter((id) => D.labsUnder.includes(state.silo.rooms[id].type));
+  const load = vital.reduce((n, id) => n + draw(id), 0) + draw(lab.id);
+  if (load > (state.power?.generation || 0)) return null;
+  const off = go.filter((id) => state.silo.rooms[id].powered);
+  if (!off.length) return null;
+  const others = keep.filter((id) => !vital.includes(id));
+  return { lab, off, order: [...vital, lab.id, ...others, ...go] };
 }
 
 export function directives(state) {
@@ -367,10 +405,31 @@ export function directives(state) {
   const spare = employableCitizens(state).filter((c) => !c.job).length;
 
   const PASSIVE = ['airCapacity', 'housing', 'depot', 'cap'];
+  /** Is anybody standing in a room the silo ranks below this one? */
+  const heads = Math.max(1, state.citizenIds.length);
+  const scrapWanted = BAL.alerts.scrapBasePerCycle + (BAL.alerts.scrapPerCyclePerHundred * heads) / 100;
+  const broke = flow(state, 'scrap') < scrapWanted * D.brokeBelow;
+  const fuelFalling = runway(state, 'fuel') < D.fuelDays;
+  const canPull = (type) => Object.values(state.silo.rooms).some(
+    (r) => r.staff?.length > 0 && staffingRank(r.type) > staffingRank(type)
+  );
   const crewed = (type) => {
     const def = getRoom(type);
     if (!def?.staff) return true;
     if (PASSIVE.some((k) => def.provides?.[k])) return true;
+    // The first bench is worth pulling somebody off a canteen for, and
+    // `autoAssign` will: a Laboratory outranks half the list it crews by.
+    // The same goes for the first Workshop and the first Recycling Plant, which
+    // are what every other price in the silo is written in.
+    if (['laboratory', 'workshop', 'recycling', 'chem_lab', 'foundry'].includes(type) && count(state, type) === 0 && canPull(type)) return true;
+    // And a second Recycling Plant while the silo is broke. One single-bay plant
+    // makes about three scrap a shift and a tenth of a hall's fuel, and a silo
+    // of forty-five living on it spends every shift's salvage the moment it
+    // lands, never saves the price of anything, and goes dark the day the fuel
+    // it opened with runs out. Measured on seed 311: "wait for people" on a
+    // hundred of the days between 21 and 121, with a dead plant on level 7, and
+    // everybody gone by day 176. Two pairs of hands out of a canteen ends that.
+    if (type === 'recycling' && canPull(type) && (broke || fuelFalling)) return true;
     // ONE PAIR OF HANDS IS ENOUGH, and the rule used to want half a room's
     // worth. That was the right bar when the answer to an order was building a
     // room from nothing — an empty new room is a hole in the treasury — and it
@@ -498,10 +557,21 @@ export function directives(state) {
    * order in this file actually asks for. The reserve is not a budget the silo
    * saves up to — it is the specific room that is next in line.
    */
-  const RESERVED = ['laboratory', 'recycling', 'workshop', 'water_reclaimer', 'hydroponics', 'air_filtration'];
+  const RESERVED = ['laboratory', 'recycling', 'workshop', 'water_reclaimer', 'hydroponics', 'air_filtration', 'airlock', 'suit_bay', 'foundry'];
+  // Air is the exception to "only the first of a kind", because it is the one
+  // ceiling on how many people there can be. A silo at its air limit with people
+  // asleep behind it is waiting on a second filtration bay exactly as hard as
+  // one with no laboratory is waiting on its first.
+  const airCap = state.air?.capacity || 0;
+  const airFull = airCap > 0 && (
+    state.citizenIds.length >= airCap * D.airFullAt ||
+    state.silo.floors.some((f) => f.excavated && f.sleepers > 0 && canWake(state, f.n).blockedBy === 'air')
+  );
   let headroomHeld = 0;
   for (const type of RESERVED) {
-    if (count(state, type) > 0) continue;
+    if (count(state, type) > 0 && !(type === 'air_filtration' && airFull)) continue;
+    if ((type === 'airlock' || type === 'suit_bay') && !isComplete(state, 'env_suit_1')) continue;
+    if (type === 'foundry' && (state.resources.alloy ?? 0) >= D.alloyLow) continue;
     const waiting = Object.values(state.silo.rooms)
       .filter((r) => r.type === type && r.found && r.buildingUntilCycle === 0)
       .find((r) => canRepair(state, r.id).ok);
@@ -554,12 +624,26 @@ export function directives(state) {
         ...d,
         room: null,
         roomId: src.room.id,
-        text: `Restore the ${def?.name || d.room} on floor ${src.room.floor}`,
+        text: `Light the ${def?.name || d.room} on level ${src.room.floor}`,
         why: `${d.why} One is standing on floor ${src.room.floor} at ${Math.round(src.room.condition)}% ` +
           `and has never run — putting it back into service costs ${describeCost(src.cost)}.`,
       });
       return;
     }
+    // A bare bay, and the stores to fill it today. Building is the dear way to
+    // get a room — full price against forty per cent — so it is only ever the
+    // answer when nothing standing is, and only when the silo can pay for it
+    // now and light it afterwards. An order to build something the plant cannot
+    // carry is the brownout with extra steps.
+    // And not when the next few doors have one. Forty per cent of the price and
+    // a level into the bargain is the better answer to the same want.
+    const below = nextFloorToExcavate(state);
+    const soon = below != null && canExcavate(state).ok ? nearestOnThePlan(d.room, below) : null;
+    const bare = !shortfall(state, d.room) && placeable(state, d.room) &&
+      (soon == null || soon - below >= D.buildPastLevels);
+    const watts = (def?.consumes?.power || 0) <= (state.power?.generation || 0) - (state.power?.demand || 0);
+    if (bare && ((def?.produces?.power || 0) > 0 || watts)) { out.push(d); return; }
+
     // Nowhere open has one, so the answer is depth. Not "open floor 12 where
     // the Laboratory is" — a seal is only ever broken on the next level down,
     // so an order naming a floor the silo cannot reach yet is an order nobody
@@ -594,7 +678,7 @@ export function directives(state) {
       room: null,
       id: `${d.id}_open`,
       floor: next,
-      text: `Open floor ${next}`,
+      text: `Open level ${next}`,
       why: `${d.why} Nothing standing on an open level is a ${def?.name || d.room}, and the silo ` +
         'cannot build one — every level below is furnished and sealed, so the way to one is down. ' +
         (near ? `Floor ${next} has one on the plan.` : far),
@@ -609,6 +693,104 @@ export function directives(state) {
   // scrap it may not have yet and then takes shifts to put up. Waiting for the
   // eight-day warning and *then* ordering a bay is how an obedient player
   // starves: by the time the order arrives the treasury is empty.
+  // A plant short of crew while the silo is short of power, and people standing
+  // in rooms that matter less. One press moves them.
+  {
+    const G = state.power?.generation || 0;
+    const want = state.power?.demand || 0;
+    const halls = Object.values(state.silo.rooms).filter((r) => {
+      const def = getRoom(r.type);
+      return def?.produces?.power && def.staff && inService(r) && r.staff.length < staffSlots(def, r);
+    });
+    if (G > 0 && want > G && halls.length && reassignmentAvailable(state)) {
+      out.push({
+        id: 'staff',
+        text: `Crew the ${getRoom(halls[0].type).name}`,
+        roomId: halls[0].id,
+        why: `Demand is ${Math.round(want)} against ${Math.round(G)} generated and there are empty posts in the plant.`,
+        panel: 'population',
+        weight: D.plantShortCrew,
+      });
+    }
+  }
+
+  // ------------------------------------------------------- waking the silo --
+  const opened = state.silo.floors.filter((f) => f.excavated).length;
+  const cutting = state.silo.excavating;
+  if (opened <= BAL.silo.startExcavatedFloors && !cutting && canExcavate(state).ok) {
+    const n = nextFloorToExcavate(state);
+    out.push({
+      id: 'first_seal_open',
+      calm: true,
+      floor: n,
+      text: `Break the seal on level ${n}`,
+      why: 'Three levels are lit and the plant is carrying all it can. The builders put a second generator behind that door.',
+      panel: 'build',
+      weight: D.firstSeal,
+    });
+  }
+  if (cutting) {
+    out.push({
+      id: 'cutting',
+      wait: true,
+      floor: cutting.floor,
+      text: `The cutters are on level ${cutting.floor}`,
+      why: 'One seal at a time. It opens on the shift bell.',
+      panel: 'build',
+      weight: opened <= BAL.silo.startExcavatedFloors ? D.firstSeal : D.cutting,
+    });
+  }
+  {
+    // Who to wake, and when. Anybody awake eats, so the crop has to be ahead of
+    // them or the store has to be deep; and waking people with nothing to stand
+    // at is how a silo gets a crowd in a corridor.
+    const asleep = state.silo.floors.find((f) => f.excavated && f.sleepers > 0);
+    if (asleep) {
+      const check = canWake(state, asleep.n);
+      const posts = openSlots(state).reduce((n, s) => n + s.free, 0);
+      const waiting = Object.values(state.silo.rooms).some((r) => r.found && getRoom(r.type)?.staff);
+      const fed = (state.resources.food || 0) - (check.cost?.food || 0) >
+        (state.citizenIds.length + (check.n || 0)) * D.wakeFoodDays;
+      if (check.ok && fed && (posts > spare || (waiting && spare < D.wakeSpareBelow))) {
+        out.push({
+          id: 'wake',
+          calm: true,
+          floor: asleep.n,
+          text: `Wake the ${asleep.sleepers} on level ${asleep.n}`,
+          why:
+            `They have been under for forty years and the silo is short of hands. It takes ${describeCost(check.cost)}, ` +
+            `and the air will carry ${check.spare} more.`,
+          panel: 'population',
+          weight: D.wake,
+        });
+      } else if (!check.ok && check.blockedBy === 'air' && spare < D.wakeSpareBelow) {
+        add({
+          id: 'air_for_sleepers',
+          text: 'Build Air Filtration',
+          room: 'air_filtration',
+          why: `${asleep.sleepers} people are asleep on level ${asleep.n} and the air will not carry them awake.`,
+          panel: 'build',
+          weight: D.airForSleepers,
+        });
+      }
+    }
+  }
+
+  // Fuel is the one that kills a silo which looks fine. Nothing eats it on
+  // screen, the store opens deep, and when it is gone every light goes at once.
+  if (fuelFalling) {
+    const days = Math.max(0, Math.floor(runway(state, 'fuel')));
+    add({
+      id: 'runway_fuel',
+      text: `Build another ${getRoom('recycling').name}`,
+      room: 'recycling',
+      why: `The generators burn more than the silo salvages, and the fuel lasts about ${days} day${days === 1 ? '' : 's'}. ` +
+        'Recycling is the only thing down here that makes any.',
+      panel: 'build',
+      weight: days < D.fuelDays / 3 ? 91 : 80,
+    });
+  }
+
   for (const key of ['water', 'food']) {
     const days = runway(state, key);
     if (days === Infinity) continue;
@@ -744,26 +926,52 @@ export function directives(state) {
   // has to be ordered before the lights go because it takes shifts to build;
   // this is the substitute for an order that cannot be followed at all, so it
   // waits until rooms are actually being shed.
-  if (gen > 0 && demand > gen && !crewed('generator_hall')) {
+  //
+  // Or on a bay of filtration standing dark for want of a few watts. `sourceFor`
+  // drops a room the plant cannot carry and the order stops existing, which is
+  // right for a canteen and was a hundred-day hole for air: measured over 300
+  // days, a silo of forty-five sat under a forty-five-person ceiling from day 21
+  // to day 140 with four dead filtration bays open, fourteen people asleep,
+  // 5,000 scrap in the store, and the bar saying to wait for people.
+  const stuckAir = airFull
+    ? Object.values(state.silo.rooms)
+      .filter((r) => r.type === 'air_filtration' && r.found && r.buildingUntilCycle === 0 &&
+        canRepair(state, r.id).ok)
+      .sort((a, b) => a.width - b.width)[0]
+    : null;
+  const airWaits = stuckAir && !plantCanCarry(stuckAir) ? stuckAir : null;
+  if (gen > 0 && ((demand > gen && !crewed('generator_hall')) || airWaits)) {
     const slots = BAL.silo.upgrade.staffSlotsPerLevel;
+    // How many new posts the next rung opens, and how many people are standing
+    // in rooms the silo would pull them out of. A rung that opens posts is a cut
+    // if nobody fills them, so it is only ever the second choice, and only when
+    // `staff` above has somebody to move.
+    const opens = (r) => ((slots[r.level] || 1) - (slots[r.level - 1] || 1)) * r.width;
+    const movable = Object.values(state.silo.rooms)
+      .filter((r) => staffingRank(r.type) > staffingRank('generator_hall') + D.pullFromBelow)
+      .reduce((n, r) => n + (r.staff?.length || 0), 0);
     const hall = Object.values(state.silo.rooms)
       .filter((r) => {
         const def = getRoom(r.type);
         if (!def?.produces?.power || !def.staff || !inService(r)) return false;
-        if ((slots[r.level] || 1) > (slots[r.level - 1] || 1)) return false;
+        if (opens(r) > 0 && (r.staff.length < staffSlots(def, r) || movable < opens(r) * 2)) return false;
         return canUpgrade(state, r.id).ok;
       })
-      .sort((a, b) => a.level - b.level || b.width - a.width)[0];
+      .sort((a, b) => (opens(a) > 0) - (opens(b) > 0) || a.level - b.level || b.width - a.width)[0];
     if (hall) {
       const per = BAL.silo.upgrade.outputPerLevel;
       const lift = Math.round((per / (1 + per * (hall.level - 1))) * 100);
       add({
         id: 'power_rank',
-        text: `Upgrade the Generator Hall on floor ${hall.floor}`,
+        text: `Upgrade the Generator Hall on level ${hall.floor}`,
         roomId: hall.id,
         why:
-          `Demand is ${Math.round(demand)} against ${Math.round(gen)} generated, and there is ` +
-          `nobody spare to stand in another hall. Rank ${hall.level + 1} opens no new posts and ` +
+          (airWaits
+            ? `The air carries ${Math.floor(airCap)} and there are ${state.citizenIds.length} breathing it. There is a ` +
+              `filtration bay on level ${airWaits.floor} and not the power to run it. `
+            : `Demand is ${Math.round(demand)} against ${Math.round(gen)} generated, and there is ` +
+              'nobody spare to stand in another hall. ') +
+          `Rank ${hall.level + 1} ${opens(hall) > 0 ? `wants ${opens(hall)} more in it, out of rooms that matter less, and` : 'opens no new posts and'} ` +
           `makes about ${lift}% more power out of the same crew, for ${describeCost(upgradeCost(hall))}.`,
         panel: 'build',
         // Below `power` at 92 and below the failing-room band at 85, because it
@@ -1065,6 +1273,10 @@ export function directives(state) {
     .filter((c) => {
       const def = getRoom(c.room.type);
       if ((def?.produces?.power || 0) > 0) return true; // generation is always worth lighting
+      // Squads come after benches. An armoury is cheaper than a laboratory and
+      // draws less, so on a thin morning it won, and the silo had a garrison a
+      // week before it had anybody working on a suit.
+      if (c.room.type === 'armory' && count(state, 'laboratory') === 0) return false;
       // ...and it may not spend the headroom a higher-ranked room is waiting
       // on. `restorable` is weight 40; the Laboratory order is 76.
       return plantCanCarry(c.room, count(state, c.room.type) > 0 ? headroomHeld : 0);
@@ -1077,7 +1289,7 @@ export function directives(state) {
     const build = buildCostFor(def, r.width);
     add({
       id: 'restore',
-      text: `Restore the ${def?.name || r.type} on floor ${r.floor}`,
+      text: `Light the ${def?.name || r.type} on level ${r.floor}`,
       roomId: r.id,
       why:
         `It came with the level and has never run. Putting it back into service costs ` +
@@ -1134,7 +1346,7 @@ export function directives(state) {
   // restorable anyway. It is kept for the coherence, which is a claim about
   // what the panel says rather than about what a silo ends up looking like.
   const dens = hideouts(state);
-  if (!restorable && dens.length >= D.hideoutWarnAt) {
+  if (!restorable && dens.length >= D.hideoutWarnAt && opened >= D.hideoutFromLevel) {
     const odds = crimeOdds(state);
     const lift = Math.round((odds.fromDark / odds.base) * 100);
     // NOTHING THE SILO CANNOT REPLACE. There is no construction: a room that is
@@ -1202,7 +1414,7 @@ export function directives(state) {
       weight: 79,
     });
   }
-  if (flow(state, 'parts') <= 0 && count(state, 'workshop') === 0) {
+  if (flow(state, 'parts') <= 0 && count(state, 'workshop') === 0 && (state.resources.parts ?? 0) < D.partsLow) {
     add({
       id: 'workshop',
       text: 'Build a Workshop',
@@ -1260,7 +1472,38 @@ export function directives(state) {
       weight: 75 + starved(flow(state, 'scrap'), wantScrap),
     });
   }
-  if (count(state, 'workshop') > 0 && flow(state, 'parts') < wantParts) {
+  // Alloy. The opening store is ninety and it goes on suits, shoring and the
+  // squad's kit; after that a Foundry is the only tap, and one stands dark from
+  // the teens down. Nothing named it: one campaign ran from day 161 to day 720
+  // on no alloy at all with two dead foundries open, so no better suits, no
+  // deeper band, and none of the recovered parts the last quarter of the
+  // research tree is priced in.
+  if (count(state, 'foundry') === 0 && (state.resources.alloy ?? 0) < D.alloyLow && placeable(state, 'foundry')) {
+    add({
+      id: 'foundry',
+      text: `Build a ${getRoom('foundry').name}`,
+      room: 'foundry',
+      why: `${Math.round(state.resources.alloy ?? 0)} alloy left and nothing making more. Suits, armour and the shoring that holds ` +
+        'the deep floors up are all bought with it.',
+      panel: 'build',
+      weight: 57,
+    });
+  }
+  // Filters and medicine, which only one room makes. The silo opens with forty
+  // filters and the air plant eats them, and a squad that comes home to none
+  // left brings the dust in with it.
+  if (count(state, 'chem_lab') === 0 && (state.resources.filters ?? 0) < D.filtersLow && placeable(state, 'chem_lab')) {
+    add({
+      id: 'chem_lab',
+      text: `Build a ${getRoom('chem_lab').name}`,
+      room: 'chem_lab',
+      why: `${Math.round(state.resources.filters ?? 0)} filters left and nothing making more. The air plant runs on them, and ` +
+        'nobody can be washed down at the airlock without them.',
+      panel: 'build',
+      weight: 58,
+    });
+  }
+  if (count(state, 'workshop') > 0 && flow(state, 'parts') < wantParts && (state.resources.parts ?? 0) < D.partsLow) {
     add({
       id: 'parts_income',
       text: 'Build another Workshop',
@@ -1409,7 +1652,22 @@ export function directives(state) {
       // bench is working.
       const crewed = labs.filter((r) => roomCapability(state, r) > 0);
       const working = crewed.filter((r) => r.powered);
-      if (labs.length && !working.length) {
+      const swap = crewed.length && !working.length ? labPowerSwap(state, crewed) : null;
+      if (swap) {
+        const first = state.silo.rooms[swap.off[swap.off.length - 1]];
+        out.push({
+          id: 'labs_power',
+          text: `Power the labs, not the ${getRoom(first.type)?.name || first.type}`,
+          roomId: swap.lab.id,
+          order: swap.order,
+          why:
+            `${node.name} has not moved since the laboratory on level ${swap.lab.floor} lost power. ` +
+            'This puts it above the bunk lights, the stores and the canteen on the breaker list. Pumps, crops and air stay where they are.',
+          panel: 'resources',
+          weight: D.labsPower,
+        });
+      }
+      if (labs.length && !working.length && !swap) {
         const dark = crewed.length > 0;
         const done = Math.floor((active.progress / node.cost) * 100);
         add({
@@ -1431,7 +1689,7 @@ export function directives(state) {
           // same problem seen from the other side and the two can never both
           // fire: one wants a project chosen, this one has a project nobody is
           // working on.
-          weight: 62,
+          weight: D.labsDark,
         });
       }
     }
@@ -1470,7 +1728,10 @@ export function directives(state) {
   // floors came apart. Naming it here is what makes the answer arrive the
   // moment the labs can act on it.
   if (!state.research.active && has(state, 'laboratory')) {
-    const open = availableResearch(state);
+    // What can go on the bench, not what has been unlocked. Half the late tree
+    // is waiting on parts from outside, and an order to research one of those is
+    // an order with no way to follow it.
+    const open = availableResearch(state).filter((n) => canStart(state, n.id).ok);
     if (open.length) {
       const dig = canExcavate(state);
       const alloyGate = alloyStarved ? getRoom('foundry')?.unlock : null;
@@ -1478,7 +1739,11 @@ export function directives(state) {
         alloyGate && open.some((n) => n.id === alloyGate) ? alloyGate
           : dig.needsResearch && open.some((n) => n.id === dig.needsResearch) ? dig.needsResearch
             : null;
-      const pick = gate ? getResearch(gate) : open[0];
+      // Nothing is blocked and the door to the surface is standing there dark:
+      // the suits are what it is waiting for.
+      const outside = !gate && open.find((n) => n.id === 'env_suit_1') &&
+        Object.values(state.silo.rooms).some((r) => r.type === 'airlock');
+      const pick = gate ? getResearch(gate) : outside ? getResearch('env_suit_1') : open[0];
       // `gate &&` is load-bearing. Without it this read `gate === alloyGate`,
       // and both are null whenever there is no gate at all — so `null === null`
       // picked the alloy sentence for a silo with no alloy problem, pinned to
@@ -1971,10 +2236,11 @@ export function directives(state) {
     if (dig.ok) {
       add({
         id: 'excavate',
-        text: 'Open the next level down',
+        text: `Open level ${dig.floor}`,
         why: `There is scrap spare and the silo is ${BAL.silo.totalFloors} floors deep. Bays are the constraint on everything else.`,
         panel: 'build',
-        weight: 30,
+        // A door before a rank, while the doors still have people behind them.
+        weight: opened < D.doorsBeforeRanks ? 35 : 30,
       });
     } else if (dig.needsResearch && !state.research.active && canStart(state, dig.needsResearch).ok) {
       // Only while the labs are idle. Telling somebody to research a node the

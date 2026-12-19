@@ -490,7 +490,7 @@ export function startTutorial({
     for (const sel of KEEP_CLEAR) {
       const node = document.querySelector(sel);
       if (!node || node.hidden || !node.getClientRects().length) continue;
-      if (target && (node === target || node.contains(target) || target.contains(node))) continue;
+      if (target && (node === target || (target instanceof Node && node.contains(target)) || target.contains(node))) continue;
       top = Math.max(top, node.getBoundingClientRect().bottom + GAP);
     }
     return top;

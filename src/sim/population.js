@@ -230,8 +230,8 @@ export function simulateDay(state, ctx) {
     let health = c.health;
     let hDelta = 0;
 
-    if (env.starving) hDelta += BAL.resources.shortage.starvation.healthPerDay;
-    if (env.dehydrated) hDelta += BAL.resources.shortage.dehydration.healthPerDay;
+    if (env.starving) hDelta += BAL.resources.shortage.starvation.healthPerDay * (env.hunger ?? 1);
+    if (env.dehydrated) hDelta += BAL.resources.shortage.dehydration.healthPerDay * (env.thirst ?? 1);
     if (env.airQuality < BAL.air.healthDecayBelow) {
       const resist = traitMod(c.traits, 'airResist');
       const severity = (BAL.air.healthDecayBelow - env.airQuality) / BAL.air.healthDecayBelow;
@@ -502,6 +502,20 @@ function simulateBirths(state, env) {
   if (larderDays < B.foodDaysRequired) return actions;
   const roomy = Math.min(1, env.housingFree / B.roomyBeds);
 
+  // And nobody starts a family in a silo that is eating its store down. The
+  // larder rule above is a level, and a level is the last thing to move: a silo
+  // of eight hundred with thirty-six days in hand and falling passed it every
+  // morning until the shelves were bare, with two children for every adult, and
+  // a thousand people starved inside a fortnight. So the brake reads the
+  // direction as well, and the nursery.
+  const net = (state.flows?.food?.in ?? 0) - (state.flows?.food?.out ?? 0);
+  const falling = net < 0 ? state.resources.food / (-net * BAL.time.CYCLES_PER_DAY) : Infinity;
+  const fed = Math.max(0, Math.min(1, (falling - B.fallingDays.none) / (B.fallingDays.full - B.fallingDays.none)));
+  const young = state.citizenIds.reduce((n, id) => n + ((state.citizens[id]?.age ?? 99) < C.workingAgeMin ? 1 : 0), 0) / pop;
+  const cots = Math.max(0, Math.min(1, (B.youngShare.none - young) / (B.youngShare.none - B.youngShare.full)));
+  const pace = roomy * fed * cots;
+  if (pace <= 0) return actions;
+
   const rng = streamFor(state.meta.seed, 'conception', day);
   const candidates = state.citizenIds
     .map((id) => state.citizens[id])
@@ -539,7 +553,7 @@ function simulateBirths(state, env) {
       bestVal = val;
     }
     if (!best) continue;
-    if (!rng.chance(B.chancePerDayPerCouple * roomy)) continue;
+    if (!rng.chance(B.chancePerDayPerCouple * pace)) continue;
 
     used.add(c.id);
     used.add(best.id);
@@ -554,6 +568,12 @@ function simulateBirths(state, env) {
 }
 
 // ------------------------------------------------------------ environment --
+
+function shortOf(flow, perDay) {
+  if (!flow || perDay <= 0) return 1;
+  const share = 1 - (flow.in * BAL.time.CYCLES_PER_DAY) / perDay;
+  return Math.max(BAL.resources.shortage.least, Math.min(1, share));
+}
 
 /** Snapshot of everything the population sim needs from the rest of state. */
 export function readEnvironment(state) {
@@ -600,6 +620,11 @@ export function readEnvironment(state) {
     pop,
     starving: res.food <= 0,
     dehydrated: res.water <= 0,
+    // How much of what people need is not arriving. An empty store with the
+    // racks still making four fifths of a meal a head is a thin silo, not a
+    // dead one, and it used to kill at the same rate as no food at all.
+    hunger: shortOf(flows.food, foodPerDay),
+    thirst: shortOf(flows.water, waterPerDay),
     brownout: !!state.flags.brownout,
     meds: res.meds,
     airQuality: state.air.quality,

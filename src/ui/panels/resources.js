@@ -294,7 +294,7 @@ function explainResource(state, key, shell) {
       el(
         'div.why-none',
         key === 'chits'
-          ? 'No room makes chits. They come from trade and from what expeditions carry home.'
+          ? 'Everybody at a post pays a little in each day, and a canteen has a till. Trade and expeditions bring the rest.'
           : `Nothing in the silo makes ${label.toLowerCase()}. Everything in store came in from outside.`
       )
     );

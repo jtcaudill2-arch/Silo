@@ -51,6 +51,7 @@ jobs:
           node test/conquest.mjs
           node test/world.mjs
           node test/order.mjs
+          node test/hands.mjs
           node test/pacing.mjs
           node test/campaign.mjs
 

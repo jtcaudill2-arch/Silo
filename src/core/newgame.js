@@ -24,7 +24,8 @@ import { BAL, TIME } from '../config/balance.js';
 import { Rng, freshSeed } from './rng.js';
 import { makeCitizen, resetIdCounter, vitalityForAge } from '../sim/population.js';
 import { getRoom } from '../data/rooms.js';
-import { manifestFor } from '../data/sections.js';
+import { manifestFor, sleepersOn } from '../data/sections.js';
+import { freshCalls } from '../sim/calls.js';
 import { SILOS } from '../data/silos.js';
 import { SCHEMA_VERSION } from './migrations.js';
 import { RES_KEYS } from '../sim/economy.js';
@@ -206,11 +207,15 @@ export function createNewGame(opts = {}) {
     // nowhere has no frontier to fall short of.
     doctrine: { points: 0, earned: 0, taken: [], frontier: 0 },
 
+    calls: freshCalls(),
+
     flags: { brownout: false, crises: {}, firstContact: false, tutorialSeen: false },
 
     settings: {
       reducedMotion: false,
-      muted: true,
+      // On. A phone has a switch on the side for this, and half of what lighting
+      // a room is worth is the relay going over.
+      muted: false,
       speed: 1,
       showTooltips: true,
     },
@@ -248,6 +253,7 @@ export function createNewGame(opts = {}) {
   if (opts.scenario === 'sufficient') {
     for (let n = BAL.silo.startExcavatedFloors + 1; n <= SUFFICIENT_FLOORS; n++) {
       state.silo.floors[n - 1].excavated = true;
+      state.silo.floors[n - 1].sleepers = sleepersOn(n);
       for (const spec of manifestFor(n)) {
         placeRoom(state, {
           type: spec.type, floor: n, slot: spec.slot, width: spec.width,
@@ -367,6 +373,7 @@ function buildFloors() {
       shored: n < BAL.silo.excavation.shoringRequiredBelowFloor,
       slots: new Array(BAL.silo.slotsPerFloor).fill(null),
       integrity: 100,
+      sleepers: 0,
     });
   }
   return floors;

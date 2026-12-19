@@ -227,7 +227,7 @@ export function citizensInView(state, cam) {
     // their drift.
     const home = new Map();
     for (const item of shown) home.set(item.c.id, laneHome(item.room, item.lane, item.lanes, extent));
-    const chatting = talkers(shown, home);
+    const chatting = talkers(shown, home, !reduced);
 
     for (const { c, room, lane, lanes } of shown) {
       if (out.length >= BAL.render.maxSpritesPerFrame - cam.drawn) return out;
@@ -499,7 +499,7 @@ function floorsWith(state, ...types) {
   if (roomFloorCache.cycle !== state.clock.cycle) {
     const byType = new Map();
     for (const room of Object.values(state.silo.rooms)) {
-      if (room.buildingUntilCycle !== 0) continue;
+      if (room.buildingUntilCycle !== 0 || room.found) continue;
       if (!byType.has(room.type)) byType.set(room.type, []);
       const arr = byType.get(room.type);
       if (!arr.includes(room.floor)) arr.push(room.floor);
@@ -735,20 +735,32 @@ const lerp = (a, b, k) => a + (b - a) * k;
  * hash of the two ids, because a floor where every neighbour was mid-sentence
  * read as a staged crowd rather than as a corridor.
  */
-function talkers(shown, home) {
+function talkers(shown, home, stepIn = false) {
   const out = new Set();
   const loose = shown
-    .filter((it) => !it.room)
+    // Off duty, not roomless. People with nowhere to be wait in the bunk rooms
+    // now, and this filter left every one of them stood in silence.
+    .filter((it) => !onDuty(it.c))
     .sort((a, b) => home.get(a.c.id) - home.get(b.c.id));
   for (let i = 0; i + 1 < loose.length; i++) {
     const a = loose[i];
     const b = loose[i + 1];
     if (out.has(a.c.id) || out.has(b.c.id)) continue;
-    if (Math.abs(home.get(a.c.id) - home.get(b.c.id)) > BAL.render.talkWithinPx) continue;
+    const ax = home.get(a.c.id);
+    const bx = home.get(b.c.id);
+    if (Math.abs(ax - bx) > (stepIn ? BAL.render.talkStepInPx : BAL.render.talkWithinPx)) continue;
     const pick = ((a.c.id * 40503 + b.c.id * 12289) % 1000) / 1000;
     if (pick > BAL.render.talkPairFraction) continue;
     out.add(a.c.id);
     out.add(b.c.id);
+    // Eight people off shift on a level are a bay apart, and nobody holds a
+    // conversation from there. Whoever strikes one up walks over.
+    if (stepIn && Math.abs(ax - bx) > BAL.render.talkWithinPx) {
+      const mid = (ax + bx) / 2;
+      const side = Math.sign(bx - ax) || 1;
+      home.set(a.c.id, mid - side * 7);
+      home.set(b.c.id, mid + side * 7);
+    }
   }
   return out;
 }

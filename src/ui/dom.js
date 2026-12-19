@@ -189,7 +189,7 @@ export function toast(text, kind = '') {
   root.appendChild(node);
   clearTimeout(toastTimer);
   setTimeout(() => node.remove(), 3200);
-  while (root.children.length > 3) root.firstChild.remove();
+  while (root.children.length > 2) root.firstChild.remove();
 }
 
 /** Long-press / drag reorder for the power priority list. */

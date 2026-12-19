@@ -2545,6 +2545,12 @@ console.log('');
     }
   };
 
+  // And a few people with the afternoon off. The silo opens with twenty-two and
+  // posts for fourteen of them, and eight loose people spread over three levels
+  // are rarely stood next to each other; a level or two on, they are.
+  for (const id of s.citizenIds.slice(0, 14)) {
+    if (s.citizens[id]?.job) store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: id, roomId: null });
+  }
   s.clock.shift = 4; sweep();                       // a day shift
   s.clock.shift = BAL.render.nightShifts[0]; sweep(); // and the small hours
   s.clock.shift = 4;
@@ -4759,14 +4765,14 @@ console.log('');
   const s = store.state;
   const game = new Game(store);
   store.dispatchAll(autoAssign(s));
-  for (let d = 0; d < 30; d++) {
+  for (let d = 0; d < 10; d++) {
     game.runDays(1);
     s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
   }
   // An absence long enough to be reported, and a silo with things pending.
   //
-  // Thirty days in is deliberate: it is early enough that panels are still
+  // Ten days in is deliberate: it is early enough that panels are still
   // opening, so the absence itself unlocks something and `finished` has to be
   // non-empty. A late fixture cannot tell "the diff works" from "nothing
   // happened to diff".
@@ -6139,11 +6145,12 @@ const ERRAND_ROOM = {
     const bunkFloors = new Set(
       Object.values(s.silo.rooms).filter((r) => r.type === 'residences').map((r) => r.floor)
     );
+    // Lit, and on a floor this camera can see.
     let clinicFloors = Object.values(s.silo.rooms)
-      .filter((r) => r.type === 'clinic' && !bunkFloors.has(r.floor)).map((r) => r.floor);
+      .filter((r) => r.type === 'clinic' && inService(r) && r.floor <= 22 && !bunkFloors.has(r.floor)).map((r) => r.floor);
     if (!clinicFloors.length) {
       const spot = s.silo.floors.find(
-        (f) => f.excavated && !bunkFloors.has(f.n) && f.slots.some((x) => x == null)
+        (f) => f.excavated && f.n <= 22 && !bunkFloors.has(f.n) && f.slots.some((x) => x == null)
       );
       if (spot) {
         placeRoom(s, { type: 'clinic', floor: spot.n, slot: spot.slots.indexOf(null), width: 1, level: 1 });
@@ -6159,10 +6166,20 @@ const ERRAND_ROOM = {
       // A ward's worth rather than one person: which floor any individual
       // idles on is decided inside the renderer, and somebody who already
       // stands on the clinic floor has nowhere to walk to.
+      //
+      // Given the morning off if the silo has nobody idle to spare. By day
+      // sixty this one has woken everybody it found and posted all of them.
+      const off = s.citizenIds.filter((i) => !s.citizens[i].job && s.citizens[i].status !== 'dead');
+      for (const i of s.citizenIds) {
+        if (off.length >= 30) break;
+        if (!s.citizens[i].job || s.citizens[i].squadId != null) continue;
+        store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: i, roomId: null });
+        off.push(i);
+      }
       const patients = s.citizenIds
         .map((i) => s.citizens[i])
         .filter((c) => c && !c.job && c.status !== 'dead')
-        .slice(0, 12);
+        .slice(0, 30);
       if (!patients.length) {
         fail('nobody in the fixture is off duty, so no errand can be shown at all');
       } else {
@@ -6225,6 +6242,11 @@ const ERRAND_ROOM = {
   // Now open the Mids, which is the whole of what it was waiting for.
   s.research.completed.push('deep_excavation_1');
   s.silo.floors[20].excavated = true;
+  // With the price of one in the store and the plant to carry it: a bare bay is
+  // only ever the answer for a silo that can fill it today.
+  s.resources.scrap = 900;
+  s.resources.parts = 90;
+  s.power = { ...s.power, generation: 120, demand: 20 };
   const asked = (directives(s) || []).find((d) => d.id === 'schoolhouse');
 
   // The fixture school goes in unconditionally, before anything is asserted.
@@ -6499,7 +6521,7 @@ const ERRAND_ROOM = {
     // one is about digging the next floor and the other is about keeping the
     // ones already dug. A silo whose floors are coming apart has no business
     // opening another.
-    for (let n = 7; n <= 20; n++) s.silo.floors[n - 1].excavated = true;
+    for (let n = BAL.silo.startExcavatedFloors + 1; n <= 20; n++) s.silo.floors[n - 1].excavated = true;
     const dug = canExcavate(s);
     const both = (directives(s) || []).find((d) => d.id === 'research');
     if (!dug.needsResearch) {
@@ -7557,9 +7579,10 @@ const ERRAND_ROOM = {
   const s = store.state;
   const game = new Game(store);
   store.dispatchAll(autoAssign(s));
-  // Six seals, not four: the Generator Hall the opening needs to light before
-  // it can switch anything else on stands on floor 9.
-  for (let n = BAL.silo.startExcavatedFloors + 1; n <= BAL.silo.startExcavatedFloors + 6; n++) {
+  // Down to where the silo starts objecting to dark rooms. It keeps quiet until
+  // then on purpose: a mayor four levels in should be lighting things, not
+  // being told to pull them out.
+  for (let n = BAL.silo.startExcavatedFloors + 1; n <= BAL.directives.hideoutFromLevel; n++) {
     store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: n, outcome: {}, manifest: manifestFor(n) });
   }
   lightThePlant(store);
@@ -7588,7 +7611,7 @@ const ERRAND_ROOM = {
   const clean = rollFor(lit);
 
   if (dens.length < 8) {
-    fail(`four levels opened left only ${dens.length} seized rooms, which is too few to measure against`);
+    fail(`that many levels opened left only ${dens.length} seized rooms, which is too few to measure against`);
   } else if (dark.crimes <= clean.crimes) {
     fail(`${dens.length} rooms standing dark produced ${dark.crimes} crimes in ${DAYS} days against ` +
       `${clean.crimes} with none of them — opening levels you never crew costs the silo nothing, so ` +
@@ -7753,7 +7776,7 @@ const ERRAND_ROOM = {
   const s = store.state;
   const game = new Game(store);
   store.dispatchAll(autoAssign(s));
-  for (let n = BAL.silo.startExcavatedFloors + 1; n <= BAL.silo.startExcavatedFloors + 8; n++) {
+  for (let n = BAL.silo.startExcavatedFloors + 1; n <= BAL.directives.hideoutFromLevel; n++) {
     store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: n, outcome: {}, manifest: manifestFor(n) });
   }
   game.runDays(2);
@@ -7792,7 +7815,7 @@ const ERRAND_ROOM = {
     (t) => !Object.values(s.silo.rooms).some((r) => r.type === t)
   );
   if (!named.length) {
-    fail('eight levels opened and the strip order never fired, so nothing was tested');
+    fail('fifteen levels opened and the strip order never fired, so nothing was tested');
   } else if (wrong.length) {
     fail(`the silo was told to strip out ${wrong.join(', ')} — there is no construction, so that ` +
       'capability is gone until another one is found behind a seal');

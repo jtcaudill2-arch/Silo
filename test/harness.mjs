@@ -152,7 +152,9 @@ function run(label, { days, seed, scenario, expectSurvival, play }) {
   // one. The control silo deliberately starts larger so it can crew itself,
   // and measuring its growth against the *player's* opening reported a silo
   // that had barely grown as one that had exploded.
-  if (peakPop > startPop * 4) {
+  // Sleepers are not growth. They were in the building the whole time.
+  const woken = s.stats.woken || 0;
+  if (peakPop > startPop * 4 + woken) {
     fail(`${tag} population exploded: peaked at ${peakPop}`);
   }
 

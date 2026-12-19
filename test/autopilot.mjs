@@ -16,13 +16,15 @@ import { getRoom } from '../src/data/rooms.js';
 import { autoAssign } from '../src/sim/jobs.js';
 import {
   canExcavate, startExcavation, canUpgrade, upgrade, canRepair, repair,
-  canShore, shoreFloor, strainedFloors,
+  canShore, shoreFloor, strainedFloors, canBuild, build, canDemolish, demolish,
 } from '../src/sim/build.js';
 import { canStart, isComplete } from '../src/sim/research.js';
+import { topDirective } from '../src/sim/directives.js';
 import { RESEARCH_LIST } from '../src/data/research.js';
 import { readEnvironment } from '../src/sim/population.js';
 import { computeCaps, staffSlots, inService } from '../src/sim/economy.js';
 import { employableCitizens } from '../src/sim/jobs.js';
+import { canWake, wake } from '../src/sim/sleepers.js';
 import {
   formSquad, squadMembers, equipBest, equipGroup, craft, canCraft, craftableItems, unassignedGear,
   getItem, readySquads,
@@ -48,10 +50,12 @@ import { NODE_LIST as DOCTRINE_NODES } from '../src/data/doctrine.js';
 const RESEARCH_ORDER = [
   // Keep the lights on and the people fed.
   'antibiotics',
+  // Second, since it came down to forty-five points. Everything the silo lacks
+  // is outside, and the airlock to it is standing on level 6.
+  'env_suit_1',
   'hydroponic_yield_1',
   'deep_excavation_1',
   'radio_range_1',
-  'env_suit_1',
   'power_efficiency',
   'alloy_refining',
   // Get to the mid waste. Nothing is recoverable below tier 2.
@@ -106,6 +110,138 @@ const RESEARCH_ORDER = [
 ];
 
 /**
+ * First bay anywhere that will take this room type, or the reasons it can't
+ * go anywhere. Reporting the real refusal matters: "nowhere to put it" and
+ * "cannot afford it" call for completely different fixes, and guessing sent
+ * me looking at the floor plan when the problem was the treasury.
+ */
+function anyBay(state, type) {
+  const reasons = new Set();
+  for (const floor of state.silo.floors) {
+    if (!floor.excavated) continue;
+    for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
+      const check = canBuild(state, floor.n, slot, type);
+      if (check.ok) return { floor: floor.n, slot };
+      reasons.add(check.reason);
+    }
+  }
+  // "That bay is occupied" is noise when some other reason is the real one.
+  const real = [...reasons].filter((r) => !/occupied/i.test(r));
+  return { blocked: (real.length ? real : [...reasons]).join('; ') };
+}
+
+/**
+ * Carry out one standing order, literally. Returns what happened, so the
+ * report can show where an obedient player gets stuck rather than only that
+ * they did.
+ */
+export function obey(state, d) {
+  // Stripping one out, which is the only order in the set that points at a
+  // seized room and does NOT mean restore it. Matched before the shape rule
+  // below, and carried on the directive rather than on its id for the same
+  // reason `wait` is: the verb is part of the order, not a name to look up.
+  if (d.demolish) {
+    const check = canDemolish(state, d.roomId);
+    if (!check.ok) return `refused: ${check.reason}`;
+    return { actions: demolish(state, d.roomId), note: 'stripped it out' };
+  }
+  // A seized room is a restore whatever the order calls itself. Every order
+  // that used to say "Build a X" now points at a dead X on an open level, or
+  // says to open the next level; both keep their own id, so this has to match
+  // on the shape rather than on the name.
+  if (d.roomId && state.silo.rooms[d.roomId]?.found) {
+    const check = canRepair(state, d.roomId);
+    if (!check.ok) return `refused: ${check.reason}`;
+    return { actions: repair(state, d.roomId), note: 'restored' };
+  }
+  if (d.floor != null && String(d.id).endsWith('_open')) {
+    const dig = canExcavate(state);
+    if (!dig.ok) return `refused: ${dig.reason}`;
+    return { actions: startExcavation(state), note: 'opened a level' };
+  }
+  if (!d) return 'nothing to do';
+
+  if (d.room) {
+    const spot = anyBay(state, d.room);
+    if (spot.blocked) return `refused (${d.room}): ${spot.blocked}`;
+    return { actions: build(state, spot.floor, spot.slot, d.room), note: `built ${d.room}` };
+  }
+
+  // An order that says to wait is an order, and obeying it means doing
+  // nothing today. Flagged on the directive rather than matched by id so a
+  // new hold-style order doesn't read as advice the player cannot follow.
+  if (d.wait) return 'nothing to do';
+
+  switch (d.id) {
+    // One action for both, which is the point of building found rooms out of
+    // the repair machinery: a level that came with a room in it hands over an
+    // ordinary room that happens to arrive at fifteen per cent, and putting it
+    // into service is paying its repair bill. Partial payment is allowed, so a
+    // silo that cannot afford the whole thing today finishes it over several.
+    case 'repair':
+    case 'restore': {
+      const check = canRepair(state, d.roomId);
+      if (!check.ok) return `refused: ${check.reason}`;
+      return { actions: repair(state, d.roomId), note: d.id === 'restore' ? 'restored' : 'repaired' };
+    }
+    // A rank on a room, which is the only order in the set that makes the silo
+    // better rather than keeping it alive. It goes through the same `canUpgrade`
+    // the panel does, so an order the silo cannot actually follow shows up here
+    // as a refusal rather than as a green run.
+    case 'power_rank':
+    case 'upgrade': {
+      const check = canUpgrade(state, d.roomId);
+      if (!check.ok) return `refused: ${check.reason}`;
+      const room = state.silo.rooms[d.roomId];
+      return { actions: upgrade(state, d.roomId), note: `upgraded to rank ${room.level + 1}` };
+    }
+    case 'shore': {
+      const check = canShore(state, d.floor);
+      if (!check.ok) return `refused: ${check.reason}`;
+      return { actions: shoreFloor(state, d.floor), note: `shored floor ${d.floor}` };
+    }
+    case 'wake': {
+      const check = canWake(state, d.floor);
+      if (!check.ok) return `refused: ${check.reason}`;
+      return { actions: wake(state, d.floor), note: `woke level ${d.floor}` };
+    }
+    case 'staff':
+      return { actions: autoAssign(state), note: 'crewed empty posts' };
+    case 'labs_power':
+      return { actions: [{ type: 'SET_POWER_PRIORITY', order: d.order }], note: 'switched the labs on' };
+    case 'dig_research': {
+      const check = canStart(state, d.research);
+      if (!check.ok) return `refused: ${check.reason}`;
+      return {
+        actions: [{ type: 'RESEARCH_SET_ACTIVE', active: { id: d.research, progress: 0, cycles: 0 } }],
+        note: `started ${d.research}`,
+      };
+    }
+    case 'research': {
+      // The order now names a project. Follow the one it named; fall back to
+      // the first startable only if it did not say (which it should always do
+      // — a research order that does not name a node is not an order).
+      const named = d.research && canStart(state, d.research).ok ? { id: d.research } : null;
+      const node = named || RESEARCH_LIST.find((n) => canStart(state, n.id).ok);
+      if (!node) return 'refused: nothing startable';
+      return {
+        actions: [{ type: 'RESEARCH_SET_ACTIVE', active: { id: node.id, progress: 0, cycles: 0 } }],
+        note: `started ${node.id}`,
+      };
+    }
+    case 'excavate': {
+      const dig = canExcavate(state);
+      if (!dig.ok) return `refused: ${dig.reason}`;
+      return { actions: startExcavation(state), note: 'started digging' };
+    }
+    case 'squad':
+      return { actions: formSquad(state), note: 'formed a squad' };
+    default:
+      return `no idea how to obey "${d.id}"`;
+  }
+}
+
+/**
  * One decision pass. Returns actions; issues at most one construction order
  * per call so costs are re-checked against real stock each time.
  */
@@ -117,6 +253,21 @@ export function autopilot(state) {
     const f = state.flows?.[k];
     return f ? f.in - f.out : 0;
   };
+
+  // ---- 00. the standing order ------------------------------------------
+  //
+  // A competent player reads the line at the top of the screen and mostly does
+  // it. This one used to ignore it and run a build queue written for a game
+  // with construction in it, and once the silo opened dark that queue lost to
+  // the obedient player by forty levels: it settled on nine floors, spent the
+  // last of its scrap on ranks, and died around day 260 with five thousand food
+  // in the store. Everything below still runs; it is what this player does with
+  // the surface, the squads and the doctrine, and what it does about the silo
+  // when the order is to wait.
+  const order = topDirective(state);
+  const told = order ? obey(state, order) : null;
+  const obeying = !!told?.actions?.length;
+  if (obeying) actions.push(...told.actions);
 
   // ---- 0. doctrine: spend commendations as soon as they will buy anything
   //
@@ -156,7 +307,8 @@ export function autopilot(state) {
   }
 
   // ---- 1. research: always be researching something -------------------
-  if (!state.research.active) {
+  if (!state.research.active && !actions.some((a) => a.type === 'RESEARCH_SET_ACTIVE')) {
+    const before = actions.length;
     for (const id of RESEARCH_ORDER) {
       if (isComplete(state, id)) continue;
       if (canStart(state, id).ok) {
@@ -165,7 +317,7 @@ export function autopilot(state) {
       }
     }
     // Fall back to anything at all, so the labs are never idle.
-    if (!actions.length) {
+    if (actions.length === before) {
       const any = RESEARCH_LIST.find((n) => canStart(state, n.id).ok);
       if (any) actions.push({ type: 'RESEARCH_SET_ACTIVE', active: { id: any.id, progress: 0, cycles: 0 } });
     }
@@ -200,7 +352,7 @@ export function autopilot(state) {
       const critB = CRITICAL.has(b.type) ? 0 : 1;
       return critA - critB || a.condition - b.condition;
     })[0];
-  if (damaged) {
+  if (damaged && !obeying) {
     const fix = canRepair(state, damaged.id);
     if (fix.ok) actions.push(...repair(state, damaged.id));
   }
@@ -211,7 +363,7 @@ export function autopilot(state) {
   //          so a competent player deals with it well before it is urgent and
   //          never at the expense of something that is. ---------------------
   const failing = strainedFloors(state)[0];
-  if (failing) {
+  if (failing && !obeying) {
     const prop = canShore(state, failing.n);
     if (prop.ok) actions.push(...shoreFloor(state, failing.n));
   }
@@ -226,7 +378,8 @@ export function autopilot(state) {
 
   const runway = (key) => {
     const net = flow(key);
-    if (net >= 0) return Infinity;
+    // Level at zero is dry, not steady.
+    if (net >= 0) return key !== 'fuel' && state.resources[key] < state.citizenIds.length * 0.5 ? 0 : Infinity;
     return state.resources[key] / (-net * BAL.time.CYCLES_PER_DAY);
   };
 
@@ -340,7 +493,7 @@ export function autopilot(state) {
     // The armoury is the bench. There is no other room that can make a
     // weapon or a vest, so without one a squad can be formed, housed and
     // fed, and never sent anywhere.
-    if (count('armory') < 1) wants.push('armory');
+    if (count('armory') < 1 && count('laboratory') > 0) wants.push('armory');
     // Straight after the armoury, not thirty entries later. A squad draws two
     // rounds a person a day and only gets back what it did not fire — a trip
     // that fights every day comes home with nothing; the armoury hand-loads
@@ -416,6 +569,13 @@ export function autopilot(state) {
   // The rule a player learns from the first empty room: post somebody, or
   // don't build it.
   const spareCrew = employableCitizens(state).filter((c) => !c.job).length;
+  // Anybody asleep on an open level, once there is food behind them and fewer
+  // spare hands than posts. Same test the standing order makes.
+  const asleep = state.silo.floors.find((f) => f.excavated && f.sleepers > 0);
+  if (asleep && !obeying && spareCrew < 4 && state.resources.food > (state.citizenIds.length + asleep.sleepers) * 6 &&
+      canWake(state, asleep.n).ok) {
+    actions.push(...wake(state, asleep.n));
+  }
   const emptyPosts = (type) => {
     let gap = 0;
     for (const r of Object.values(state.silo.rooms)) {
@@ -448,8 +608,16 @@ export function autopilot(state) {
   // it has never owned is worth another seal in a way a fourth Storage Depot
   // is not.
   let reachingFor = null;
-  for (const type of wants) {
-    if (getRoom(type)?.staff && count(type) > 0 && (spareCrew <= 0 || emptyPosts(type) > 0)) continue;
+  const shortPlant = gen > 0 && demand > gen * 0.85;
+  const deadHall = Object.values(state.silo.rooms).some(
+    (r) => r.type === 'generator_hall' && r.found && canRepair(state, r.id).ok
+  );
+  for (const type of obeying ? [] : wants) {
+    // A second plant is worth a half-crewed first one when the silo is dark.
+    // And a pump is worth an empty canteen. `autoAssign` crews by rank, so a
+    // reclaimer woken with nobody spare takes its crew from something that can wait.
+    const thirst = (type === 'water_reclaimer' && waterDays < 8) || (type === 'hydroponics' && foodDays < 8);
+    if (!thirst && !(type === 'generator_hall' && shortPlant && spareCrew > 0) && getRoom(type)?.staff && count(type) > 0 && (spareCrew <= 0 || emptyPosts(type) > 0)) continue;
     const dead = Object.values(state.silo.rooms)
       .filter((r) => r.type === type && r.found && r.buildingUntilCycle === 0 && plantCanCarry(r))
       .map((r) => ({ room: r, check: canRepair(state, r.id) }))
@@ -481,7 +649,7 @@ export function autopilot(state) {
   // not the move. Scrap spare on top of that, because a dig it cannot pay for
   // is not a plan.
   const seized = Object.values(state.silo.rooms).filter((r) => !inService(r)).length;
-  if (!state.silo.excavating && state.resources.scrap > 400 &&
+  if (!obeying && !order?.wait && !state.silo.excavating && state.resources.scrap > 400 &&
       (seized < BAL.directives.hideoutWarnAt || reachingFor)) {
     const dig = canExcavate(state);
     if (dig.ok) actions.push(...startExcavation(state));
@@ -523,12 +691,15 @@ export function autopilot(state) {
     return canUpgrade(state, r.id).ok;
   };
   const shortOfPower = gen > 0 && demand > gen * 0.9;
-  const hall = shortOfPower
+  // Light the one that is standing there before ranking the one that is running.
+  const hall = shortOfPower && !deadHall
     ? Object.values(state.silo.rooms)
       .filter((r) => (getRoom(r.type)?.produces?.power || 0) > 0 && rankable(r))
       .sort((a, b) => a.level - b.level || b.width - a.width)[0]
     : null;
-  if (hall) {
+  if (obeying) {
+    // One thing at a time, and it has been told what.
+  } else if (hall) {
     actions.push(...upgrade(state, hall.id));
   } else if (state.resources.scrap > RESERVE * 2) {
     const target = Object.values(state.silo.rooms)
@@ -642,15 +813,15 @@ function runSurface(state) {
   if (!research.includes('env_suit_1')) return actions;
 
   const hasAirlock = Object.values(state.silo.rooms).some(
-    (r) => r.type === 'airlock' && r.buildingUntilCycle === 0
+    (r) => r.type === 'airlock' && inService(r) && r.buildingUntilCycle === 0
   );
   const hasSuitBay = Object.values(state.silo.rooms).some(
-    (r) => r.type === 'suit_bay' && r.buildingUntilCycle === 0
+    (r) => r.type === 'suit_bay' && inService(r) && r.buildingUntilCycle === 0
   );
   if (!hasSuitBay || !hasAirlock) return actions; // the build queue handles these
 
   const hasChemLab = Object.values(state.silo.rooms).some(
-    (r) => r.type === 'chem_lab' && r.buildingUntilCycle === 0
+    (r) => r.type === 'chem_lab' && inService(r) && r.buildingUntilCycle === 0
   );
 
   // Decontaminate anyone waiting. Skipping is only ever right when no filter
@@ -722,7 +893,7 @@ function runSurface(state) {
   if (members.length >= BAL.military.squadMin) {
     const mean = members.reduce((a, c) => a + (c.skills?.combat || 0), 0) / members.length;
     const yard = Object.values(state.silo.rooms).some(
-      (r) => getRoom(r.type)?.provides?.training && r.powered && r.buildingUntilCycle === 0
+      (r) => getRoom(r.type)?.provides?.training && inService(r) && r.powered && r.buildingUntilCycle === 0
     );
     const green = mean < BAL.military.trainedEnough;
     if (yard && green && squad.assignment !== 'training') {
@@ -794,7 +965,10 @@ function runSurface(state) {
   // the wait is right and the check stands; without one, skipping is the
   // intended cost and the decon handler above already pays it.
   const deconCost = BAL.expedition.decon.filtersPerMember * members.length;
-  if (hasChemLab && state.resources.filters < deconCost) return actions;
+  // Whether or not anything makes filters. Going out without enough to wash the
+  // squad down when it comes back is how a careful player irradiates fifty
+  // people, and one campaign did exactly that on day 72.
+  if (state.resources.filters < deconCost) return actions;
 
   // Stand by while a door is open.
   //

@@ -1,11 +1,11 @@
 {
   "name": "Deepwater — Silo 12",
   "short_name": "Deepwater",
-  "description": "You are the mayor of Silo 12. A hundred and forty-four floors, forty-four people, and a sky that kills in under an hour.",
+  "description": "You are the mayor of Silo 12. A hundred and forty-four levels, most of them dark, and twenty-two people looking at you.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
-  "orientation": "any",
+  "orientation": "portrait",
   "background_color": "#232729",
   "theme_color": "#232729",
   "categories": ["games", "strategy"],

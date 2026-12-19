@@ -1,7 +1,8 @@
 # Deepwater
 
 Real-time colony management in **Silo 12** — a hundred and forty-four floors,
-forty-four named people, and a sky that kills in under an hour.
+three of them lit, twenty-two named people awake, and a sky that kills in under
+an hour.
 
 An installable PWA. Vanilla ES modules, no framework, no build step, no server,
 no network. Canvas for the silo, DOM for everything you read.
@@ -67,31 +68,33 @@ URL. Settings ⚙ → *Export save* moves one across.
 
 ## Your first ten minutes
 
-The game opens on two screens of handover note from the previous mayor — who
-is handing over, and that the clock does not stop — and then a guided first
-session that spotlights a real control, says one sentence about it, and waits
-for you to use it (the steps are `TUTORIAL` in `src/data/tutorial.js`). Both
-are reopenable from Settings ⚙, along with the full note, which is worth
-reading. The short version:
+The silo is dark. Three lines, one switch, and the top three levels come on from
+the plant up (`src/ui/coldOpen.js`). After that a six-step guide rings one real
+control at a time and waits for you to use it (`TUTORIAL` in
+`src/data/tutorial.js`). The whole first loop is in those six:
 
-1. **Build Recycling, then a Workshop, then a Laboratory.** Scrap and parts
-   are what every other room is made of, and nothing but a Laboratory makes
-   research points. The starting stores buy about five buildings.
-2. **Staff everything you build.** A new room has no crew and produces
-   nothing until it does — tap the room, or use *Auto-assign* on the **People**
-   panel. The room view says "Unstaffed. This room is producing nothing."
-3. **Watch flows, not stockpiles.** The resource strip shows a per-cycle
-   delta under each figure. A tank that reads full and is falling is a worse
-   position than one that reads low and is rising; the silo will warn you in
-   days-of-runway when something turns negative.
-4. **Repair before things fail.** Rooms lose condition every shift. A
-   generator hall that hits zero takes every other room with it. Build a
-   Maintenance Bay early and order repairs when the condition figure is in
-   the thirties.
-5. **Open the airlock as soon as you can.** Research is gated on artifacts
-   and artifacts only come from the surface. The chain is Env-Suit I →
-   Airlock → Suit Bay → Armory → Foundry → Chem Lab, and the near ruins drop
-   nothing worth having, so keep climbing the suit tiers.
+1. **Cut a seal.** Every level under yours was fitted out by the builders and is
+   standing behind a door, dark. The plan of it is on the door; what was left on
+   the shelves is not.
+2. **Take the crates.** Working rooms set one aside now and then. Tap it. It never
+   spoils and it never stacks (`src/sim/haul.js`).
+3. **Light a room.** Forty per cent of what it would cost to build, and it goes on
+   the breaker board from then on. Power first.
+4. **Wake the people behind the door.** Asleep they cost nothing. Awake they eat,
+   breathe and work, and the air is the hard limit (`src/sim/sleepers.js`).
+5. **Pick people up.** Hold a finger on somebody and drop them in a room. The
+   number is how good they are at it.
+6. **Answer the door.** You are the mayor. Somebody comes up the stair about three
+   times every two days with a thing that cannot be both, and every answer costs
+   (`src/data/calls.js`).
+
+And later, when it matters: open any working room and **push** the crew for three
+shifts' worth at once, at the odds on the button (`src/sim/push.js`); fill the
+bare bays with whatever you want; and get somebody outside. The chain is Env-Suit
+I → Airlock → Suit Bay → Armory, all of it standing dark on level 6.
+
+The bar at the top always names one thing worth doing and has a button that does
+it. Tap the words for the reason.
 
 Time runs at one shift per ninety real seconds — eight shifts to the day, so a
 game day is twelve minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
@@ -173,10 +176,9 @@ made all three endings unreachable forever, and eight hundred days of played
 simulation could not tell you that.
 
 The headless harness runs two silos: a *sufficient* one that must survive 100
-days without diverging, and the real opening position — five rooms and
-forty-four people, per `STARTING_ROOMS` in `core/newgame.js` — left to run with
-nobody touching it. That one used to be six rooms in a food deficit that killed
-everybody by day twenty-five; it was cut down twice, and now it holds. Both
+days without diverging, and the real opening position — three lit levels
+and twenty-two people, per `STARTING_ROOMS` in `core/newgame.js` — left to run
+with nobody touching it. Both
 assert the same invariants — no NaNs, caps hold, no citizen dies without a named
 cause in the log, no action dispatched without a reducer.
 

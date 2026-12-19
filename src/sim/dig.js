@@ -227,7 +227,10 @@ export function digOutcome(state, floorN, rng) {
     return { ...o, weight };
   });
 
-  const chosen = pick(rng, table, ti);
+  let chosen = pick(rng, table, ti);
+  if (chosen.id === 'bare' && floorN < BAL.excavationFinds.neverBareAbove) {
+    chosen = table.find((o) => o.id === 'stores');
+  }
   const out = { id: chosen.id, kind: chosen.kind, floor: floorN };
   Object.assign(out, chosen.apply ? chosen.apply(rng, ti) : {});
 

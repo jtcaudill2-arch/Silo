@@ -13,6 +13,8 @@ import { roomCapability, roomDraw, staffSlots, powerPicture } from '../sim/econo
 import { workFactor, fullName, topSkill } from '../sim/population.js';
 import { employableCitizens, bestCandidateFor } from '../sim/jobs.js';
 import { canUpgrade, upgrade, upgradeCost, canDemolish, demolish, describeCost, canRepair, repair } from '../sim/build.js';
+import { canPush, push } from '../sim/push.js';
+import * as audio from '../audio/audio.js';
 import { roomArt, artImage } from './artwork.js';
 import * as sprites from '../render/sprites.js';
 import { el, modal, row, button, fmt, fmtDelta, meter, chip, emptyState, sectionLabel, toast, humanise } from './dom.js';
@@ -87,7 +89,7 @@ export function openRoom(store, roomId, shell) {
     body.appendChild(
       el(
         'div.grid-3',
-        tile('Level', `${r.level}/${BAL.silo.upgrade.maxLevel}`),
+        tile('Rank', `${r.level}/${BAL.silo.upgrade.maxLevel}`),
         tile('Condition', Math.round(r.condition), r.condition < BAL.silo.condition.penaltyBelow ? 'bad' : ''),
         tile('Output', Math.round((cap / Math.max(rating, 0.0001)) * 100) + '%', outputClass(cap, rating))
       )
@@ -110,8 +112,23 @@ export function openRoom(store, roomId, shell) {
       const upNow = canUpgrade(s, roomId);
       const short = def.staff && r.staff.length < slots;
       const hurt = r.condition < BAL.silo.condition.penaltyBelow;
+      if (r.found) {
+        // One verb, and it is the whole reason anybody opened this sheet.
+        const full = fixNow.fullCost || fixNow.cost;
+        acts.push({
+          label: `Light it · ${describeCost(full || {})}`,
+          primary: true,
+          disabled: !fixNow.ok || fixNow.partial,
+          title: fixNow.reason || '',
+          run: () => {
+            handle?.close();
+            shell.doRepair(roomId);
+          },
+        });
+      }
+      const shove = r.found ? { ok: false } : canPush(s, roomId);
 
-      if (short) {
+      if (short && !r.found) {
         const best = bestCandidateFor(s, roomId);
         acts.push({
           label: best ? 'Crew it' : 'Nobody free',
@@ -125,7 +142,7 @@ export function openRoom(store, roomId, shell) {
           },
         });
       }
-      if (r.condition < 100) {
+      if (r.condition < 100 && !r.found) {
         acts.push({
           label: fixNow.partial ? 'Patch' : 'Repair',
           primary: hurt,
@@ -138,7 +155,25 @@ export function openRoom(store, roomId, shell) {
           },
         });
       }
-      if (r.level < BAL.silo.upgrade.maxLevel && r.upgradingUntilCycle <= s.clock.cycle) {
+      if (shove.ok) {
+        acts.push({
+          label: `Push them · ${Math.round(shove.risk * 100)}% risk`,
+          title: `About ${shove.amount} ${shove.key} now. If it goes wrong the room takes the damage and so does somebody in it.`,
+          run: () => {
+            const got = push(store.state, roomId);
+            store.dispatchAll(got.actions);
+            if (got.won) {
+              toast(`+${got.amount} ${got.key}. They are looking at you.`, 'good');
+              audio.play('win');
+            } else {
+              toast(got.hurt ? `It gave. ${fullName(got.hurt)} is hurt.` : 'It gave.', 'bad');
+              audio.play('breach');
+            }
+            rerender();
+          },
+        });
+      }
+      if (!r.found && r.level < BAL.silo.upgrade.maxLevel && r.upgradingUntilCycle <= s.clock.cycle) {
         // Never the loud button when the rank would open posts the silo has
         // nobody for: at unchanged crew that step is a 37% cut, not an
         // upgrade, and this row is the one most players press. The reason
@@ -189,15 +224,20 @@ export function openRoom(store, roomId, shell) {
     // the power list cut it — it is not in the power list at all until it is
     // restored. Saying "no power" there sends the player to the wrong panel.
     if (r.found) {
-      reasons.push('Seized. It came with the level and has never run — restoring it is what turns it on.');
+      // The one thing to know about a dark room is what it wants once it is lit.
+      const watts = (def.consumes?.power || 0) * r.width;
+      const over = Math.floor((s.power?.generation || 0) - (s.power?.demand || 0));
+      const makes = (def.produces?.power || 0) > 0;
+      reasons.push(`Forty years dark. Lit, it wants ${slots ? `${slots} at their posts` : 'nobody in it'}` +
+        (makes ? ' and makes power.' : watts ? ` and ${Math.round(watts)} power. You have ${Math.max(0, over)} spare.` : '.'));
     } else if (!r.powered) {
       reasons.push('No power — it is below the cut line in the priority list.');
     }
     if (!r.found && def.staff && r.staff.length === 0) reasons.push('Nobody is assigned to it.');
-    else if (def.staff && r.staff.length < slots) {
+    else if (!r.found && def.staff && r.staff.length < slots) {
       reasons.push(`Crewed ${r.staff.length} of ${slots}. Empty seats mean proportionally less output.`);
     }
-    if (r.condition < BAL.silo.condition.penaltyBelow) {
+    if (!r.found && r.condition < BAL.silo.condition.penaltyBelow) {
       reasons.push(`Condition ${Math.round(r.condition)} is below ${BAL.silo.condition.penaltyBelow}; output scales down from here to zero.`);
     }
     if (r.buildingUntilCycle > s.clock.cycle) {
@@ -346,7 +386,7 @@ export function openRoom(store, roomId, shell) {
     );
 
     // ---- repair -----------------------------------------------------------
-    if (r.condition < BAL.silo.condition.start - 1) {
+    if (!r.found && r.condition < BAL.silo.condition.start - 1) {
       const fix = canRepair(s, roomId);
       body.appendChild(
         el(
@@ -437,7 +477,7 @@ export function openRoom(store, roomId, shell) {
     );
 
     return modal({
-      title: `${def.name} · Floor ${r.floor}`,
+      title: `${def.name} · Level ${r.floor}`,
       body,
       actions,
       onClose: () => store.dispatch({ type: 'UI_SET', ui: { selectedRoom: null } }),

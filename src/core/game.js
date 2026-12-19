@@ -24,7 +24,8 @@ import * as order from '../sim/order.js';
 import * as events from '../sim/events.js';
 import { streamFor } from './rng.js';
 import { digOutcome } from '../sim/dig.js';
-import { manifestFor } from '../data/sections.js';
+import { manifestFor, sleepersOn } from '../data/sections.js';
+import * as calls from '../sim/calls.js';
 import { getRoom } from '../data/rooms.js';
 
 /** "water" -> "Water". The UI's own humanise lives in the DOM layer. */
@@ -45,6 +46,8 @@ export class Game {
     population.setRoomDefLookup(getRoom);
     world.setRefugeeFactory(population.makeCitizen);
     this.frameHooks = new Set();
+    /** True in a browser with the player present. Nothing headless sets it. */
+    this.atDesk = false;
   }
 
   get state() {
@@ -84,6 +87,8 @@ export class Game {
     store.dispatchAll(research.simulateCycle(this.state));
     store.dispatchAll(military.simulateCycle(this.state));
     this.advanceConstruction(cycleNo);
+    // Only while somebody is sitting there. See sim/calls.js.
+    if (this.atDesk) store.dispatchAll(calls.simulateCycle(this.state));
 
     emit('cycle', cycleNo);
   }
@@ -389,6 +394,7 @@ export class Game {
         floor: dig.floor,
         outcome,
         manifest: manifestFor(dig.floor),
+        sleepers: sleepersOn(dig.floor),
       });
     }
     for (const id of Object.keys(this.state.silo.rooms)) {

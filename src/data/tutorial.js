@@ -1,26 +1,22 @@
 /**
  * tutorial.js — the guided first session, as content.
  *
- * Ten steps, each one a real control and a real consequence. Nothing here
+ * Six steps, each one a real control and a real consequence. Nothing here
  * simulates the game or narrates it: every step points at something that is
  * already on the screen, says one sentence about it, and waits. The engine in
  * `ui/tutorial.js` owns the spotlight, the anchoring and the persistence; this
  * file owns what is taught and in what order.
  *
- * The order is the first session, in the order a competent mayor would do it:
- * look at the silo, notice the clock is running, read the standing order, do
- * what it says, see what it cost, crew what you built, and know what tomorrow
- * looks like. The standing order (sim/directives.js) is the thread the whole
- * game hangs on, so three of the steps exist to teach the player to read it and
- * follow it rather than to teach any particular building.
+ * The order is the first session, in the order the silo asks for it: cut the
+ * seal, take what the rooms have put by while you wait, light something, wake
+ * somebody, put them where they are good, and answer the door. Four of the old
+ * nine steps were about panels, and a player who has lit a room does not need
+ * to be told there is a panel.
  *
- * Three surfaces answer questions rather than give orders: a counter opened
- * onto its own arithmetic, the shift report under the standing order, and an
- * alert card. Those were built and then never mentioned, which is the same as
- * not having built them. The counter is a step of the guide because a counter
- * is always there; the other two are one-card coaches below, fired the first
- * time each thing actually happens, because neither exists to point at on the
- * first morning.
+ * Two surfaces answer questions rather than give orders: the shift report under
+ * the standing order, and an alert card. They are one-card coaches below, fired
+ * the first time each thing actually happens, because neither exists to point
+ * at on the first morning.
  *
  * The voice is the silo's: administrative, specific, second person, and never
  * congratulatory. Nothing here says "great job" because nothing in this game
@@ -55,8 +51,6 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { getRoom } from './rooms.js';
-import { employmentSummary } from '../sim/jobs.js';
 
 /**
  * How long a shift actually is, in real seconds.
@@ -71,27 +65,6 @@ export const SHIFT_SECONDS = Math.round(
   (BAL.time.TICKS_PER_CYCLE * BAL.time.TICK_MS) / 1000
 );
 
-/** The speed the silo runs at when nobody has touched the clock. */
-const DEFAULT_SPEED = 1;
-
-/** How many floors are open. Read, never remembered: the player digs more. */
-const dugFloors = (state) => state.silo.floors.filter((f) => f.excavated).length;
-
-/**
- * Bays with something in them. The completion test for "put it somewhere" has
- * to count this rather than rooms, because placing a room against a matching
- * neighbour widens that room instead of creating one — same tap, same cost,
- * same lesson, and a room count that never moves.
- */
-const occupiedBays = (state) =>
-  state.silo.floors.reduce((n, f) => n + f.slots.filter((s) => s != null).length, 0);
-
-/** The name on a catalogue row, so the copy and the ring can never disagree. */
-const rowName = (el) => el?.querySelector('.build-name')?.textContent || null;
-
-/** On screen at all — not merely present, which the shift report always is. */
-const onScreen = (node) => !!node && !node.hidden && node.getClientRects().length > 0;
-
 /**
  * Is this panel actually open?
  *
@@ -105,145 +78,94 @@ const showing = (state, view) =>
   state.ui.view === view && document.getElementById('panel-host')?.hidden === false;
 
 /**
- * The catalogue row for the room the standing order asked for.
+ * A sign on the cross-section, as something the guide can ring.
  *
- * Falls back to the first row that can actually be built. An order the silo
- * cannot pay for is already demoted by directives.js, but a spotlight on a
- * disabled button is a dead end no matter how it got there.
+ * The tutorial engine rings elements, and a canvas is one element however many
+ * things are drawn on it. The renderer already knows the box of every sign it
+ * drew (render/overlay.js), so this hands the engine something shaped like an
+ * element that sits exactly where the sign is.
  */
-function orderedBuildRow({ directive }) {
-  const rows = [...document.querySelectorAll('.build-row')];
-  const open = rows.filter((r) => !r.classList.contains('locked') && !r.disabled);
-  // Matched on the room definition's own name rather than on the order's
-  // wording: the order for a Recycling plant reads "Build a Recycling plant"
-  // and the catalogue row says "Recycling".
-  const wanted = directive?.room ? getRoom(directive.room)?.name : null;
-  if (wanted) {
-    const hit = open.find((r) => rowName(r) === wanted);
-    if (hit) return hit;
-  }
-  return open[0] || null;
+function sign(shell, kind, which = () => true) {
+  const r = shell.renderer;
+  const tag = r?.tags.find((t) => t.kind === kind && t.box && t.ok !== false && which(t));
+  if (!tag) return null;
+  const c = r.canvas.getBoundingClientRect();
+  const b = tag.box;
+  const left = Math.max(c.left, c.left + b.x);
+  const top = Math.max(c.top, c.top + b.y);
+  return {
+    isConnected: true,
+    getBoundingClientRect: () => ({
+      left, top, width: b.w, height: b.h, right: left + b.w, bottom: top + b.h,
+    }),
+    contains: (node) => node === r.canvas,
+    scrollIntoView() {},
+  };
 }
+
+const open = (state) => state.silo.floors.filter((f) => f.excavated).length;
+const START = BAL.silo.startExcavatedFloors;
 
 /**
- * A counter worth opening. Food if it is on the strip, because food is the one
- * with people on both sides of the sum; otherwise whatever is showing.
+ * The first session, on the real controls.
+ *
+ * Six things, in the order the silo asks for them, and every one of them is a
+ * verb: cut, take, light, wake, carry, answer. It used to be nine, and four of
+ * those were about panels.
+ *
+ * @type {object[]}
  */
-function liveCounter() {
-  const strip = document.getElementById('resource-strip');
-  if (!strip) return null;
-  const shown = [...strip.querySelectorAll('.res')].filter(onScreen);
-  return shown.find((n) => n.dataset.res === 'food') || shown[0] || null;
-}
-
-/** @type {object[]} */
 export const TUTORIAL = [
   {
-    id: 'silo',
-    target: '#stage',
+    id: 'seal',
+    target: '#directive .act-btn',
     prefer: 'below',
-    tap: true,
-    copy: ({ state }) =>
-      `Silo 12 in section: ${dugFloors(state)} levels lit of ${BAL.silo.totalFloors}, ` +
-      `${state.citizenIds.length} people inside. Tap a floor to look at it.`,
+    done: ({ state }) => !!state.silo.excavating || open(state) > START,
+    copy: 'This line is always the one thing most worth doing. Right now it is a door. Tap the button.',
   },
   {
-    id: 'clock',
-    target: '#btn-speed',
+    id: 'haul',
+    target: ({ shell }) => sign(shell, 'haul') || document.getElementById('silo-canvas'),
     prefer: 'below',
-    tap: true,
-    // Space bar pauses too, and a player who finds that has learned the step.
-    done: ({ state }) => (state.settings.speed ?? DEFAULT_SPEED) !== DEFAULT_SPEED,
-    // And then it is put back. A tap on this button goes to 2×, so a player who
-    // followed the guide exactly used to finish their first session at double
-    // speed without ever having been told they were. The copy says what the
-    // button does and what the guide does; `after` does it.
-    after: ({ shell }) => shell.setSpeed(DEFAULT_SPEED),
-    copy:
-      `A shift is ${SHIFT_SECONDS} seconds of real time and the silo runs whether you are ` +
-      'watching. Tap the clock: 2×, 4×, then ❙❙ for the stop. It goes back to 1× ' +
-      'before the next step.',
+    // Whatever happens first: they take one, or the door opens and there is
+    // something better to look at.
+    done: ({ state }) => (state.stats.hauls || 0) > 0 || open(state) > START,
+    copy: 'They are cutting. While you wait: working rooms set things aside for you. Tap a round crate to take it.',
   },
   {
-    id: 'order',
-    target: '#directive',
+    id: 'light',
+    target: ({ shell, state }) => sign(shell, 'restore', (t) => state.silo.rooms[t.roomId]?.type === 'generator_hall') || document.getElementById('silo-canvas'),
     prefer: 'below',
-    tap: true,
-    // Reaching Construction any other way is the same lesson learned sideways.
-    done: ({ state }) => showing(state, 'build'),
-    copy: 'The standing order is the one thing most worth doing next, recomputed from the silo every shift. Tap it.',
+    done: ({ state }) => Object.values(state.silo.rooms).some((r) => r.floor > START && r.type === 'generator_hall' && !r.found),
+    copy: ({ state }) => (open(state) > START
+      ? 'Everything on this level is standing and nothing is running. Power first: tap LIGHT on the Generator Hall.'
+      : 'Nearly through. The level opens on the shift bell.'),
   },
   {
-    id: 'pick',
-    target: orderedBuildRow,
-    prefer: 'below',
-    done: ({ shell }) => !!shell.placement,
-    // No catalogue on screen and nothing being placed: the player closed the
-    // panel, or reopened the game with it shut. Go back and ask for it again
-    // rather than ring a row that is not there.
-    back: ({ el, shell }) => !el && !shell.placement,
-    copy: ({ el }) =>
-      `Pick ${rowName(el) || 'the room the order named'} — the catalogue is every room the ` +
-      'silo knows, and the order named that one.',
-  },
-  {
-    id: 'place',
-    target: '#stage',
+    id: 'wake',
+    target: ({ shell }) => sign(shell, 'wake') || document.getElementById('silo-canvas'),
     prefer: 'above',
-    mark: ({ state }) => occupiedBays(state),
-    done: ({ state, mark }) => occupiedBays(state) > mark,
-    back: ({ shell }) => !shell.placement,
-    copy: ({ shell }) =>
-      `${shell.placement ? shell.placement.def.name : 'The room'} needs a bay, and every one ` +
-      'that could take it is lit. Tap one — that is where it gets built.',
-  },
-  {
-    id: 'counter',
-    target: liveCounter,
-    prefer: 'below',
     tap: true,
-    done: ({ state }) => showing(state, 'resources'),
-    // The build just spent scrap, so at least one counter has visibly moved and
-    // the question "where did that go" is already in the player's head.
-    copy: ({ el }) =>
-      `That cost something. Every counter opens onto its own arithmetic — tap ` +
-      `${el?.querySelector('.res-label')?.textContent || 'one'} for what makes it, what ` +
-      'spends it, and what the net comes to.',
+    done: ({ state }) => (state.stats.woken || 0) > 0 ||
+      !state.silo.floors.some((f) => f.excavated && f.sleepers > 0),
+    copy: 'There are people asleep behind that door. They cost you nothing until you wake them. Tap WAKE when you want the hands.',
   },
   {
-    id: 'roster',
-    target: '.nav-btn[data-panel="population"]',
+    id: 'carry',
+    target: '#silo-canvas',
+    prefer: 'below',
+    // A knock outranks a lesson: the card at the door is where this one sits.
+    done: ({ state }) => (state.stats.carried || 0) > 0 || !!state.calls?.pending,
+    tap: true,
+    copy: 'Hold a finger on somebody to pick them up, and drop them in a room. The number is how good they are at it.',
+  },
+  {
+    id: 'door',
+    target: '#door',
     prefer: 'above',
-    done: ({ state }) => showing(state, 'population'),
-    copy: 'A room comes up empty and produces nothing at all until somebody is posted to it. Open People.',
-  },
-  {
-    id: 'crew',
-    target: '.roster-controls .btn',
-    prefer: 'below',
+    done: ({ state }) => (state.calls?.answered || 0) > 0,
     tap: true,
-    back: ({ el }) => !el,
-    // A post on a bay still going up counts as open, so the room ordered two
-    // steps ago is usually already asking for people. Read it rather than
-    // assert it: the room the standing order names is not always the same one,
-    // and a tutorial that says "two" when the panel says four is worse than
-    // one that says nothing.
-    copy: ({ state }) => {
-      const open = employmentSummary(state).open;
-      return open > 0
-        ? `Auto-assign posts people by skill, and ${open} post${open === 1 ? ' is' : 's are'} ` +
-            'standing empty right now. Tap it.'
-        : 'Auto-assign posts people by skill to every empty room — the bay you just ordered will ' +
-            'want it the day it comes online. Tap it.';
-    },
-  },
-  {
-    id: 'tomorrow',
-    target: '.panel-close',
-    prefer: 'below',
-    // There is no close button because there is nothing left open: done.
-    done: ({ el }) => !el,
-    copy: 'Close this. The silo keeps running with the tab shut, and there will be a report and a fresh standing order when you come back.',
+    copy: 'Sooner or later somebody knocks. It shows up here, it waits a while, and there is never a right answer.',
   },
 ];
 

@@ -1,0 +1,205 @@
+/* ============================================================================
+   feel.css — the silo in the hand.
+
+   Everything that came in when the view moved from a diagram of a building to
+   standing in the corridor: the one-line order, the card at the door, the call
+   sheet, the level sheet, the cold open. Loaded after styles.css, and where the
+   two disagree about the top of the screen this one is right.
+   ========================================================================= */
+
+/* ---------------------------------------------------------- the top, less --- */
+
+:root { --gauge-w: 22px; }
+
+.topbar { padding-top: 0; }
+.res-label { color: var(--bone-dim); }
+
+/* One line, one button. The reason is behind a tap on the line. It was six
+   lines deep and always open, which put a paragraph between the player and the
+   silo on every shift of the game. */
+.directive {
+  min-height: 56px; padding: 6px 8px 6px 12px; gap: 8px;
+}
+.directive-text {
+  font-size: 16px; line-height: 20px; font-weight: 500;
+  white-space: normal;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.directive-why, .directive-meta, .directive-more { display: none; }
+.directive.open .directive-why {
+  display: block; -webkit-line-clamp: unset; overflow: visible;
+  font-size: 14px; line-height: 20px; color: var(--bone-dim); margin-top: 4px;
+}
+.directive.open .directive-meta:not([hidden]) { display: flex; }
+.directive.open .directive-more {
+  display: inline-flex; align-items: center; width: fit-content;
+  min-height: 44px; margin-top: 2px; padding: 0 2px;
+  font-size: 14px; color: var(--sodium); text-decoration: underline; text-underline-offset: 3px;
+}
+.directive.open { align-items: flex-start; }
+.act-btn { min-width: 76px; font-size: 11px; background: var(--sodium); color: var(--ink); }
+.act-btn:active { background: var(--bone); color: var(--ink); }
+.directive.urgent .act-btn { background: var(--rust); color: var(--bone); }
+
+.changeline { min-height: 44px; padding: 4px 12px; }
+.changeline-eyebrow { display: none; }
+.changeline-text { font-size: 14px; line-height: 18px; color: var(--bone); }
+
+/* ------------------------------------------------------- on the silo itself --- */
+
+.canvas-wrap canvas { touch-action: none; }
+
+.view-btn {
+  position: absolute; right: 8px; bottom: 8px; z-index: 4;
+  width: 48px; height: 48px; display: grid; place-items: center;
+  font-family: var(--font-mono); font-size: 26px; line-height: 1; color: var(--bone);
+  background: rgba(18, 20, 22, 0.82); border: 1px solid var(--concrete-lit);
+  touch-action: manipulation;
+}
+.view-btn:active { background: var(--concrete); }
+
+.crew-readout {
+  left: 8px; bottom: 8px; min-height: 48px; padding: 0 12px; gap: 12px;
+  font-size: 15px; color: var(--bone-dim);
+  background: rgba(18, 20, 22, 0.82); border-color: var(--concrete-lit); border-radius: 0;
+}
+.crew-readout .crew-n { font-size: 19px; }
+
+/* Somebody at the door. Sits on the cross-section and stops nothing. */
+.door { position: absolute; left: 8px; right: 8px; bottom: 64px; z-index: 6; }
+.door-card {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  min-height: 60px; padding: 6px 10px 6px 6px;
+  background: var(--bone); color: var(--ink);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+  animation: door-in .28s ease-out both;
+}
+.door-card:active { background: #f1ead9; }
+.door-face canvas { display: block; width: 48px; height: 48px; image-rendering: pixelated; background: var(--concrete-deeper); }
+.door-main { flex: 1 1 auto; min-width: 0; display: grid; }
+.door-eyebrow { font-family: var(--font-display); font-size: 9px; color: #8a5a12; }
+.door-card.leaving .door-eyebrow { color: var(--rust); }
+.door-title { font-size: 16px; line-height: 20px; font-weight: 500; }
+.door-go {
+  flex: 0 0 auto; padding: 10px 12px; background: var(--ink); color: var(--bone);
+  font-family: var(--font-display); font-size: 10px;
+}
+@keyframes door-in { from { transform: translateY(18px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* ------------------------------------------------------------ the call sheet --- */
+
+.call-wrap { position: fixed; inset: 0; z-index: 64; display: grid; place-items: end center; }
+.call-scrim { position: absolute; inset: 0; background: rgba(10, 12, 13, 0.78); pointer-events: auto; }
+.call {
+  position: relative; width: min(520px, 100%); max-height: 94%; overflow-y: auto;
+  padding: 18px 16px calc(14px + env(safe-area-inset-bottom));
+  background: var(--concrete-deeper); border-top: 3px solid var(--sodium);
+  animation: call-in .26s ease-out both;
+}
+@keyframes call-in { from { transform: translateY(40px); opacity: 0; } to { transform: none; opacity: 1; } }
+.call-head { display: flex; align-items: center; gap: 14px; }
+.call-face canvas { display: block; width: 80px; height: 80px; image-rendering: pixelated; background: var(--concrete-deep); }
+.call-eyebrow { font-family: var(--font-mono); font-size: 17px; line-height: 20px; color: var(--sodium); }
+.call-title { font-family: var(--font-display); font-size: 20px; line-height: 26px; color: var(--bone); text-transform: none; }
+.call-text { margin: 14px 0 16px; font-size: 17px; line-height: 25px; font-weight: 400; color: var(--bone); }
+.call-text.outcome { margin: 12px 0 20px; }
+.call-choices { display: grid; gap: 8px; }
+.call-choice {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  min-height: 62px; padding: 9px 12px;
+  background: var(--concrete); border-left: 3px solid var(--sodium);
+}
+.call-choice:active:not([disabled]) { background: var(--concrete-lit); }
+.call-choice[disabled] { opacity: 0.5; border-left-color: var(--concrete-lit); }
+.call-choice-face canvas { display: block; width: 44px; height: 44px; image-rendering: pixelated; background: var(--concrete-deeper); }
+.call-choice-main { display: grid; gap: 1px; min-width: 0; }
+.call-choice-label { font-size: 17px; line-height: 22px; font-weight: 500; color: var(--bone); }
+.call-choice-hint { font-size: 14px; line-height: 19px; font-weight: 400; color: var(--bone-dim); }
+.call-later {
+  display: block; width: 100%; min-height: 46px; margin-top: 6px;
+  font-size: 15px; color: var(--bone-dim);
+}
+
+/* ----------------------------------------------------------- the level sheet --- */
+
+.sheet { padding: 12px 14px 4px; }
+.sheet-lede { font-size: 16px; line-height: 23px; font-weight: 400; color: var(--bone); }
+.sheet-label { margin: 14px 0 6px; font-family: var(--font-display); font-size: 10px; color: var(--sodium); }
+.sheet-note { margin-top: 12px; font-size: 14px; line-height: 20px; font-weight: 400; color: var(--bone-dim); }
+.sheet-warn {
+  margin-top: 12px; padding: 9px 11px; font-size: 15px; line-height: 20px;
+  background: var(--rust-dim); border-left: 3px solid var(--rust); color: var(--bone);
+}
+.plan-strip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+.plan-room { min-width: 0; background: var(--concrete-deep); }
+.plan-art { height: 44px; overflow: hidden; background: #121517; }
+.plan-art canvas { display: block; width: 100%; height: 44px; object-fit: cover; image-rendering: pixelated; filter: brightness(0.6) saturate(0.6); }
+.plan-room.bare { background: repeating-linear-gradient(45deg, var(--concrete-deep) 0 5px, #1f2325 5px 10px); }
+.plan-room.bare .plan-art { background: none; }
+.plan-list { margin-top: 8px; }
+
+.pods { display: flex; gap: 6px; justify-content: center; padding: 8px 0 16px; }
+.pods i {
+  display: block; width: 30px; height: 62px; background: #3c474d;
+  box-shadow: inset 0 0 0 2px #566168; position: relative;
+}
+.pods i::before {
+  content: ''; position: absolute; left: 7px; right: 7px; top: 9px; height: 30px;
+  background: #7fb7d6; animation: pod 3.2s ease-in-out infinite;
+}
+.pods i:nth-child(2n)::before { animation-delay: -1.3s; }
+.pods i:nth-child(3n)::before { animation-delay: -2.1s; }
+@keyframes pod { 0%, 100% { opacity: .55; } 50% { opacity: .95; } }
+.sheet-facts { display: grid; gap: 1px; margin-top: 14px; background: var(--hairline); }
+.fact { display: flex; justify-content: space-between; gap: 12px; padding: 9px 10px; background: var(--concrete-deep); }
+.fact-k { font-size: 15px; font-weight: 400; color: var(--bone-dim); }
+.fact-v { font-size: 19px; line-height: 21px; color: var(--bone); text-align: right; }
+.fact-v.good { color: #63b59e; }
+.fact-v.bad { color: #e0744a; }
+
+/* -------------------------------------------------------------- the cold open --- */
+
+/* The chrome waits for the lights. */
+body.cold .stage, body.cold .app, body.cold { background: #0a0c0d; }
+body.cold .topbar, body.cold .navbar, body.cold .directive, body.cold .changeline,
+body.cold .depth-gauge, body.cold .view-btn, body.cold .crew-readout, body.cold .alert-rail { visibility: hidden; }
+
+.cold-open {
+  position: fixed; inset: 0; z-index: 66; display: flex; flex-direction: column; justify-content: flex-end;
+  padding: calc(28px + env(safe-area-inset-top)) 24px calc(34px + env(safe-area-inset-bottom));
+  background: linear-gradient(to bottom, rgba(8, 10, 11, 0.5) 0, transparent 26%, transparent 34%, rgba(8, 10, 11, 0.94) 66%);
+  transition: opacity .4s;
+}
+.cold-open.gone { opacity: 0; }
+.cold-mark {
+  position: absolute; top: calc(30px + env(safe-area-inset-top)); left: 24px;
+  font-family: var(--font-display); font-size: 13px; color: var(--sodium);
+}
+.cold-lines { display: grid; gap: 14px; margin-bottom: 28px; }
+.cold-lines p {
+  margin: 0; max-width: 30ch; font-size: 20px; line-height: 28px; font-weight: 400; color: var(--bone);
+  opacity: 0; transform: translateY(8px); transition: opacity .7s, transform .7s;
+}
+.cold-lines p.in { opacity: 1; transform: none; }
+.cold-go {
+  min-height: 64px; width: 100%; background: var(--sodium); color: var(--ink);
+  font-family: var(--font-display); font-size: 16px;
+  opacity: 0; pointer-events: none; transition: opacity .5s;
+}
+.cold-go.in { opacity: 1; pointer-events: auto; }
+.cold-go:active { background: var(--bone); }
+.cold-open.thrown .cold-go { opacity: 0; pointer-events: none; transition: opacity .12s; }
+.cold-open.thrown .cold-lines p:not(.in) { opacity: 0; }
+
+/* ------------------------------------------------------------------ the rest --- */
+
+.toast { font-size: 15px; font-weight: 500; }
+/* From the top, like everything else this phone has to tell you. The bottom of
+   the screen belongs to the silo, the guide's card and the door. */
+.toast-root { bottom: auto; top: calc(52px + env(safe-area-inset-top)); }
+.tut-copy { font-size: 16px; line-height: 22px; font-weight: 400; }
+.tut-skip { min-height: 44px; }
+.tut-spot { box-shadow: 0 0 0 9999px rgba(12, 14, 15, 0.42); }
+
+body.reduced-motion .door-card, body.reduced-motion .call,
+body.reduced-motion .pods i::before, body.reduced-motion .cold-lines p { animation: none; transition: none; }

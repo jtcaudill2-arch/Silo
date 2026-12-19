@@ -278,6 +278,7 @@ function originLabel(origin) {
   switch (origin) {
     case 'survivor': return 'wasteland survivor';
     case 'refugee': return 'refugee';
+    case 'sleeper': return 'woken here';
     case 'defector': return 'defector';
     case 'trade': return 'traded for';
     default: return origin;

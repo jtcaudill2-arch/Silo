@@ -113,13 +113,10 @@ export function canExcavate(state) {
 export function startExcavation(state) {
   const check = canExcavate(state);
   if (!check.ok) return [];
-  const cycles = Math.max(
-    2,
-    Math.min(
-      BAL.silo.excavation.maxDigCycles,
-      Math.round(check.cost.labor / BAL.silo.excavation.ticksPerLaborHour / 10)
-    )
-  );
+  const E = BAL.silo.excavation;
+  const cycles = check.floor <= E.nearFloors
+    ? E.nearCycles
+    : Math.max(2, Math.min(E.maxDigCycles, Math.round(check.cost.labor / E.ticksPerLaborHour / 10)));
   const deltas = {};
   for (const [k, v] of Object.entries(check.cost)) {
     if (k === 'labor') continue;

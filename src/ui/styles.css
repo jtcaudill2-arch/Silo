@@ -108,8 +108,12 @@
      which is most of what a label is for. */
   --font-display: 'Silkscreen', 'Saira Condensed', 'Oswald',
                   ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
-  --font-body: 'Pixelify Sans', 'IBM Plex Sans', ui-sans-serif, system-ui,
-               -apple-system, 'Segoe UI', Roboto, sans-serif;
+  /* Plex, not Pixelify. The pixel face set "35%" as something nearly everybody
+     reads as "3S%", and the body face is where every price, odds and name in the
+     game is. The signage, the figures and the art are still on the grid, which
+     is where the look lives. */
+  --font-body: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system,
+               'Segoe UI', Roboto, sans-serif;
   --font-mono: 'VT323', 'IBM Plex Mono', ui-monospace, 'SF Mono',
                Menlo, Consolas, monospace;
   /* Long-form reading, and only that.
@@ -290,8 +294,8 @@ html, body {
   background: var(--concrete-deep);
   color: var(--bone);
   font-family: var(--font-body);
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 15px;
+  line-height: 1.45;
   /* SemiBold is the DEFAULT here, and the light cut is the exception, which is
      the opposite of how a stylesheet usually reads. The reason is what this
      interface is mostly made of: not paragraphs but captions — the reason
@@ -301,8 +305,10 @@ html, body {
      it, and side by side at 3x the SemiBold is plainly easier to read for
      about 2% more width. Above 13px, and at full contrast, that reverses —
      the heavy cut starts to fill in its own counters — so the primary copy
-     asks for 400 back, in one list, below. */
-  font-weight: 600;
+     asks for 400 back, in one list, below.
+
+     That was the pixel face. The body is a drawn one now and wants 400. */
+  font-weight: 400;
   /* Never smooth a bitmap face. This is the same rule the sprites get from
      `image-rendering: pixelated`, said to the text rasteriser.
 
@@ -316,8 +322,7 @@ html, body {
      crispness everywhere else is the size discipline in the type block above:
      put the design pixel on a whole device pixel and there is nothing left
      for the rasteriser to feather. */
-  -webkit-font-smoothing: none;
-  font-smooth: never;
+  -webkit-font-smoothing: antialiased;
   /* No ligatures, anywhere, ever. Pixelify Sans ships an `fl` that is a single
      solid glyph, and at 14px on a dark panel it reads as a capital A: the
      build panel said "Excavate Aoor 46" and "Digging Aoor 46 needs 92 scrap",
