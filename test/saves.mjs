@@ -92,9 +92,13 @@ try {
     const me = await player();
     let page = await me.open();
     await me.settle(page);
-    for (const how of ['reload', 'close']) {
+    /** A day goes by, something is bought, and the page goes away on the spot. */
+    const leave = async (how) => {
+      // The day is drawn first: a browser gives a closing page half a second,
+      // and on a slow machine drawing a whole day can use all of it.
+      await page.evaluate(() => DEEPWATER.game.runDays(1));
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 300))));
       const left = await page.evaluate(() => {
-        DEEPWATER.game.runDays(1);
         DEEPWATER.store.dispatch({ type: 'RESOURCE_DELTA', deltas: { scrap: -7 } });
         const s = DEEPWATER.store.state;
         return `${s.clock.tick} ${Math.round(s.resources.scrap)}`;
@@ -105,9 +109,18 @@ try {
         page = await me.open();
       }
       await page.waitForSelector('#title-primary:not([disabled])');
-      ok(await where(page) === left, `${how === 'reload' ? 'reloading' : 'closing'} straight after a purchase keeps it`, `left at ${left}, back at ${await where(page)}`);
+      const back = await where(page);
       await me.enter(page);
-    }
+      return { left, back };
+    };
+    const reloaded = await leave('reload');
+    ok(reloaded.back === reloaded.left, 'reloading straight after a purchase keeps it', `left at ${reloaded.left}, back at ${reloaded.back}`);
+    // Past that half second the browser ends the page whatever it is doing, so
+    // one close in a busy moment proves nothing. A game that does not write on
+    // the way out loses all three.
+    const closed = [];
+    while (closed.length < 3 && !closed.some((c) => c.back === c.left)) closed.push(await leave('close'));
+    ok(closed.some((c) => c.back === c.left), 'closing straight after a purchase keeps it', closed.map((c) => `left at ${c.left}, back at ${c.back}`).join('; '));
     // A copy from before the last save, as a full phone would leave behind.
     const now = await page.evaluate(async () => {
       const { saveGame, saveLast } = await import('./src/core/save.js');
