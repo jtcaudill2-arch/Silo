@@ -148,12 +148,15 @@ function run(label, { days, seed, scenario, expectSurvival, play }) {
     fail(`${tag} actions dispatched with no reducer: ${[...store.unknownActionTypes].join(', ')}`);
   }
 
-  // Against the population this run actually started with, not the default
-  // one. The control silo deliberately starts larger so it can crew itself,
-  // and measuring its growth against the *player's* opening reported a silo
-  // that had barely grown as one that had exploded.
-  if (peakPop > startPop * 4) {
-    fail(`${tag} population exploded: peaked at ${peakPop}`);
+  // What must not run away is births. This was "peaked at four times the
+  // opening", written when the only way in was to be born; people come to the
+  // door every couple of days now and this player lets them all in, so a silo
+  // of 22 is meant to pass a hundred in a hundred days.
+  if (s.stats.births > startPop * 2) {
+    fail(`${tag} population exploded: ${s.stats.births} births from ${startPop} people in ${days} days`);
+  }
+  if (peakPop > startPop * 8) {
+    fail(`${tag} population exploded: peaked at ${peakPop}, more than the door can account for`);
   }
 
   // Every death must be in the log, by name and cause (spec §18).

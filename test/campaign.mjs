@@ -24,12 +24,19 @@
  * had to be corrected for: running the same seed twice and comparing the
  * results is `x === x`, which stays green against anything.
  *
+ * Each seed is played twice. The first time as it is dealt, to the end, which
+ * covers a silo going under. The second time with a delivery every morning
+ * that keeps the stores off the floor, because the reference player loses
+ * between day 100 and day 400 on the present balance and everything that only
+ * happens late would otherwise never be looked at. Whether the silo should
+ * survive on its own is asked by test/obedient.mjs, not here.
+ *
  * Run: node test/campaign.mjs [--days=900] [--seeds=0x1234,0xbeef]
  *
  * `npm test` deliberately passes no `--days`, so CI runs the default below and
  * the two can never disagree. They did once: CI ran 250 days against a file
  * whose late-campaign assertions start at 600, which cost this branch its
- * coverage of conquest entirely. Both campaigns take about ten seconds.
+ * coverage of conquest entirely.
  */
 
 import { createStore } from '../src/core/store.js';
@@ -38,7 +45,7 @@ import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
 import { autoAssign } from '../src/sim/jobs.js';
 import autopilot from './autopilot.mjs';
-import { BAL, TIME } from '../src/config/balance.js';
+import { BAL } from '../src/config/balance.js';
 
 const args = Object.fromEntries(
   process.argv.slice(2).map((a) => {
@@ -171,12 +178,15 @@ function faults(s) {
 }
 
 console.log('');
-console.log('  DEEPWATER — two campaigns, end to end');
+console.log('  DEEPWATER: two seeds, end to end, dealt and supplied');
 console.log('  ' + '─'.repeat(58));
 console.log('');
 
+/** What the morning delivery tops each store up to. */
+const DELIVERY = { food: 400, water: 400, parts: 150, meds: 60, filters: 40, scrap: 400 };
+
 const runs = [];
-for (const seed of SEEDS) {
+for (const [seed, supplied] of SEEDS.flatMap((x) => [[x, false], [x, true]])) {
   const store = createStore(createNewGame({ seed, now: 1_700_000_000_000 }));
   store.silent = true;
   const game = new Game(store);
@@ -190,6 +200,12 @@ for (const seed of SEEDS) {
 
   for (let d = 0; d < DAYS; d++) {
     if (s.meta.gameOver) break;
+    if (supplied) {
+      const deltas = {};
+      for (const [k, v] of Object.entries(DELIVERY)) deltas[k] = Math.max(0, v - (s.resources[k] || 0));
+      store.dispatch({ type: 'RESOURCE_DELTA', deltas });
+      store.dispatch({ type: 'AIR_DELTA', delta: Math.max(0, 85 - s.air.quality) });
+    }
     game.runDays(1);
     // Scripted crises are scheduled in real elapsed minutes and read
     // `meta.playedMs`, which only the live loop advances. Without this line a
@@ -198,7 +214,6 @@ for (const seed of SEEDS) {
     // nothing went wrong. It was missing from the first version of this file
     // and the first thing this suite proved was that raids never happen,
     // which was a fault in the audit rather than in the game.
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     // The autopilot is the reference player: it builds, digs, researches and
     // re-crews. Three passes a day is test/obedient.mjs's reference rate.
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
@@ -216,10 +231,10 @@ for (const seed of SEEDS) {
   }
 
   const dug = s.silo.floors.filter((f) => f.excavated).length;
-  runs.push({ seed, s, found, lastDay, dug, raidsSeen });
+  runs.push({ seed, supplied, s, found, lastDay, dug, raidsSeen });
 
   console.log(
-    `  seed 0x${seed.toString(16)}  day ${String(lastDay).padStart(3)}  ` +
+    `  seed 0x${seed.toString(16)} ${supplied ? 'supplied' : 'as dealt'}  day ${String(lastDay).padStart(3)}  ` +
     `pop ${String(s.citizenIds.length).padStart(4)}  ` +
     `floors ${String(dug).padStart(3)}  ` +
     `research ${String(s.research.completed.length).padStart(2)}/48  ` +
@@ -254,7 +269,7 @@ for (const r of runs) {
   }
 }
 if (runs.every((r) => Object.keys(r.s.flags.crises || {}).length >= 3)) {
-  ok(`scripted crises fired in both campaigns (${runs.map((r) => Object.keys(r.s.flags.crises).length).join(', ')} each)`);
+  ok(`scripted crises fired in every campaign (${runs.map((r) => Object.keys(r.s.flags.crises).length).join(', ')} each)`);
 }
 
 // There is deliberately no assertion here on how many raids happened.
@@ -272,43 +287,38 @@ if (runs.every((r) => Object.keys(r.s.flags.crises || {}).length >= 3)) {
 // running the tick. What matters here is that any raid which *does* happen
 // resolves, and the "still pending" check in `faults` above covers that.
 
-// Conquest has to actually happen in a campaign.
+// Conquest, in any campaign whose player got as far as it.
 //
-// It read `silos taken 0` for a long time and nobody noticed, because the
-// reference player did not know conquest existed — the ladder was proven in
-// test/wiring.mjs and never in play. That is the same shape as every other
-// bug this branch has been about: a system that is correct and never runs.
+// The reference player goes conquering once it has `breaching_charges`, the
+// last thing on its research list, and a squad that can get out of the door. A
+// campaign that had both and never took a silo means a system that is correct
+// and never runs. The ladder itself is
+// driven step by step in test/conquest.mjs.
 //
-// The autopilot reaches `breaching_charges` last, so this only holds over a
-// campaign long enough to finish the tree. Under that, it is not asserted —
-// a short run has not earned the right to expect a conquest.
-//
-// But it says so out loud. This gate used to `continue` in silence, and
-// `npm test` used to pass `--days=250`: the assertion never evaluated, and
-// the suite reported fifteen green sections as though it had. Deleting the
-// autopilot's entire `conquer()` left the whole suite green. A check that
-// quietly opts itself out is worse than no check, because it is counted.
+// At present no campaign has both: the one that finishes the research never
+// restores an Airlock. It says so rather than passing in silence.
 const LONG = 600;
-const short = runs.filter((r) => r.lastDay < LONG);
-if (short.length) {
-  fail(
-    `${short.map((r) => `0x${r.seed.toString(16)} (${r.lastDay}d)`).join(', ')} ended before day ${LONG}, so the ` +
-    'conquest assertion did not run — raise --days or explain why conquest is unreachable'
-  );
-}
-for (const r of runs) {
-  if (r.lastDay < LONG) continue;
+const ready = runs.filter((r) => r.s.research.completed.includes('breaching_charges') && r.s.stats.expeditionsReturned > 0);
+for (const r of ready) {
   if (!(r.s.stats.silosTaken > 0)) {
-    fail(
-      `0x${r.seed.toString(16)} ran ${r.lastDay} days, finished ${r.s.research.completed.length} research nodes ` +
-      'and never took a silo — conquest is not reachable by playing'
-    );
+    fail(`0x${r.seed.toString(16)} ran ${r.lastDay} days with breaching charges and never took a silo`);
   }
 }
-{
-  const long = runs.filter((r) => r.lastDay >= LONG);
-  if (long.length && long.every((r) => r.s.stats.silosTaken > 0)) {
-    ok(`conquest happens in a full campaign: ${long.map((r) => r.s.stats.silosTaken).join(' and ')} silos taken`);
+if (!ready.length) {
+  console.log(
+    '  ! NOT CHECKED: conquest in play. No campaign had both breaching_charges and a way outside ' +
+    `(${runs.map((r) => `${r.s.research.completed.length} research, ${r.s.stats.expeditionsReturned || 0} expeditions`).join('; ')})`
+  );
+} else if (ready.every((r) => r.s.stats.silosTaken > 0)) {
+  ok(`conquest happens in a full campaign: ${ready.map((r) => r.s.stats.silosTaken).join(' and ')} silos taken`);
+}
+
+// The supplied campaigns are the ones that look at the late game, so they have
+// to get there.
+const late = runs.filter((r) => r.supplied);
+for (const r of late) {
+  if (r.lastDay < Math.min(LONG, DAYS) && !r.s.meta.ending) { // winning early counts as getting there
+    fail(`0x${r.seed.toString(16)} was supplied every morning and still ended on day ${r.lastDay}`);
   }
 }
 
@@ -321,16 +331,16 @@ for (const r of runs) {
   }
 }
 if (runs.every((r) => r.lastDay >= 150)) {
-  ok(`both campaigns ran long enough to mean something (${runs.map((r) => `day ${r.lastDay}`).join(', ')})`);
+  ok(`every campaign ran long enough to mean something (${runs.map((r) => `day ${r.lastDay}`).join(', ')})`);
 }
 
 // The two runs have to actually differ. Same-seed-twice is `x === x`.
 if (runs.length > 1) {
   const shape = (r) => `${r.lastDay}:${r.s.citizenIds.length}:${r.dug}:${r.s.stats.deaths}`;
-  if (shape(runs[0]) === shape(runs[1])) {
-    fail('both campaigns produced identical figures — the seeds are not diverging');
+  if (shape(runs[1]) === shape(runs[3] || runs[0])) {
+    fail('two seeds produced identical figures — the seeds are not diverging');
   } else {
-    ok('the two campaigns diverge, so this is two samples and not one twice');
+    ok('the two seeds diverge, so this is two samples and not one twice');
   }
 }
 

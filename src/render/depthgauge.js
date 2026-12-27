@@ -11,9 +11,9 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { getRoom } from '../data/rooms.js';
-import { PALETTE, getPlacement } from './canvas.js';
-import { withAlpha, mix } from './floors.js';
+import { PALETTE } from './canvas.js';
+import { withAlpha } from './floors.js';
+import { isLit } from './lit.js';
 
 const BAR_H = BAL.render.depthGaugeBarHeight;
 
@@ -30,6 +30,7 @@ export class DepthGauge {
     this.alerts = new Map(); // floor -> {kind, until}
     this._bind();
     this.resize();
+    new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
   get state() {
@@ -38,11 +39,16 @@ export class DepthGauge {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.w = Math.max(1, Math.round(rect.width));
-    this.h = Math.max(1, Math.round(rect.height));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(rect.width));
+    const h = Math.max(1, Math.round(rect.height));
+    if (dpr === this.dpr && w === this.w && h === this.h) return;
+    this.dpr = dpr;
+    this.w = w;
+    this.h = h;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
+    if (this.time) this.render(0);
   }
 
   /**
@@ -99,8 +105,8 @@ export class DepthGauge {
     ctx.fillStyle = PALETTE.concreteDeeper;
     ctx.fillRect(0, 0, this.w, this.h);
 
-    const left = 5;
-    const right = this.w - 5;
+    const left = 3;
+    const right = this.w - 3;
     const barW = right - left;
 
     // ---- the column -------------------------------------------------------
@@ -122,34 +128,10 @@ export class DepthGauge {
       ctx.fillStyle = base;
       ctx.fillRect(left, y, barW, barH);
 
-      if (filled > 0) {
-        const lit = running / Math.max(1, filled);
-        ctx.fillStyle = mix(PALETTE.concrete, PALETTE.sodium, 0.25 + lit * 0.75);
-        ctx.fillRect(left, y, barW * (filled / BAL.silo.slotsPerFloor), barH);
-      }
-    }
-
-    // ---- where the thing being placed could go ----------------------------
-    //
-    // A hundred and forty-four floors do not fit on a phone screen and fourteen barely do,
-    // so "which floors will take this" was a question you could only answer by
-    // dragging. The rail already knows the whole silo at once; while a
-    // building is being placed it says which floors have room, and marks the
-    // floors that offer a merge — the one placement that is better than the
-    // others rather than merely different.
-    const placing = getPlacement();
-    if (placing) {
-      for (const [n, slots] of placing.bays) {
-        const y = pad + (n - 1) * step;
-        let merges = false;
-        for (const side of slots.values()) if (side) merges = true;
-        ctx.fillStyle = withAlpha(PALETTE.sodium, merges ? 0.9 : 0.3);
-        ctx.fillRect(left, y, merges ? barW : Math.max(2, barW * 0.35), barH);
-        if (merges) {
-          ctx.fillStyle = PALETTE.sodium;
-          ctx.fillRect(0, y - 1, 2, barH + 2);
-          ctx.fillRect(this.w - 2, y - 1, 2, barH + 2);
-        }
+      // Rooms with the lights on, out of the whole width of the level.
+      if (running > 0) {
+        ctx.fillStyle = PALETTE.sodium;
+        ctx.fillRect(left, y, Math.max(2, barW * (running / BAL.silo.slotsPerFloor)), barH);
       }
     }
 
@@ -212,6 +194,8 @@ export class DepthGauge {
 
   _bind() {
     let dragging = false;
+    // On the host, which reaches a thumb's width past the rail (see styles.css).
+    const host = this.canvas.parentElement || this.canvas;
     /**
      * `live` is a finger still on the glass: the camera goes exactly where the
      * gauge says, immediately and unrounded. A tap is the other case — there
@@ -223,23 +207,22 @@ export class DepthGauge {
       const y = e.clientY - rect.top;
       const exact = this.exactFloorAtY(y);
       this.silo.focusFloor(live ? exact : this.floorAtY(y), live);
-      this.canvas.parentElement?.setAttribute('aria-valuenow', String(Math.round(exact)));
+      host.setAttribute('aria-valuenow', String(Math.round(exact)));
     };
-    this.canvas.addEventListener('pointerdown', (e) => {
+    host.addEventListener('pointerdown', (e) => {
       dragging = true;
-      this.canvas.setPointerCapture?.(e.pointerId);
+      host.setPointerCapture?.(e.pointerId);
       jump(e, true);
     });
-    this.canvas.addEventListener('pointermove', (e) => dragging && jump(e, true));
-    this.canvas.addEventListener('pointerup', (e) => {
+    host.addEventListener('pointermove', (e) => dragging && jump(e, true));
+    host.addEventListener('pointerup', (e) => {
       dragging = false;
-      this.canvas.releasePointerCapture?.(e.pointerId);
+      host.releasePointerCapture?.(e.pointerId);
     });
-    this.canvas.addEventListener('pointercancel', () => (dragging = false));
+    host.addEventListener('pointercancel', () => (dragging = false));
 
     // Keyboard: the gauge is a slider, so arrows move a floor at a time.
-    const host = this.canvas.parentElement;
-    host?.addEventListener('keydown', (e) => {
+    host.addEventListener('keydown', (e) => {
       const cur = Number(host.getAttribute('aria-valuenow') || 1);
       let next = cur;
       if (e.key === 'ArrowDown') next = cur + 1;
@@ -267,7 +250,7 @@ function floorOccupancy(state, floor) {
     if (counted.has(id)) continue;
     counted.add(id);
     const room = state.silo.rooms[id];
-    if (room && room.powered) running += room.width;
+    if (room && isLit(state, room)) running += room.width;
   }
   return { filled, running };
 }

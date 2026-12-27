@@ -11,9 +11,8 @@
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { siloDef, ARCHETYPES, PLAYER_SILO_ID } from '../data/silos.js';
-import { playerPower, specialtyResource, inRange } from './world.js';
+import { playerPower, specialtyResource } from './world.js';
 import { readySquads } from './military.js';
-import { unlocked } from './unlocks.js';
 
 const D = BAL.diplomacy;
 
@@ -24,6 +23,8 @@ const VALUE = {
   food: 1.0, water: 0.7, scrap: 0.8, parts: 3.0, alloy: 5.0, meds: 4.0,
   ammo: 2.0, fuel: 2.2, filters: 2.4, ore: 1.6, coolant: 3.0, chits: 1.0,
 };
+
+export const valueOf = (key) => VALUE[key] ?? 1;
 
 export function bundleValue(bundle) {
   let total = 0;
@@ -144,7 +145,7 @@ export const ACTIONS = [
   { id: 'hail', label: 'Hail', desc: 'Open a channel. Costs nothing but the transmission.', needs: 'none' },
   { id: 'gift', label: 'Send a gift', desc: 'Give something and ask for nothing. Buys reputation.', needs: 'radio', give: true },
   { id: 'trade', label: 'Propose a trade', desc: 'A one-off exchange.', needs: 'radio', give: true, want: true },
-  { id: 'share_intel', label: 'Share intel', desc: 'Hand over what your expeditions found.', needs: 'radio' },
+  { id: 'share_intel', label: 'Share intel', desc: 'Hand over one piece of survey data your expeditions found.', needs: 'radio' },
   { id: 'trade_agreement', label: 'Trade agreement', desc: 'A recurring exchange, every few days.', needs: 'trade', give: true, want: true },
   { id: 'nap', label: 'Non-aggression pact', desc: 'Neither silo raids the other.', needs: 'radio' },
   { id: 'defense_pact', label: 'Defence pact', desc: 'If either is attacked, the other comes. Both ways.', needs: 'trade' },
@@ -179,17 +180,52 @@ export function hasTreaty(silo, kind, withId) {
   return (silo.treaties || []).some((t) => t.kind === kind && (withId === undefined || t.with === withId));
 }
 
+/**
+ * Why a message cannot go out right now, or null. Everything that is not about
+ * whether they would say yes: a silo answers one message of a kind at a time,
+ * survey data has to be found before it can be handed over, and nobody sends a
+ * hundred alloy for a thank-you.
+ */
+export function refusal(state, silo, action, offer = {}) {
+  if (silo.status === 'collapsed') return 'Nobody answers there.';
+  const wait = (silo.asked?.[action] ?? -Infinity) + (D.cooldownDays[action] ?? 0) - state.clock.day;
+  if (wait > 0) return `They have not answered your last message. Try in ${wait} day${wait === 1 ? '' : 's'}.`;
+  if (action === 'share_intel' && (state.stats?.intel || 0) < 1) {
+    return 'You have nothing to tell them. Expeditions bring back survey data.';
+  }
+  for (const [k, v] of Object.entries(offer.give || {})) {
+    if ((state.resources[k] || 0) < v) return `You do not have ${v} ${k}.`;
+  }
+  const ask = bundleValue(offer.want);
+  if (ask > 0 && ask > bundleValue(offer.give) * D.maxAskRatio) return 'You are asking for far more than you are offering.';
+  return null;
+}
+
+/** Good standing earned today, held to what one day can earn. */
+function earn(state, silo, amount) {
+  const day = state.clock.day;
+  const today = silo.earned?.day === day ? silo.earned.amount : 0;
+  const got = Math.max(0, Math.min(amount, D.maxReputationPerDay - today));
+  return [
+    { type: 'SILO_REPUTATION', siloId: silo.id, amount: got },
+    { type: 'SILO_PATCH', siloId: silo.id, patch: { earned: { day, amount: today + got } }, emit: false },
+  ];
+}
+
 /** Perform a diplomatic action. Returns actions. */
 export function perform(state, siloId, action, offer = {}) {
   const silo = state.world.silos[siloId];
-  if (!silo) return [];
+  if (!silo || refusal(state, silo, action, offer)) return [];
   const day = state.clock.day;
   const out = [];
+  const asked = { ...(silo.asked || {}), [action]: day };
 
   const full = { action, give: offer.give || {}, want: offer.want || {} };
 
   // Hostile actions don't get evaluated — you're telling them, not asking.
   if (action === 'war') {
+    if (hasTreaty(silo, 'war', PLAYER_SILO_ID)) return [];
+    out.push({ type: 'SILO_TREATY', siloId, removeAll: true, with: PLAYER_SILO_ID });
     out.push({ type: 'SILO_TREATY', siloId, treaty: { kind: 'war', with: PLAYER_SILO_ID, since: day }, add: true });
     out.push({ type: 'SILO_PATCH', siloId, patch: { contact: 'war' } });
     out.push({ type: 'SILO_REPUTATION', siloId, amount: -50 });
@@ -215,7 +251,7 @@ export function perform(state, siloId, action, offer = {}) {
       out.push({ type: 'SILO_REPUTATION', siloId, amount: -8 });
       out.push(remember(silo, { day, kind: 'threatened', weight: -8, text: 'Silo 12 tried to lean on us.' }));
     }
-    out.push({ type: 'SILO_PATCH', siloId, patch: { lastOffer: { day, action, accepted: false } } });
+    out.push({ type: 'SILO_PATCH', siloId, patch: { asked, lastOffer: { day, action, accepted: false } } });
     return out;
   }
 
@@ -237,7 +273,7 @@ export function perform(state, siloId, action, offer = {}) {
       for (const [k, v] of Object.entries(full.give)) deltas[k] = -v;
       const value = bundleValue(full.give);
       out.push({ type: 'RESOURCE_DELTA', deltas });
-      out.push({ type: 'SILO_REPUTATION', siloId, amount: value * D.giftRepPerValue });
+      out.push(...earn(state, silo, value * D.giftRepPerValue));
       out.push(remember(silo, { day, kind: 'gift', weight: value * 0.02, text: 'Silo 12 sent us something for nothing.' }));
       out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} accepted the gift.` } });
       break;
@@ -248,7 +284,7 @@ export function perform(state, siloId, action, offer = {}) {
       for (const [k, v] of Object.entries(full.give)) deltas[k] = (deltas[k] || 0) - v;
       for (const [k, v] of Object.entries(full.want)) deltas[k] = (deltas[k] || 0) + v;
       out.push({ type: 'RESOURCE_DELTA', deltas });
-      out.push({ type: 'SILO_REPUTATION', siloId, amount: D.tradeRepPerDeal });
+      out.push(...earn(state, silo, D.tradeRepPerDeal));
       out.push({ type: 'SILO_PATCH', siloId, patch: { contact: silo.contact === 'radio' ? 'trade' : silo.contact } });
       out.push(remember(silo, { day, kind: 'honored', weight: 2, text: 'We traded with Silo 12 and it went fine.' }));
       out.push({ type: 'STAT_BUMP', stats: { tradesCompleted: 1 } });
@@ -258,7 +294,8 @@ export function perform(state, siloId, action, offer = {}) {
     }
 
     case 'share_intel':
-      out.push({ type: 'SILO_REPUTATION', siloId, amount: 6 });
+      out.push(...earn(state, silo, D.intelReputation));
+      out.push({ type: 'STAT_BUMP', stats: { intel: -1 } });
       out.push(remember(silo, { day, kind: 'gift', weight: 3, text: 'Silo 12 shared survey data.' }));
       out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} took the survey data and thanked you for it.` } });
       break;
@@ -280,7 +317,7 @@ export function perform(state, siloId, action, offer = {}) {
       const kind = action === 'nap' ? 'nap' : action === 'defense_pact' ? 'defense' : 'alliance';
       out.push({ type: 'SILO_TREATY', siloId, add: true, treaty: { kind, with: PLAYER_SILO_ID, since: day } });
       out.push({ type: 'SILO_PATCH', siloId, patch: { contact: kind === 'alliance' ? 'allied' : 'trade' } });
-      out.push({ type: 'SILO_REPUTATION', siloId, amount: 10 });
+      out.push(...earn(state, silo, 10));
       out.push({
         type: 'LOG',
         entry: {
@@ -317,13 +354,13 @@ export function perform(state, siloId, action, offer = {}) {
       break;
 
     case 'peace':
-      out.push({ type: 'SILO_TREATY', siloId, remove: 'war' });
+      out.push({ type: 'SILO_TREATY', siloId, remove: 'war', with: PLAYER_SILO_ID });
       out.push({ type: 'SILO_PATCH', siloId, patch: { contact: 'radio' } });
       out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} has agreed to stop. For now.` } });
       break;
   }
 
-  out.push({ type: 'SILO_PATCH', siloId, patch: { lastOffer: { day, action, accepted: true } } });
+  out.push({ type: 'SILO_PATCH', siloId, patch: { asked, lastOffer: { day, action, accepted: true } } });
   return out;
 }
 
@@ -381,7 +418,7 @@ export function simulateTick(state) {
     // the diplomacy tick runs every three days and the agreement runs every
     // four, so an exact-match test silently skips most payments.
     for (const t of silo.treaties || []) {
-      if (t.kind !== 'trade_agreement') continue;
+      if (t.kind !== 'trade_agreement' || silo.status === 'collapsed') continue;
       const due = t.nextDay ?? t.since + (t.everyDays || 4);
       if (day < due) continue;
       const deltas = {};
@@ -399,7 +436,7 @@ export function simulateTick(state) {
         );
         actions.push({
           type: 'LOG',
-          entry: { kind: 'diplomacy', text: `The standing agreement with ${silo.name} has lapsed — you could not deliver.` },
+          entry: { kind: 'diplomacy', text: `The standing agreement with ${silo.name} has lapsed. You could not deliver.` },
         });
         continue;
       }
@@ -415,107 +452,13 @@ export function simulateTick(state) {
     }
 
     // Allies call you in. Refusing is expensive and public.
-    if (hasTreaty(silo, 'alliance') && rng.chance(0.05)) {
+    if (silo.status !== 'collapsed' && hasTreaty(silo, 'alliance', PLAYER_SILO_ID) && rng.chance(D.callToArmsChance)) {
       actions.push({
         type: 'WORLD_EVENT_QUEUE',
         event: { kind: 'call_to_arms', siloId: silo.id, day: day + 1 },
       });
     }
 
-  }
-
-  // ---- who comes for Silo 12 ---------------------------------------------
-  //
-  // Its own pass, outside the loop above, because that loop skips any silo
-  // with `contact === 'none'` — which is right for treaties, tribute and
-  // calls to arms, all of which need somebody on the other end of a radio,
-  // and wrong for this. A raiding party does not need an introduction.
-  //
-  // Measured before it was moved: 840 of 1,000 aggressive-silo days over a
-  // 500-day campaign were skipped for no contact — 84% of the opportunity —
-  // and both aggressive silos in the world table read `contact: 'none'` by
-  // day 500. The clause written for a peaceful player was gated on the
-  // peaceful player having made friends first.
-  //
-  // The early game is protected by the condition rather than by the gate: the
-  // opportunity clause needs `playerPower.economy` past `raidTemptEconomy`,
-  // which is about eighteen rooms, and a silo that small is not worth the
-  // walk. Learning that a silo exists because it robbed you is a fair way to
-  // meet the neighbours.
-  // Why anyone comes for Silo 12. Two reasons, and the second one is new.
-  //
-  // The first — a grudge — was the only one, and it never happened. Measured
-  // over a 400-day campaign the worst reputation any silo reached was -15,
-  // and over 300 days of *deliberately* antagonising The Anvil (repeated
-  // approach runs, each failure worth `scoutFailAlertRep`) it reached -23.
-  // The gate was -40, and only two silos of twenty have the aggression to
-  // pass the second clause at all. So the dynamic raid was unreachable by
-  // every playstyle, and the only raid a player ever saw in a whole
-  // campaign was the scripted probe on day 26.
-  //
-  // That did not matter while `world.pendingRaid` was written and never
-  // read. It matters now that sim/raid.js resolves it: a defence mechanic
-  // that fires once per campaign, before the player can have formed a
-  // squad, is a mechanic the player never gets to use.
-  //
-  // The second reason is the one The Anvil's own entry in data/silos.js has
-  // always described — "Raids openly and keeps a ledger of who has not paid
-  // yet" — which is not a grudge, it is a business. A silo that is fat and
-  // lightly held gets visited whether or not it has given offence. That is
-  // what makes keeping a squad at home a standing decision rather than a
-  // reaction, and it is the only clause a peaceful player will ever meet.
-  const me = playerPower(state);
-  // Worth robbing, and cheap to rob. Both halves matter: a poor silo is not
-  // worth the walk, and a well-defended one is somebody else's problem.
-  const fat = me.economy >= D.raidTemptEconomy;
-  const soft = me.military <= D.raidTemptMilitary;
-  const opportunity = fat && soft;
-  // Nobody raids a silo that cannot answer the door.
-  //
-  // The comment above has said since Phase 6 that a raid landing "before the
-  // player can have formed a squad is a mechanic the player never gets to
-  // use", and nothing enforced it. Measured on three campaigns, all three
-  // took their first raid on **day 26**, with `squadIds.length === 0` — the
-  // Squads panel had not been earned yet on any of them. That is stores and
-  // people lost to a fight that was unanswerable by construction.
-  //
-  // The gate is "can have a squad", not "has one". Gating on having one would
-  // mean a player who never forms a squad is never raided, which turns the
-  // whole threat off for exactly the people it is aimed at; gating on the
-  // Squads panel being earned means the means exist, and leaving the door open
-  // is then a decision rather than an ambush.
-  //
-  // No settling window on top, and none is needed: the event is queued for
-  // `day + 2..5` and `raid.graceDays` adds another, so the earliest a raid can
-  // land is three days after the silo could first have crewed a squad, and the
-  // latest is six. That is the runway, and it is already here.
-  //
-  // A guard on the loop, not a return: everything below it still has to run.
-  // Returning here skipped the `MEMORY_DECAY` push at the end of this
-  // function, so every silo in the world remembered every slight for ever —
-  // caught by test/world.mjs, which says so in one line.
-  for (const silo of unlocked(state, 'military') ? Object.values(state.world.silos) : []) {
-    if (silo.id === PLAYER_SILO_ID) continue;
-    if (silo.status === 'collapsed') continue;
-    // A silo you have taken does not put a raiding party on your airlock.
-    //
-    // This tested `status`, and `SATELLITE_ADD` writes `status: 'satellite'`,
-    // so it looked covered. It was not: `world.js` recomputes `status` from
-    // stability for every silo that is not collapsed, and overwrites it with
-    // 'stable' on the very next world day. `contact` is the field that
-    // survives, and it is the one the radio panel reads. Measured before the
-    // fix: The Anvil, garrisoned and contented at order 92.6, robbed its
-    // owner on day 51.
-    if (silo.contact === 'satellite') continue;
-    if (!(silo.disposition.aggression > D.raidAggression)) continue;
-    if (hasTreaty(silo, 'nap') || hasTreaty(silo, 'alliance')) continue;
-    const grudge = silo.reputation < D.raidGrudgeReputation;
-    if (!(grudge || opportunity)) continue;
-    if (!rng.chance(grudge ? D.raidChanceGrudge : D.raidChanceOpportunity)) continue;
-    actions.push({
-      type: 'WORLD_EVENT_QUEUE',
-      event: { kind: 'raid', siloId: silo.id, day: day + rng.int(2, 5) },
-    });
   }
 
   actions.push({ type: 'MEMORY_DECAY', rate: D.memoryDecayPer10Days / 10, emit: false });
@@ -552,12 +495,12 @@ export const CONQUEST_STAGES = [
   {
     id: 'breach',
     name: 'Breach',
-    desc: `The whole garrison at the door. Forcing it opens their storerooms — about ${Math.round(BAL.conquest.sack.breachShare * 100)}% of what they hold. Needs breaching charges, ${BAL.conquest.breachSquadsRequired}+ crewed squads and tier-${BAL.conquest.breachSuitTier} suits.`,
+    desc: `The whole garrison at the door. Forcing it opens their storerooms, about ${Math.round(BAL.conquest.sack.breachShare * 100)}% of what they hold. Needs breaching charges, ${BAL.conquest.breachSquadsRequired}+ crewed squads and tier-${BAL.conquest.breachSuitTier} suits.`,
   },
   {
     id: 'hold',
     name: 'Hold',
-    desc: `${BAL.conquest.holdCombats} floor fights on one load-out, no resupply. Winning them all takes the silo, the rest of its stores and whatever is in its archive — then ${BAL.conquest.holdGarrisonDays} days of garrison or they throw you out.`,
+    desc: `${BAL.conquest.holdCombats} floor fights on one load-out, no resupply. Winning them all takes the silo, the rest of its stores and whatever is in its archive. Then ${BAL.conquest.holdGarrisonDays} days of garrison, or they throw you out.`,
   },
 ];
 
@@ -617,4 +560,4 @@ export function canAdvance(state, siloId) {
   return { ok: false, reason: 'Already taken.' };
 }
 
-export default { evaluate, perform, simulateTick, availableActions, bundleValue, conquestState };
+export default { evaluate, perform, refusal, simulateTick, availableActions, bundleValue, conquestState };

@@ -13,7 +13,6 @@
  * silo is contaminated.
  */
 
-import { BAL } from '../config/balance.js';
 
 let ctx = null;
 let master = null;
@@ -59,6 +58,13 @@ export async function start() {
     console.warn('[audio] could not start:', err);
     return false;
   }
+}
+
+/** Silence the whole graph while the app is hidden, and bring it back. */
+export function suspend(on) {
+  if (!ctx) return;
+  if (on) ctx.suspend().catch(() => {});
+  else ctx.resume().catch(() => {});
 }
 
 export function setMuted(next) {
@@ -271,6 +277,18 @@ export const SFX = {
     setTimeout(() => click(240, 0.2, 0.1), 120);
   },
   upgrade: () => tone(440, 0.12, 0.07, 'square', 880),
+  // Short and quiet: these four happen often.
+  restore: () => {
+    click(1500, 0.04, 0.09);
+    setTimeout(() => tone(330, 0.12, 0.05, 'triangle', 392), 60);
+    setTimeout(() => tone(523, 0.22, 0.05, 'triangle'), 170);
+  },
+  collect: () => click(2200, 0.025, 0.04),
+  decision: () => {
+    tone(587, 0.07, 0.05, 'triangle');
+    setTimeout(() => tone(440, 0.12, 0.05, 'triangle'), 90);
+  },
+  day: () => tone(294, 0.35, 0.035, 'sine', 330),
 
   research: () => {
     tone(880, 0.08, 0.05, 'sine');
@@ -310,6 +328,19 @@ export const SFX = {
   ret: () => {
     tone(330, 0.14, 0.07, 'square');
     setTimeout(() => tone(494, 0.22, 0.07, 'square'), 130);
+  },
+
+  shot: () => click(900 + Math.random() * 900, 0.035, 0.07),
+  hit: () => thud(130, 0.09, 0.1),
+  boom: () => {
+    thud(46, 0.7, 0.3);
+    click(200, 0.25, 0.12);
+  },
+  won: () => {
+    [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.18, 0.08, 'triangle'), i * 110));
+  },
+  lost: () => {
+    [330, 294, 247, 196].forEach((f, i) => setTimeout(() => tone(f, 0.26, 0.08, 'sine'), i * 170));
   },
 
   combat: () => {

@@ -16,8 +16,9 @@ import { getRoom } from '../src/data/rooms.js';
 import { autoAssign } from '../src/sim/jobs.js';
 import {
   canExcavate, startExcavation, canUpgrade, upgrade, canRepair, repair,
-  canShore, shoreFloor, strainedFloors,
+  canShore, shoreFloor, strainedFloors, demolish, restore, refit, siteAt,
 } from '../src/sim/build.js';
+import { fittingWidth, refitOptions } from '../src/sim/forecast.js';
 import { canStart, isComplete } from '../src/sim/research.js';
 import { RESEARCH_LIST } from '../src/data/research.js';
 import { readEnvironment } from '../src/sim/population.js';
@@ -29,7 +30,13 @@ import {
 } from '../src/sim/military.js';
 import { canLaunch, launch, launchConquest, airlockCapacity } from '../src/sim/expedition.js';
 import { canLaunchRun } from '../src/sim/conquest.js';
+import { occupiedFloors, parties, sendParty } from '../src/sim/occupied.js';
 import { PLAYER_SILO_ID } from '../src/data/silos.js';
+import { directiveVerb, TRADE } from '../src/sim/directives.js';
+import { call } from '../src/sim/arrivals.js';
+import { send as sendSortie, targets } from '../src/sim/sorties.js';
+import * as decisions from '../src/sim/decisions.js';
+import { perform } from '../src/sim/diplomacy.js';
 import { canTake, has as doctrineHas } from '../src/sim/doctrine.js';
 import { NODE_LIST as DOCTRINE_NODES } from '../src/data/doctrine.js';
 
@@ -153,6 +160,11 @@ export function autopilot(state) {
         .sort((a, b) => (a.skills.combat || 0) - (b.skills.combat || 0))[0];
       if (worst) actions.push({ type: 'DOCTRINE_COMMEND', id: worst.id });
     }
+  }
+
+  // ---- 0a. a level somebody else is living on: take it when we should win
+  for (const n of occupiedFloors(state)) {
+    if ((parties(state, n)[0]?.ratio || 0) >= 2.5) actions.push(...sendParty(state, n));
   }
 
   // ---- 1. research: always be researching something -------------------
@@ -419,7 +431,7 @@ export function autopilot(state) {
   const emptyPosts = (type) => {
     let gap = 0;
     for (const r of Object.values(state.silo.rooms)) {
-      if (r.type !== type) continue;
+      if (r.type !== type || !inService(r)) continue;
       const def = getRoom(type);
       const live = r.staff.filter((id) => id != null && state.citizens[id]?.status !== 'dead');
       gap += staffSlots(def, r) - live.length;
@@ -448,6 +460,7 @@ export function autopilot(state) {
   // it has never owned is worth another seal in a way a fourth Storage Depot
   // is not.
   let reachingFor = null;
+  let restored = false;
   for (const type of wants) {
     if (getRoom(type)?.staff && count(type) > 0 && (spareCrew <= 0 || emptyPosts(type) > 0)) continue;
     const dead = Object.values(state.silo.rooms)
@@ -464,7 +477,21 @@ export function autopilot(state) {
       continue;
     }
     actions.push(...repair(state, dead.room.id));
+    restored = true;
     break; // one order per pass
+  }
+
+  // Nothing on the list, but people standing about, salvage in the bank and
+  // dark rooms on the level: light whichever is cheapest. Without this the
+  // silo stopped at level 17 with seventy people idle.
+  const flush = !urgent.length && state.resources.scrap > RESERVE * 3;
+  if (!restored && flush) {
+    const any = Object.values(state.silo.rooms)
+      .filter((r) => r.found && r.buildingUntilCycle === 0 && plantCanCarry(r) && (spareCrew > 0 || !getRoom(r.type)?.staff))
+      .map((room) => ({ room, check: canRepair(state, room.id) }))
+      .filter((c) => c.check.ok && !c.check.partial)
+      .sort((a, b) => (a.check.cost.scrap || 0) - (b.check.cost.scrap || 0))[0];
+    if (any) actions.push(...repair(state, any.room.id));
   }
 
   // ---- 3. excavate when bays are running out --------------------------
@@ -482,7 +509,7 @@ export function autopilot(state) {
   // is not a plan.
   const seized = Object.values(state.silo.rooms).filter((r) => !inService(r)).length;
   if (!state.silo.excavating && state.resources.scrap > 400 &&
-      (seized < BAL.directives.hideoutWarnAt || reachingFor)) {
+      (seized < BAL.directives.hideoutWarnAt || reachingFor || state.resources.scrap > RESERVE * 15)) {
     const dig = canExcavate(state);
     if (dig.ok) actions.push(...startExcavation(state));
   }
@@ -500,26 +527,17 @@ export function autopilot(state) {
   //         spend, and completed no research at all because the Laboratory it
   //         had found needed twelve power that never came free.
   //
-  //         `staffSlotsPerLevel` is [1, 1, 2, 2, 3], so ranks 1→2 and 3→4 open
-  //         no new posts: they make the crew already standing there produce
-  //         more. That is exactly the move a short-handed silo has, and it is
-  //         the same reasoning `power_rank` carries in sim/directives.js.
+  //         A rank opens no posts at all: it makes the crew already standing
+  //         there produce more, which is the move a short-handed silo has.
   //
   //         The old gate was `scrap > 80% of cap && chits > 200`. Chits are
   //         trade currency and have nothing to do with whether a rank is worth
   //         buying; the silo above never once satisfied it.
-  const rungSlots = BAL.silo.upgrade.staffSlotsPerLevel;
   const rankable = (r) => {
     const def = getRoom(r.type);
     if (!inService(r) || r.level >= BAL.silo.upgrade.maxLevel || r.upgradingUntilCycle !== 0) return false;
     // A rank on an empty bay buys nothing: output scales with the crew in it.
     if (def?.staff && !(r.staff?.length > 0)) return false;
-    // And never a rung that opens posts the silo cannot fill — at unchanged
-    // crew those rungs are a cut, not an upgrade.
-    if (def?.staff) {
-      const opens = ((rungSlots[r.level] || 1) - (rungSlots[r.level - 1] || 1)) * r.width;
-      if (opens > 0 && spareCrew < opens) return false;
-    }
     return canUpgrade(state, r.id).ok;
   };
   const shortOfPower = gen > 0 && demand > gen * 0.9;
@@ -543,6 +561,8 @@ export function autopilot(state) {
   // expeditions once it can, which is also the only way the harness covers
   // the military and expedition paths at all.
   actions.push(...runSurface(state));
+  // Whoever is at the door, and whatever else is waiting for an answer.
+  actions.push(...answerAll(state));
 
   // ---- 6. keep everyone posted ----------------------------------------
   // Normally that means filling open posts from whoever is idle. But a silo
@@ -638,20 +658,10 @@ export function autopilot(state) {
 /** Kit out a squad and keep it working the near and mid bands. */
 function runSurface(state) {
   const actions = [];
-  const research = state.research.completed;
-  if (!research.includes('env_suit_1')) return actions;
-
-  const hasAirlock = Object.values(state.silo.rooms).some(
-    (r) => r.type === 'airlock' && r.buildingUntilCycle === 0
-  );
-  const hasSuitBay = Object.values(state.silo.rooms).some(
-    (r) => r.type === 'suit_bay' && r.buildingUntilCycle === 0
-  );
-  if (!hasSuitBay || !hasAirlock) return actions; // the build queue handles these
-
-  const hasChemLab = Object.values(state.silo.rooms).some(
-    (r) => r.type === 'chem_lab' && r.buildingUntilCycle === 0
-  );
+  // Restored, not merely found: a dark Airlock on an open level opens nothing.
+  const has = (type) => Object.values(state.silo.rooms).some((r) => r.type === type && inService(r));
+  if (!has('suit_bay') || !has('airlock')) return actions; // the build queue handles these
+  const hasChemLab = has('chem_lab');
 
   // Decontaminate anyone waiting. Skipping is only ever right when no filter
   // is coming — with a chem lab running it is worth waiting a few shifts,
@@ -735,7 +745,16 @@ function runSurface(state) {
     if (yard && green) return actions;
   }
 
-  if (members.length < target) {
+  const suitWaiting = unassignedGear(state, 'suit').length > 0 ||
+    craftableItems(state).some((i) => i.kind === 'suit' && canCraft(state, i.id).ok);
+  // A squad with enough suits to go does not wait for one that is not coming.
+  const bare = members.filter((c) => !c.gear?.suit);
+  if (bare.length && !suitWaiting && members.length - bare.length >= BAL.military.squadMin) {
+    return [...actions, ...bare.map((c) => ({ type: 'SQUAD_MEMBER', squadId, citizenId: c.id, remove: true }))];
+  }
+  // Past the smallest squad that can go out, nobody joins until there is a suit
+  // for them: one person without one keeps everybody else indoors.
+  if (members.length < target && (members.length < BAL.military.squadMin || suitWaiting)) {
     const candidate = employableCitizens(state)
       .filter((c) => c.squadId == null && c.age >= 18 && c.age < 50 && c.health > 60)
       .sort((a, b) => (b.skills.combat || 0) - (a.skills.combat || 0))[0];
@@ -1023,34 +1042,111 @@ function conquer(state) {
   return launchConquest(state, squadId, target.id);
 }
 
-/** First floor with a free bay that this room type is allowed to occupy. */
-function findSpot(state, typeId) {
-  const def = getRoom(typeId);
-  if (!def) return null;
-  for (const floor of state.silo.floors) {
-    if (!floor.excavated) continue;
-    if (def.tierGate) {
-      const tier = BAL.silo.tiers.find((t) => floor.n >= t.from && floor.n <= t.to);
-      const need = BAL.silo.tiers.findIndex((t) => t.key === def.tierGate);
-      const have = BAL.silo.tiers.findIndex((t) => t.key === tier?.key);
-      if (have < need) continue;
-    }
-    // Prefer a bay next to an identical room, so the autopilot merges rather
-    // than scattering — merging is what the layout puzzle rewards.
-    let fallback = null;
-    for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
-      if (floor.slots[slot] != null) continue;
-      const neighbours = [slot - 1, slot + 1]
-        .map((i) => (i >= 0 && i < BAL.silo.slotsPerFloor ? floor.slots[i] : null))
-        .map((id) => (id != null ? state.silo.rooms[id] : null));
-      if (def.canMerge && neighbours.some((r) => r && r.type === typeId && r.width < BAL.silo.merge.maxWidth)) {
-        return { floor: floor.n, slot };
-      }
-      if (fallback === null) fallback = slot;
-    }
-    if (fallback !== null) return { floor: floor.n, slot: fallback };
+// ------------------------------------------------------- the obedient hand ---
+
+/**
+ * What a player's thumb does with a standing order, as actions. The verb comes
+ * from `directiveVerb`, the same table the button on the card uses. An order
+ * that only opens a panel is followed the way that panel offers it, in the
+ * order its buttons stand. Null when there was nothing to press.
+ */
+export function followOrder(state, d) {
+  const v = directiveVerb(state, d);
+  if (!v) return null;
+  switch (v.verb) {
+    case 'excavate': return some(startExcavation(state));
+    case 'restore': return some(restore(state, v.roomId)) || some(repair(state, v.roomId));
+    case 'repair': return some(repair(state, v.roomId));
+    case 'upgrade': return some(upgrade(state, v.roomId));
+    case 'refit': return some(refitFor(state, v));
+    case 'demolish': return some(demolish(state, v.roomId));
+    case 'call': return some(call(state));
+    case 'clear': return some(sendParty(state, v.floor));
+    case 'shore': return some(shoreFloor(state, v.floor));
+    case 'assign': return some(autoAssign(state));
+    case 'research': return [{ type: 'RESEARCH_SET_ACTIVE', active: { id: v.research, progress: 0, cycles: 0 } }];
+    default: return d.blocked || d.wait ? null : some(inThePanel(state, d));
   }
-  return null;
+}
+
+/** The sheet opens on the kind the order asked for, or on the best one there is. */
+function refitFor(state, v) {
+  const target = v.roomId != null ? { roomId: v.roomId } : { floor: v.floor, slot: v.slot };
+  const width = fittingWidth(state, siteAt(state, target));
+  const pick = v.room || refitOptions(state, target, { width }).options.find((o) => o.plan.ok && o.score > 0)?.def.id;
+  return pick ? refit(state, target, pick, { width }) : null;
+}
+
+const some = (actions) => (actions && actions.length ? actions : null);
+
+function inThePanel(state, d) {
+  const M = state.military;
+  const home = M.squadIds.filter((id) => !M.squads[id].deployed);
+  const members = home.flatMap((id) => squadMembers(state, id));
+  const recruit = (squadId, n) => employableCitizens(state)
+    .filter((c) => c.squadId == null && c.health >= 60)
+    .sort((a, b) => (b.skills.combat || 0) - (a.skills.combat || 0))
+    .slice(0, n)
+    .map((c) => ({ type: 'SQUAD_MEMBER', squadId, citizenId: c.id }));
+  const kit = (kind, best) => {
+    const lacking = members.filter((c) => !c.gear?.[kind]).length;
+    if (unassignedGear(state, kind).length >= lacking || !canCraft(state, best).ok) {
+      return equipGroup(state, members.map((c) => c.id));
+    }
+    return craft(state, best);
+  };
+  switch (d.id) {
+    case 'raid':
+      if (!home.length) return formSquad(state);
+      return recruit(home.find((id) => squadMembers(state, id).length < BAL.military.squadMax), 1);
+    case 'squad': return formSquad(state);
+    case 'squad_fill': {
+      const thin = home.find((id) => squadMembers(state, id).length < 4);
+      return recruit(thin, 4 - squadMembers(state, thin).length);
+    }
+    case 'arm': return kit('weapon', 'pipe_gun');
+    case 'suits': return kit('suit', 'suit_1');
+    case 'issue_loot': return equipGroup(state, members.map((c) => c.id));
+    case 'breach_kit': return kit('weapon', 'breaching_carbine');
+    case 'train': return [{ type: 'SQUAD_PATCH', id: home[0], patch: { assignment: 'training' } }];
+    case 'launch': {
+      const band = d.band || 'near';
+      const id = home.find((sq) => canLaunch(state, sq, band).ok);
+      return id == null ? null : launch(state, id, band);
+    }
+    case 'sortie': return sendSortie(state, targets(state).find((t) => t.id === d.target));
+    case 'kit': {
+      const item = getItem(d.item);
+      const want = members.filter((c) => (getItem(state.military.gear[c.gear?.[item.kind]]?.item)?.tier ?? 0) < item.tier).length;
+      const made = unassignedGear(state, item.kind).filter((g) => getItem(g.item).tier >= item.tier).length;
+      return made >= want || (made && !canCraft(state, item.id).ok) ? equipGroup(state, members.map((c) => c.id)) : craft(state, item.id);
+    }
+    case 'trade': return perform(state, d.siloId, 'trade', TRADE);
+    case 'pact': return perform(state, d.siloId, 'nap');
+    case 'decon': return [{ type: 'DECON', members: state.pendingDecon.members }];
+    case 'doctrine': {
+      const node = DOCTRINE_NODES.filter((n) => canTake(state, n.id)).sort((a, b) => a.cost - b.cost)[0];
+      return node ? [{ type: 'DOCTRINE_TAKE', id: node.id }] : null;
+    }
+    case 'talk': {
+      const silo = Object.values(state.world.silos).find((x) => x.known && x.status !== 'collapsed' && x.id !== PLAYER_SILO_ID);
+      return silo ? perform(state, silo.id, 'hail') : null;
+    }
+    case 'policy': return [{ type: 'POLICY_TOGGLE', id: 'stipend' }];
+    default: return null;
+  }
+}
+
+/** Answer everything that is waiting. Everybody who asks is let in. */
+export function answerAll(state) {
+  const actions = [];
+  for (const q of decisions.open(state)) {
+    const view = decisions.describe(state, q);
+    const open = (view?.options || []).filter((o) => !o.blocked);
+    const pick = open.find((o) => o.id === 'admit') || open[0];
+    if (pick) actions.push(...decisions.answer(state, q.id, pick.id));
+  }
+  return actions;
 }
 
 export default autopilot;

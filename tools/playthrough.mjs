@@ -93,7 +93,7 @@ const readOrder = () => page.evaluate(() => {
     eyebrow: d.querySelector('.directive-eyebrow')?.textContent?.trim(),
     text: document.getElementById('directive-text')?.textContent?.trim(),
     why: document.getElementById('directive-why')?.textContent?.trim(),
-    button: d.querySelector('.directive-act [role="button"]')?.textContent?.trim() || null,
+    button: d.querySelector('.act-btn')?.textContent?.trim() || null,
   } : null;
   return { ...o, day: s.clock.day, pop: s.citizenIds.length,
     research: s.research.completed.length, rooms: Object.keys(s.silo.rooms).length,
@@ -115,7 +115,7 @@ const obey = () => page.evaluate(async () => {
     store.dispatchAll(build(store.state, spot.floor, spot.slot, d.room));
     return 'built ' + d.room;
   }
-  const btn = document.querySelector('#directive .directive-act [role="button"]');
+  const btn = document.querySelector('#directive .act-btn');
   if (btn) { btn.click(); return 'pressed ' + btn.textContent.trim(); }
   return 'no action for ' + d.id;
 });

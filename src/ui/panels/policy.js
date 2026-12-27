@@ -1,20 +1,18 @@
 /**
  * policy.js — Order, policies, crime, and the investigation.
  *
- * The investigation is the interesting screen. The Sheriff produces evidence,
- * not truth; the player convicts on a number that points the right way *on
- * average*. The panel is careful never to say who did it, and the log after a
- * verdict is deliberately ambiguous — "people are still talking" is the only
- * feedback you get for being wrong.
+ * The Sheriff produces evidence, not truth: a number that points the right way
+ * more often than not. The panel never says who really did it.
  */
 
 import { BAL } from '../../config/balance.js';
-import { POLICY_LIST, POLICIES } from '../../data/policies.js';
-import { policyCapacity, canTogglePolicy, deliverVerdict } from '../../sim/order.js';
+import { POLICY_LIST } from '../../data/policies.js';
+import { policyCapacity, canTogglePolicy, deliverVerdict, canCharge, prisonerActions } from '../../sim/order.js';
 import { lockReason } from '../../sim/unlocks.js';
 import { fullName, isDissident } from '../../sim/population.js';
-import { facePortrait } from '../../render/portraits.js';
-import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
+import { face } from '../face.js';
+import { openCitizen } from '../citizenCard.js';
+import { el, button, row, sectionLabel, emptyState, meter, toast, modal } from '../dom.js';
 
 export const policyPanel = {
   id: 'policy',
@@ -25,16 +23,13 @@ export const policyPanel = {
 
   badge(state) {
     return (state.order.investigations || []).filter(
-      (i) => !i.verdict && state.clock.day >= i.resolvesDay
+      (i) => !i.verdict && i.ready
     ).length;
   },
 
   /**
-   * Last of the gated systems. Politics arrives when there is politics: on a
-   * first morning of a silo that is fed, housed and calm there is nothing
-   * here to decide, and a panel with nothing in it is one more thing to work
-   * out before you can start playing. The condition and the sentence live in
-   * sim/unlocks.js with the other four.
+   * Politics arrives when there is politics. The condition and the sentence
+   * live in sim/unlocks.js with the other gated panels.
    */
   locked(state) {
     return lockReason(state, 'policy');
@@ -64,7 +59,7 @@ export const policyPanel = {
           'div.note.bad',
           `Order has been below ${BAL.order.uprisingThreshold} for ` +
             `${state.order.daysBelowThreshold} day${state.order.daysBelowThreshold === 1 ? '' : 's'}. ` +
-            `At ${BAL.order.uprisingConsecutiveDays} it starts rolling for an uprising.`
+            `After ${BAL.order.uprisingConsecutiveDays} days people can rise up.`
         )
       );
     }
@@ -73,14 +68,15 @@ export const policyPanel = {
     const open = (state.order.investigations || []).filter((i) => !i.verdict);
     for (const inv of open) body.appendChild(investigationCard(state, shell, inv));
 
+    prisoners(state, shell, body);
+
     // ---- policies ---------------------------------------------------------
     const cap = policyCapacity(state);
-    body.appendChild(sectionLabel(`Policies — ${state.order.policies.length}/${cap} active`));
+    body.appendChild(sectionLabel(`Policies: ${state.order.policies.length} of ${cap} in force`));
     body.appendChild(
       el(
         'div.note',
-        `Your administration can hold ${cap} at once. That number is set by the best ` +
-          'administrator on the payroll — put a better one in the Sheriff’s Office and you get another lever.'
+        `You can hold ${cap} at once. Somebody better at Admin gets you another.`
       )
     );
 
@@ -118,7 +114,7 @@ export const policyPanel = {
     // ---- crime ------------------------------------------------------------
     body.appendChild(sectionLabel('Crime reports'));
     if (!state.order.crimes.length) {
-      body.appendChild(emptyState('Nothing reported. That is not the same as nothing happening.'));
+      body.appendChild(emptyState('Nothing reported.'));
     }
     for (const c of state.order.crimes.slice(0, 10)) {
       body.appendChild(
@@ -135,21 +131,20 @@ export const policyPanel = {
       const dissidents = state.citizenIds
         .map((id) => state.citizens[id])
         .filter((c) => c && c.status !== 'dead' && isDissident(c));
-      body.appendChild(sectionLabel(`Informant reports — ${dissidents.length} names`));
-      if (!dissidents.length) body.appendChild(emptyState('Nobody on the list. This week.'));
+      body.appendChild(sectionLabel(`Informant reports: ${dissidents.length}`));
+      if (!dissidents.length) body.appendChild(emptyState('Nobody on the list this week.'));
       for (const c of dissidents.slice(0, 20)) {
         body.appendChild(
           row({
             title: fullName(c),
-            sub: `morale ${Math.round(c.morale)} · ${c.job ? 'posted' : 'unassigned'}`,
+            sub: `Morale ${Math.round(c.morale)}. ${c.job ? 'Has a post' : 'Has no post'}.`,
             value: Math.round(c.morale),
             class: 'bond-bad',
+            onclick: () => openCitizen(shell.store, c.id, { shell }),
           })
         );
       }
-      body.appendChild(
-        el('div.note', 'They do not know you know. That is the only advantage this policy buys.')
-      );
+      body.appendChild(el('div.note', 'They do not know that you know.'));
     }
 
     return body;
@@ -158,18 +153,18 @@ export const policyPanel = {
 
 function orderProse(state) {
   const v = state.order.value;
-  const d = state.order.dissentPressure || 0;
-  if (v > 75) return 'The silo is running the way it is supposed to. Nobody is arguing.';
-  if (v > 55) return 'Steady. There is grumbling, and grumbling is fine.';
-  if (v > 40) return `Strained. Dissent pressure is running at ${d.toFixed(1)}.`;
-  if (v > BAL.order.uprisingThreshold) return 'People are angry and they are organising. You can feel it on the stairwells.';
-  return 'This is the part where it stops being a management problem.';
+  if (v > 75) return 'People do as they are asked.';
+  if (v > 55) return 'Steady. There is grumbling, and no more than that.';
+  if (v > 40) return 'Strained. People are arguing on the stairs.';
+  if (v > BAL.order.uprisingThreshold) return 'People are angry and they are organising.';
+  return 'Close to an uprising.';
 }
 
 // -------------------------------------------------------- investigations ---
 
 function investigationCard(state, shell, inv) {
-  const ready = state.clock.day >= inv.resolvesDay;
+  const ready = !!inv.ready;
+  const left = Math.max(1, inv.resolvesDay - state.clock.day);
   const victim = state.citizens[inv.victimId];
   const suspects = inv.suspects
     .map((id) => ({ c: state.citizens[id], evidence: inv.evidence[id] || 0 }))
@@ -183,44 +178,39 @@ function investigationCard(state, shell, inv) {
     el(
       'div.inv-sub',
       ready
-        ? 'The Sheriff has finished. Three names, and a number against each.'
-        : `The Sheriff is still working. ${inv.resolvesDay - state.clock.day} day${inv.resolvesDay - state.clock.day === 1 ? '' : 's'} to go.`
+        ? 'The Sheriff has finished. The number is how much points at each of them.'
+        : `The Sheriff is still working. ${left} day${left === 1 ? '' : 's'} to go.`
     ),
-    ...suspects.map((s) =>
-      el(
+    ...suspects.map((s) => {
+      const check = canCharge(state, s.c.id);
+      return el(
         'div.suspect',
-        (() => {
-          const p = facePortrait(s.c, 32, state);
-          p.className = 'portrait-sm';
-          return p;
-        })(),
+        face(s.c, state, 'portrait-sm'),
         el(
           'div.suspect-main',
           el('div.suspect-name', fullName(s.c)),
-          meter(s.evidence, maxEvidence, s.evidence > maxEvidence * 0.7 ? 'bad' : '')
+          meter(s.evidence, maxEvidence, s.evidence > maxEvidence * 0.7 ? 'bad' : ''),
+          ready && !check.ok ? el('div.row-sub', check.reason) : null
         ),
         el('div.suspect-ev.mono', Math.round(s.evidence)),
         ready
           ? button('Charge', {
               class: 'sm',
-              onclick: () => openVerdict(state, shell, inv, s.c),
+              disabled: !check.ok,
+              onclick: () => openVerdict(shell, inv, s, s.evidence === maxEvidence),
             })
           : null
-      )
-    ),
+      );
+    }),
     ready
       ? el(
           'div.inv-foot',
-          el(
-            'div.note',
-            'Evidence is not proof. The Sheriff produces a number, and the number is right more often ' +
-              'than it is wrong. That is all you get.'
-          ),
+          el('div.note', 'Evidence is not proof. It is right more often than it is wrong.'),
           button('Close the case unsolved', {
-            class: 'sm ghost',
+            class: 'ghost wide',
             onclick: () => {
               shell.store.dispatchAll(deliverVerdict(shell.store.state, inv.id, null, 'unsolved'));
-              toast('The case is closed. Nobody is satisfied.');
+              toast('The case is closed.');
               shell.renderPanel(true);
             },
           })
@@ -229,39 +219,58 @@ function investigationCard(state, shell, inv) {
   );
 }
 
-function openVerdict(state, shell, inv, accused) {
-  const body = el(
-    'div',
-    el(
-      'div.note',
-      `${fullName(accused)} has the strongest evidence against them. ` +
-        'You will not be told whether that is the same as being guilty.'
-    )
-  );
+function openVerdict(shell, inv, { c: accused, evidence }, strongest) {
+  const name = fullName(accused);
+  const pass = (sentence, said, tone) => () => {
+    shell.store.dispatchAll(deliverVerdict(shell.store.state, inv.id, accused.id, sentence));
+    h.close();
+    toast(said, tone);
+    shell.renderPanel(true);
+  };
   const h = modal({
-    title: `Verdict on ${fullName(accused)}`,
-    body,
+    title: `Verdict on ${name}`,
+    body: el(
+      'div.note',
+      `Evidence ${Math.round(evidence)}${strongest ? ', the most against anybody' : ', and there is more against somebody else'}. ` +
+        'You will not be told if you were right.'
+    ),
     actions: [
       button('Cancel', { onclick: () => h.close() }),
-      button('Imprison', {
-        onclick: () => {
-          shell.store.dispatchAll(deliverVerdict(shell.store.state, inv.id, accused.id, 'imprison'));
-          h.close();
-          toast(`${fullName(accused)} is in holding.`);
-          shell.renderPanel(true);
-        },
+      button(`${BAL.people.sentenceDays} days in holding`, {
+        onclick: pass('imprison', `${name} is in holding for ${BAL.people.sentenceDays} days.`),
       }),
-      button('Execute', {
-        class: 'danger',
-        onclick: () => {
-          shell.store.dispatchAll(deliverVerdict(shell.store.state, inv.id, accused.id, 'execute'));
-          h.close();
-          toast(`${fullName(accused)} is dead.`, 'bad');
-          shell.renderPanel(true);
-        },
-      }),
+      button('Execute', { class: 'danger', onclick: pass('execute', `${name} is dead.`, 'bad') }),
     ],
   });
+}
+
+// ------------------------------------------------------------- prisoners ---
+
+function prisoners(state, shell, body) {
+  const held = state.citizenIds.map((id) => state.citizens[id]).filter((c) => c?.status === 'imprisoned');
+  if (!held.length) return;
+  body.appendChild(sectionLabel(`In holding: ${held.length}`));
+  for (const c of held) {
+    const left = Math.max(0, (c.releaseDay ?? 0) - state.clock.day);
+    body.appendChild(
+      el(
+        'div.suspect',
+        face(c, state, 'portrait-sm'),
+        el(
+          'div.suspect-main',
+          el('div.suspect-name', fullName(c)),
+          el('div.row-sub', left ? `${left} more day${left === 1 ? '' : 's'}` : 'Has served it')
+        ),
+        button('Let out', {
+          class: 'sm',
+          onclick: () => {
+            shell.store.dispatchAll(prisonerActions(shell.store.state, c.id, 'free'));
+            shell.renderPanel(true);
+          },
+        })
+      )
+    );
+  }
 }
 
 export default policyPanel;

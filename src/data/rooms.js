@@ -59,7 +59,7 @@ export const ROOMS = {
     name: 'Generator Hall',
     category: 'life',
     width: 2,
-    produces: { power: 32 },
+    produces: { power: 40 },
     consumes: { fuel: 0.3, scrap: 0.1 },
     staff: { skill: 'mechanics', slotsPerLevel: [2, 3, 4, 5, 6] },
     buildCost: { scrap: 180, parts: 12 },
@@ -178,7 +178,7 @@ export const ROOMS = {
     // decontamination becomes impossible for the rest of the game. Putting
     // media behind the first medicine node makes keeping the airlock usable
     // a research decision rather than a countdown.
-    produces: { meds: 1.0, filters: 0.6 },
+    produces: { meds: 1.0, filters: 1.2 },
     consumes: { power: 5, water: 1.5, scrap: 0.6 },
     staff: { skill: 'medicine', slotsPerLevel: [2, 2, 3, 4, 5] },
     buildCost: { scrap: 200, parts: 20 },
@@ -191,8 +191,8 @@ export const ROOMS = {
     name: 'Workshop',
     category: 'production',
     width: 2,
-    produces: { parts: 1.8 },
-    consumes: { power: 5, scrap: 2.2 },
+    produces: { parts: 4.5 },
+    consumes: { power: 5, scrap: 0.8 },
     staff: { skill: 'engineering', slotsPerLevel: [2, 3, 4, 5, 6] },
     buildCost: { scrap: 150, parts: 6 },
     desc: 'Turns scrap into parts. Every construction project queues here.',
@@ -208,7 +208,7 @@ export const ROOMS = {
     name: 'Recycling Plant',
     category: 'production',
     width: 2,
-    produces: { scrap: 6.0, fuel: 1.3 },
+    produces: { scrap: 17, fuel: 1.3, parts: 0.4 },
     consumes: { power: 4 },
     staff: { skill: 'engineering', slotsPerLevel: [2, 3, 4, 5, 6] },
     buildCost: { scrap: 130, parts: 6 },
@@ -221,7 +221,7 @@ export const ROOMS = {
     category: 'production',
     width: 2,
     produces: { alloy: 1.1 },
-    consumes: { power: 9, scrap: 3.3 },
+    consumes: { power: 9, scrap: 2 },
     staff: { skill: 'engineering', slotsPerLevel: [2, 3, 4, 5, 6] },
     buildCost: { scrap: 320, parts: 34 },
     unlock: 'alloy_refining',
@@ -467,7 +467,7 @@ export const ROOMS = {
     width: 1,
     buildCost: { scrap: 80 },
     provides: { depot: true },
-    desc: 'Raises stockpile caps. Cheap, boring, always the right call.',
+    desc: 'Shelves for everything the silo keeps.',
   }),
 
   deep_mine: R({

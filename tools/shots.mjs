@@ -48,7 +48,7 @@ const browser = await chromium.launch({
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
 const page = await browser.newPage({
-  viewport: { width: 412, height: 892 },
+  viewport: { width: 390, height: 844 },
   deviceScaleFactor: 2,
 });
 
@@ -122,7 +122,7 @@ await shot('03-silo-built', 'a silo with eighteen rooms running');
 
 // Each panel that is open at this point.
 for (const [panel, note] of [
-  ['build', 'construction'],
+  ['build', 'building'],
   ['population', 'the roster'],
   ['research', 'the tech tree'],
   ['military', 'squads and gear'],

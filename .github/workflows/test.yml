@@ -37,22 +37,7 @@ jobs:
       # used here — it would run the two browser suites as well, in a job with
       # no browser.
       - name: Run the suites that need no browser
-        run: |
-          node test/reachability.mjs
-          node test/wiring.mjs
-          node test/atlas.mjs
-          node test/levels.mjs
-          node test/deep.mjs
-          node test/harness.mjs
-          node test/obedient.mjs
-          node test/unlocks.mjs
-          node test/catchup.mjs
-          node test/expedition.mjs
-          node test/conquest.mjs
-          node test/world.mjs
-          node test/order.mjs
-          node test/pacing.mjs
-          node test/campaign.mjs
+        run: node test/all.mjs --group=sim
 
   browser:
     name: browser and phone
@@ -77,6 +62,4 @@ jobs:
       # fallback is the reason these two suites can run anywhere at all — they
       # used to name an absolute path from one container image.
       - name: Run the suites that drive a real browser
-        run: |
-          node test/browser.mjs
-          node test/mobile.mjs
+        run: node test/all.mjs --group=browser

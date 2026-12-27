@@ -18,8 +18,10 @@
  * end up with a silo that starves while its tanks are full.
  */
 
+import { layoutFactor } from './layout.js';
+import { dial } from './difficulty.js';
 import { BAL } from '../config/balance.js';
-import { ROOMS, getRoom } from '../data/rooms.js';
+import { getRoom } from '../data/rooms.js';
 import { workFactor } from './population.js';
 import { traitMod } from '../data/traits.js';
 import { effects as researchEffects, speedMultiplier } from './research.js';
@@ -50,6 +52,11 @@ export function inService(room) {
   return !room?.found;
 }
 
+/** Every room the silo is actually running. Use this, not `state.silo.rooms`. */
+export function runningRooms(state) {
+  return Object.values(state.silo.rooms).filter(inService);
+}
+
 export function computeCaps(state) {
   const caps = { ...BAL.resources.baseCaps };
   const e = researchEffects(state);
@@ -58,7 +65,7 @@ export function computeCaps(state) {
   for (const id of Object.keys(state.silo.rooms)) {
     const room = state.silo.rooms[id];
     const def = getRoom(room.type);
-    if (!def || !inService(room)) continue;
+    if (!def || !inService(room) || underWork(state, room)) continue;
     if (def.provides.depot) {
       const scale = room.level * room.width;
       for (const [k, v] of Object.entries(BAL.resources.depotCapBonus)) {
@@ -99,7 +106,7 @@ function roomCeiling(state, room) {
   const level = 1 + (room.level - 1) * BAL.silo.upgrade.outputPerLevel;
   const mergeSteps = room.width - 1;
   const merge = room.width * (1 + mergeSteps * BAL.silo.merge.efficiencyPerStep);
-  return cond * level * merge;
+  return cond * level * merge * layoutFactor(state, room);
 }
 
 /**
@@ -124,6 +131,7 @@ export function roomCapability(state, room) {
     const c = state.citizens[cid];
     if (!c || c.status === 'dead') continue;
     if (c.status !== 'working' && c.status !== 'training') continue;
+    if (filled >= slots) break; // more people than posts is not more work
     const matched = c.skills[def.staff.skill] !== undefined;
     const f = workFactor(c, def.staff.skill);
     sum += matched ? f : f * BAL.jobs.mismatchedOutput;
@@ -135,10 +143,15 @@ export function roomCapability(state, room) {
   return ceiling * staffing;
 }
 
+/** Posts come from bays, never from ranks: a rank makes each person do more. */
 export function staffSlots(def, room) {
   if (!def.staff) return 0;
-  const per = def.staff.slotsPerLevel[Math.min(room.level, 5) - 1] || 1;
-  return per * room.width;
+  return (def.staff.slotsPerLevel[0] || 1) * room.width;
+}
+
+/** Still being fitted out. It gives nothing, lights nothing and draws nothing. */
+export function underWork(state, room) {
+  return (room.buildingUntilCycle || 0) > state.clock.cycle;
 }
 
 /** Power a room draws this cycle. Idle rooms still draw a trickle. */
@@ -165,7 +178,7 @@ export function roomDraw(state, room, capability) {
   // identical floor counts, identical crime counts, before and after. The
   // running cost of digging past what you can crew is the one in sim/order.js,
   // and this is not a second one — it is two panels no longer charging for it.
-  if (!inService(room)) return 0;
+  if (!inService(room) || underWork(state, room)) return 0;
   const mergeSteps = room.width - 1;
   const discount = 1 - mergeSteps * BAL.silo.merge.powerDiscountPerStep;
   const level = 1 + (room.level - 1) * BAL.silo.upgrade.outputPerLevel * 0.6;
@@ -387,6 +400,10 @@ export function simulateCycle(state, ctx = {}) {
       powered[id] = capability[id] > 0;
       continue;
     }
+    if (underWork(state, state.silo.rooms[id])) {
+      powered[id] = false;
+      continue;
+    }
     const want = draw[id];
     if (want <= budget) {
       budget -= want;
@@ -411,6 +428,7 @@ export function simulateCycle(state, ctx = {}) {
   const research = researchEffects(state);
   let airCapacity = 0;
   let researchPoints = 0;
+  let archives = 1;
   let maintenance = 0;
 
   for (const id of roomIds) {
@@ -424,7 +442,7 @@ export function simulateCycle(state, ctx = {}) {
     if (powered[id]) {
       if (def.provides.airCapacity) {
         airCapacity += def.provides.airCapacity * room.level * room.width *
-          (capability[id] > 0 ? 1 : 0.55);
+          (capability[id] > 0 ? 1 : 0.55) * layoutFactor(state, room);
       }
     }
     if (!on) continue;
@@ -440,8 +458,8 @@ export function simulateCycle(state, ctx = {}) {
       researchPoints += BAL.research.pointsPerLabPerCycleBase * cap * speedMultiplier(state);
     }
     if (def.provides.researchBonus) {
-      // Archives multiply what the labs already produced this cycle.
-      researchPoints *= 1 + def.provides.researchBonus * room.level;
+      // Archives multiply what every lab made, wherever the archive stands.
+      archives *= 1 + def.provides.researchBonus * room.level * layoutFactor(state, room);
     }
     if (def.provides.maintenance) {
       maintenance += BAL.silo.condition.maintenanceRestorePerCyclePerCrew * cap;
@@ -464,7 +482,7 @@ export function simulateCycle(state, ctx = {}) {
     }
     for (const [k, v] of Object.entries(def.produces)) {
       if (k === 'power') continue; // charged above
-      bump(k, v * cap * ratio * yieldMultiplier(research, k));
+      bump(k, v * cap * ratio * yieldMultiplier(research, k) * dial(state, 'income'));
     }
   }
 
@@ -477,17 +495,20 @@ export function simulateCycle(state, ctx = {}) {
   deltas.power = (deltas.power || 0) + batteryDelta;
 
   // ---- 5. people eat -----------------------------------------------------
-  const pop = state.citizenIds.length;
+  // Everybody at home. A squad outside took its food and water with it — the
+  // airlock charged for them at launch — and breathes through its own suits.
+  let pop = 0;
   const perCycle = 1 / BAL.time.CYCLES_PER_DAY;
   let foodWant = 0;
   for (const cid of state.citizenIds) {
     const c = state.citizens[cid];
     if (!c || c.status === 'dead' || c.status === 'expedition') continue;
+    pop++;
     foodWant += BAL.resources.perCitizen.foodPerDay * perCycle * traitMod(c.traits, 'foodConsumption');
   }
   const waterWant = pop * BAL.resources.perCitizen.waterPerDay * perCycle;
-  bump('food', -foodWant);
-  bump('water', -waterWant);
+  bump('food', -foodWant * dial(state, 'drain'));
+  bump('water', -waterWant * dial(state, 'drain'));
 
   // ---- 6. air ------------------------------------------------------------
   const load = pop * BAL.resources.perCitizen.airLoadPerCitizen;
@@ -510,7 +531,7 @@ export function simulateCycle(state, ctx = {}) {
     const running = powered[id] && capability[id] > 0;
     const loadFactor = running ? (throttle[id] ?? 1) : 0;
     let d = -(C.decayPerCycleIdle + loadFactor * (C.decayPerCycleWorking - C.decayPerCycleIdle)) * room.width;
-    d *= crewWearFactor(state, room);
+    d *= crewWearFactor(state, room) * dial(state, 'decay');
     wear.push({ id, delta: d });
   }
   if (maintenance > 0) {
@@ -541,61 +562,9 @@ export function simulateCycle(state, ctx = {}) {
   actions.push({ type: 'AIR_DELTA', delta: airDelta, capacity: airCapacity, load, emit: false });
   actions.push({ type: 'CONDITION_DELTA', wear, emit: false });
   actions.push({ type: 'FLOWS_SET', flows, emit: false });
-  if (researchPoints > 0) actions.push({ type: 'RESEARCH_POINTS', amount: researchPoints, emit: false });
+  if (researchPoints > 0) actions.push({ type: 'RESEARCH_POINTS', amount: researchPoints * archives, emit: false });
 
   return actions;
-}
-
-/**
- * A whole game day of economy in one step, using averaged production and
- * consumption (spec §3.4). Used only by offline catch-up.
- *
- * This resolves one cycle honestly and then applies it CYCLES_PER_DAY times,
- * rather than simulating eight cycles. The fidelity it gives up is
- * intra-day ordering: if food would have run out four cycles into the day,
- * the coarse path just ends the day at zero and lets the population sim see
- * a starving silo. The qualitative outcome — they starved — is preserved,
- * which is what the return report has to get right.
- */
-export function simulateDayCoarse(state, ctx = {}) {
-  const cycleActions = simulateCycle(state, ctx);
-  const n = BAL.time.CYCLES_PER_DAY;
-  const out = [];
-
-  for (const a of cycleActions) {
-    if (!a) continue;
-    switch (a.type) {
-      case 'RESOURCE_DELTA': {
-        const scaled = {};
-        for (const [k, v] of Object.entries(a.deltas)) scaled[k] = v * n;
-        out.push({ ...a, deltas: scaled });
-        break;
-      }
-      case 'AIR_DELTA':
-        // Air drifts toward a target, so scaling the step would overshoot it.
-        // Clamp to the remaining distance instead.
-        out.push({ ...a, delta: clampToTarget(state.air.quality, a.delta, n) });
-        break;
-      case 'CONDITION_DELTA':
-        out.push({ ...a, wear: a.wear.map((w) => ({ ...w, delta: w.delta * n })) });
-        break;
-      case 'RESEARCH_POINTS':
-        out.push({ ...a, amount: a.amount * n });
-        break;
-      default:
-        // POWER_STATE and FLOWS_SET describe an instant, not a rate.
-        out.push(a);
-    }
-  }
-  return out;
-}
-
-function clampToTarget(current, perCycleDelta, cycles) {
-  const total = perCycleDelta * cycles;
-  // The per-cycle delta was already clamped to the drift rate and points at
-  // the target, so the furthest it can legitimately travel is to 0 or 100.
-  const room = perCycleDelta > 0 ? BAL.air.max - current : current - BAL.air.min;
-  return Math.sign(perCycleDelta) * Math.min(Math.abs(total), Math.max(0, room));
 }
 
 /** Research yield bonuses, by the resource being produced. */

@@ -402,7 +402,7 @@ function averageSuitIntegrity(state, roster) {
  * members stop being `status: 'expedition'`, whatever happened out there —
  * a stage that fails is a stage that stands, not a squad that vanishes.
  */
-export function resolveRun(state, expedition) {
+export function resolveRun(state, expedition, { results = {} } = {}) {
   const silo = state.world.silos[expedition.target];
   const journal = [];
   const actions = [];
@@ -513,6 +513,15 @@ export function resolveRun(state, expedition) {
   const rng = streamFor(state.meta.seed, 'conquest', expedition.id, expedition.target);
   const c = conquestState(state, silo.id);
   const stage = expedition.purpose;
+  const fights = [];
+  const fight = (battleId, memberIds, enemy, opts, intro) => {
+    // Halfway through the trip, which is when they are standing at the door.
+    const day = Math.ceil(((expedition.launchDay ?? 0) + (expedition.returnDay ?? 0)) / 2);
+    opts = { ...opts, day };
+    const res = results[battleId] || resolveCombat(state, memberIds, enemy, { battleId, ...opts });
+    fights.push({ battleId, memberIds: memberIds.slice(), enemy, opts, res, intro, day, health: {}, place: 'silo' });
+    return res;
+  };
   const stageName = CONQUEST_STAGES.find((s) => s.id === stage)?.name || stage;
   journal.push(`${stageName} — ${silo.name}. ${roster.length} out.`);
 
@@ -590,10 +599,8 @@ export function resolveRun(state, expedition) {
   // ---- breach: the whole garrison, at the door ---------------------------
   else if (stage === 'breach') {
     const enemy = garrisonForce(silo, Q.breachGarrisonScale, c.defenseMult ?? 1, partyForce(state, roster));
-    const res = resolveCombat(state, roster, enemy, {
-      battleId: `breach:${silo.id}:${expedition.id}`,
-      leaderId: expedition.leaderId,
-    });
+    const res = fight(`breach:${silo.id}:${expedition.id}`, roster, enemy,
+      { leaderId: expedition.leaderId }, `The outer door of ${silo.name}.`);
     actions.push(
       ...applyResolution(state, res, { context: 'conquest', kiaKind: 'killed in the breach' })
     );
@@ -681,15 +688,14 @@ export function resolveRun(state, expedition) {
     for (let i = 0; i < Q.holdCombats; i++) {
       if (!standing.length) break;
       const enemy = garrisonForce(silo, Q.holdGarrisonScale, c.defenseMult ?? 1, partyForce(state, standing));
-      const res = resolveCombat(state, standing, enemy, {
-        battleId: `hold:${silo.id}:${expedition.id}:${i}`,
+      const res = fight(`hold:${silo.id}:${expedition.id}:${i}`, standing, enemy, {
         leaderId: expedition.leaderId,
         // What is left in the pouches after each floor. There is no resupply
         // inside somebody else's silo, which is the whole difficulty of this
         // stage — the fifth fight is the same garrison against a squad with a
         // fraction of the ammunition it started with.
         ammoFactorOverride: ammo,
-      });
+      }, `Inside ${silo.name}, floor ${i + 1} of ${Q.holdCombats}.`);
       // Everything except the wounds. See `accumulate` below for why the
       // wounds cannot go through `applyResolution` here.
       for (const a of applyResolution(state, res, { context: 'conquest', kiaKind: 'killed taking the floors' })) {
@@ -763,7 +769,7 @@ export function resolveRun(state, expedition) {
     radiation: outsideDose(expedition, state, roster),
   });
 
-  return { actions, journal, survivors, casualties, loot, artifacts };
+  return { actions, journal, survivors, casualties, loot, artifacts, fights };
 }
 
 export default { resolveRun, isConquestRun, nextStage, canLaunchRun, garrisonForce };

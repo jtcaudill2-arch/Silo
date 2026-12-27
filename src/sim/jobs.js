@@ -8,7 +8,7 @@
 
 import { BAL, TIME } from '../config/balance.js';
 import { getRoom, SKILLS } from '../data/rooms.js';
-import { staffSlots, inService } from './economy.js';
+import { staffSlots, inService, powerPicture } from './economy.js';
 import { workFactor, topSkill } from './population.js';
 
 /** The skill a citizen's current post trains. */
@@ -94,6 +94,17 @@ function staffingRank(type) {
 function crewingRank(state, type) {
   const base = staffingRank(type);
   const def = getRoom(type);
+  const store = def?.produces?.water ? 'water' : def?.produces?.food ? 'food' : null;
+  if (store) {
+    const f = state.flows?.[store];
+    const plenty = f && f.in > f.out
+      && (state.resources[store] || 0) >= f.out * BAL.time.CYCLES_PER_DAY * BAL.jobs.surplusDays;
+    return plenty ? base + BAL.jobs.surplusRankPenalty : base;
+  }
+  if (def?.produces?.scrap) {
+    return (state.resources.scrap || 0) >= (state.caps?.scrap ?? Infinity) * BAL.jobs.surplusScrap
+      ? base + BAL.jobs.surplusRankPenalty : base;
+  }
   if (!def?.produces?.power) return base;
   const gen = state.power?.generation || 0;
   const demand = state.power?.demand || 0;
@@ -185,78 +196,88 @@ export function autoAssign(state, opts = {}) {
   // was written for — a dark Foundry with two spare engineers standing in a
   // Deep Mine two ranks down was left dark. Still one move per call; this only
   // changes which post gets it.
+  const lending = lendingPool(state);
   for (const post of posts) {
     if (post.filled) continue;
-    const move = promoteOne(state, post, actions);
+    const move = promoteOne(state, post, actions, lending);
     if (move.length) { actions.push(...move); break; }
   }
   return actions;
 }
 
+/** Never emptied to fill another: the last person stays. */
+const VITAL = new Set(['water_reclaimer', 'hydroponics', 'generator_hall', 'recycling', 'air_filtration', 'laboratory']);
+
+/** The rooms the silo is short of right now: a brownout, or a store nearly gone. */
+function shortTypes(state, plant) {
+  const out = new Set();
+  if (plant.demand > plant.capacity) out.add('generator_hall');
+  for (const [key, type] of [
+    ['water', 'water_reclaimer'], ['food', 'hydroponics'], ['fuel', 'recycling'], ['filters', 'chem_lab'],
+  ]) {
+    const f = state.flows?.[key];
+    const net = f ? f.in - f.out : 0;
+    if (net < 0 && (state.resources[key] || 0) < -net * BAL.time.CYCLES_PER_DAY * BAL.jobs.shortDays) out.add(type);
+  }
+  return out;
+}
+
 /**
- * Move one person up: from the least important room holding the right skill
- * into a post the silo needs more.
- *
- * Deliberately the narrowest rule that fixes the measured problem, because a
- * looser one is worse than none. The first version transferred whenever a
- * higher-ranked post outscored a lower-ranked one, which is defensible on
- * paper and churned in practice: `autoAssign` runs several times a day, the
- * silo always has some post standing open, and so people were shuffled
- * continuously and no room ever settled. It moved the Surface panel — the
- * hinge of the early game — from day 50 to day 67.
- *
- * So: only to light a room that is completely dark, and never by taking the
- * last person out of another. A room producing nothing at all is the only
- * case where moving somebody is unambiguously worth more than leaving them,
- * and refusing to empty the source means a transfer can never create the
- * problem it is trying to solve.
+ * Move one person to a room with nobody in it, from wherever they are missed
+ * least: the last pair of hands in a full greenhouse counts for less than the
+ * first in a Laboratory. Always a clear step down the crewing list, so nobody is
+ * shuffled back and forth. A room in `urgent` is filled up, not just lit. The
+ * last person stays in a VITAL room.
  */
-function promoteOne(state, post, pending) {
-  const { skill } = post.slot;
+function promoteOne(state, post, pending, pool) {
   const moving = new Set(pending.map((a) => a.citizenId));
-
-  // Only ever to a room standing completely idle.
   const target = state.silo.rooms[post.slot.roomId];
-  const live = (room) => room.staff.filter((cid) => {
-    const c = state.citizens[cid];
-    return c && c.status !== 'dead' && !moving.has(cid);
-  });
-  if (!target || live(target).length > 0) return [];
+  if (!target) return [];
+  if (liveCrew(state, target, moving).length > 0 && !pool.urgent.has(target.type)) return [];
+  const who = lender(state, target.type, { moving, pool, not: target.id });
+  return who ? [{ type: 'CITIZEN_ASSIGN', citizenId: who.id, roomId: post.slot.roomId }] : [];
+}
 
-  let bestCitizen = null;
-  let bestScore = crewingRank(state, target.type);
+const liveCrew = (state, room, moving) => room.staff.filter((cid) => {
+  const c = state.citizens[cid];
+  return c && c.status !== 'dead' && !moving?.has(cid);
+});
 
-  for (const id of Object.keys(state.silo.rooms)) {
-    const room = state.silo.rooms[id];
-    if (room.id === post.slot.roomId) continue;
-    const def = getRoom(room.type);
-    // Any skill, not only a matching one.
-    //
-    // Requiring the donor to use the same skill as the dark room is what left
-    // the failure that kills silos. Measured on seed 0xfeed: by day 200 the top
-    // four ranks — the water plant, the bays and the generator halls — held all
-    // 25 working adults between them, and all three Recycling Plants stood at 0
-    // of 8. Recycling is the only source of fuel above the Deeps, and
-    // economy.js scales a room's output by its worst-supplied input, so four
-    // generator halls at 9 of 14 crew made 27 power against 79 of demand. The
-    // silo shed rooms from the bottom of the power list, the hydroponics went
-    // dark, and seventy-seven people starved on day 274 with three thousand
-    // food in the tanks the day the lights went out.
-    //
-    // Nothing could relieve it. The plants want engineers, every engineering
-    // room in the silo was already dark, and the only crewed room ranked below
-    // recycling was the Chem Lab — two medics this rule was not allowed to
-    // touch. A medic running a salvage press is worth a fraction of an
-    // engineer; a salvage press with nobody in it is worth nothing at all, and
-    // `workFactor` already prices the difference.
-    if (!def?.staff) continue;
-    if (!inService(room)) continue;
-    const crew = live(room);
-    // Never strip the source: it would just move the dark room somewhere else.
-    if (crew.length < 2) continue;
-    const score = crewingRank(state, room.type);
+/**
+ * Who has hands to lend, worked out once for a whole round of moves. A hall that
+ * would brown the silo out one person short lends nobody: it only pulls them
+ * back next shift. Water and food lend only out of a surplus.
+ */
+export function lendingPool(state) {
+  const plant = powerPicture(state); // live: the stored figure is a shift old
+  const urgent = shortTypes(state, plant);
+  const rooms = Object.values(state.silo.rooms).filter((r) => getRoom(r.type)?.staff && inService(r));
+  const hall = (r) => getRoom(r.type).produces?.power;
+  const hands = rooms.filter(hall).reduce((n, r) => n + liveCrew(state, r).length, 0);
+  const powerSpare = plant.capacity * (1 - 1 / Math.max(1, hands)) >= plant.demand * (1 + BAL.jobs.powerSlack);
+  const lends = (r) => {
+    if (urgent.has(r.type)) return false;
+    if (hall(r)) return powerSpare;
+    const makes = getRoom(r.type).produces;
+    return !(makes?.water || makes?.food) || crewingRank(state, r.type) > staffingRank(r.type);
+  };
+  return { urgent, rooms: rooms.filter(lends) };
+}
+
+/** Who would leave their post for an empty room of this kind, or null. */
+export function lender(state, type, { moving, not, pool = lendingPool(state) } = {}) {
+  const skill = getRoom(type)?.staff?.skill;
+  const pull = pool.urgent.has(type);
+  let best = null;
+  let bestScore = crewingRank(state, type) + (pull ? 0 : BAL.jobs.moveGap);
+  for (const room of pool.rooms) {
+    if (room.id === not) continue;
+    const crew = liveCrew(state, room, moving);
+    if (!crew.length || (crew.length === 1 && VITAL.has(room.type))) continue;
+    const rank = crewingRank(state, room.type);
+    // Filling a short room up only ever draws on work that matters less.
+    const score = pull ? rank : rank + (crew.length - 1) * BAL.jobs.staffingDepthPenalty;
     if (score <= bestScore) continue;
-    // Of that room's crew, give up whoever is worst at the job.
     let worst = null;
     let worstScore = Infinity;
     for (const cid of crew) {
@@ -264,11 +285,9 @@ function promoteOne(state, post, pending) {
       const s = workFactor(c, skill) * (c.skills[skill] || 0);
       if (s < worstScore) { worstScore = s; worst = c; }
     }
-    if (worst) { bestScore = score; bestCitizen = worst; }
+    if (worst) { bestScore = score; best = worst; }
   }
-
-  if (!bestCitizen) return [];
-  return [{ type: 'CITIZEN_ASSIGN', citizenId: bestCitizen.id, roomId: post.slot.roomId }];
+  return best;
 }
 
 /**
@@ -350,6 +369,8 @@ export function manageSchool(state) {
  */
 export function simulateCycle(state) {
   const patches = [];
+  const J = BAL.jobs;
+  let hands = 0;
   const rotating = state.research.completed.includes('shift_scheduling');
   const shift = state.clock.shift;
 
@@ -358,6 +379,7 @@ export function simulateCycle(state) {
     if (!c || c.status === 'dead') continue;
 
     if (c.status === 'working') {
+      hands++;
       // With shift scheduling researched, a third of the crew is off at any
       // time and nobody accumulates fatigue.
       const offShift = rotating && (id + shift) % 3 === 0;
@@ -376,7 +398,12 @@ export function simulateCycle(state) {
     }
   }
 
-  return patches.length ? [{ type: 'CITIZENS_PATCH', patches, emit: false }] : [];
+  const actions = patches.length ? [{ type: 'CITIZENS_PATCH', patches, emit: false }] : [];
+  const deltas = {};
+  if (hands) deltas.chits = hands * J.chitsPerWorkerPerCycle;
+  if (hands && (state.resources.scrap || 0) < J.handSalvageBelow) deltas.scrap = J.handSalvagePerCycle;
+  if (hands) actions.push({ type: 'RESOURCE_DELTA', deltas, emit: false });
+  return actions;
 }
 
 /** Idle adults generate dissent — full employment is a real pressure. */

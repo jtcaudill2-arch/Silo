@@ -13,6 +13,7 @@
 
 import { el, button, fmt, chip } from './dom.js';
 import { ENDINGS } from '../data/events.js';
+import { GOALS } from '../data/goals.js';
 
 /**
  * Show the ending full-screen. Resolves when the player dismisses it.
@@ -53,7 +54,7 @@ export function showEnding(state, { onNewGame } = {}) {
       'div.report.ending' + (won ? '.ending-won' : '.ending-lost'),
       el(
         'div.report-head',
-        el('div.report-eyebrow', won ? 'Silo 12 — final entry' : 'Silo 12 — the log ends'),
+        el('div.report-eyebrow', won ? 'Silo 12, final entry' : 'Silo 12, the log ends'),
         el('div.report-title', ending ? ending.name : 'The silo is dark'),
         el(
           'div.report-headline',
@@ -86,7 +87,7 @@ function reasonLine(state) {
   if (state.meta.gameOver === 'extinction') {
     return 'The last resident of Silo 12 is dead. The lights are still on.';
   }
-  if (state.meta.gameOver === 'uprising') {
+  if (state.meta.gameOver === 'deposed') {
     return 'You are no longer the mayor. Somebody else is writing in this log now.';
   }
   return 'The administration of Silo 12 has ended.';
@@ -115,6 +116,10 @@ function build(state, ending, body) {
     ['Floors', `${dug}/${state.silo.floors.length}`],
     ['Research', fmt(state.research.completed.length)],
     ['Silos met', fmt(contacted)],
+    ['Fights won', fmt(state.stats.fightsWon || 0)],
+    ['Goals', `${GOALS.filter((g) => state.goals?.done?.[g.id] !== undefined).length}/${GOALS.length}`],
+    ['Jobs done', fmt(state.goals?.jobsDone || 0)],
+    ['Biggest crowd', fmt(state.stats.peakPopulation || 0)],
   ]) {
     stats.appendChild(el('div.report-stat', el('div.k', k), el('div.v.mono', v)));
   }

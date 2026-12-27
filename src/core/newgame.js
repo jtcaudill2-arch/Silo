@@ -21,7 +21,7 @@
  */
 
 import { BAL, TIME } from '../config/balance.js';
-import { Rng, freshSeed } from './rng.js';
+import { Rng, freshSeed, streamFor } from './rng.js';
 import { makeCitizen, resetIdCounter, vitalityForAge } from '../sim/population.js';
 import { getRoom } from '../data/rooms.js';
 import { manifestFor } from '../data/sections.js';
@@ -115,7 +115,7 @@ const STARTING_ROOMS = [
  * there, exactly as it does for a level the player unseals, so the control silo
  * cannot drift away from the game it is a control for.
  */
-const SUFFICIENT_FLOORS = 9;
+const SUFFICIENT_FLOORS = 10;
 
 export function createNewGame(opts = {}) {
   const seed = opts.seed !== undefined ? opts.seed : freshSeed();
@@ -134,6 +134,7 @@ export function createNewGame(opts = {}) {
       mayorName: opts.mayorName || 'you',
       gameOver: null,
       ending: null,
+      difficulty: opts.difficulty ?? 'standard',
     },
 
     clock: { tick: 0, cycle: 0, day: 0, year: 0, shift: 0 },
@@ -194,9 +195,11 @@ export function createNewGame(opts = {}) {
       mutantsKilled: 0,
       raidsRepelled: 0,
       raidsLost: 0,
+      fightsWon: 0,
       silosTaken: 0,
       tradesCompleted: 0,
       peakPopulation: 0,
+      logSeq: 0, // running number of log entries, which outlives the trim
       causes: {},
     },
 
@@ -205,6 +208,15 @@ export function createNewGame(opts = {}) {
     // — the rule is "at or beyond the frontier", and a silo that has been
     // nowhere has no frontier to fall short of.
     doctrine: { points: 0, earned: 0, taken: [], frontier: 0 },
+
+    decisions: { open: [], nextId: 1 },
+    goals: { done: {}, claimed: {}, jobs: [], nextJob: 1, nextJobDay: 0, jobsDone: 0, guests: [], lastFight: null },
+    // When each incident last came round, and what earlier answers have coming.
+    incidents: { last: {}, later: [] },
+    // The attack being planned, when the next one is due, and the league table
+    // as it stood yesterday. See sim/rivals.js and sim/sorties.js.
+    rivals: { attack: null, count: 0, nextRaidDay: null, paid: 0, nerve: 1, ahead: null, news: {}, titheDay: null },
+    sorties: { targets: [], order: null, nextId: 1, refreshDay: 0, sent: {} },
 
     flags: { brownout: false, crises: {}, firstContact: false, tutorialSeen: false },
 
@@ -217,7 +229,6 @@ export function createNewGame(opts = {}) {
 
     ui: { view: 'silo', cameraFloor: 3, selectedRoom: null, selectedCitizen: null },
 
-    lastReport: null,
   };
 
   // ---- resources ----------------------------------------------------------
@@ -312,6 +323,7 @@ export function createNewGame(opts = {}) {
   // ---- the other nineteen -------------------------------------------------
   for (const def of SILOS) {
     if (def.id === 12) continue; // that's us
+    const share = streamFor(state.meta.seed, 'silo-start', def.id).float(...BAL.rivals.startShare);
     state.world.silos[def.id] = {
       id: def.id,
       name: def.name,
@@ -322,7 +334,14 @@ export function createNewGame(opts = {}) {
       known: !!def.knownAtStart,
       contact: 'none',
       reputation: def.startReputation ?? 0,
-      power: { ...def.power },
+      // They start small and grow into the figures in data/silos.js.
+      power: {
+        ...def.power,
+        military: def.power.military * share,
+        economy: def.power.economy * share,
+        population: def.power.population * share,
+      },
+      holdings: Math.ceil(def.power.economy / BAL.rivals.economyPerHolding),
       specialty: def.specialty,
       needs: [...(def.needs || [])],
       disposition: { ...def.disposition },
@@ -486,8 +505,10 @@ export function rehydrate(state) {
       c.vitality = vitalityForAge(c.age, c.traits);
     }
   }
+  // Over everybody who ever lived here, not only the living: the dead keep
+  // their records, and a newborn given a dead person's number erases them.
   let maxId = 0;
-  for (const id of state.citizenIds) maxId = Math.max(maxId, Number(id));
+  for (const id of Object.keys(state.citizens)) maxId = Math.max(maxId, Number(id));
   resetIdCounter(maxId + 1);
   return state;
 }

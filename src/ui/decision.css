@@ -1,0 +1,50 @@
+/* decision.css — questions and the inbox. See ui/decisionView.js. */
+
+.inbox {
+  position: absolute; left: 8px; top: 8px; z-index: 4;
+  display: flex; flex-direction: column; gap: 6px; max-width: min(240px, 62%);
+}
+.inbox-card {
+  display: flex; flex-direction: column; gap: 2px; min-height: 44px; padding: 7px 12px;
+  text-align: left; color: var(--bone);
+  background: rgba(26, 29, 31, 0.94); border: 2px solid var(--sodium);
+  animation: inbox-in .25s ease-out;
+}
+.inbox-title { font: 500 14px/1.25 var(--font-prose); }
+.inbox-left { font: 400 12px/1.2 var(--font-prose); color: var(--sodium); }
+@keyframes inbox-in { from { transform: translateX(-16px); opacity: 0; } }
+.reduced-motion .inbox-card { animation: none; }
+
+.decision { position: fixed; inset: 0; z-index: 82; display: flex; align-items: flex-end; justify-content: center; }
+.decision-scrim { position: absolute; inset: 0; background: rgba(10, 11, 12, 0.72); }
+.decision-card {
+  position: relative; width: 100%; max-width: 560px; max-height: 92%;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--concrete-deep); border-top: 3px solid var(--sodium);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.decision-art { height: 132px; overflow: hidden; background: var(--ink); display: flex; justify-content: center; align-items: flex-end; }
+.decision-art canvas { image-rendering: pixelated; min-width: 100%; }
+.decision-body { padding: 16px 18px 6px; overflow-y: auto; }
+.decision-eyebrow {
+  font-family: var(--font-display); font-size: 12px; letter-spacing: 0.125em;
+  text-transform: uppercase; color: var(--sodium);
+}
+.decision-title { font: 500 21px/1.25 var(--font-prose); margin: 6px 0 8px; }
+.decision-text { font: 400 15px/1.5 var(--font-prose); color: var(--bone); }
+.decision-people { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; }
+.decision-person { display: flex; gap: 8px; align-items: center; font: 400 13px/1.35 var(--font-prose); color: var(--bone-dim); }
+.decision-person b { font-weight: 500; color: var(--bone); }
+.decision-face { width: 32px; height: 32px; image-rendering: pixelated; }
+.decision-options { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 14px; }
+.decision-option {
+  display: flex; flex-direction: column; gap: 2px; min-height: 52px; padding: 9px 14px;
+  text-align: left; color: var(--bone); background: var(--concrete);
+  border: 2px solid var(--concrete-lit);
+}
+.decision-option.good { border-color: var(--verdigris); }
+.decision-option.bad { border-color: var(--rust); }
+.decision-option[disabled] { opacity: .55; }
+.decision-option:active { background: var(--ink); }
+.decision-label { font: 500 16px/1.25 var(--font-prose); }
+.decision-detail { font: 400 13px/1.35 var(--font-prose); color: var(--bone-dim); }

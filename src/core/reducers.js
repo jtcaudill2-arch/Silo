@@ -17,13 +17,19 @@ import { getRoom } from '../data/rooms.js';
 import { emit } from './events.js';
 import { commendationsFor, frontierAfter, doctrineMod, doctrineFlag, canTake } from '../sim/doctrine.js';
 import { NODES } from '../data/doctrine.js';
+import { PLAYER_SILO_ID } from '../data/silos.js';
 import { squadCap } from '../sim/military.js';
+import { inService } from '../sim/economy.js';
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 /** Push a log entry, trimming the tail. Used by several reducers. */
 export function pushLog(state, entry) {
+  // Numbered, because the list is trimmed: its length stops meaning anything
+  // the day it fills up.
+  state.stats.logSeq = (state.stats.logSeq || 0) + 1;
   const e = {
+    seq: state.stats.logSeq,
     day: entry.day ?? state.clock.day,
     cycle: entry.cycle ?? state.clock.cycle,
     kind: entry.kind || 'plain',
@@ -86,7 +92,7 @@ const resourceReducers = {
         kind: 'alert',
         text: 'Power demand exceeded generation. Rooms are browning out from the bottom of the priority list.',
       });
-      emit('alert', { kind: 'warn', glyph: '⚡', text: 'Brownout — check power priority' });
+      emit('alert', { kind: 'warn', glyph: '⚡', text: 'Brownout. Check power priority' });
     }
   },
 
@@ -136,10 +142,9 @@ const siloReducers = {
     }
     for (const cid of room.staff) {
       const c = state.citizens[cid];
-      if (c) {
-        c.job = null;
-        c.status = 'idle';
-      }
+      if (!c) continue;
+      c.job = null;
+      if (!unavailable(c)) c.status = c.squadId != null ? 'training' : 'idle';
     }
     delete state.silo.rooms[a.id];
     state.silo.powerPriority = state.silo.powerPriority.filter((x) => x !== a.id);
@@ -169,30 +174,8 @@ const siloReducers = {
     insertByDefaultPriority(state, room);
   },
 
-  /**
-   * Absorb an adjacent bay into an existing room. The merged unit keeps the
-   * original room's crew and condition — you extended it, you didn't rebuild
-   * it — but the new bay comes online on its own construction schedule.
-   */
-  ROOM_MERGE(state, a) {
-    const room = state.silo.rooms[a.id];
-    if (!room) return;
-    const floor = state.silo.floors[room.floor - 1];
-    room.slot = a.slot;
-    room.width = a.width;
-    floor.slots[a.claimSlot] = room.id;
-    for (let i = 0; i < room.width; i++) floor.slots[room.slot + i] = room.id;
-    // A wider room wears proportionally; averaging keeps the new bay from
-    // arriving pre-damaged.
-    room.condition = Math.min(
-      BAL.silo.condition.start,
-      (room.condition * (room.width - 1) + BAL.silo.condition.start) / room.width
-    );
-    room.buildingUntilCycle = 0;
-  },
-
   EXCAVATION_START(state, a) {
-    state.silo.excavating = { floor: a.floor, untilCycle: a.untilCycle };
+    state.silo.excavating = { floor: a.floor, untilCycle: a.untilCycle, sinceCycle: state.clock.cycle };
   },
 
   EXCAVATION_COMPLETE(state, a) {
@@ -206,6 +189,7 @@ const siloReducers = {
       // the player bought shoring on all 110 of them and got none of it.
       floor.shored = a.shored ?? true;
       floor.integrity = 100;
+      if (a.occupied) floor.occupied = a.occupied;
     }
     state.silo.excavating = null;
 
@@ -288,10 +272,68 @@ const siloReducers = {
     }
     pushLog(state, {
       kind: o?.kind || 'alert',
-      text: o?.text || `Floor ${a.floor} is open. Six bays stripped to the shell, and a lighting circuit.`,
+      text: o?.text || `Floor ${a.floor} is open. Every room on it is dark and seized. Restore the ones you can crew.`,
       data: { floor: a.floor },
     });
-    emit('alert', { kind: 'good', glyph: '⌗', text: `Floor ${a.floor} excavated`, floor: a.floor });
+    emit('alert', { kind: 'good', glyph: '⌗', text: `Floor ${a.floor} is open`, floor: a.floor });
+  },
+};
+
+// ----- city: refits (sim/build.js decides, sim/forecast.js rehearses) -----
+export const cityReducers = {
+  /**
+   * One room out, another in. What the new one does not need of the old one's
+   * bays stays with the old one (`keep`); without that the new room takes its id.
+   */
+  ROOM_REFIT(state, a) {
+    const silo = state.silo;
+    const old = a.oldId == null ? null : silo.rooms[a.oldId];
+    const slots = silo.floors[a.room.floor - 1].slots;
+    if (old) {
+      const stay = a.keep?.staff || [];
+      for (const cid of old.staff) {
+        const c = state.citizens[cid];
+        if (!c || stay.includes(cid)) continue;
+        c.job = null;
+        if (c.status === 'working' || c.status === 'training') c.status = 'idle';
+      }
+      if (a.keep) {
+        Object.assign(old, { slot: a.keep.slot, width: a.keep.width, staff: [...stay] });
+        for (let i = 0; i < old.width; i++) slots[old.slot + i] = old.id;
+      } else {
+        delete silo.rooms[old.id];
+        silo.powerPriority = silo.powerPriority.filter((x) => x !== old.id);
+      }
+    }
+    const id = old && !a.keep ? old.id : String(silo.nextRoomId++);
+    const room = { ...a.room, id, staff: [] };
+    silo.rooms[id] = room;
+    for (let i = 0; i < room.width; i++) slots[room.slot + i] = id;
+    insertByDefaultPriority(state, room);
+    for (const citizenId of a.crew || []) citizenReducers.CITIZEN_ASSIGN(state, { citizenId, roomId: id });
+  },
+
+  /** Two rooms of a kind become one. `id` stays, `other` goes. */
+  ROOM_JOIN(state, a) {
+    const silo = state.silo;
+    const room = silo.rooms[a.id];
+    const other = silo.rooms[a.other];
+    if (!room || !other) return;
+    const width = room.width + other.width;
+    room.condition = (room.condition * room.width + other.condition * other.width) / width;
+    room.slot = Math.min(room.slot, other.slot);
+    room.width = width;
+    for (const cid of other.staff) {
+      const c = state.citizens[cid];
+      if (!c) continue;
+      if (c.job) c.job = { ...c.job, roomId: room.id };
+      if (!room.staff.includes(cid)) room.staff.push(cid);
+    }
+    const slots = silo.floors[room.floor - 1].slots;
+    for (let i = 0; i < width; i++) slots[room.slot + i] = room.id;
+    delete silo.rooms[other.id];
+    silo.powerPriority = silo.powerPriority.filter((x) => x !== other.id);
+    if (state.ui?.selectedRoom === other.id) state.ui.selectedRoom = room.id;
   },
 };
 
@@ -316,6 +358,43 @@ function insertByDefaultPriority(state, room) {
 
 // ------------------------------------------------------------- citizens ---
 
+/** Somewhere a post cannot be handed out: outside, or in holding. */
+export function unavailable(c) {
+  return c.status === 'expedition' || c.status === 'imprisoned';
+}
+
+/**
+ * Everything the silo is holding for somebody, given back: the post, the kit
+ * and the squad seat. Every way a name leaves the roster comes through here.
+ */
+function releaseCitizen(state, c) {
+  if (c.job) {
+    const room = state.silo.rooms[c.job.roomId];
+    if (room) room.staff = room.staff.filter((x) => x !== c.id);
+    c.job = null;
+  }
+  // Equipment outlives its owner. For a death outside, whether the kit came
+  // home at all is decided by `strandGear` in sim/expedition.js.
+  for (const slot of ['weapon', 'armor', 'suit']) {
+    const gid = c.gear?.[slot];
+    if (!gid) continue;
+    const g = state.military.gear[gid];
+    if (g) g.assignedTo = null;
+    c.gear[slot] = null;
+  }
+  leaveSquad(state, c);
+}
+
+function leaveSquad(state, c) {
+  if (c.squadId == null) return;
+  const sq = state.military.squads[c.squadId];
+  if (sq) {
+    sq.members = sq.members.filter((x) => x !== c.id);
+    if (sq.leaderId === c.id) sq.leaderId = sq.members[0] ?? null;
+  }
+  c.squadId = null;
+}
+
 const citizenReducers = {
   CITIZENS_PATCH(state, a) {
     for (const p of a.patches) {
@@ -332,7 +411,7 @@ const citizenReducers = {
     const c = a.citizen;
     state.citizens[c.id] = c;
     state.citizenIds.push(c.id);
-    state.stats.births++;
+    if (!a.arrived) state.stats.births++;
     state.stats.peakPopulation = Math.max(state.stats.peakPopulation, state.citizenIds.length);
   },
 
@@ -382,7 +461,7 @@ const citizenReducers = {
     // it, because by the time anything could draw the person they were off the
     // roster and their job — the only record of where they had been — had been
     // nulled two lines below this. `deathDay` alone is too coarse to animate
-    // against; a day is twelve real minutes, so a body would lie there for the
+    // against; a day is several minutes, so a body would lie there for the
     // rest of the shift.
     //
     // Both fields sit on the citizen object, which CITIZEN_DIE deliberately
@@ -394,43 +473,7 @@ const citizenReducers = {
     c.deathTick = state.clock.tick;
     c.deathFloor = c.job ? state.silo.rooms[c.job.roomId]?.floor ?? null : null;
 
-    // Free the job slot.
-    if (c.job) {
-      const room = state.silo.rooms[c.job.roomId];
-      if (room) room.staff = room.staff.filter((x) => x !== c.id);
-      c.job = null;
-    }
-    // Their kit goes back on the rack.
-    //
-    // It did not: CITIZEN_DIE never touched `c.gear`, so every piece a dead
-    // citizen was holding kept `assignedTo` pointing at a corpse. Since
-    // `unassignedGear` — which is what `equipBest` and the whole armoury UI
-    // draw from — filters on exactly that field, the gear was not destroyed,
-    // it was stranded: still in `state.military.gear`, still counted against
-    // storage, and issuable to nobody, for ever. A silo that lost four
-    // soldiers lost four rifles it could see in its own inventory.
-    //
-    // Equipment outlives its owner. Somebody alive picks it up, which for a
-    // death inside the silo is automatic — `equipBest` finds it on the next
-    // pass — and for a death outside is decided by whether the party made it
-    // home at all; see `strandGear` in sim/expedition.js.
-    for (const slot of ['weapon', 'armor', 'suit']) {
-      const gid = c.gear?.[slot];
-      if (!gid) continue;
-      const g = state.military.gear[gid];
-      if (g) g.assignedTo = null;
-      c.gear[slot] = null;
-    }
-
-    // Free the squad slot.
-    if (c.squadId != null) {
-      const sq = state.military.squads[c.squadId];
-      if (sq) {
-        sq.members = sq.members.filter((x) => x !== c.id);
-        if (sq.leaderId === c.id) sq.leaderId = sq.members[0] ?? null;
-      }
-      c.squadId = null;
-    }
+    releaseCitizen(state, c);
 
     state.citizenIds = state.citizenIds.filter((x) => x !== c.id);
     state.stats.deaths++;
@@ -495,6 +538,10 @@ const citizenReducers = {
   CITIZEN_ASSIGN(state, a) {
     const c = state.citizens[a.citizenId];
     if (!c || c.status === 'dead') return;
+    const room = a.roomId == null ? null : state.silo.rooms[a.roomId];
+    // Nobody is posted to a room that is not running, and nobody who is
+    // outside or in holding is posted anywhere.
+    if (a.roomId != null && (!room || !inService(room) || unavailable(c))) return;
     // Leave the old post first.
     if (c.job) {
       const old = state.silo.rooms[c.job.roomId];
@@ -502,11 +549,11 @@ const citizenReducers = {
     }
     if (a.roomId == null) {
       c.job = null;
-      c.status = a.status || 'idle';
+      // Losing a post does not bring anybody home or let anybody out.
+      if (a.status) c.status = a.status;
+      else if (!unavailable(c)) c.status = c.squadId != null ? 'training' : 'idle';
       return;
     }
-    const room = state.silo.rooms[a.roomId];
-    if (!room) return;
     if (!room.staff.includes(c.id)) room.staff.push(c.id);
     c.job = { roomId: a.roomId };
     c.status = 'working';
@@ -598,15 +645,17 @@ const orderReducers = {
   CRIME_ADD(state, a) {
     state.order.crimes.unshift({ ...a.crime, day: a.crime.day ?? state.clock.day });
     if (state.order.crimes.length > 30) state.order.crimes.pop();
-    pushLog(state, { kind: 'alert', text: a.crime.text });
+    const at = a.crime.roomId != null ? state.silo.rooms[a.crime.roomId] : null;
+    pushLog(state, { kind: 'crime', text: a.crime.text, data: at ? { floor: at.floor, roomId: at.id } : undefined });
   },
 
   INVESTIGATION_OPEN(state, a) {
     state.order.investigations.unshift(a.investigation);
     if (state.order.investigations.length > 10) state.order.investigations.pop();
     pushLog(state, {
-      kind: 'alert',
+      kind: 'crime',
       text: "The Sheriff's office has opened an investigation. Three names are on the list.",
+      data: { citizenId: a.investigation.victimId },
     });
     emit('alert', { kind: 'warn', glyph: '§', text: 'Investigation opened' });
   },
@@ -627,11 +676,7 @@ const orderReducers = {
     c.causeOfDeath = 'exiled';
     c.deathDay = state.clock.day;
     c.history.push({ day: state.clock.day, text: 'Exiled from Silo 12.' });
-    if (c.job) {
-      const room = state.silo.rooms[c.job.roomId];
-      if (room) room.staff = room.staff.filter((x) => x !== c.id);
-      c.job = null;
-    }
+    releaseCitizen(state, c);
     state.citizenIds = state.citizenIds.filter((x) => x !== c.id);
     state.stats.causes.exiled = (state.stats.causes.exiled || 0) + 1;
     for (const [otherId, val] of Object.entries(c.relationships || {})) {
@@ -698,6 +743,15 @@ const logReducers = {
       state.stats[k] = (state.stats[k] || 0) + v;
     }
   },
+  DECISION_ADD(state, a) {
+    const d = state.decisions;
+    d.open.push({ id: d.nextId++, ...a.decision });
+  },
+  DECISION_DONE(state, a) {
+    const d = state.decisions;
+    d.open = d.open.filter((x) => x.id !== a.id);
+  },
+
   FLAG_SET(state, a) {
     for (const [k, v] of Object.entries(a.flags)) state.flags[k] = v;
   },
@@ -706,14 +760,6 @@ const logReducers = {
   },
   UI_SET(state, a) {
     Object.assign(state.ui, a.ui);
-  },
-  CRISIS_ALERT(state, a) {
-    emit('alert', { kind: 'warn', glyph: '!', text: a.name });
-    // A scripted crisis is a beat, not a notification. The rail chip stays
-    // for the record, but the shell also stops the clock and puts the prose
-    // on the screen — these fire five times in a campaign and the player
-    // should not be able to scroll past one.
-    emit('crisis', { id: a.id, name: a.name });
   },
 
   GAME_OVER(state, a) {
@@ -725,6 +771,15 @@ const logReducers = {
 };
 
 // ------------------------------------------------------------- military ---
+
+/** Kit goes back on the rack when somebody stops being a soldier. */
+function rackGear(state, c) {
+  for (const slot of ['weapon', 'armor', 'suit']) {
+    const g = state.military.gear[c.gear?.[slot]];
+    if (g) g.assignedTo = null;
+    if (c.gear) c.gear[slot] = null;
+  }
+}
 
 const militaryReducers = {
   // Mints one piece at full durability. Used for both halves of how a silo
@@ -828,6 +883,7 @@ const militaryReducers = {
       if (c) {
         c.squadId = null;
         if (c.status === 'training') c.status = 'idle';
+        rackGear(state, c);
       }
     }
     delete state.military.squads[a.id];
@@ -844,12 +900,16 @@ const militaryReducers = {
     const c = state.citizens[a.citizenId];
     if (!sq || !c) return;
     if (a.remove) {
-      sq.members = sq.members.filter((x) => x !== c.id);
-      if (sq.leaderId === c.id) sq.leaderId = sq.members[0] ?? null;
-      c.squadId = null;
+      if (c.squadId === sq.id) leaveSquad(state, c);
+      else sq.members = sq.members.filter((x) => x !== c.id);
       if (c.status === 'training') c.status = 'idle';
+      rackGear(state, c);
       return;
     }
+    if (c.status === 'dead' || unavailable(c)) return;
+    // Nobody who has died or been put out still holds a place.
+    sq.members = sq.members.filter((x) => state.citizens[x] && state.citizens[x].status !== 'dead');
+    if (!sq.members.includes(sq.leaderId)) sq.leaderId = sq.members[0] ?? null;
     if (sq.members.length >= squadCap(state)) return;
     // A soldier leaves whatever post they were on.
     if (c.job) {
@@ -857,10 +917,7 @@ const militaryReducers = {
       if (room) room.staff = room.staff.filter((x) => x !== c.id);
       c.job = null;
     }
-    if (c.squadId != null) {
-      const old = state.military.squads[c.squadId];
-      if (old) old.members = old.members.filter((x) => x !== c.id);
-    }
+    leaveSquad(state, c);
     if (!sq.members.includes(c.id)) sq.members.push(c.id);
     if (sq.leaderId == null) sq.leaderId = c.id;
     c.squadId = sq.id;
@@ -882,10 +939,17 @@ const expeditionReducers = {
     state.expeditions.nextId++;
   },
 
+  /** A battle on a run, played while the squad is still out there. */
+  EXPEDITION_FOUGHT(state, a) {
+    const exp = state.expeditions.active.find((e) => e.id === a.id);
+    if (!exp) return;
+    exp.results = { ...(exp.results || {}), [a.battleId]: a.result };
+  },
+
   /**
    * Bring an expedition home. Loot, radiation, recruits and the journal all
    * land here so the return is one atomic event in the log — which is what
-   * lets the catch-up report show it as a single readable entry.
+   * lets the log show it as a single readable entry.
    */
   EXPEDITION_RESOLVE(state, a) {
     const idx = state.expeditions.active.findIndex((e) => e.id === a.id);
@@ -895,6 +959,7 @@ const expeditionReducers = {
     exp.journal = a.journal || [];
     exp.survivors = a.survivors || [];
     exp.casualties = a.casualties || [];
+    delete exp.results; // the journal says it all from here
 
     state.expeditions.active.splice(idx, 1);
     state.expeditions.history.unshift(exp);
@@ -907,10 +972,12 @@ const expeditionReducers = {
     }
 
     const caps = state.caps || BAL.resources.baseCaps;
-    for (const [k, v] of Object.entries(a.loot || {})) {
+    // A party nobody came back from carried nothing in.
+    const home = (a.survivors || []).length > 0;
+    for (const [k, v] of Object.entries(home ? a.loot || {} : {})) {
       state.resources[k] = clamp((state.resources[k] || 0) + v, 0, caps[k] ?? Infinity);
     }
-    for (const [k, v] of Object.entries(a.artifacts || {})) {
+    for (const [k, v] of Object.entries(home ? a.artifacts || {} : {})) {
       state.research.artifacts[k] = (state.research.artifacts[k] || 0) + v;
     }
 
@@ -956,7 +1023,7 @@ const expeditionReducers = {
       }
     }
 
-    for (const recruit of a.recruits || []) {
+    for (const recruit of home ? a.recruits || [] : []) {
       state.citizens[recruit.id] = recruit;
       state.citizenIds.push(recruit.id);
       state.stats.peakPopulation = Math.max(state.stats.peakPopulation, state.citizenIds.length);
@@ -1130,16 +1197,26 @@ const worldReducers = {
 
   SILO_PATCH(state, a) {
     const silo = state.world.silos[a.siloId];
-    if (silo) Object.assign(silo, a.patch);
+    if (!silo) return;
+    const { contact, ...rest } = a.patch;
+    Object.assign(silo, rest);
+    // A silo you hold stays held whatever is said on the radio. Only a revolt or
+    // a collapse ends that.
+    if (contact !== undefined && (silo.contact !== 'satellite' || contact === 'none')) silo.contact = contact;
   },
 
   SILO_TREATY(state, a) {
     const silo = state.world.silos[a.siloId];
     if (!silo) return;
     silo.treaties ??= [];
-    if (a.remove) silo.treaties = silo.treaties.filter((t) => t.kind !== a.remove);
+    // Yours unless it says otherwise: a peace with you must not also end the
+    // war they are fighting with somebody else.
+    const party = a.with ?? a.treaty?.with ?? PLAYER_SILO_ID;
+    const theirs = (t) => (t.with ?? PLAYER_SILO_ID) !== party;
+    if (a.removeAll) silo.treaties = silo.treaties.filter(theirs);
+    if (a.remove) silo.treaties = silo.treaties.filter((t) => t.kind !== a.remove || theirs(t));
     if (a.add && a.treaty) {
-      silo.treaties = silo.treaties.filter((t) => t.kind !== a.treaty.kind);
+      silo.treaties = silo.treaties.filter((t) => t.kind !== a.treaty.kind || theirs(t));
       silo.treaties.push(a.treaty);
     }
   },
@@ -1286,18 +1363,13 @@ const worldReducers = {
     // the second silo's party is folded into it as extra strength.
     if (state.world.pendingRaid) {
       state.world.pendingRaid.strength = Math.max(state.world.pendingRaid.strength, a.strength);
+      if (a.count) state.world.pendingRaid.count ??= a.count;
       return;
     }
-    // Read by `sim/raid.js`, which resolves it from the day loop one day
-    // later and always ends with `RAID_RESOLVED`.
-    //
-    // This comment used to say the opposite — that nothing read the field and
-    // no module dispatched `RAID_RESOLVED`, so a raid announced itself and
-    // then nothing happened. That was true when it was written and false two
-    // commits later, when the resolver it describes as missing was added; it
-    // then sat directly under a *new* comment six lines above calling that
-    // same resolver "the raid module". Both cannot be right.
+    // Read by `sim/raid.js`, which resolves it a day later. An announced raid
+    // also says how many are coming; a scripted one only how strong they are.
     state.world.pendingRaid = { siloId: a.siloId, strength: a.strength, day: state.clock.day };
+    if (a.count) state.world.pendingRaid.count = a.count;
     emit('alert', { kind: 'warn', glyph: '⚑', text: 'Raiders at the airlock' });
   },
 
@@ -1312,6 +1384,123 @@ const worldReducers = {
   },
 };
 
+// -------------------------------------------------------------- people ---
+
+const peopleReducers = {
+  /** Into holding: off the post, out of the squad, kit back on the rack. */
+  CITIZEN_IMPRISON(state, a) {
+    const c = state.citizens[a.id];
+    if (!c || c.status === 'dead') return;
+    releaseCitizen(state, c);
+    c.status = 'imprisoned';
+    c.releaseDay = a.untilDay;
+    if (a.text) c.history.push({ day: state.clock.day, text: a.text });
+  },
+
+  CITIZEN_RELEASE(state, a) {
+    const c = state.citizens[a.id];
+    if (!c || c.status !== 'imprisoned') return;
+    c.status = 'idle';
+    c.releaseDay = null;
+    c.history.push({ day: state.clock.day, text: 'Let out of holding.' });
+  },
+
+  /** Keep somebody at the top of the roster. */
+  CITIZEN_PIN(state, a) {
+    const c = state.citizens[a.id];
+    if (c) c.pinned = !!a.on;
+  },
+};
+
+// ------------------------------------------------- incidents and the road ---
+
+const incidentReducers = {
+  /** Remember when this one came round, so it is not dealt again too soon. */
+  INCIDENT_SEEN(state, a) {
+    state.incidents.last[a.id] = state.clock.day;
+  },
+  LATER_ADD(state, a) {
+    state.incidents.later.push(a.item);
+  },
+  LATER_SET(state, a) {
+    state.incidents.later = a.later;
+  },
+  /** What the player told a squad outside to do on one day of its run. */
+  EXPEDITION_CHOICE(state, a) {
+    const exp = state.expeditions.active.find((e) => e.id === a.id);
+    if (exp) exp.choices = { ...(exp.choices || {}), [a.day]: a.choice };
+  },
+};
+
+// ------------------------------------------------------ rivals, sorties ---
+
+const rivalReducers = {
+  /** The attack being planned, the league table, the tithe. See sim/rivals.js. */
+  RIVALS_PATCH(state, a) {
+    state.rivals = { ...(state.rivals || {}), ...a.patch };
+    if (a.alert) emit('alert', a.alert);
+  },
+
+  /** A war between two other silos is over. */
+  WORLD_PEACE(state, a) {
+    for (const [x, y] of [[a.a, a.b], [a.b, a.a]]) {
+      const silo = state.world.silos[x];
+      if (silo) silo.treaties = (silo.treaties || []).filter((t) => t.kind !== 'war' || t.with !== y);
+    }
+  },
+
+  /** Targets worth a walk, and the squad that has been sent at one. */
+  SORTIES_PATCH(state, a) {
+    state.sorties = { ...(state.sorties || {}), ...a.patch };
+  },
+
+  /** They are back: the dose they brought with them, and who they have annoyed. */
+  SORTIE_DONE(state, a) {
+    state.sorties.order = null;
+    state.sorties.sent = { ...(state.sorties.sent || {}), [a.squadId]: a.day };
+    for (const id of a.members || []) {
+      const c = state.citizens[id];
+      if (!c || c.status === 'dead') continue;
+      c.radiation = clamp(c.radiation + a.dose, 0, BAL.citizens.radiation.max);
+      c.history.push({ day: state.clock.day, text: a.text });
+    }
+    const silo = state.world.silos[a.siloId];
+    if (silo && a.heat) silo.heat = (silo.heat || 0) + a.heat;
+    if (a.alert) emit('alert', a.alert);
+  },
+};
+
+// ---------------------------------------------------------------- goals ---
+
+const goalReducers = {
+  GOAL_DONE(state, a) {
+    state.goals.done[a.id] ??= state.clock.day;
+  },
+  GOAL_CLAIM(state, a) {
+    state.goals.claimed[a.id] ??= state.clock.day;
+  },
+  GOAL_JOB_ADD(state, a) {
+    state.goals.jobs.push(a.job);
+    state.goals.nextJob++;
+  },
+  GOAL_JOB_DONE(state, a) {
+    const job = state.goals.jobs.find((j) => j.id === a.id);
+    if (job) job.done = state.clock.day;
+  },
+  GOAL_JOB_CLOSE(state, a) {
+    state.goals.jobs = state.goals.jobs.filter((j) => j.id !== a.id);
+    state.goals.nextJobDay = state.clock.day + BAL.goals.jobs.gapDays;
+    if (a.paid) state.goals.jobsDone++;
+  },
+  GOAL_GUESTS(state, a) {
+    if (a.add) state.goals.guests.push(a.add);
+    if (a.done) state.goals.guests = state.goals.guests.filter((g) => g.key !== a.done);
+  },
+  GOAL_FIGHT(state, a) {
+    state.goals.lastFight = { day: a.day, n: a.n };
+  },
+};
+
 let registered = false;
 
 /** Called once at boot. Later phases add their own reducer files. */
@@ -1322,6 +1511,7 @@ export function registerCoreReducers() {
     ...clockReducers,
     ...resourceReducers,
     ...siloReducers,
+    ...cityReducers,
     ...citizenReducers,
     ...orderReducers,
     ...researchReducers,
@@ -1329,6 +1519,10 @@ export function registerCoreReducers() {
     ...expeditionReducers,
     ...worldReducers,
     ...logReducers,
+    ...peopleReducers,
+    ...incidentReducers,
+    ...rivalReducers,
+    ...goalReducers,
   });
 }
 

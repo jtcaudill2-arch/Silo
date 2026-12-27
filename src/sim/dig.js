@@ -77,7 +77,7 @@ const OUTCOMES = [
     id: 'bare',
     kind: 'alert',
     weight: [70, 40, 26, 18, 12, 8],
-    text: () => 'Six bays stripped to the shell, and a lighting circuit that still works.',
+    text: () => 'Every room on it is dark and seized. The lighting circuit still works.',
   },
   {
     id: 'stores',
@@ -93,8 +93,8 @@ const OUTCOMES = [
       };
     },
     text: (o) =>
-      `A storeroom nobody emptied — ${Math.round(o.resources.scrap)} scrap and ` +
-      `${Math.round(o.resources.parts)} parts, still on the shelves.`,
+      `Nobody emptied the storeroom. ${Math.round(o.resources.scrap)} scrap and ` +
+      `${Math.round(o.resources.parts)} parts are still on the shelves.`,
   },
   {
     id: 'cistern',
@@ -104,8 +104,7 @@ const OUTCOMES = [
       resources: { water: Math.round(BAL.excavationFinds.cisternPerTier[ti] * (0.7 + rng.next() * 0.6)) },
     }),
     text: (o) =>
-      `The level is half flooded, and the water is clean — ${Math.round(o.resources.water)} ` +
-      'recovered before the pumps caught up.',
+      `The level is half flooded and the water is clean. The pumps saved ${Math.round(o.resources.water)} of it.`,
   },
   {
     id: 'cache',
@@ -136,9 +135,9 @@ const OUTCOMES = [
     },
     text: (o) =>
       o.artifact
-        ? `A sealed cache behind the wall: ${Math.round(o.resources.alloy)} alloy, and something ` +
-          'the Laboratory will want to look at.'
-        : `A sealed cache behind the wall — ${Math.round(o.resources.alloy)} alloy.`,
+        ? `A sealed cache behind the wall: ${Math.round(o.resources.alloy)} alloy, and an artifact ` +
+          'for the Laboratory.'
+        : `A sealed cache behind the wall: ${Math.round(o.resources.alloy)} alloy.`,
   },
   {
     id: 'collapse',
@@ -163,8 +162,8 @@ const OUTCOMES = [
       air: -Math.round(BAL.excavationFinds.contaminationAirPerTier[ti] * (0.7 + rng.next() * 0.6)),
     }),
     text: (o) =>
-      'Whatever was sealed in there is still leaking. The air went sour across the silo — ' +
-      `${Math.abs(o.air)} points of quality, and it will take shifts to scrub back.`,
+      `Whatever was sealed in there is still leaking. Air quality fell ${Math.abs(o.air)} points ` +
+      'and will take shifts to clear.',
   },
 ];
 
@@ -195,8 +194,8 @@ export function digOutcome(state, floorN, rng) {
         condition: named.condition,
       },
       text:
-        `Floor ${floorN} is open — ${named.name}. ${named.text} ` +
-        `The ${def?.name || named.room} is at ${named.condition}% and will run again if it is repaired.`,
+        `Level ${floorN} is open: ${named.name}. ${named.text} ` +
+        `The ${def?.name || named.room} is at ${named.condition}% and will run again once it is restored.`,
     };
     // A few of the deepest carry the evidence the ending chain is built on.
     // Not rolled for, for the same reason the level itself is not: whether a
@@ -239,8 +238,8 @@ export function digOutcome(state, floorN, rng) {
   const section = sectionFor(floorN);
   out.section = section?.key || null;
   out.text = section
-    ? `Floor ${floorN} is open — a ${section.name}. ${chosen.text(out)} ${section.blurb}`
-    : `Floor ${floorN} is open. ${chosen.text(out)}`;
+    ? `Level ${floorN} is open: a ${section.name}. ${chosen.text(out)} ${section.blurb}`
+    : `Level ${floorN} is open. ${chosen.text(out)}`;
   return out;
 }
 

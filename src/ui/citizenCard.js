@@ -10,64 +10,158 @@ import { BAL } from '../config/balance.js';
 import { getRoom, SKILLS } from '../data/rooms.js';
 import { TRAITS } from '../data/traits.js';
 import { fullName, topSkill, workFactor } from '../sim/population.js';
-import { facePortrait } from '../render/portraits.js';
+import { storyOf, openPostsFor, canPost, partnerOf, childrenOf } from '../sim/people.js';
 import { citizenArt, artImage } from './artwork.js';
-import { el, modal, button, meter, chip, sectionLabel, humanise, emptyState, row } from './dom.js';
+import { face } from './face.js';
+import { el, clear, modal, button, meter, chip, sectionLabel, humanise, emptyState, row } from './dom.js';
 
 const STAT_LABEL = { str: 'Strength', agi: 'Agility', int: 'Intellect', end: 'Endurance', cha: 'Charisma' };
 
+/**
+ * `opts.shell` (or `opts.onOpenRoom`) lets the card take the player to the
+ * room; everything else on it works without either.
+ */
 export function openCitizen(store, citizenId, opts = {}) {
+  if (!store.state.citizens[citizenId]) return null;
+  const body = el('div.citizen-card');
+  let moving = false; // is the list of open posts unfolded
+  let allPosts = false;
   let handle = null;
-  const rerender = () => {
+
+  const goToRoom = (roomId) => {
+    const go = opts.onOpenRoom || opts.shell?.onOpenRoom;
+    if (!go) return;
     handle?.close();
-    handle = show();
+    go(roomId);
+  };
+  const refresh = () => {
+    paint();
+    opts.shell?.renderPanel?.(true);
+  };
+  const openOther = (id) => {
+    handle?.close();
+    openCitizen(store, id, opts);
   };
 
-  function show() {
+  function paint() {
     const state = store.state;
     const c = state.citizens[citizenId];
-    if (!c) return null;
-
-    const body = el('div');
-    body.appendChild(header(state, c));
+    clear(body);
+    body.appendChild(header(state, c, pinButton(c)));
+    body.appendChild(el('p.card-story', storyOf(state, c)));
+    if (c.status !== 'dead') posting(state, c);
     body.appendChild(vitals(c));
+    details(state, c);
+  }
 
-    // ---- posting ---------------------------------------------------------
+  function pinButton(c) {
+    if (c.status === 'dead') return null;
+    return el(
+      'button.pin' + (c.pinned ? '.on' : ''),
+      {
+        type: 'button',
+        'aria-label': c.pinned ? 'Unpin from the top of the People list' : 'Pin to the top of the People list',
+        'aria-pressed': c.pinned ? 'true' : 'false',
+        onclick: () => {
+          store.dispatch({ type: 'CITIZEN_PIN', id: c.id, on: !c.pinned });
+          refresh();
+        },
+      },
+      c.pinned ? '★' : '☆'
+    );
+  }
+
+  // ---- the post, and where else they could go ------------------------------
+  function posting(state, c) {
     const room = c.job ? state.silo.rooms[c.job.roomId] : null;
     const def = room ? getRoom(room.type) : null;
-    body.appendChild(sectionLabel('Posting'));
-    body.appendChild(
-      row({
-        title: def ? def.name : statusLabel(c),
-        sub: def
-          ? `Floor ${room.floor}  ·  ${humanise(def.staff?.skill || '')} ` +
-            `${Math.round(c.skills[def.staff?.skill] || 0)}  ·  working at ` +
-            `${Math.round(workFactor(c, def.staff?.skill) * 100)}%`
-          : idleReason(c),
-        value: def ? `${Math.round(workFactor(c, def.staff?.skill) * 100)}%` : '—',
-        onclick: room ? () => opts.onOpenRoom?.(room.id) : undefined,
-      })
-    );
-    if (c.status !== 'dead' && c.age >= BAL.citizens.workingAgeMin) {
+    const check = canPost(c);
+    if (def) {
+      body.appendChild(sectionLabel('Posting'));
+      const skill = def.staff?.skill;
+      body.appendChild(
+        row({
+          title: `${def.name}, floor ${room.floor}`,
+          sub: `${humanise(skill || '')} ${Math.round(c.skills[skill] || 0)}. Works at ${pct(workFactor(c, skill))}.`,
+          onclick: opts.onOpenRoom || opts.shell?.onOpenRoom ? () => goToRoom(room.id) : undefined,
+        })
+      );
+    }
+    if (!check.ok) {
+      body.appendChild(el('div.note', check.reason));
+      return;
+    }
+
+    const posts = openPostsFor(state, c);
+    const open = moving || !room;
+    if (room) {
       body.appendChild(
         el(
-          'div.pad',
-          button(room ? 'Take off this post' : 'Assign to a post', {
-            class: 'wide',
+          'div.card-tools',
+          button(moving ? 'Cancel' : 'Move to…', {
+            disabled: !posts.length,
+            title: posts.length ? undefined : 'No other running room has an open post.',
             onclick: () => {
-              if (room) {
-                store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: null });
-                rerender();
-              } else {
-                opts.onAssign?.(c.id);
-                handle?.close();
-              }
+              moving = !moving;
+              paint();
+            },
+          }),
+          button('Take off post', {
+            onclick: () => {
+              store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: null });
+              moving = false;
+              refresh();
             },
           })
         )
       );
     }
+    if (!open) return;
+    if (!posts.length) {
+      body.appendChild(el('div.note', 'No open posts. Restore a room, or take somebody off one.'));
+      return;
+    }
+    body.appendChild(sectionLabel('Move to, best fit first'));
+    const shown = allPosts ? posts : posts.slice(0, BAL.people.postsShown);
+    for (const p of shown) body.appendChild(postRow(state, c, p, p.fit >= posts[0].fit - 0.005));
+    if (posts.length > shown.length) {
+      body.appendChild(
+        button(`Show all ${posts.length}`, {
+          class: 'wide ghost',
+          onclick: () => {
+            allPosts = true;
+            paint();
+          },
+        })
+      );
+    }
+  }
 
+  function postRow(state, c, p, best) {
+    return el(
+      'button.post-row',
+      {
+        type: 'button',
+        onclick: () => {
+          store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: p.roomId });
+          moving = false;
+          refresh();
+        },
+      },
+      el(
+        'div.post-main',
+        el('div.post-name', `${p.name}, floor ${p.floor}`),
+        el(
+          'div.post-sub',
+          `${humanise(p.skill)} ${p.level}. `,
+          p.empty ? el('b', 'Nobody works there.') : `${p.free} open post${p.free === 1 ? '' : 's'}.`
+        )
+      ),
+      el('div.post-fit' + (best ? '.best' : ''), pct(p.fit), el('i', best ? 'best fit' : 'output'))
+    );
+  }
+
+  function details(state, c) {
     // ---- skills ----------------------------------------------------------
     body.appendChild(sectionLabel('Skills'));
     const skillGrid = el('div.skill-grid');
@@ -122,10 +216,17 @@ export function openCitizen(store, citizenId, opts = {}) {
     }
 
     // ---- relationships ---------------------------------------------------
-    const bonds = Object.entries(c.relationships || {})
+    const partner = c.status === 'dead' ? null : partnerOf(state, c);
+    const family = new Map([
+      ...(partner ? [[partner.id, 'partner']] : []),
+      ...(c.parents || []).map((id) => [id, 'parent']),
+      ...childrenOf(state, c).map((k) => [k.id, 'child']),
+    ]);
+    const known = { ...Object.fromEntries([...family.keys()].map((id) => [id, 0])), ...(c.relationships || {}) };
+    const bonds = Object.entries(known)
       .map(([id, v]) => ({ other: state.citizens[id], v }))
       .filter((b) => b.other && b.other.status !== 'dead')
-      .sort((a, b) => Math.abs(b.v) - Math.abs(a.v))
+      .sort((a, b) => family.has(b.other.id) - family.has(a.other.id) || Math.abs(b.v) - Math.abs(a.v))
       .slice(0, 8);
     body.appendChild(sectionLabel('Relationships'));
     if (!bonds.length) {
@@ -135,17 +236,14 @@ export function openCitizen(store, citizenId, opts = {}) {
         body.appendChild(
           row({
             title: fullName(b.other),
-            sub: bondLabel(b.v),
+            sub: family.has(b.other.id) ? `${family.get(b.other.id)}, ${bondLabel(b.v)}` : bondLabel(b.v),
             value: Math.round(b.v),
             class: b.v >= BAL.citizens.relationships.friendThreshold
               ? 'bond-good'
               : b.v <= BAL.citizens.relationships.rivalThreshold
               ? 'bond-bad'
               : '',
-            onclick: () => {
-              handle?.close();
-              openCitizen(store, b.other.id, opts);
-            },
+            onclick: () => openOther(b.other.id),
           })
         );
       }
@@ -162,37 +260,29 @@ export function openCitizen(store, citizenId, opts = {}) {
         );
       }
     }
-
-    return modal({
-      title: fullName(c),
-      body,
-      actions: [button('Close', { onclick: () => handle?.close() })],
-    });
   }
 
-  handle = show();
+  paint();
+  handle = modal({
+    title: fullName(store.state.citizens[citizenId]),
+    body,
+    actions: [button('Close', { onclick: () => handle.close() })],
+  });
   return handle;
 }
 
-function header(state, c) {
-  // Imported art if somebody has drawn this citizen, otherwise their face.
-  //
-  // This used to reach for `portrait_<role>` off the sheet directly, which
-  // meant the one screen in the game dedicated to a single person showed the
-  // portrait of their JOB — one of eleven pictures, shared by everybody who
-  // did the same work — while the roster you tapped to get here drew a
-  // per-citizen face. Tapping a name changed what they looked like.
-  // `facePortrait` repaints that same drawn portrait in this person's
-  // colouring, so the card keeps the better art and the two screens agree.
+const pct = (x) => `${Math.round(x * 100)}%`;
+
+function header(state, c, pin) {
+  // Imported art if somebody has drawn this citizen, otherwise the same face
+  // the roster shows.
   const drawn = citizenArt(c, state);
   let figure;
   if (drawn) {
     figure = artImage(drawn, fullName(c));
     figure.className = 'portrait-lg portrait-art';
   } else {
-    figure = facePortrait(c, 64, state);
-    figure.className = 'portrait-lg';
-    figure.setAttribute('aria-hidden', 'true');
+    figure = face(c, state);
   }
   const dead = c.status === 'dead';
   return el(
@@ -204,7 +294,7 @@ function header(state, c) {
       el(
         'div.card-sub',
         dead
-          ? `Died at ${Math.floor(c.age)} — ${c.causeOfDeath}`
+          ? c.causeOfDeath === 'exiled' ? `Exiled at ${Math.floor(c.age)}` : `Died at ${Math.floor(c.age)}`
           : `${Math.floor(c.age)} years old  ·  ${statusLabel(c)}`
       ),
       el(
@@ -216,7 +306,8 @@ function header(state, c) {
           : null,
         c.pregnantUntilDay != null ? chip('expecting', 'good') : null
       )
-    )
+    ),
+    pin
   );
 }
 
@@ -256,26 +347,20 @@ function vitals(c) {
 function statusLabel(c) {
   switch (c.status) {
     case 'working': return 'on shift';
-    case 'idle': return 'unassigned';
+    case 'idle': return c.age < BAL.citizens.workingAgeMin ? 'child' : 'no post';
     case 'school': return 'in school';
     case 'expedition': return 'on the surface';
     case 'injured': return 'in the clinic';
     case 'imprisoned': return 'in holding';
-    case 'training': return 'training';
+    case 'training': return 'on guard';
     case 'dead': return 'deceased';
     default: return c.status;
   }
 }
 
-function idleReason(c) {
-  if (c.status === 'dead') return `Died on year ${Math.floor((c.deathDay ?? 0) / 12)}, day ${(c.deathDay ?? 0) % 12}.`;
-  if (c.age < BAL.citizens.workingAgeMin) return 'Too young to work.';
-  if (c.status === 'school') return 'Enrolled. Produces nothing, learns twice as fast.';
-  return 'No post. Eats, and adds to the dissent.';
-}
-
 function originLabel(origin) {
   switch (origin) {
+    case 'arrival': return 'came to the door';
     case 'survivor': return 'wasteland survivor';
     case 'refugee': return 'refugee';
     case 'defector': return 'defector';

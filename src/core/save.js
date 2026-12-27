@@ -80,13 +80,13 @@ export async function saveGame(state, slot = state.meta.slot ?? 0, opts = {}) {
     state: strip(state),
   };
 
-  // Roll the previous save into the backup.
+  // Roll the previous save into the backup and write the new one in a single
+  // transaction: both land or neither does, and a page being closed only has
+  // to get one of them started.
   const store = tx(db, STORE, 'readwrite');
-  const prev = await wrap(store.get(primaryKey(slot))).catch(() => null);
-  if (prev) {
-    await wrap(tx(db, STORE, 'readwrite').put({ ...prev, key: backupKey(slot) }));
-  }
-  await wrap(tx(db, STORE, 'readwrite').put(record));
+  const prev = await wrap(store.get(primaryKey(slot)));
+  if (prev) store.put({ ...prev, key: backupKey(slot) });
+  await wrap(store.put(record));
   return record.summary;
 }
 
@@ -241,11 +241,13 @@ export class Autosave {
     this.intervalMs = intervalMs;
     this.timer = null;
     this.saving = false;
+    this.again = false;
     this.lastError = null;
     this.onSaved = null;
-    this._onHide = () => {
-      // A backgrounded tab may never get another timer, so save now.
-      if (document.visibilityState === 'hidden') this.saveNow('visibility');
+    this._onHide = (e) => {
+      // A backgrounded tab may never get another timer, so save now. On
+      // pagehide some browsers still report the page as visible.
+      if (e?.type === 'pagehide' || document.visibilityState === 'hidden') this.saveNow('visibility');
     };
   }
 
@@ -264,7 +266,12 @@ export class Autosave {
   }
 
   async saveNow(reason = 'manual') {
-    if (this.saving) return null;
+    // One write at a time. A request that arrives during one is run after it,
+    // never dropped: it may be the last thing this page gets to do.
+    if (this.saving) {
+      this.again = true;
+      return null;
+    }
     this.saving = true;
     try {
       const summary = await saveGame(this.store.state);
@@ -278,6 +285,10 @@ export class Autosave {
       return null;
     } finally {
       this.saving = false;
+      if (this.again) {
+        this.again = false;
+        this.saveNow(reason);
+      }
     }
   }
 }

@@ -3,7 +3,7 @@
  *
  * Order matters here: reducers must be registered before any state exists,
  * the save layer must be asked for a game before we invent one, and the loop
- * must not start until catch-up has finished replaying the player's absence.
+ * must not start until the player has come through the title screen.
  */
 
 import { BAL } from './config/balance.js';
@@ -14,13 +14,11 @@ import { Game } from './core/game.js';
 import { on, emit } from './core/events.js';
 import { autoAssign } from './sim/jobs.js';
 import { loadGame, Autosave, summarise } from './core/save.js';
-import { runCatchup } from './core/catchup.js';
-import { showReturnReport } from './ui/returnReport.js';
 import { showEnding } from './ui/ending.js';
 import { showBriefing } from './ui/briefing.js';
 import { openTitle } from './ui/title.js';
 import { COLD_OPEN } from './data/briefing.js';
-import { ALERT_COACH, REPORT_COACH } from './data/tutorial.js';
+import { ALERT_COACH, REPORT_COACH, leaveOneEmpty } from './data/tutorial.js';
 import { startTutorial } from './ui/tutorial.js';
 
 import { SiloRenderer, syncPaletteFromCSS } from './render/canvas.js';
@@ -33,11 +31,17 @@ import * as audio from './audio/audio.js';
 
 import { Shell } from './ui/shell.js';
 import { openRoom } from './ui/roomView.js';
+import { openRefit } from './ui/refitView.js';
+import { swallowNextClick } from './ui/cityParts.js';
 import { openCitizen } from './ui/citizenCard.js';
 import { ROOMS } from './data/rooms.js';
-import { toast, modal, closeTopModal, button, el } from './ui/dom.js';
-import { CRISES } from './data/events.js';
+import { toast } from './ui/dom.js';
 import { openSettings } from './ui/settings.js';
+import { openBattle } from './ui/battleView.js';
+import { mountInbox } from './ui/decisionView.js';
+import { mountGoals, resetGoals } from './ui/goalsView.js';
+import { mountOccupied, openOccupied } from './ui/occupiedView.js';
+import { mountRivals } from './ui/rivalsView.js';
 import { resourcesPanel } from './ui/panels/resources.js';
 import { populationPanel } from './ui/panels/population.js';
 import { buildPanel } from './ui/panels/build.js';
@@ -133,6 +137,8 @@ async function main() {
   }
 
   const game = new Game(store);
+  game.battleHandler = (battle) => openBattle(store, battle);
+  let playing = false; // false until the player is through the title screen
 
   // ---- render -------------------------------------------------------------
   status('Bringing up the lights…');
@@ -149,7 +155,7 @@ async function main() {
   appRoot.hidden = false; // canvases need layout before they can size themselves
   const renderer = new SiloRenderer(siloCanvas, store);
   const gauge = new DepthGauge(gaugeCanvas, store, renderer);
-  renderer.focusFloor(store.state.ui.cameraFloor ?? 3, true);
+  renderer.frameLit();
 
   const onResize = () => {
     renderer.resize();
@@ -171,17 +177,26 @@ async function main() {
     .register(resourcesPanel)
     .register(logPanel);
   shell.buildNav();
-  shell.setSpeed(1);
+  // Back at the speed they left it. Never paused: a silo that opens stopped
+  // looks broken.
+  shell.setSpeed(store.state.settings.speed || 1);
   shell.renderChrome();
 
+  mountInbox(store, game);
+  mountGoals(store, game, shell);
+  mountOccupied(store, game);
+  mountRivals(store, game, shell);
+
   renderer.onTap = (hit) => {
+    // The browser's own click follows this tap and lands on whatever it opens.
+    swallowNextClick();
     // A death mark first. It is drawn over everything and it is the only thing
     // on the cross-section that asks to be acknowledged, so it takes the tap
     // ahead of the room it happens to be standing in.
     const mark = deathMarkAt(store.state, hit.worldX, hit.worldY);
     if (mark) {
       store.dispatch({ type: 'DEATH_ACKNOWLEDGE', id: mark.c.id });
-      toast(`${fullName(mark.c)} — ${mark.c.causeOfDeath}.`);
+      toast(`${fullName(mark.c)}: ${mark.c.causeOfDeath}.`);
       return;
     }
     // Then a person — but only where there is no room under them.
@@ -210,7 +225,10 @@ async function main() {
         return;
       }
     }
-    if (hit.roomId) openRoom(store, hit.roomId, shell);
+    const floor = store.state.silo.floors[hit.floor - 1];
+    if (floor?.occupied) openOccupied(hit.floor);
+    else if (hit.roomId) openRoom(store, hit.roomId, shell);
+    else if (floor?.excavated && hit.slot != null) openRefit(store, { floor: hit.floor, slot: hit.slot }, shell);
     else store.dispatch({ type: 'UI_SET', ui: { cameraFloor: hit.floor } });
   };
   shell.onAlertFloor = (floor, kind) => gauge.flag(floor, kind);
@@ -229,15 +247,11 @@ async function main() {
       console.warn('[boot] no zoom controls in the markup; pinch still works');
     } else {
     const sync = () => {
-      zin.disabled = renderer.zoom >= BAL.render.maxZoom - 0.001;
-      zout.disabled = renderer.zoom <= 1.001;
+      zin.disabled = !renderer.canZoom(1);
+      zout.disabled = !renderer.canZoom(-1);
     };
-    const step = (mult) => {
-      renderer.setZoom(renderer.zoom * mult);
-      sync();
-    };
-    zin.addEventListener('click', () => step(1.5));
-    zout.addEventListener('click', () => step(1 / 1.5));
+    zin.addEventListener('click', () => renderer.stepZoom(1));
+    zout.addEventListener('click', () => renderer.stepZoom(-1));
     // The pinch changes it too, and the buttons have to agree about whether
     // they are at the end of their travel.
     renderer.onZoom = sync;
@@ -260,6 +274,7 @@ async function main() {
   on('death', ({ citizen }) => {
     const room = citizen.job ? store.state.silo.rooms[citizen.job.roomId] : null;
     if (room) gauge.flag(room.floor, 'warn');
+    shell.slowDown();
     audio.play('death');
   });
 
@@ -276,7 +291,7 @@ async function main() {
 
   const CUES = {
     'action:ROOM_BUILD': 'build',
-    'action:ROOM_MERGE': 'build',
+    'action:ROOM_REFIT': 'build',
     'action:EXCAVATION_START': 'excavate',
     'action:EXCAVATION_COMPLETE': 'complete',
     'action:RESEARCH_COMPLETE': 'research',
@@ -289,23 +304,47 @@ async function main() {
     'action:CITIZEN_ADD': 'birth',
     'action:GEAR_CRAFT': 'confirm',
     'action:SILO_TREATY': 'transmit',
+    'action:DECISION_ADD': 'decision',
+    day: 'day',
   };
   for (const [channel, cue] of Object.entries(CUES)) on(channel, () => audio.play(cue));
+  // Paying for a room clicks; the room coming on is the sound worth waiting for.
+  on('action:ROOM_PATCH', (a) => {
+    if (a.patch.found === false || a.patch.upgradingUntilCycle) audio.play('build');
+  });
+  renderer.onRestored = () => audio.play('restore');
+  renderer.onHarvest = () => audio.play('collect');
   on('alert', (a) => audio.play(a.kind === 'warn' ? 'alarm' : 'alert'));
   on('cycle', () => audio.updateAmbient(store.state));
 
   // ---- persistence --------------------------------------------------------
-  const autosave = new Autosave(store);
-  autosave.start();
+  const autosave = new Autosave(store); // started at the door, not before it
+  shell.onLeaving = () => autosave.stop();
+
+  // The silo only runs while somebody is playing it. The autosave above writes
+  // on the way out; this stops the clock and the sound, and starts both again
+  // exactly where they were.
+  document.addEventListener('visibilitychange', () => {
+    const hidden = document.visibilityState === 'hidden';
+    if (hidden) game.stop();
+    else if (playing) game.start();
+    audio.suspend(hidden);
+  });
 
   // ---- run ----------------------------------------------------------------
+  const stage = document.getElementById('stage');
+  let wasDeep = false;
   game.onFrame((dt, simDt) => {
+    renderer.covered = shell.stageCovered();
     renderer.render(dt, simDt);
+    // Away from the surface there is no sky for the cards to sit in.
+    const deep = renderer.camY > -40;
+    if (deep !== wasDeep) stage.classList.toggle('deep', (wasDeep = deep));
     gauge.render(dt);
   });
 
   // ---- expose for debugging ----------------------------------------------
-  window.DEEPWATER = { store, game, shell, renderer, gauge, autosave, BAL, emit, runCatchup, title };
+  window.DEEPWATER = { store, game, shell, renderer, gauge, autosave, BAL, emit, title };
 
   status('Ready.');
   boot?.remove();
@@ -327,58 +366,44 @@ async function main() {
   if (title) {
     title.ready({ onSettings: () => openSettings(store, game, shell) });
     const choice = await title.choice();
-    // "New silo" over a silo that already exists is the only destructive
-    // answer in the game, and the title has already asked before it gets here.
-    // The swap is done in place rather than by reloading the page: nothing has
-    // ticked, drawn or autosaved, so there is no half-played silo to leave
-    // behind — and a reload would cost the player a second launch and a second
-    // tap on the same button.
-    if (choice === 'new' && !isNewGame) {
+    // Every new silo is made here, over whatever booted behind the title, so
+    // there is one way to start and the difficulty is always the one picked.
+    // Nothing has ticked or been saved yet; what the player set in Settings is
+    // theirs and comes along.
+    if (choice === 'new') {
       isNewGame = true;
-      store.replace(rehydrate(createNewGame({})));
-      // A fresh silo takes the OS preference again, the same as one created at
-      // the top of this function. Through a dispatch, not by hand: the store
-      // exists now, and nothing outside a reducer writes to state.
-      store.dispatch({ type: 'SETTING_SET', settings: { reducedMotion: reduced } });
-      document.body.classList.toggle('reduced-motion', !!reduced);
+      const settings = { ...store.state.settings, speed: 1 };
+      game.reset(rehydrate(createNewGame({ difficulty: title.difficulty() })));
+      store.dispatch({ type: 'SETTING_SET', settings });
       store.dispatchAll(autoAssign(store.state));
-      shell.renderChrome();
-      renderer.focusFloor(store.state.ui.cameraFloor ?? 3, true);
+      store.dispatchAll(leaveOneEmpty(store.state));
+      document.getElementById('inbox')?.replaceChildren();
+      resetGoals();
+      shell.setSpeed(1);
+      shell.reset();
+      renderer.reset();
+      renderer.frameLit();
     }
-  }
-
-  // ---- catch up on the absence -------------------------------------------
-  // After the choice, so a player starting again never waits on a week of
-  // somebody else's absence — and still before the first frame of the real
-  // silo, so nobody sees it in its pre-absence state and watches it jump.
-  let report = null;
-  if (!isNewGame) {
-    status('Reading the shift logs…');
-    try {
-      report = runCatchup(store, game);
-    } catch (err) {
-      console.error('[boot] catch-up failed:', err);
-    }
-    renderer.focusFloor(store.state.ui.cameraFloor ?? 3, true);
   }
 
   await title?.close();
+  playing = true;
+  // From here on what is on the screen is what gets written. Any earlier and
+  // looking at the title long enough would overwrite the silo being decided on.
+  autosave.start();
   game.start();
 
-  // A new silo opens on two screens of the previous mayor's handover — who is
-  // handing over, and that the clock does not stop — with the silo paused
-  // behind it. That is all it does now: the teaching is the guided session
-  // below, on the real controls, one step at a time. The whole note is still
-  // in Settings for anybody who wants it.
+  // A new silo opens on one screen that says who you are and what the job is,
+  // with the clock stopped behind it. Then the guide, on the real controls.
   //
-  // Read before the cold open writes it: a save that had already seen the
-  // handover before this build existed must not be handed a tutorial on
-  // day two hundred.
+  // Read before the opening writes it: a save from before the guide existed
+  // must not be handed one on day two hundred.
   const hadHandover = !!store.state.flags.tutorialSeen;
   if (isNewGame && !hadHandover) {
     shell.setSpeed(0);
     await showBriefing({
       sections: COLD_OPEN,
+      people: store.state.citizenIds.map((id) => store.state.citizens[id]),
       onDone: () => {
         store.dispatch({ type: 'FLAG_SET', flags: { tutorialSeen: true } });
         shell.setSpeed(1);
@@ -396,6 +421,8 @@ async function main() {
     tutorial = startTutorial({
       store,
       shell,
+      renderer,
+      loop: game.loop,
       alreadySeen: hadHandover,
       // Flush once, when the guide ends. The autosave interval is twenty
       // seconds, and a player who skips it and closes the tab inside that
@@ -407,6 +434,8 @@ async function main() {
         // finished the guide, in the session they finished it in, so there is
         // nothing to migrate and nothing to show a silo on day 200.
         if (completed) { armAlertCoach(); armReportCoach(); }
+        // Skipped, so nobody is going to crew the room that was left empty.
+        else store.dispatchAll(autoAssign(store.state));
       },
     });
     window.DEEPWATER.tutorial = tutorial;
@@ -438,16 +467,17 @@ async function main() {
    * The other lesson that cannot be given in advance.
    *
    * The shift report is a bar under the standing order that does not exist
-   * until a shift ends with something in it, and the room the guide has just
-   * had the player order does not report until it comes online — measured,
-   * three shifts, four and a half minutes at 1×. So this watches for the line
+   * until a shift ends with something in it. So this watches for the line
    * rather than guessing at a delay, and says one sentence the moment it is
    * there to point at. Polled rather than evented: the bar's visibility is a
    * render decision (`renderChangeLine` weighs staleness and unread count),
    * and asking the document is the only thing that cannot disagree with it.
    */
   function armReportCoach() {
+    // Not on the heels of the guide: two shifts of just playing first.
+    const from = store.state.clock.cycle + 2;
     const timer = setInterval(() => {
+      if (store.state.clock.cycle < from) return;
       const bar = document.getElementById('change-line');
       if (!bar || bar.hidden || !bar.getClientRects().length) return;
       if (startCoach(REPORT_COACH)) clearInterval(timer);
@@ -469,60 +499,19 @@ async function main() {
     return !!coachRunning;
   }
 
-  // Settings ⚙ can run it again. The guide is eight minutes of the game's
-  // best explanation of itself and used to be unreachable the moment it ended.
+  // Settings ⚙ can run it again.
+  const again = { type: 'FLAG_SET', flags: { tutorialStep: 0, goalsSeen: false } };
   shell.onReplayGuide = () => {
-    store.dispatch({ type: 'FLAG_SET', flags: { tutorialStep: 0 } });
+    tutorial?.stop?.();
+    store.dispatch(again);
     runGuide();
   };
 
-  if (replayGuideOnEntry) store.dispatch({ type: 'FLAG_SET', flags: { tutorialStep: 0 } });
+  if (replayGuideOnEntry) store.dispatch(again);
   runGuide();
 
-  // The report is the reward for coming back, so it gets the screen to
-  // itself and the silo stays paused until it's been read.
-  if (report) {
-    const resumeSpeed = store.state.settings.speed ?? 1;
-    shell.setSpeed(0);
-    renderer.focusFloor(store.state.ui.cameraFloor ?? 3, true);
-    await showReturnReport(report);
-    shell.setSpeed(resumeSpeed || 1);
-  }
-
   // The endings are the payoff for the whole campaign, so they stop the clock
-  // and take the screen. Watched live or discovered on resume, it's the same
-  // screen — a silo that reached its ending while the tab was closed still
-  // reached it.
-  // Scripted crises stop the clock and take a dialog. They land five times
-  // across a campaign, on a real-time schedule, and each one is a decision
-  // the player is meant to arrive at having read it — not a line that scrolls
-  // past while the silo keeps running.
-  on('crisis', ({ id }) => {
-    const crisis = CRISES[id];
-    if (!crisis) return;
-    const resumeSpeed = store.state.settings.speed ?? 1;
-    shell.setSpeed(0);
-    modal({
-      title: crisis.name,
-      body: el(
-        'div',
-        el('div.crisis-headline', crisis.headline),
-        el('div.crisis-text', crisis.text),
-        crisis.advice ? el('div.crisis-advice', crisis.advice) : null
-      ),
-      actions: [
-        button('Understood', {
-          class: 'primary',
-          onclick: () => {
-            closeTopModal();
-            shell.setSpeed(resumeSpeed || 1);
-          },
-        }),
-      ],
-      onClose: () => shell.setSpeed(resumeSpeed || 1),
-    });
-  });
-
+  // and take the screen.
   let endingShown = false;
   const presentEnding = async () => {
     if (endingShown || !store.state.meta.gameOver) return;
@@ -574,7 +563,7 @@ function registerServiceWorker() {
   let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) { hadController = true; return; }
-    toast('A new build of Deepwater is ready — reload when you are at a good moment.', 'good');
+    toast('A new version is ready. Close and reopen the game to get it.', 'good');
   });
 }
 

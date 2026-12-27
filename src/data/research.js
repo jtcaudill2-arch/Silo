@@ -49,7 +49,7 @@ export const BRANCHES = {
     name: 'Surface Science',
     short: 'Surface',
     glyph: '☀',
-    desc: 'Suits, atmosphere, terrain — everything that decides how far you get.',
+    desc: 'Suits, atmosphere and terrain: everything that decides how far you get.',
   },
   governance: {
     id: 'governance',
@@ -385,8 +385,8 @@ export const RESEARCH = {
   env_suit_1: N({
     id: 'env_suit_1', branch: 'surface', name: 'Env-Suit I',
     cost: 90, minCycles: 10,
-    effects: { unlockRoom: ['airlock', 'suit_bay'], suitTier: 1 },
-    desc: 'Sealed canvas and a scrubber. An hour outside, maybe two.',
+    effects: { unlockRoom: ['airlock', 'suit_bay'], suitTier: 1, travelSpeed: 0.1 },
+    desc: 'A suit people can walk faster in, and plans for a new Airlock and Suit Bay.',
   }),
   atmospheric_analysis: N({
     id: 'atmospheric_analysis', branch: 'surface', name: 'Atmospheric Analysis',
@@ -471,8 +471,8 @@ export const RESEARCH = {
   radio_range_1: N({
     id: 'radio_range_1', branch: 'governance', name: 'Radio Range I',
     cost: 75, minCycles: 10,
-    effects: { unlockRoom: ['radio_room'], radioTier: 1 },
-    desc: 'Silo 12 has been listening for two generations. Now you can transmit.',
+    effects: { unlockRoom: ['radio_room'], radioTier: 1, tradeBonus: 0.1 },
+    desc: 'A steady signal without a crewed Radio Room, plans for a new one, and better prices.',
   }),
   treaty_law: N({
     id: 'treaty_law', branch: 'governance', name: 'Treaty Law',

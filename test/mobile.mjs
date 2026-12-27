@@ -26,7 +26,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const PORT = 8141;
+const PORT = Number(process.env.PORT || 8141);
 const MOUNT = '/Silo/'; // the repo name, as Pages would serve it
 const BASE = `http://localhost:${PORT}${MOUNT}`;
 const EXEC = browserPath();
@@ -413,6 +413,12 @@ try {
         const cr = clip.getBoundingClientRect();
         if (r.left < cr.left - 1 || r.right > cr.right + 1) continue;
       }
+      // The same for the last row of a list, cut off by the bottom of the panel.
+      const list = n.closest('.panel-body');
+      if (list) {
+        const lr = list.getBoundingClientRect();
+        if (r.top < lr.top - 1 || r.bottom > lr.bottom + 1) continue;
+      }
       // The control itself, or something inside it. NOT an ancestor: the
       // first version of this accepted `h.contains(n)` too, which meant a 26px
       // chip inside a 48px row passed because probing past the chip hit the
@@ -426,7 +432,9 @@ try {
       const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
       if (!owns(cx, cy)) continue; // covered by something else; not this test's business
       if (!owns(cx, cy - R) || !owns(cx, cy + R) || !owns(cx - R, cy) || !owns(cx + R, cy)) {
-        out.push(`${n.id || n.className}: ${Math.round(r.width)}×${Math.round(r.height)}`);
+        const by = [[cx, cy - R], [cx, cy + R], [cx - R, cy], [cx + R, cy]].filter(([x, y]) => !owns(x, y))
+          .map(([x, y]) => document.elementFromPoint(x, y)?.className || 'nothing');
+        out.push(`${n.id || n.className} "${n.textContent.slice(0, 20)}": ${Math.round(r.width)}×${Math.round(r.height)}, covered by ${by.join(', ')}`);
       }
     }
     return out;
@@ -439,6 +447,9 @@ try {
     for (const s of await page.evaluate(probe, TAP)) small.push(`${where} ${s}`);
   };
   await sweep('cross-section');
+  // The guide lies over whatever is open while it is talking. The panels are
+  // measured without it.
+  await page.evaluate(() => window.DEEPWATER.tutorial?.stop?.());
   const openPanels = await page.$$eval('#navbar .nav-btn:not([disabled])',
     (ns) => ns.map((n) => n.dataset.panel).filter(Boolean));
   for (const p of openPanels) {

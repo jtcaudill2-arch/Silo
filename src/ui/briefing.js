@@ -1,40 +1,28 @@
 /**
- * briefing.js — the handover note, presented.
- *
- * One section per screen, Back/Next, and a Skip that is always available and
- * never nags. It reuses the report furniture because it is the same kind of
- * object: a document the player reads at their own pace with the clock
- * stopped.
- *
- * It shows two different documents, and which one is a decision made by the
- * caller. A new silo gets `COLD_OPEN` — two screens, and then the guided
- * first session takes over and does the teaching on the real controls.
- * Settings ⚙ reopens the whole note, because nobody remembers a handover they
- * were shown once at three in the morning, and because everything in it is
- * still true.
+ * briefing.js — a document the player reads with the clock stopped: one screen
+ * for a new silo, or the last mayor's note from Settings. Both live in
+ * data/briefing.js.
  */
 
 import { el, button } from './dom.js';
 import { BRIEFING, PREDECESSOR } from '../data/briefing.js';
+import { face } from './goalsView.js';
+
+const FACES = 7; // as many as a phone fits on one line
 
 /**
  * Show the handover. Resolves when the player finishes or skips it.
  * @param {object} opts
  * @param {object[]} [opts.sections] which document to show; the full note by
  *        default, so the Settings entry needs to know nothing about this.
+ * @param {object[]} [opts.people] citizens whose faces go under the heading
  * @param {function} [opts.onDone] called once, whichever way it ends.
  */
-export function showBriefing({ sections = BRIEFING, onDone } = {}) {
+export function showBriefing({ sections = BRIEFING, people = [], onDone } = {}) {
   const PAGES = sections.length ? sections : BRIEFING;
   return new Promise((resolve) => {
-    // document.body, not #modal-root. The wrap asks for z-index 80 so it sits
-    // above the toast rail at 70, and inside `.modal-root` — `position: fixed`
-    // with `z-index: 60` — it cannot: a stacking context clamps everything in
-    // it to its own layer, so 80 only ever meant "80 within 60". Screenshotted
-    // on a two-day return: three unlock toasts painted straight across the
-    // headline and the first two lines of the log, which is exactly the moment
-    // catch-up fires them. Ordinary modals stay in `.modal-root` on purpose;
-    // toasts are meant to be visible over those. This one owns the screen.
+    // document.body, not #modal-root: that is a stacking context at z 60, and
+    // this has to sit above the toasts at 70.
     const root = document.body;
     let page = 0;
 
@@ -49,10 +37,10 @@ export function showBriefing({ sections = BRIEFING, onDone } = {}) {
     const skipBtn = button('Skip', { class: 'ghost', onclick: () => finish() });
 
     const panel = el(
-      'div.report.briefing',
+      'div.report.briefing' + (PAGES.length > 1 ? '' : '.opening'),
       el('div.report-head', eyebrow, title, headline),
       body,
-      el('div.report-foot', skipBtn, backBtn, nextBtn)
+      el('div.report-foot', PAGES.length > 1 ? [skipBtn, backBtn] : null, nextBtn)
     );
     const wrap = el('div.report-wrap', scrim, panel);
     root.appendChild(wrap);
@@ -65,19 +53,23 @@ export function showBriefing({ sections = BRIEFING, onDone } = {}) {
       page = n;
       const section = PAGES[page];
 
-      eyebrow.textContent = `Handover · ${PREDECESSOR.name} · ${page + 1} of ${PAGES.length}`;
+      eyebrow.textContent =
+        section.eyebrow || `Handover · ${PREDECESSOR.name} · ${page + 1} of ${PAGES.length}`;
       title.textContent = section.heading;
-      headline.textContent = page === 0 ? `${PREDECESSOR.title}, ${PREDECESSOR.years}` : '';
-      headline.hidden = page !== 0;
+      headline.textContent = `${PREDECESSOR.title}, ${PREDECESSOR.years}`;
+      headline.hidden = page !== 0 || !!section.eyebrow;
 
       body.replaceChildren();
+      if (people.length) body.appendChild(el('div.briefing-faces', people.slice(0, FACES).map((c) => face(c, 48))));
       for (const para of section.body) body.appendChild(el('div.briefing-para', para));
-      body.appendChild(
-        el('div.briefing-dots', ...PAGES.map((_, i) => el('i' + (i === page ? '.on' : ''))))
-      );
+      if (PAGES.length > 1) {
+        body.appendChild(
+          el('div.briefing-dots', ...PAGES.map((_, i) => el('i' + (i === page ? '.on' : ''))))
+        );
+      }
 
       backBtn.disabled = page === 0;
-      nextBtn.textContent = page === PAGES.length - 1 ? 'Take the desk' : 'Next';
+      nextBtn.textContent = page < PAGES.length - 1 ? 'Next' : 'Take the desk';
       body.scrollTop = 0;
       nextBtn.focus();
     }

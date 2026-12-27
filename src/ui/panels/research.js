@@ -11,7 +11,7 @@ import { BAL } from '../../config/balance.js';
 import { BRANCHES, RESEARCH, RESEARCH_LIST, ARTIFACTS, branchNodes, nodeDepth } from '../../data/research.js';
 import { canStart, isComplete, missingRequirements, missingArtifacts, effects } from '../../sim/research.js';
 import { lockReason } from '../../sim/unlocks.js';
-import { el, button, sectionLabel, emptyState, meter, chip, toast, fmtDuration, humanise, modal } from '../dom.js';
+import { el, button, sectionLabel, meter, chip, toast, fmtDuration, humanise, modal } from '../dom.js';
 
 let branch = 'sustenance';
 
@@ -90,8 +90,7 @@ export const researchPanel = {
       body.appendChild(
         el(
           'div.note',
-          'Nothing recovered yet. The deep branches of every tree need material that only exists ' +
-            'in the wasteland or in another silo — no amount of research points substitutes.'
+          'Nothing recovered yet. Some projects need material that is only found outside or in another silo.'
         )
       );
     } else {
@@ -214,7 +213,7 @@ function openNode(state, shell, node) {
       body.appendChild(
         el(
           'div.note.warn',
-          `${def?.name || a.artifact} — ${a.have} of ${a.need}. ` +
+          `${def?.name || a.artifact}: ${a.have} of ${a.need}. ` +
             `Found in the ${def?.band === 'scar' ? 'Scar' : def?.band === 'deep' ? 'deep waste' : def?.band === 'approach' ? 'silo approaches' : 'mid waste'}.`
         )
       );

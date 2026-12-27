@@ -15,10 +15,11 @@
  */
 
 import { BAL } from '../../config/balance.js';
-import { el, fmt, fmtDelta, row, sectionLabel, meter, emptyState, makeReorderable, toast } from '../dom.js';
+import { el, fmt, fmtDelta, row, sectionLabel, meter, emptyState, makeReorderable } from '../dom.js';
 import { getRoom } from '../../data/rooms.js';
-import { RES_KEYS, orderedRoomIds, roomCapability, roomDraw, powerPicture } from '../../sim/economy.js';
+import { RES_KEYS, orderedRoomIds, roomCapability, roomDraw, powerPicture, runningRooms } from '../../sim/economy.js';
 import { effects as researchEffects } from '../../sim/research.js';
+import { dial } from '../../sim/difficulty.js';
 import { liveResourceKeys } from '../../sim/unlocks.js';
 
 const LABELS = {
@@ -103,7 +104,7 @@ function renderLedger(state, body, shell) {
     (live.has(key) || key === opened ? shown : hidden).push(key);
   }
 
-  body.appendChild(sectionLabel('Stockpiles — tap one for what moves it'));
+  body.appendChild(sectionLabel('Stockpiles. Tap one for what moves it'));
   for (const key of shown) body.appendChild(ledgerRow(state, key, shell));
   if (hidden.length) {
     body.appendChild(
@@ -135,8 +136,8 @@ function renderLedger(state, body, shell) {
   body.appendChild(
     row({
       title: 'Storage depots',
-      sub: 'Each depot raises every stockpile cap. Cheap, and always the right call.',
-      value: String(Object.values(state.silo.rooms).filter((r) => r.type === 'storage_depot').length),
+      sub: 'Each depot raises every stockpile cap. If they stand half empty, refit one.',
+      value: String(runningRooms(state).filter((r) => r.type === 'storage_depot').length),
     })
   );
 }
@@ -222,12 +223,12 @@ function explainResource(state, key, shell) {
   const net = flow.in - flow.out;
   const amount = state.resources[key] || 0;
   const label = LABELS[key] || key;
-  const yieldMult = 1 + (researchEffects(state)[YIELD_KEY[key]] || 0);
+  const yieldMult = (1 + (researchEffects(state)[YIELD_KEY[key]] || 0)) * dial(state, 'income');
   const plant = powerPicture(state);
 
   const makes = [];
   const spends = [];
-  for (const room of Object.values(state.silo.rooms)) {
+  for (const room of runningRooms(state)) {
     const def = getRoom(room.type);
     if (!def) continue;
     const building = room.buildingUntilCycle > 0;
@@ -271,7 +272,7 @@ function explainResource(state, key, shell) {
       ` At that rate the ${Math.round(amount)} in store lasts ` +
       `${days < 1 ? 'less than a day' : `about ${Math.floor(days)} day${Math.floor(days) === 1 ? '' : 's'}`}.`;
   } else if (net < -0.05) {
-    verdict = ' The store is already empty — whatever arrives is spent as it lands.';
+    verdict = ' The store is empty. Whatever arrives is spent as it lands.';
   } else if (net > 0.05) {
     verdict = ' The store is growing.';
   } else {
@@ -344,11 +345,11 @@ function whyLine(shell, entry, sign) {
   const why = building
     ? 'Still under construction.'
     : !room.powered
-      ? 'No power — it is below the cut line.'
+      ? 'No power. It is below the cut line.'
       : !live
         ? 'Unstaffed, or stopped. It is producing nothing.'
         : throttled
-          ? 'Part-loaded — the silo is not drawing everything it could make.'
+          ? 'Part-loaded. The silo is not drawing everything it could make.'
           : null;
   return el(
     'button.why-line',
@@ -388,7 +389,7 @@ function otherLine(text, rate, sign) {
 
 function renderPower(state, body, shell) {
   const gen = state.power?.generation || 0;
-  const ids = orderedRoomIds(state, Object.keys(state.silo.rooms));
+  const ids = orderedRoomIds(state, runningRooms(state).map((r) => r.id));
 
   body.appendChild(
     el(
@@ -401,8 +402,8 @@ function renderPower(state, body, shell) {
 
   body.appendChild(
     el(
-      'div.section-label',
-      'Priority — drag to reorder. When generation runs short, rooms shut off from the bottom up.'
+      'div.note',
+      'When power runs short, rooms shut off from the bottom up. Drag the grip or use the arrows.'
     )
   );
 
@@ -446,7 +447,9 @@ function renderPower(state, body, shell) {
           el('span.priority-name', def.name),
           el('span.priority-sub', `Floor ${room.floor}` + (isGen ? '  ·  source' : ''))
         ),
-        el('span.priority-draw.mono', isGen ? `+${Math.round(def.produces.power * cap)}` : `−${draw.toFixed(1)}`)
+        el('span.priority-draw.mono', isGen ? `+${Math.round(def.produces.power * cap)}` : draw < 0.05 ? '0' : `−${draw.toFixed(1)}`),
+        mover(state, shell, ids, id, -1, `Move ${def.name} up`),
+        mover(state, shell, ids, id, 1, `Move ${def.name} down`)
       )
     );
   }
@@ -455,16 +458,44 @@ function renderPower(state, body, shell) {
   else body.appendChild(list);
 
   makeReorderable(list, (order) => {
-    const clean = order.filter(Boolean);
-    shell.store.dispatch({ type: 'SET_POWER_PRIORITY', order: clean });
-    toast('Power priority updated.');
+    setOrder(state, shell, order.filter(Boolean));
   });
 
   body.appendChild(
     el(
       'div.note',
-      'Life support first is the safe default. Moving the water reclaimer down is how silos die.'
+      'Air and water first is the safe order.'
     )
+  );
+}
+
+/**
+ * Write the order the player chose back over the whole list. Dark rooms are not
+ * on the screen, so they keep their places behind it.
+ */
+function setOrder(state, shell, order) {
+  const rest = state.silo.powerPriority.filter((id) => !order.includes(id));
+  shell.store.dispatch({ type: 'SET_POWER_PRIORITY', order: [...order, ...rest] });
+  shell.renderPanel(true);
+}
+
+/** One place up or down, for a thumb that would rather tap than drag. */
+function mover(state, shell, ids, id, step, label) {
+  const at = ids.indexOf(id);
+  const to = at + step;
+  return el(
+    'button.priority-move',
+    {
+      type: 'button',
+      'aria-label': label,
+      disabled: to < 0 || to >= ids.length,
+      onclick: () => {
+        const order = [...ids];
+        [order[at], order[to]] = [order[to], order[at]];
+        setOrder(state, shell, order);
+      },
+    },
+    step < 0 ? '▲' : '▼'
   );
 }
 
@@ -489,8 +520,8 @@ function renderAir(state, body) {
       title: 'Population headroom',
       sub:
         headroom > 0
-          ? `Filtration supports ${headroom} more resident${headroom === 1 ? '' : 's'} at full quality.`
-          : `Filtration is ${-headroom} short. Build another bay or the air keeps falling.`,
+          ? `Filtration can carry ${headroom} more ${headroom === 1 ? 'person' : 'people'}.`
+          : `Filtration is ${-headroom} short. Restore or crew another Air Filtration, or the air keeps falling.`,
       value: (headroom > 0 ? '+' : '') + headroom,
     })
   );
@@ -498,8 +529,7 @@ function renderAir(state, body) {
     body.appendChild(
       el(
         'div.note.warn',
-        `Air quality cannot support ${Math.round(state.air.load)} residents. ` +
-          'Build another Filtration bay or reduce population.'
+        `The air cannot carry ${Math.round(state.air.load)} people. Restore or crew another Air Filtration.`
       )
     );
   }

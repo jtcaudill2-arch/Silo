@@ -41,91 +41,19 @@
  * save — see the `policy` entry.
  * ---------------------------------------------------------------------------
  *
- * The order, and why it is this order:
+ * What earns them, and when it lands for a player who follows the orders
+ * (test/unlocks.mjs measures it):
  *
- *   0. Build, Residents, Resources, Log — always on. Feeding, watering and
- *      housing people is the whole of day one and each of those four is part
- *      of doing it. They are not in the list below because nothing gates
- *      them, and a silo that could lose the build panel is a silo that can
- *      be softlocked.
- *   1. Research — a Laboratory. Nothing else in the silo makes research
- *      points, it is the standing order the moment income is nominal
- *      (directives.js ranks it 76, above salvage), and every gate below this
- *      one is behind a node it pays for. Lands on day one to three.
- *   2. World — Radio Range I. Seventy-five points and no prerequisites, which
- *      makes it the third-cheapest root in the tree behind Hydroponic Yield I
- *      (55) and Antibiotics (70), and the cheapest one that opens a panel. It
- *      needs nothing from outside, which is what puts it ahead of the
- *      surface.
- *   3. Surface — the suit, or the door. Ninety points of research for
- *      Env-Suit I, then 260 scrap, 30 parts and 14 alloy for the Airlock. The
- *      panel is a ladder of bands with the dose and the suit tier each one
- *      costs, and the whole research tree turns artifact-gated shortly after
- *      this, so it is the hinge of the early game rather than a branch off it.
- *   4. Squads — an Armory or Barracks, or a squad already standing. It lands
- *      after the surface because that is where the silo is told to go: the
- *      standing order asks for an Armory only once the Airlock and the Suit
- *      Bay are up (directives.js, weight 53).
- *   5. Order — politics, once the silo has some: a Sheriff's Office, a policy
- *      in force, an investigation open, a pattern of crime on the books, or
- *      enough funerals to be a subject. See the entry for the measurement.
+ *   0. Build, Residents, Resources, Log: always on.
+ *   1. Research: a Laboratory. Level 5 has the first, so day one to three.
+ *   2. Squads: an Armory, also on level 5.
+ *   3. Surface: the Airlock or Suit Bay on level 6. No research needed.
+ *   4. World: a crewed Radio Room, on level 9. Research reaches further.
+ *   5. Order: the Sheriff's Office on level 8, or trouble, whichever is first.
  *
- * They arrive one at a time because each one is paid for out of the one
- * before it, not because this list forces a sequence. Nothing here is gated
- * on an earlier entry, deliberately: a player who puts up an Armory on the
- * first morning — it needs no research and the starting stores cover it —
- * gets the Squads panel on the first morning, and should. Hiding a panel
- * from somebody who has already bought the room it belongs to is the same
- * failure this module exists to fix, pointing the other way. The list is the
- * order the silo *expects* to reach them in, and the arrivals below are what
- * a competent player actually gets; a player who spends their first research
- * on Radio Range I rather than on Antibiotics has the World panel three weeks
- * earlier, and that is their decision to make, not this file's.
- *
- * Cross-checked against directives.js, which is the thing that actually tells
- * the player to do any of this. The invariant is that no standing order ever
- * points at a panel that is still shut:
- *
- *   - `research` (62), `ammo_research` (51) and `dig_research` (32) are the
- *     orders aimed at the Research panel. The first is guarded on a finished
- *     Laboratory; the second on `canStart(firearms_1)`, which cannot be true
- *     until a node has been completed, and nothing completes without a
- *     Laboratory. `dig_research` is guarded on neither — but while the silo
- *     has no Laboratory, directives.js always carries `laboratory` at 76, or
- *     36 once demoted for being unaffordable, or a promoted salvage order at
- *     best+1. All three outrank 32, so `dig_research` cannot reach the top
- *     slot before the panel opens.
- *   - `squad` (52) is guarded on an Armory, which is the Squads gate itself.
- *   - `airlock` (55) and `suit_bay` (54) open the *build* panel, and both are
- *     inside the Surface gate below rather than behind it.
- *   - `radio` (20) asks for the Radio Room and opens the *build* panel; by
- *     then the World panel has been open since the research landed, which is
- *     the right way round — the panel is where you find out there are
- *     nineteen other silos worth building a room to talk to.
- *   - Everything else points at build, population or log, none of which lock.
- *
- * Measured, not argued. `test/unlocks.mjs` drives the project's own autopilot
- * for a hundred and sixty days on three seeds and prints the day each panel
- * arrives; it fails if any gate ever closes, if Research is not first, if the
- * Surface panel does not land inside the first third, or if it is still
- * hostage to a finished Airlock. What it currently reports:
- *
- *     seed 0x1234   d3 Research  d26 Squads  d42 World    d45 Order   d49 Surface
- *     seed 0xbeef   d3 Research  d30 World   d32 Order    d37 Surface d47 Squads
- *     seed 0xd00d   d3 Research  d33 Squads  d45 World    d49 Order   d57 Surface
- *
- * Order is not last on any of the three, and the test deliberately does not
- * demand that it is. Order arriving third on 0xbeef is not the calendar
- * coming back: a murder was committed on day 32 of that silo and there is a
- * verdict waiting. A panel the player is *required* to use has to be there,
- * and the test asserts the thing that actually went wrong before — that no
- * value of `order.value`, on a silo with no crime, no case, no policy and no
- * sheriff, opens the panel.
- *
- * (The claim that used to sit here — that test/obedient.mjs had verified this
- * ordering over 400 days on three seeds — was not true of that file. It drives
- * a player who only follows standing orders and asserts that they survive; it
- * never looks at a panel. The ordering coverage is test/unlocks.mjs, above.)
+ * All of it is inside the first hour. Nothing is gated on an earlier entry:
+ * hiding a panel from somebody who already has the room it belongs to is the
+ * failure this module exists to prevent.
  *
  * Pure: (state) -> data. No DOM, no dispatch, no mutation.
  */
@@ -185,24 +113,23 @@ export const UNLOCKS = [
      */
     earnedBy: (state) =>
       hasRoom(state, 'laboratory') || (state.research.completed || []).length > 0,
-    why: 'Build a Laboratory first — nothing else in the silo produces research points.',
+    why: 'Restore a Laboratory first. Nothing else in the silo makes research points.',
   },
   {
     id: 'radio',
     label: 'World',
     panel: 'radio',
     /**
-     * Radio range, not the Radio Room. The room is scenery as far as the
-     * simulation is concerned — world.js, the intel rolls and the events that
-     * need an answer all read `world.radioTier`, which follows research and
-     * nothing else. Gating the panel on the room would mean a silo that can
-     * already hear a call to arms and has nowhere to answer it.
-     *
-     * `radioTier` is only ever raised, and the node behind it is named as a
-     * second clause so the gate does not depend on that staying true.
+     * Radio range, not the Radio Room: world.js, the intel rolls and the events
+     * that need an answer all read `world.radioTier`. A crewed Radio Room gives
+     * the first tier by itself (game.js) and it is only ever raised.
      */
-    earnedBy: (state) => (state.world.radioTier || 0) > 0 || researched(state, 'radio_range_1'),
-    why: 'Research Radio Range I. Silo 12 has been listening for two generations; now you can transmit.',
+    earnedBy: (state) =>
+      (state.world.radioTier || 0) > 0 || researched(state, 'radio_range_1') ||
+      // Somebody has come for you: from here there is a table to be on. Talking
+      // to anybody on it still takes the radio.
+      (state.rivals?.count || 0) > 0,
+    why: 'Restore a Radio Room first, or wait until another silo finds you.',
     /**
      * The one panel that hides a whole system inside it.
      *
@@ -210,49 +137,30 @@ export const UNLOCKS = [
      * conquest ladder is below them, and a player who reads the card as an
      * address book never scrolls to it. There is a standing order for
      * conquest, but it waits until a squad can actually walk out on the
-     * approach band, which measures at day 273 and day 465 across two
-     * campaigns — far too late to be the first anyone hears of it. This is
-     * the early half: it costs one sentence and it is said at the only moment
-     * the player is certainly looking at the World panel.
+     * approach band. This is the early half: one sentence, said at the only
+     * moment the player is certainly looking at the World panel.
      */
-    opened: 'Nineteen other silos, and you can trade with them, court them — or take one.',
+    opened: 'Every silo by strength, and your place among them. Trade with them, court them, or take one.',
   },
   {
     id: 'airlock',
     label: 'Surface',
     panel: 'airlock',
     /**
-     * The suit or the door, whichever the silo reaches first.
-     *
-     * This used to be the door and only the door, and it made the hinge of the
-     * early game the *last* thing to arrive: measured across three seeds of the
-     * project's own autopilot, the Airlock went up on days 31, 70 and 62, and
-     * on two of the three the Surface panel was the fifth and final unlock.
-     * A game day is twelve real minutes, so that is twelve to fourteen hours
-     * of real play before the screen that explains why any of the rest of it
-     * matters.
-     *
-     * Env-Suit I is the honest earlier line. It is the first half of going
-     * outside — the door is useless without it and directives.js asks for both
-     * in the same breath (airlock 55, suit_bay 54) — and the panel is a ladder
-     * of bands with the dose and the suit tier each one costs, so it is worth
-     * reading from the day the silo starts paying for the chain rather than the
-     * day it finishes. Same seeds, same runs: days 49, 37 and 57.
-     *
-     * Both clauses are monotonic: a finished research node is never unfinished,
-     * and the Suit Bay is named alongside the Airlock so losing the door to a
-     * collapse does not shut the ladder.
+     * The door or the suits, whichever is running first. The panel shows the
+     * dose and the suit each band costs, so it is worth reading from the first
+     * half of the chain. The node counts too: it is never unfinished.
      */
     earnedBy: (state) =>
       hasRoom(state, 'airlock', 'suit_bay') || researched(state, 'env_suit_1'),
-    why: 'Research Env-Suit I, then build an Airlock. Nothing leaves the silo without both.',
+    why: 'Restore an Airlock first. Nobody goes outside without one.',
   },
   {
     id: 'military',
     label: 'Squads',
     panel: 'military',
     /**
-     * Either bench that makes a standing army possible, or an army that
+     * Any bench that makes a standing army possible, or an army that
      * already exists. The squad clause is not redundant: squads survive the
      * armoury that raised them, and a silo with people outside must be able
      * to see them. `stats.expeditionsLaunched` is the third: it only counts
@@ -260,10 +168,11 @@ export const UNLOCKS = [
      * whatever is left standing now.
      */
     earnedBy: (state) =>
-      hasRoom(state, 'armory', 'barracks') ||
-      state.military.squadIds.length > 0 ||
-      (state.stats?.expeditionsLaunched || 0) > 0,
-    why: 'Build an Armory or Barracks first.',
+      canMeetRaiders(state) ||
+      state.goals?.done?.light6 !== undefined || // the first goal hands over the guns
+      // The first attack is announced before there is an armory to answer it with.
+      !!state.rivals?.attack || (state.rivals?.count || 0) > 0,
+    why: 'Light 6 levels first. An Armory or Barracks opens this too.',
   },
   {
     id: 'policy',
@@ -275,25 +184,13 @@ export const UNLOCKS = [
      * panel with nothing in it is one more thing to work out before you can
      * start playing.
      *
-     * Two lines have been wrong here, in opposite directions, and it is worth
-     * having both written down.
+     * It never reads `order.value`, which drifts: a line above the level it
+     * drifts to opens for everybody, and one below it closes again.
      *
-     * `order.contentThreshold` — 55 — was a calendar. Order starts at 64 and
-     * drifts toward 50, so it crossed 55 on day four or five of every silo
-     * ever played and the Order panel arrived second, ahead of Research,
-     * having been earned by nothing.
+     * It reads the wreckage low order leaves behind, all of which is already in
+     * the save and none of which is ever cleared:
      *
-     * a gate at 45 replaced it and was worse, because it
-     * could close. It sits *under* the drift attractor, so a silo that crossed
-     * it was pulled back above within two or three days and the panel it had
-     * just been given disappeared, permanently and silently. That key is no
-     * longer read by anything; see the note at the top of this file.
-     *
-     * What replaced it is the wreckage low order leaves behind, all of which
-     * is already in the save and none of which is ever cleared:
-     *
-     *   - a Sheriff's Office (120 scrap, no research — anyone who wants the
-     *     politics on the first morning can simply have it);
+     *   - a Sheriff's Office;
      *   - a policy in force;
      *   - an investigation, which reducers only ever unshift;
      *   - `order.crimes`, likewise: a pattern rather than a single incident,
@@ -301,11 +198,6 @@ export const UNLOCKS = [
      *     badly run silo reaches it sooner;
      *   - `stats.deaths`, which is a counter, for the silo that is failing
      *     quietly rather than criminally.
-     *
-     * Measured on three autopilot seeds it first trips on days 45, 32 and 49 —
-     * and the day-32 one is a murder with a verdict waiting, not a drift. It
-     * never closes again on any of them, nor on a silo driven to order 18 and
-     * left to recover, which is the run the old line could not survive.
      */
     earnedBy: (state) =>
       hasRoom(state, 'sheriffs_office') ||
@@ -313,11 +205,22 @@ export const UNLOCKS = [
       (state.order.investigations || []).length > 0 ||
       (state.order.crimes || []).length >= BAL.wayfinding.orderCrimesBefore ||
       (state.stats?.deaths || 0) >= BAL.wayfinding.orderDeathsBefore,
-    why: 'Nothing to govern yet. This opens when the silo starts having politics, or when you build a Sheriff’s Office.',
+    why: 'Restore a Sheriff’s Office first. A crime or a few deaths open this too.',
   },
 ];
 
 const BY_ID = new Map(UNLOCKS.map((u) => [u.id, u]));
+
+/**
+ * Other silos send raiders only once this one has the makings of a squad.
+ * Narrower than the Squads panel, which opens with the first goal: opening a
+ * panel must not start a war on somebody who has not looked at it yet.
+ */
+export function canMeetRaiders(state) {
+  return hasRoom(state, 'armory', 'barracks', 'training_yard') ||
+    state.military.squadIds.length > 0 ||
+    (state.stats?.expeditionsLaunched || 0) > 0;
+}
 
 /** Has the silo earned this system? Unknown ids are ungated, not shut. */
 export function unlocked(state, id) {
@@ -349,7 +252,7 @@ export function lockReason(state, id) {
  * @param {string} where  how to describe the bar, which differs by surface
  */
 export function announce(u, where = 'below') {
-  return `${u.label} is open — a new panel on the bar ${where}.${u.opened ? ` ${u.opened}` : ''}`;
+  return `${u.label} is open. Its button is on the bar ${where}.${u.opened ? ` ${u.opened}` : ''}`;
 }
 
 /** Ids of everything currently open, in list order. */
@@ -495,8 +398,8 @@ export function liveResourceKeys(state) {
   for (const room of Object.values(state.silo.rooms)) {
     const def = getRoom(room.type);
     if (!def || !inService(room)) continue;
-    for (const k of Object.keys(def.produces || {})) {
-      if (SPENDABLE.has(k)) live.add(k);
+    for (const [k, v] of Object.entries(def.produces || {})) {
+      if (SPENDABLE.has(k) && v >= BAL.unlocks.resourceMakePerCycle) live.add(k);
     }
     for (const [k, v] of Object.entries(def.consumes || {})) {
       draw[k] = (draw[k] || 0) + v;

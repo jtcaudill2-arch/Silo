@@ -5,7 +5,7 @@
  * time-travel debugger to feed, and structural sharing would cost more than
  * it buys. What we DO keep from the Redux shape is the discipline: nothing
  * outside a reducer is allowed to write to `state`, and every write is a
- * named action, which is what makes the offline catch-up replay trustworthy.
+ * named action, which is what makes the same save always play out the same way.
  *
  * Sim modules are pure `(state, ctx) -> actions[]`. The store is the only
  * thing that applies them.
@@ -40,7 +40,7 @@ export class Store {
     this.actionCount = 0;
     this.recentActions = [];
     this.recordActions = false;
-    this.silent = false; // set during catch-up: apply without notifying UI
+    this.silent = false; // headless runs: apply without notifying the UI
     this.unknownActionTypes = new Set();
   }
 
@@ -109,16 +109,6 @@ export class Store {
     }
   }
 
-  /** Run fn with UI notifications suppressed (offline catch-up). */
-  runSilent(fn) {
-    const prev = this.silent;
-    this.silent = true;
-    try {
-      return fn();
-    } finally {
-      this.silent = prev;
-    }
-  }
 }
 
 /** The live store. Created by bootstrap in main.js; null until then. */

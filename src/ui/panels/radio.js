@@ -10,17 +10,24 @@
 import { BAL } from '../../config/balance.js';
 import { siloDef, ARCHETYPES, PLAYER_SILO_ID } from '../../data/silos.js';
 import {
-  availableActions, evaluate, perform, bundleValue, hasTreaty,
+  availableActions, evaluate, perform, refusal, bundleValue, hasTreaty,
   conquestState, canAdvance, CONQUEST_STAGES,
 } from '../../sim/diplomacy.js';
 import { canLaunchRun } from '../../sim/conquest.js';
 import { launchConquest, canLaunch } from '../../sim/expedition.js';
 import { squadMembers } from '../../sim/military.js';
-import { inRange, playerPower } from '../../sim/world.js';
+import { inRange, playerPower, league } from '../../sim/world.js';
+import { attackOn, enemies, placeOf } from '../../sim/rivals.js';
+import { open as openQuestions } from '../../sim/decisions.js';
 import { lockReason } from '../../sim/unlocks.js';
-import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise, fmt } from '../dom.js';
+import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
 
-let tab = 'board';
+let tab = 'league';
+
+const atWar = (silo) => hasTreaty(silo, 'war', PLAYER_SILO_ID);
+const allied = (silo) => hasTreaty(silo, 'alliance', PLAYER_SILO_ID);
+/** Until the radio reaches somebody, this panel is what people have heard. */
+const canTransmit = (s) => (s.world.radioTier || 0) > 0;
 
 const CONTACT_LABEL = {
   none: 'no contact', radio: 'in contact', trade: 'trading',
@@ -29,7 +36,7 @@ const CONTACT_LABEL = {
 
 export const radioPanel = {
   id: 'radio',
-  title: 'Radio',
+  title: 'World',
   nav: 'World',
   glyph: '((•))',
   subtitle: (s) => {
@@ -38,7 +45,7 @@ export const radioPanel = {
   },
 
   badge(state) {
-    return (state.world.pending || []).filter((e) => e.kind === 'call_to_arms_pending').length;
+    return openQuestions(state).filter((d) => d.kind === 'call_to_arms' || d.kind === 'tithe').length;
   },
 
   // Second of the gated systems: Radio Range I is the cheapest root that
@@ -52,28 +59,27 @@ export const radioPanel = {
     const body = el('div.panel-body');
     const tabs = el(
       'div.tabs',
-      tabBtn('board', 'The board', shell),
+      tabBtn('league', 'League', shell),
+      tabBtn('board', 'Silos', shell),
       tabBtn('traffic', 'Traffic', shell)
     );
+
+    if (tab === 'league') {
+      renderLeague(state, body, shell);
+      return el('div', { style: { display: 'contents' } }, tabs, body);
+    }
 
     if (tab === 'traffic') {
       renderTraffic(state, body);
       return el('div', { style: { display: 'contents' } }, tabs, body);
     }
 
-    // Anything the world is waiting on an answer for goes first.
-    const pending = (state.world.pending || []).filter((e) => e.kind === 'call_to_arms_pending');
-    for (const event of pending) {
-      body.appendChild(callToArms(state, shell, event));
-    }
-
-    const mine = playerPower(state);
     body.appendChild(
       el(
         'div.grid-3',
-        tile('Radio range', `T${state.world.radioTier}`),
-        tile('Allies', Object.values(state.world.silos).filter((s) => hasTreaty(s, 'alliance')).length, 'good'),
-        tile('At war', Object.values(state.world.silos).filter((s) => hasTreaty(s, 'war')).length, 'bad')
+        tile('Radio range', canTransmit(state) ? `T${state.world.radioTier}` : 'none'),
+        tile('Allies', Object.values(state.world.silos).filter(allied).length, 'good'),
+        tile('At war', Object.values(state.world.silos).filter(atWar).length, 'bad')
       )
     );
 
@@ -81,19 +87,22 @@ export const radioPanel = {
     const known = silos.filter((s) => s.known);
     const unknown = silos.filter((s) => !s.known);
 
+    if (!canTransmit(state)) {
+      body.appendChild(el('div.note.warn', 'You can hear them, but nobody hears you. Research Radio Range I to transmit.'));
+    }
     body.appendChild(sectionLabel('Known'));
-    if (!known.length) body.appendChild(emptyState('Nothing but static so far. Try hailing.'));
+    if (!known.length) body.appendChild(emptyState('Nothing but static so far.'));
     for (const silo of known) body.appendChild(siloRow(state, shell, silo));
 
     if (unknown.length) {
-      body.appendChild(sectionLabel(`Unlisted — ${unknown.length} silos`));
+      body.appendChild(sectionLabel(`Not found yet: ${unknown.length} silos`));
       body.appendChild(
         el(
           'div.note',
           'Nineteen were built alongside yours. Expeditions and better radio range find the rest.'
         )
       );
-      body.appendChild(
+      if (canTransmit(state)) body.appendChild(
         el(
           'div.pad',
           button('Sweep the band', {
@@ -111,7 +120,12 @@ export const radioPanel = {
 function tabBtn(id, label, shell) {
   return el(
     'button.tab' + (tab === id ? '.active' : ''),
-    { type: 'button', onclick: () => { tab = id; shell.renderPanel(true); } },
+    { type: 'button', onclick: () => {
+      tab = id;
+      shell.renderPanel(true);
+      const b = document.querySelector('.panel-body');
+      if (b) b.scrollTop = 0;
+    } },
     label
   );
 }
@@ -123,12 +137,12 @@ function siloRow(state, shell, silo) {
   const repCls = rep > 25 ? 'good' : rep < -25 ? 'bad' : '';
 
   return el(
-    'button.silo-row' + (silo.status === 'collapsed' ? '.collapsed' : '') + (hasTreaty(silo, 'war') ? '.war' : ''),
+    'button.silo-row' + (silo.status === 'collapsed' ? '.collapsed' : '') + (atWar(silo) ? '.war' : ''),
     { type: 'button', onclick: () => openSilo(state, shell, silo) },
     el('div.silo-n.mono', String(silo.id)),
     el(
       'div.silo-main',
-      el('div.silo-name', silo.name, silo.id === PLAYER_SILO_ID ? el('span.silo-you', ' — you') : null),
+      el('div.silo-name', silo.name, silo.id === PLAYER_SILO_ID ? el('span.silo-you', ' (you)') : null),
       el(
         'div.silo-sub',
         silo.status === 'collapsed'
@@ -152,7 +166,7 @@ function siloRow(state, shell, silo) {
 }
 
 function contactClass(silo) {
-  if (hasTreaty(silo, 'war')) return 'bad';
+  if (atWar(silo)) return 'bad';
   if (silo.contact === 'allied' || silo.contact === 'trade') return 'good';
   if (silo.contact === 'hostile') return 'bad';
   return '';
@@ -175,16 +189,8 @@ function openSilo(state, shell, silo) {
   body.appendChild(el('div.note', def?.hook || ''));
 
   if (silo.status === 'collapsed') {
-    body.appendChild(el('div.note.warn', 'Nothing on their frequency but the carrier. Salvage only.'));
-    if (def?.salvageTier) {
-      body.appendChild(
-        row({
-          title: 'Salvage value',
-          sub: `Reward tier ${def.salvageTier}. Send an approach expedition.`,
-          value: `T${def.salvageTier}`,
-        })
-      );
-    }
+    const by = state.world.silos[silo.takenBy]?.name;
+    body.appendChild(el('div.note.warn', by ? `${by} took it. Nobody answers there now.` : 'Nobody answers there now.'));
   } else {
     body.appendChild(powerBars(silo.power));
     body.appendChild(sectionLabel('Disposition'));
@@ -192,14 +198,16 @@ function openSilo(state, shell, silo) {
   }
 
   // ---- reputation and memory ---------------------------------------------
-  body.appendChild(sectionLabel('Standing'));
-  body.appendChild(
-    el(
-      'div.pad',
-      meter(silo.reputation + 100, 200, silo.reputation > 0 ? 'good' : 'bad'),
-      el('div.note', reputationProse(silo))
-    )
-  );
+  if (silo.status !== 'collapsed') {
+    body.appendChild(sectionLabel('Standing'));
+    body.appendChild(
+      el(
+        'div.pad',
+        meter(silo.reputation + 100, 200, silo.reputation > 0 ? 'good' : 'bad'),
+        el('div.note', reputationProse(silo))
+      )
+    );
+  }
 
   if ((silo.memory || []).length) {
     body.appendChild(sectionLabel('What they remember'));
@@ -232,9 +240,10 @@ function openSilo(state, shell, silo) {
   }
 
   // ---- actions ------------------------------------------------------------
-  const actions = availableActions(state, silo);
-  body.appendChild(sectionLabel('Transmit'));
-  if (!inRange(state, silo) && silo.contact === 'none') {
+  const actions = canTransmit(state) && silo.status !== 'collapsed' ? availableActions(state, silo) : [];
+  if (actions.length) body.appendChild(sectionLabel('Transmit'));
+  else if (silo.status !== 'collapsed') body.appendChild(el('div.note.warn', 'You need a radio to talk to them. Research Radio Range I.'));
+  if (actions.length && !inRange(state, silo) && silo.contact === 'none') {
     body.appendChild(el('div.note.warn', 'Out of radio range. Research a longer range, or find them on foot.'));
   }
   const grid = el('div.diplo-grid');
@@ -242,12 +251,13 @@ function openSilo(state, shell, silo) {
     const verdict = silo.contact !== 'none' || action.id === 'hail'
       ? evaluate(state, silo, { action: action.id, give: {}, want: {} })
       : null;
+    const wait = refusal(state, silo, action.id);
     grid.appendChild(
       el(
         'button.diplo-btn' + (action.hostile ? '.hostile' : ''),
         {
           type: 'button',
-          disabled: !inRange(state, silo) && silo.contact === 'none',
+          disabled: !!wait || (!inRange(state, silo) && silo.contact === 'none'),
           title: action.desc,
           onclick: () => {
             if (action.give || action.want) openOffer(state, shell, silo, action, h);
@@ -259,7 +269,9 @@ function openSilo(state, shell, silo) {
           },
         },
         el('span.diplo-label', action.label),
-        verdict
+        wait
+          ? el('span.diplo-odds.rv-wait', action.id === 'share_intel' && !(state.stats?.intel > 0) ? 'nothing to share' : 'waiting for a reply')
+          : verdict && action.id !== 'war' // nobody is asked about that one
           ? el(
               'span.diplo-odds.mono' + (verdict.accepted ? '.good' : '.bad'),
               verdict.accepted ? 'likely' : 'unlikely'
@@ -328,7 +340,7 @@ function openSilo(state, shell, silo) {
 function conquestLaunch(state, shell, silo) {
   const gate = canLaunchRun(state, silo.id);
   const stage = CONQUEST_STAGES.find((s) => s.id === gate.stage);
-  const label = stage ? `Send a squad — ${stage.name}` : 'Send a squad';
+  const label = stage ? `Send a squad: ${stage.name}` : 'Send a squad';
 
   if (!gate.ok) return el('div.conquest-why', gate.reason);
 
@@ -459,6 +471,8 @@ function openOffer(state, shell, silo, action, parent) {
     }
 
     const verdict = evaluate(state, silo, { action: action.id, give, want });
+    const no = refusal(state, silo, action.id, { give, want });
+    if (no) body.appendChild(el('div.note.warn', no));
     body.appendChild(
       el(
         'div.offer-verdict' + (verdict.accepted ? '.good' : '.bad'),
@@ -481,7 +495,7 @@ function openOffer(state, shell, silo, action, parent) {
         'div.pad',
         button('Transmit', {
           class: 'primary wide',
-          disabled: (action.give && bundleValue(give) <= 0) && action.id !== 'trade',
+          disabled: !!no || (action.give && bundleValue(give) <= 0),
           onclick: () => {
             shell.store.dispatchAll(perform(shell.store.state, silo.id, action.id, { give, want }));
             h.close();
@@ -494,7 +508,7 @@ function openOffer(state, shell, silo, action, parent) {
   };
 
   render();
-  const h = modal({ title: `${action.label} — ${silo.name}`, body, actions: [button('Cancel', { onclick: () => h.close() })] });
+  const h = modal({ title: `${action.label}: ${silo.name}`, body, actions: [button('Cancel', { onclick: () => h.close() })] });
 }
 
 function stepper(key, bundle, max, onChange) {
@@ -545,52 +559,65 @@ function renderTraffic(state, body) {
   }
 }
 
-// ---------------------------------------------------------- call to arms ---
+// --------------------------------------------------------------- league ---
 
-function callToArms(state, shell, event) {
-  const silo = state.world.silos[event.siloId];
-  return el(
-    'div.call-to-arms',
-    el('div.call-title', `${silo?.name || 'An ally'} is invoking the alliance`),
+const SCORES = [
+  ['military', 'Arms', 'Squads and what they carry'],
+  ['economy', 'Wealth', 'Working rooms and full stores'],
+  ['population', 'People', 'Residents'],
+  ['science', 'Science', 'Finished research'],
+];
+
+/** Every silo by strength, with this one in its place. */
+function renderLeague(state, body, shell) {
+  const rows = league(state);
+  const me = rows.find((r) => r.me);
+  const next = rows.find((r) => r.rank === me.rank - 1);
+  const place = placeOf(state);
+  const power = playerPower(state);
+  const nameOf = (r) => (r.known ? r.name : `Silo ${r.id}`);
+
+  body.appendChild(
     el(
-      'div.call-sub',
-      'They are under attack and they are asking for the squad you promised. ' +
-        `Refusing costs ${Math.abs(BAL.diplomacy.allyCallToArmsRefusalRep)} reputation with them, and ` +
-        'every silo that can hear you learns that Silo 12 does not honour pacts.'
-    ),
-    el(
-      'div.call-actions',
-      button('Answer the call', {
-        class: 'primary',
-        onclick: () => {
-          shell.store.dispatchAll([
-            { type: 'WORLD_EVENT_RESOLVE', event },
-            { type: 'SILO_REPUTATION', siloId: silo.id, amount: 22 },
-            { type: 'SILO_MEMORY', siloId: silo.id, entry: { day: state.clock.day, kind: 'honored', weight: 20, text: 'Silo 12 came when we called.' } },
-            { type: 'ORDER_DELTA', amount: -3, reason: 'sending people to somebody else’s war' },
-            { type: 'LOG', entry: { kind: 'diplomacy', text: `Silo 12 answered ${silo.name}'s call. They will not forget it.` } },
-          ]);
-          toast('The squad is committed.');
-          shell.renderPanel(true);
-        },
-      }),
-      button('Refuse', {
-        class: 'danger',
-        onclick: () => {
-          shell.store.dispatchAll([
-            { type: 'WORLD_EVENT_RESOLVE', event },
-            { type: 'SILO_REPUTATION', siloId: silo.id, amount: BAL.diplomacy.allyCallToArmsRefusalRep },
-            { type: 'SILO_TREATY', siloId: silo.id, remove: 'alliance' },
-            { type: 'SILO_MEMORY', siloId: silo.id, entry: { day: state.clock.day, kind: 'broken', weight: -35, text: 'We called and Silo 12 did not come.' } },
-            { type: 'BROADCAST_REPUTATION', amount: BAL.diplomacy.allyCallToArmsBroadcastRep, except: [silo.id], reason: 'Silo 12 refusing a call to arms' },
-            { type: 'LOG', entry: { kind: 'diplomacy', text: `Silo 12 refused ${silo.name}. The alliance is over and everyone heard.` } },
-          ]);
-          toast('You let them ask twice and then said no.', 'bad');
-          shell.renderPanel(true);
-        },
-      })
+      'div.rv-place',
+      el('div.rv-rank', place.text),
+      el('div.rv-next', next
+        ? `${nameOf(next)} is next, ${Math.max(1, next.strength - me.strength)} ahead.`
+        : 'Nobody is ahead of you.'),
+      el('div.rv-scores', SCORES.map(([k, label, how]) =>
+        el('div.rv-score', { title: how },
+          el('span.rv-score-k', label), meter(power[k], 100, 'good'), el('span.rv-score-v.mono', String(Math.round(power[k]))))))
     )
   );
+
+  const attack = attackOn(state);
+  const foes = new Map(enemies(state).map((e) => [e.silo.id, e.why]));
+  const list = el('div.rv-league', { role: 'list' });
+  for (const r of rows) {
+    const silo = state.world.silos[r.id];
+    const tag = r.me ? null
+      : r.fallen ? chip('fallen')
+      : attack?.siloId === r.id ? chip(`attacks ${attack.when}`, 'bad')
+      : r.held ? chip('yours', 'good')
+      : atWar(silo) ? chip('at war', 'bad')
+      : allied(silo) ? chip('ally', 'good')
+      : foes.has(r.id) ? chip(foes.get(r.id), 'warn')
+      : null;
+    const open = r.known && !r.me;
+    list.appendChild(
+      el(
+        (open ? 'button' : 'div') + '.rv-row' + (r.me ? '.me' : '') + (r.fallen ? '.fallen' : '') + (r.known ? '' : '.unknown'),
+        open ? { type: 'button', onclick: () => openSilo(state, shell, silo) } : {},
+        el('span.rv-n.mono', r.rank ?? ''),
+        el('span.rv-main', el('span.rv-name', r.me ? 'Silo 12 (you)' : nameOf(r)), tag),
+        r.fallen ? null : el('span.rv-bar', meter(r.strength, 100, r.me ? 'good' : '')),
+        // What you have not found, you only hear about.
+        r.fallen ? null : el('span.rv-v.mono', r.known ? String(r.strength) : '?')
+      )
+    );
+  }
+  body.appendChild(list);
+  body.appendChild(el('div.note', 'Strength is arms, wealth, people and science together. The strongest silos attack in the greatest numbers.'));
 }
 
 function sweep(state, shell, unknown) {

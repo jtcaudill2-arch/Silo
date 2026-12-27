@@ -24,16 +24,14 @@
   --sodium-line: rgba(232, 163, 61, 0.42);
   --verdigris-dim: rgba(78, 140, 122, 0.18);
   --rust-dim: rgba(163, 75, 42, 0.2);
-  --toxin-dim: rgba(143, 179, 58, 0.18);
-  --bone-dim: rgba(217, 210, 196, 0.66);
-  /* 0.42, up from 0.32. Same bone, more of it. A vector face at 32% still has
-     a solid black core down the middle of every stem because the rasteriser
-     antialiases outward from it; a bitmap face at 32% is 32% of a flat block
-     and there is nothing darker anywhere in the letter. Every secondary line
-     in the game is drawn in this — room descriptions, roster subtitles, the
-     reason under a standing order — and at the old value they were the one
-     part of the screen that got harder to read rather than easier. */
-  --bone-faint: rgba(217, 210, 196, 0.42);
+  --toxin-dim: rgba(143, 179, 58, 0.14);
+  --bone-dim: rgba(217, 210, 196, 0.88);
+  /* Secondary text. Clears 4.5:1 on every ground in this file, --concrete too. */
+  --bone-faint: rgba(217, 210, 196, 0.76);
+  /* Words in a warning or a good colour. Plain rust and verdigris are for
+     bars, borders and plates; as text on concrete they are under 3:1. */
+  --danger: #e08a63;
+  --good: #7fc2ab;
   --hairline: rgba(217, 210, 196, 0.12);
 
   /* ---- chrome tones, straight off tools/art/lib.mjs PAL ----
@@ -49,84 +47,30 @@
   --steel-lit: #8a9295;
 
   /* ---- type ----------------------------------------------------------------
-     Three bitmap faces, one job each, and a size discipline that is not
-     optional. A pixel face is a picture of a grid: draw it at a size that is
-     not a whole multiple of that grid and the rasteriser has to invent
-     half-pixels, which is what makes generated pixel type look like a
-     photograph of pixel type.
-
-     SILKSCREEN — the label face. Measured, not assumed: every outline edge in
-     it lands on an exact 1/8 em, so its design size is 8px and it is dead
-     sharp at whole multiples of that. On a 2x phone one design pixel is two
-     device pixels at font-size 8, so it is also sharp at every multiple of
-     FOUR CSS px. Verified on a 5x zoom of a real screenshot: 8/12/16px have
-     no grey pixel anywhere in them, 10/14px are visibly smeared. So there is
-     one rule and no exceptions to it: nothing in these three stylesheets may
-     set Silkscreen to a size that is not 8, 12, 16, 20 or 40. One design pixel
-     of tracking is 0.125em at any of them, which is why that number appears
-     everywhere below in place of the 0.08/0.1/0.14em Saira was tuned with —
-     tracking that is not a whole design pixel moves every letter after the
-     first one off the grid, which undoes the size discipline a character at
-     a time.
-
-     PIXELIFY SANS — the only one of the three with real lowercase and enough
-     x-height to carry a sentence, so it takes all the prose. It is a pixel-
-     STYLE face rather than a bitmap one: its cells are ~1/11 em with a
-     sub-pixel gutter, so unlike Silkscreen it has no size at which it lands
-     on the device grid (swept 8–32px in 0.25px steps: the best it ever gets
-     is 14% grey against Silkscreen's 1%). It is always a shade soft. It is
-     still the right face for body copy, and sizes here are integers only —
-     the old 11.5/12.5/13.5px were the worst of both worlds.
-
-     VT323 — the terminal face, which is what the numbers in this game are.
-     Also curve-based and never exactly on-grid, but 0.4em advance against
-     IBM Plex Mono's 0.6em means every counter can be sized UP by a quarter
-     and still take less width than it used to: the cap height goes from
-     8.8px to 9.0px in the resource strip while the tile gets narrower.
-
-     The old stack stays behind each of them. If a woff2 is missing the game
-     still ships, in Saira/Plex, rather than in Times New Roman.
-
-     ---- WHAT THIS COST, MEASURED --------------------------------------------
-     Characters per line in the real containers on a 412px phone, and cap and
-     x-height in CSS px, old face against new:
-
-       room / item description   72 -> 61 ch   x-height 6.0 -> 5.5
-       return-report line        74 -> 63 ch   x-height 6.5 -> 6.0
-       handover paragraph        66 -> 56 ch   x-height 7.3 -> 6.8
-       standing order            66 -> 56 ch   x-height 7.3 -> 6.8
-       navbar label              12 ->  8 ch   cap      5.8 -> 5.0
-       counter value              same         cap      8.8 -> 9.0
-       panel title               21 -> 13 ch   cap     10.4 -> 10.0
-
-     Prose is the part that pays: about 15% fewer characters a line, and a
-     slightly smaller x-height on top of that, so a three-line item description
-     is now a four-line one. Sizes went UP a step everywhere to keep the loss
-     to 15% rather than 25%, which is why the panels are taller than they were.
-     The numbers went the other way and the labels came out even — a bitmap
-     face at its design size is sharper than a hinted vector face at 8.5px,
-     which is most of what a label is for. */
+     Silkscreen (display): short labels only, at 12, 16, 20 or 40px. It is a
+     bitmap on an 1/8 em grid, so any other size smears it.
+     Saira Condensed (label): the small captions, 12px and up.
+     IBM Plex Sans (body): anything with a sentence or a number in one.
+     VT323 (mono): counters, never under 16px, where it stays legible.
+     Nothing on screen is smaller than 12px. test/look.mjs holds the line. */
   --font-display: 'Silkscreen', 'Saira Condensed', 'Oswald',
                   ui-sans-serif, system-ui, 'Segoe UI', sans-serif;
-  --font-body: 'Pixelify Sans', 'IBM Plex Sans', ui-sans-serif, system-ui,
+  --font-label: 'Saira Condensed', 'Oswald', ui-sans-serif, system-ui, sans-serif;
+  /* Plex, not a pixel face. In Pixelify Sans a 2, a 5, an 8 and an S are the
+     same shape at body size: "Silo 12" read as "Silo 18" and 51 scrap as 81.
+     Labels and counters keep their pixel faces; anything with a number in a
+     sentence has to be readable. */
+  --font-body: 'IBM Plex Sans', ui-sans-serif, system-ui,
                -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'VT323', 'IBM Plex Mono', ui-monospace, 'SF Mono',
                Menlo, Consolas, monospace;
-  /* Long-form reading, and only that.
-   *
-   * Pixelify Sans is the body face everywhere in the game and it should be:
-   * the interface is a label at a time and a bitmap face is sharper than a
-   * hinted vector one at those sizes. It costs about 15% in density, which is
-   * nothing across a chip and something across a page — and the return report
-   * is the one page in the game, forty lines of names and causes after a
-   * weekend away. This token is where a surface says "I am prose, not
-   * chrome"; nothing else should reach for it. */
   --font-prose: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system,
                 'Segoe UI', Roboto, sans-serif;
   /* ---- metrics ---- */
-  --topbar-h: 46px;
+  --topbar-h: 54px;
   --navbar-h: 54px;
-  --gauge-w: 34px;
+  --dock-h: 50px;
+  --gauge-w: 16px;
   --radius: 3px;
   --tap: 44px; /* minimum touch target */
 
@@ -292,38 +236,10 @@ html, body {
   font-family: var(--font-body);
   font-size: 14px;
   line-height: 1.5;
-  /* SemiBold is the DEFAULT here, and the light cut is the exception, which is
-     the opposite of how a stylesheet usually reads. The reason is what this
-     interface is mostly made of: not paragraphs but captions — the reason
-     under a standing order, the line under a room's name, the cost of a piece
-     of kit — set small and in --bone-faint. Pixelify Sans at 12px and 42%
-     bone in the Regular cut is a one-device-pixel stroke with nothing behind
-     it, and side by side at 3x the SemiBold is plainly easier to read for
-     about 2% more width. Above 13px, and at full contrast, that reverses —
-     the heavy cut starts to fill in its own counters — so the primary copy
-     asks for 400 back, in one list, below. */
-  font-weight: 600;
-  /* Never smooth a bitmap face. This is the same rule the sprites get from
-     `image-rendering: pixelated`, said to the text rasteriser.
-
-     Honest note, because it was measured rather than assumed: on Chromium/
-     Linux this pair is INERT. A size sweep with the declaration and without it
-     came back byte-identical, and a 5x zoom of the result shows Skia's own
-     greyscale (and, with LCD text on, its orange/blue subpixel fringes) still
-     there. Blink only consults -webkit-font-smoothing on the CoreText path.
-     It is kept because it does work in Safari — which is where an installed
-     iOS PWA actually runs — and because it costs nothing. What carries
-     crispness everywhere else is the size discipline in the type block above:
-     put the design pixel on a whole device pixel and there is nothing left
-     for the rasteriser to feather. */
-  -webkit-font-smoothing: none;
-  font-smooth: never;
-  /* No ligatures, anywhere, ever. Pixelify Sans ships an `fl` that is a single
-     solid glyph, and at 14px on a dark panel it reads as a capital A: the
-     build panel said "Excavate Aoor 46" and "Digging Aoor 46 needs 92 scrap",
-     which is the sort of thing that survives a whole review because the eye
-     supplies the word it expected. Caught on a 3x crop of the real panel.
-     A bitmap face has no business forming ligatures in the first place. */
+  /* Medium, not 600: Plex ships 400 and 500, and asking for more makes the
+     browser fake a bold by drawing every letter twice. */
+  font-weight: 500;
+  /* No ligatures: a bitmap face has no business forming them. */
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'clig' 0, 'dlig' 0;
   -webkit-tap-highlight-color: transparent;
@@ -356,6 +272,14 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   font-feature-settings: 'tnum' 1, 'liga' 0, 'clig' 0;
 }
 
+/* Small figures sit in the body face: VT323 under 16px is guesswork. */
+:is(.squad-count, .squad-ready-v, .squad-member-gear, .silo-n, .silo-rep, .transmission-day,
+.suspect-ev, .priority-draw, .hist-day, .report-day, .crime-day, .memory-day, .memory-w, .vital-v,
+.skill-v, .power-v, .stepper-v, .stepper-max, .risk-lo, .risk-hi, .diplo-odds, .offer-term, .offer-score,
+.ending-row-head .v, .flow-v, .report-stat .d, .report-res-cell .v, .effect .v, .floor-n).mono {
+  font-family: var(--font-body);
+}
+
 .hdr {
   font-family: var(--font-display);
   font-weight: 400;
@@ -363,18 +287,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   letter-spacing: 0;
 }
 
-/* ---- the light cut ---------------------------------------------------------
-   Everything that is a line of prose rather than a caption: 14px and up, and
-   at full or near-full contrast. The counterpart to `font-weight: 600` on
-   <body> above — see the note there for why the default runs the other way.
-   .title-sub and .tut-copy live in the other two stylesheets; neither sets a
-   weight of its own, so naming them here reaches them. */
-.directive-text, .row-title, .priority-name, .excavate-title, .build-name,
-.node-name, .roster-search, .roster-name, .report-headline, .ending-prose,
-.briefing-para, .crisis-text, .gear-name, .risk-verdict, .silo-name,
-.offer-headline, .policy-name, .conquest-name, .trait-name, .band-name,
-.transmission-text, .suspect-name, .diplo-label, .why-name, .memory-text,
-.log-text, .alert-text, .title-sub, .tut-copy {
+/* Running text is the regular cut. Titles and captions keep the medium. */
+.build-desc, .node-desc, .policy-desc, .gear-desc, .trait-desc, .conquest-desc,
+.artifact-desc, .report-headline, .ending-prose, .briefing-para,
+.order-prose, .offer-headline, .transmission-text, .memory-text,
+.log-text, .title-sub, .tut-copy, .alert-why, .directive-why, .note, .empty {
   font-weight: 400;
 }
 
@@ -391,7 +308,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 }
 .boot-inner { text-align: center; padding: 24px; }
 .boot-mark {
-  font-family: var(--font-display); font-weight: 400; font-size: 44px;
+  font-family: var(--font-display); font-weight: 400; font-size: 40px;
   letter-spacing: 0.125em; color: var(--sodium);
 }
 .boot-sub {
@@ -414,7 +331,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   font-family: var(--font-mono); font-size: 14px; color: var(--bone-faint);
   letter-spacing: 0.04em;
 }
-.boot.error .boot-mark { color: var(--rust); }
+.boot.error .boot-mark { color: var(--danger); }
 
 /* ------------------------------------------------------------------ app --- */
 .app {
@@ -425,18 +342,9 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
      which pushes the right-hand nav buttons off-screen where they can't be
      tapped. minmax(0, 1fr) is what lets the inner overflow:auto do its job. */
   grid-template-columns: minmax(0, 1fr);
-  /* The directive bar and the shift report under it are both auto-sized, so
-     each takes no room at all when hidden — which the shift report is until
-     something has actually happened. Neither may overlap the stage: the
-     cross-section is what the player is looking at, and a banner floating
-     over it hides the thing it is talking about.
-
-     Every row is placed by hand rather than left to auto-flow, because a
-     `display:none` element is not a grid item at all: with the shift report
-     hidden, auto-placement handed the stage the auto track and the navbar the
-     1fr, and the bottom bar grew to four hundred pixels of empty concrete
-     while the silo was squeezed into the top third. Nothing in the test suite
-     noticed — a navbar can be absurd and still be inside the viewport. */
+  /* Placed by hand: a hidden element is not a grid item, and auto-flow would
+     hand the stage its row. The order and the goal are auto-sized, so each
+     takes no room at all while it is hidden. */
   grid-template-rows: var(--topbar-h) auto auto 1fr var(--navbar-h);
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
@@ -479,8 +387,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .sky-caption {
   position: absolute; left: 0; right: 0; bottom: 0;
   padding: 26px 12px 6px;
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-dim); line-height: 10px;
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-dim); line-height: 10px;
   /* The ruins are dark and the caption sat on top of them. A deeper, taller
      scrim gives the type its own ground without hiding the horizon. */
   background: linear-gradient(to top,
@@ -488,270 +396,134 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 }
 
 /* ---------------------------------------------------------- directive --- */
-/* One line saying what to do next. The silo has twenty-nine rooms and
-   forty-eight research nodes and no thread through them; this is the thread.
-   It sits above the fold because a thing you have to go looking for is a
-   thing nobody looks for. */
+/* The one thing to do next, in one row: what, why, and the button that does
+   it. Never taller than 76px until the player taps it open. */
 .directive {
-  display: flex; align-items: center; gap: 10px; text-align: left; min-width: 0;
-  padding: 9px 12px 9px 14px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  column-gap: 10px; min-width: 0; padding-right: 8px;
   background: var(--concrete-deeper);
-  border: 0; border-bottom: 1px solid var(--hairline);
-  border-left: 3px solid var(--sodium);
-  color: inherit; font: inherit; cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
+  border-bottom: 1px solid var(--hairline); border-left: 3px solid var(--sodium);
 }
-.directive:active { background: var(--concrete-deep); }
-.directive-main { flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
-.directive-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.directive-act { flex: 0 0 auto; display: flex; }
-
-/* The order, as a thing you can do. Not a <button>: it lives inside
-   #directive, which is one, and the parser will not keep a button inside a
-   button — so it carries role and tabindex and its own keyboard handler. */
-.act-btn {
-  display: inline-flex; align-items: center; justify-content: center;
-  min-height: var(--tap); min-width: 66px; padding: 0 6px;
-  border-style: solid; border-width: var(--ui-border-btn); border-color: transparent;
-  border-image-source: var(--ui-frame-btn);
-  border-image-slice: var(--ui-slice-btn);
-  border-image-repeat: repeat;
-  image-rendering: pixelated; border-radius: 0;
-  background: var(--sodium-dim); color: var(--sodium);
-  font-family: var(--font-display); font-size: 12px; letter-spacing: 0;
-  text-transform: uppercase; cursor: pointer; white-space: nowrap;
-}
-/* It takes the same plate as every other button — it is the one control the
-   game most wants pressed, and leaving it as a hairline outline next to
-   pressed steel made it look like something left over. What it does NOT take
-   is the steel FACE: the accent colour is how urgency is carried here, so the
-   fill stays sodium, or rust when the order is urgent. */
-.act-btn:active {
-  border-image-source: var(--ui-frame-btn-down);
-  background: var(--sodium); color: var(--concrete-deeper);
-}
-.directive.urgent .act-btn { background: var(--rust-dim); color: var(--rust); }
-.directive.urgent .act-btn:active { background: var(--rust); color: var(--bone); }
-/* An order that means "wait" is drawn as one: no accent, no button. */
-.directive.holding { border-left-color: var(--concrete-lit); }
-.directive.holding .directive-eyebrow { color: var(--bone-faint); }
-
-/* ---------------------------------------------------- the shift report --- */
-/* One line under the standing order: what moved last shift, and whether
-   anything is still unread. Tapping it opens the log on the same account. */
-.changeline {
-  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
-  padding: 5px 12px 5px 14px; min-height: 34px;
-  background: var(--concrete-deep);
-  border: 0; border-bottom: 1px solid var(--hairline);
-  border-left: 3px solid var(--concrete-lit);
-  color: inherit; font: inherit; cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.changeline:active { background: var(--concrete); }
-.changeline.bad { border-left-color: var(--rust); }
-.changeline.good { border-left-color: var(--verdigris); }
-.changeline-eyebrow {
-  flex: 0 0 auto; white-space: nowrap;
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
-}
-.changeline-text {
-  flex: 1 1 auto; min-width: 0;
-  font-size: 12px; line-height: 17px; color: var(--bone-dim);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-.changeline-more {
-  flex: 0 0 auto; font-size: 11px; color: var(--sodium);
-  border: 1px solid var(--sodium-line); border-radius: 9px; padding: 0 6px;
-}
-.directive-eyebrow {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium);
+.directive-main {
+  display: flex; flex-direction: column; justify-content: center; gap: 2px;
+  min-width: 0; min-height: 60px; padding: 6px 0 6px 10px; text-align: left;
 }
 .directive-text {
-  font-size: 15px; color: var(--bone); line-height: 21px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 15px; line-height: 18px; color: var(--bone);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.directive-head { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.floor-chip {
+  flex: 0 0 auto; padding: 0 5px; border: 1px solid var(--sodium-line);
+  border-radius: var(--radius); color: var(--sodium); font-size: 12px; line-height: 16px;
 }
 .directive-why {
-  font-size: 12px; color: var(--bone-faint); line-height: 16px;
-  /* Four lines at 16, not three at 18. The reason is the half that teaches —
-     clamping it to a single line cut every order off mid-sentence ("Past it,
-     rooms shut down from the …"), which is worse than not explaining at all.
-     Two was enough until the action button took ninety pixels off the width of
-     this column; at 390px that put most orders back to ending in an ellipsis,
-     and three was enough until the orders themselves got longer.
-
-     A sweep for text the layout actually cuts — every panel, every tab, a
-     day-220 silo — found exactly one node in the whole game, and it was this
-     one: "53 posts are standing empty and nobody i…". The most-read line in
-     the interface was the only one being truncated.
-
-     The fourth line costs 10px rather than 18 because the leading comes down
-     with it. 16px of leading on a 12px secondary line is tight and still
-     comfortably readable; it is the same ratio the roster subtitle uses. */
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
-  overflow: hidden;
+  font-size: 13px; line-height: 16px; color: var(--bone-faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.directive.urgent { border-left-color: var(--rust); }
-.directive.urgent .directive-eyebrow { color: var(--rust); }
+.directive.expanded .directive-text { -webkit-line-clamp: 6; }
+.directive.expanded .directive-why { white-space: normal; line-height: 18px; }
+.directive-meta {
+  grid-column: 1 / 3; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding: 0 0 8px 10px;
+}
+.directive-act { display: flex; }
+.act-btn {
+  min-height: 48px; min-width: 84px; padding: 0 2px;
+  border-style: solid; border-width: var(--ui-border-btn); border-color: transparent;
+  border-image: var(--ui-frame-btn) var(--ui-slice-btn) repeat;
+  image-rendering: pixelated;
+  background: var(--sodium); color: var(--ink);
+  font-family: var(--font-display); font-size: 12px; text-transform: uppercase; white-space: nowrap;
+}
+.act-btn:active { border-image-source: var(--ui-frame-btn-down); background: var(--sodium-dim); color: var(--sodium); }
+/* What it is short of, or that there is nothing to press. */
+.act-short { max-width: 104px; font-size: 13px; line-height: 16px; text-align: right; color: var(--danger); }
+.act-short b { display: block; font-weight: 500; color: var(--bone-faint); }
+.act-short.wait { color: var(--bone-faint); }
+.directive.urgent { border-left-color: var(--danger); }
+.directive.urgent .floor-chip { color: var(--danger); border-color: var(--danger); }
+.directive.holding { border-left-color: var(--concrete-lit); }
+
+/* ------------------------------------------------------ what just changed --- */
+/* One line over the dock, gone in a few seconds. The Log keeps the list. */
+.changeline {
+  position: absolute; z-index: 6; left: calc(var(--gauge-w) + 8px); right: 8px;
+  bottom: calc(var(--dock-h) + 8px); min-height: var(--tap);
+  display: flex; align-items: center; gap: 10px; padding: 6px 12px; text-align: left;
+  background: var(--concrete-deeper); border: 1px solid var(--concrete-lit);
+  border-left: 3px solid var(--concrete-lit);
+  animation: rise .18s ease-out;
+}
+.changeline.bad { border-left-color: var(--danger); }
+.changeline.good { border-left-color: var(--good); }
+.changeline-text {
+  flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 17px; color: var(--bone);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.changeline-more { flex: 0 0 auto; font-size: 13px; color: var(--sodium); }
+.changeline-more:empty { display: none; }
+@keyframes rise { from { transform: translateY(8px); opacity: 0; } }
 
 /* -------------------------------------------------------------- topbar --- */
 .topbar { grid-row: 1; }
 .directive { grid-row: 2; }
-.changeline { grid-row: 3; }
+.goal-chip { grid-row: 3; }
 .stage { grid-row: 4; }
 .navbar { grid-row: 5; }
 
 .topbar {
-  display: flex; align-items: stretch; gap: 0;
-  background: var(--concrete-deeper);
-  border-bottom: 1px solid var(--hairline);
-  min-height: 0; min-width: 0;
+  display: flex; align-items: stretch; min-height: 0; min-width: 0;
+  background: var(--concrete-deeper); border-bottom: 1px solid var(--hairline);
 }
-/* 62 rather than 66. The bar's width budget is fixed and the counters next
-   door are the tight part of it, so every pixel the clock does not need goes
-   to them: "SHIFT 1/8" is 45px of Silkscreen at 8px and the padding is 16, so
-   61 is the widest this can ever be asked to draw. */
 .clock {
-  display: flex; flex-direction: column; justify-content: center;
-  padding: 0 8px; min-width: 62px;
-  border-right: 1px solid var(--hairline);
-  text-align: left;
+  flex: 0 0 66px; display: flex; flex-direction: column; justify-content: center;
+  padding: 0 7px; border-right: 1px solid var(--hairline); text-align: left; white-space: nowrap;
 }
-.clock-date {
-  font-family: var(--font-mono); font-size: 15px; color: var(--bone);
-  font-variant-numeric: tabular-nums; line-height: 17px;
+.clock-date { font-size: 15px; line-height: 19px; color: var(--bone); font-variant-numeric: tabular-nums; }
+.clock-shift { font-family: var(--font-label); font-size: 13px; line-height: 15px; color: var(--bone-faint); }
+.clock.paused .clock-shift { color: var(--sodium); }
+.settings-btn {
+  flex: 0 0 46px; border-left: 1px solid var(--hairline);
+  font-family: var(--font-mono); font-size: 20px; color: var(--bone-faint);
 }
-.clock-shift {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  color: var(--bone-faint);
-}
-.speed-btn {
-  min-width: 46px; padding: 0 6px;
-  border-left: 1px solid var(--hairline);
-  font-family: var(--font-mono); font-size: 18px; color: var(--sodium);
-}
-.speed-btn.paused { color: var(--rust); }
 
-/* The strip scrolls, and it has to look like it scrolls.
- *
- * Four counters fit. A mid-game silo has eleven, so seven of them are off the
- * right edge — and the eighth was sliced down the middle of its value, which
- * reads as a rendering fault rather than as an invitation to swipe. Screenshot
- * of a day-220 silo: PARTS showing as "26" with the rest of the number past
- * the edge and nothing anywhere admitting there was more.
- *
- * Two rules, and neither of them is "make it fit", because eleven counters in
- * 266px is not a layout problem, it is arithmetic:
- *
- *   - a fade on the right edge whenever there is more to the right, so the
- *     strip ends in something that obviously continues rather than in a
- *     chopped digit. `.scrolled` puts the same fade on the left once the
- *     player has moved, so the first counters do not vanish silently either.
- *   - snapping, so a swipe settles on whole counters. Half a counter is only
- *     ever seen in passing now, never at rest.
- */
+/* Four counters fit; a late silo has eleven. The strip scrolls, settles on
+   whole counters, and fades at whichever end has more past it. */
 .resource-strip {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0;
-  overflow-x: auto; overflow-y: hidden;
-  scrollbar-width: none;
-  scroll-snap-type: x proximity;
-  overscroll-behavior-x: contain;
+  flex: 1; min-width: 0; display: flex; align-items: stretch;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+  scroll-snap-type: x proximity; overscroll-behavior-x: contain;
 }
 .resource-strip::-webkit-scrollbar { display: none; }
 .resource-strip.overflowing {
-  -webkit-mask-image: linear-gradient(to right, rgb(0,0,0) calc(100% - 14px), transparent);
-  mask-image: linear-gradient(to right, rgb(0,0,0) calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to right, rgb(0,0,0) calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, rgb(0,0,0) calc(100% - 18px), transparent);
 }
 .resource-strip.overflowing.scrolled {
-  -webkit-mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 18px, rgb(0,0,0) calc(100% - 14px), transparent);
-  mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 18px, rgb(0,0,0) calc(100% - 14px), transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 18px, rgb(0,0,0) calc(100% - 18px), transparent);
+  mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 18px, rgb(0,0,0) calc(100% - 18px), transparent);
 }
 .resource-strip.overflowing.at-end {
-  -webkit-mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 12px);
-  mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 12px);
+  -webkit-mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 18px);
+  mask-image: linear-gradient(to right, transparent, rgb(0,0,0) 18px);
 }
-.res { scroll-snap-align: start; }
 
-/* Four counters at 62px needed 248px in the 230px the topbar leaves, so SCRAP
-   — the unit every standing order is priced in — was clipped on the very first
-   morning, before the player had done anything. 56px fits the opening four
-   with room to spare and still reads at a glance. */
-/* A grid rather than a column, and the shape of it is decided by width.
-   The bar is 46px tall and 266px wide once the clock and the speed control
-   have taken theirs, and it is the WIDTH that is scarce: a counter the player
-   has to swipe to is a counter they do not look at.
-
-   The obvious layout — glyph in its own column beside both lines — added 29px
-   to every tile and dropped the strip from four visible counters to three,
-   which was measured on a screenshot rather than guessed at. So the glyph
-   shares its row with the label and the value spans underneath both: a tile is
-   as wide as its widest LINE, not as wide as its glyph plus its widest line.
-
-   Even then it did not fit. mobile.mjs §3c is exact about this — the four
-   counters of the first morning have to sit inside a 238px strip WITHOUT
-   scrolling, and they were measuring 238 of 238 before any of this, with the
-   whole margin already spent. The glyph row is what sets a tile's width now
-   (24 + gap + label beats the number underneath in all four), so the gap came
-   down to 3 and the side padding to 4, which is 6px a tile and buys the 20 the
-   glyph needed. Measured after the change: 234 of 238.
-
-   The pixel type took that margin straight back. Silkscreen has no condensed
-   cut and cannot be tracked negative without the letters touching, so WATER
-   went from 24.7px to 29px and every five-letter tile grew by four. The four
-   pixels came back from three places rather than one, because there was no
-   single place with four to give: the gap to 2, the side padding to 3, and
-   the clock and the speed control down to what their own new type actually
-   measures (62 and 38 from 66 and 46), which widens the strip itself by 12.
-   The number underneath went the other way — VT323 is a 0.4em face against
-   IBM Plex Mono's 0.6em, so the value row is NARROWER at 16px than it was at
-   12.5, and taller. Measured after all of it: see the run in mobile.mjs §3c.
-
-   And the touch pass took it a third time. The speed control and the gear were
-   38 and 36 wide against a 44px thumb, and widening them costs the strip 18 of
-   the pixels this comment has spent three paragraphs finding. They go to 46
-   rather than 44, and that is not a rounding-up: a control laid out at exactly
-   44 fails a 44px probe about half the time, because flex distributes
-   fractional widths and 44.0 painted from 43.6 has 43.6 to press. The gear
-   was the one place that tried to save the 2px on a Fitts argument — it is in
-   the screen corner, where the edge stops the finger — and test/mobile.mjs §5
-   caught it at 44x45 immediately. The 18px came from here instead: side
-   padding to 2 and the column gap to 1, which is 6px a tile across four. */
+/* Name and rate, then the figure, then how full the store is. */
 .res {
-  display: grid; align-content: center;
-  grid-template-columns: var(--ui-res-size) auto;
-  grid-template-rows: auto auto; column-gap: 1px;
-  padding: 0 2px; min-width: 52px; flex: 0 0 auto;
-  border-right: 1px solid var(--hairline);
-  height: 100%; text-align: left; position: relative;
+  display: grid; align-content: center; grid-template-columns: var(--ui-res-size) 1fr;
+  column-gap: 1px; flex: 1 0 auto; min-width: 58px; padding: 0 5px;
+  border-right: 1px solid var(--hairline); text-align: left; position: relative;
+  scroll-snap-align: start;
 }
+.res:last-child { border-right: 0; }
 .res::before {
-  content: ''; grid-column: 1; grid-row: 1; align-self: center;
-  width: var(--ui-res-size); height: var(--ui-res-size);
-  background-image: var(--ui-res-sheet);
-  background-size: var(--ui-res-sheet-w) var(--ui-res-sheet-h);
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-  /* Two frames, slowly. Eleven of these sit in one 46px bar above the
-     cross-section: a fast loop on eleven small objects is a shimmer, and a
-     slow one is the interface having a pulse. The per-counter delay comes out
-     of the generated block so no two neighbours tick together. */
+  content: ''; grid-column: 1; grid-row: 2; margin-left: -4px;
+  width: var(--ui-res-size); height: 21px; background-size: var(--ui-res-sheet-w) var(--ui-res-sheet-h);
+  background-image: var(--ui-res-sheet); background-repeat: no-repeat; image-rendering: pixelated;
+  /* Two frames, slowly: a pulse, not a shimmer. */
   animation: ui-idle-2 2.4s steps(2) infinite;
 }
-/* Silkscreen at its design size, with NO tracking at all — the one place in
-   the game where that is true. The face already carries a design pixel of side
-   bearing, and WATER is 29px of it against Saira's 24.7px; a second pixel a
-   letter would be 5px a tile and 20px across the opening four, which is more
-   than the whole margin the strip has. This label may not grow. */
-.res-label {
-  grid-column: 2; grid-row: 1; align-self: end; padding-bottom: 1px;
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0;
-  color: var(--bone-faint); line-height: 10px;
-}
-.res-row { grid-column: 1 / 3; grid-row: 2; display: flex; align-items: baseline; gap: 4px; }
-
 @keyframes ui-idle-2 {
   from { background-position-x: 0; }
   to { background-position-x: calc(-1 * var(--ui-res-sheet-w)); }
@@ -760,252 +532,175 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   from { background-position-x: 0; }
   to { background-position-x: calc(-1 * var(--ui-nav-sheet-w)); }
 }
+.res-head {
+  grid-column: 1 / 3; grid-row: 1; display: flex; justify-content: space-between;
+  align-items: baseline; gap: 4px; line-height: 15px;
+}
+.res-label, .res-delta { font-family: var(--font-label); font-size: 13px; color: var(--bone-faint); }
 .res-val {
-  font-family: var(--font-mono); font-size: 16px; color: var(--bone);
-  font-variant-numeric: tabular-nums; line-height: 19px;
+  grid-column: 2; grid-row: 2; font-family: var(--font-mono); font-size: 21px; line-height: 21px;
+  color: var(--bone); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.res-delta {
-  font-family: var(--font-mono); font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-.res-delta.up { color: var(--verdigris); }
-.res-delta.down { color: var(--rust); }
-.res-delta.flat { color: var(--bone-faint); }
-.res.critical .res-val { color: var(--rust); }
+.res-bar { display: block; grid-column: 1 / 3; height: 3px; margin-top: 3px; background: var(--concrete); }
+.res-bar > i { display: block; height: 100%; background: var(--steel-lit); }
+/* Colour only when something is wrong. */
+.res.low .res-val, .res.low .res-delta { color: var(--sodium); }
+.res.low .res-bar > i { background: var(--sodium); }
 .res.critical { background: var(--rust-dim); }
+.res.critical .res-val, .res.critical .res-delta { color: var(--danger); }
+.res.critical .res-bar > i { background: var(--danger); }
 .res.rad .res-val { color: var(--toxin); }
-
-/* The counter that moved.
-   A tint that stays for the life of the mark (so it survives reduced motion,
-   where every animation is cut to nothing) plus a rule along the bottom that
-   fades out. The duration is set inline from balance.js and the rule inherits
-   it explicitly, so the number stays in the config file where it belongs. */
-.res.moved { background: var(--sodium-dim); }
-.res.moved.up { background: var(--verdigris-dim); }
-.res.moved.down { background: var(--rust-dim); }
+/* The counter that moved: a wash for the life of the mark, and a line that fades. */
+.res.moved { background: rgba(217, 210, 196, 0.08); }
+.res.critical.moved { background: var(--rust-dim); }
 .res.moved::after {
-  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;
-  background: var(--sodium);
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--bone-faint);
   animation: counterfade linear both; animation-duration: inherit;
 }
-.res.moved.up::after { background: var(--verdigris); }
-.res.moved.down::after { background: var(--rust); }
 @keyframes counterfade { 0%, 55% { opacity: 1; } 100% { opacity: 0; } }
 
 /* --------------------------------------------------------------- stage --- */
+/* The gauge, the silo, and a dock under both, so that no control has to float
+   over a room. */
 .stage {
-  position: relative; display: flex; min-height: 0; min-width: 0; overflow: hidden;
+  position: relative; display: grid; min-height: 0; min-width: 0; overflow: hidden;
+  grid-template: minmax(0, 1fr) var(--dock-h) / var(--gauge-w) minmax(0, 1fr);
   background: var(--concrete-deep);
 }
 .depth-gauge {
-  flex: 0 0 var(--gauge-w); position: relative;
-  background: var(--concrete-deeper);
-  border-right: 1px solid var(--hairline);
+  position: relative; z-index: 3; min-height: 0;
+  background: var(--concrete-deeper); border-right: 1px solid var(--hairline);
   touch-action: none; cursor: ns-resize;
 }
-.depth-gauge canvas { display: block; width: 100%; height: 100%; }
-.canvas-wrap { flex: 1; position: relative; min-width: 0; touch-action: none; }
-.canvas-wrap canvas { display: block; width: 100%; height: 100%; }
+/* The rail is 16px of picture and a thumb is not: it can be caught from here. */
+.depth-gauge::after { content: ''; position: absolute; inset: 0 -14px 0 0; }
+.depth-gauge canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.canvas-wrap { position: relative; min-width: 0; min-height: 0; touch-action: none; }
+.canvas-wrap > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .canvas-hint {
   position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
-  font-family: var(--font-mono); font-size: 12px; color: var(--bone-faint);
-  pointer-events: none; opacity: 0; transition: opacity .3s;
+  font-size: 13px; color: var(--bone); pointer-events: none; opacity: 0; transition: opacity .3s;
   background: var(--concrete-deeper); padding: 3px 8px; border-radius: var(--radius);
 }
 .canvas-hint.show { opacity: 1; }
 
-/* The headcount, pinned to the thing it counts.
- *
- * Bottom-left because the hint owns bottom-centre and the alert rail owns
- * top-right, and because the resource strip is full: test/mobile.mjs pins the
- * first morning's four counters at 238 of 238px, so a fifth tile there would
- * push the strip into a scroll on a 390px phone.
- *
- * The two swatches are the whole point. The numbers say how many are working;
- * the swatches say which figures on the screen those are, which is what makes
- * the cross-section readable instead of decorative. */
-/* Zoom, on the right edge and vertically centred.
- *
- * Bottom right is taken. The crew readout holds the bottom left and the
- * tutorial coach's Skip button holds the bottom right — test/mobile.mjs found
- * the overlap by probing the button's edges and getting `tut-skip` back, which
- * is a collision a screenshot would not have shown and a thumb would have
- * found on the first session. Halfway up the right edge is clear of both, and
- * is where a map's zoom lives anyway. */
-.zoom-pad {
-  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); z-index: 4;
-  display: flex; flex-direction: column; gap: 6px;
+.dock {
+  grid-column: 1 / 3; display: flex; align-items: center; gap: 8px; padding: 0 6px;
+  background: var(--concrete-deeper); border-top: 1px solid var(--hairline); min-width: 0;
 }
-.zoom-btn {
-  /* The same 44px floor as every other control in the game. */
-  width: var(--tap); height: var(--tap); box-sizing: border-box;
-  display: flex; align-items: center; justify-content: center;
-  font-family: var(--font-mono); font-size: 20px; line-height: 1;
-  color: var(--bone-faint);
-  background: color-mix(in srgb, var(--concrete-deeper) 88%, transparent);
-  border: 1px solid var(--hairline); border-radius: var(--radius);
-  cursor: pointer; touch-action: manipulation;
-}
-.zoom-btn:active { background: var(--concrete-deep); color: var(--bone); }
-.zoom-btn[disabled] { opacity: 0.35; cursor: default; }
-
 .crew-readout {
-  position: absolute; left: 8px; bottom: 8px; z-index: 4;
-  display: flex; align-items: center; gap: 8px;
-  font-family: var(--font-mono); font-size: 12px; letter-spacing: .04em;
-  color: var(--bone-faint); background: color-mix(in srgb, var(--concrete-deeper) 88%, transparent);
-  border: 1px solid var(--hairline); border-radius: var(--radius);
-  /* A real tap target — it opens the People panel — so it is held to the same
-   * 44px floor as everything else. It was 30 before that, and 190x25 before
-   * that, each time because the number that was being checked against was the
-   * one the control already happened to be. */
-  padding: 6px 10px; min-height: var(--tap); box-sizing: border-box; cursor: pointer;
+  flex: 1 1 0; min-width: 0; height: var(--tap); display: flex; align-items: center; gap: 6px;
+  padding: 0 4px; text-align: left; overflow: hidden;
 }
-.crew-readout:active { background: var(--concrete-deep); }
-.crew-readout .crew-part { display: flex; align-items: center; gap: 4px; }
-.crew-readout .crew-dot {
-  width: 7px; height: 7px; border-radius: 1px; flex: 0 0 auto;
-  border: 1px solid rgba(0, 0, 0, .55);
+.crew-readout:active, .zoom-btn:active, .speed-btn:active { background: var(--concrete); }
+.crew-face { flex: 0 0 24px; height: 32px; }
+.crew-face canvas { display: block; image-rendering: pixelated; }
+.crew-text { min-width: 0; white-space: nowrap; }
+.crew-n { display: block; font-size: 21px; line-height: 20px; color: var(--bone); }
+.crew-label { display: block; font-family: var(--font-label); font-size: 13px; line-height: 15px; color: var(--bone-faint); }
+.zoom-pad, .speed-pad {
+  flex: 0 0 auto; display: flex; margin-left: auto;
+  border: 1px solid var(--hairline); border-radius: var(--radius); overflow: hidden;
 }
-.crew-readout .crew-n { color: var(--bone); }
+.zoom-pad { margin-left: 0; }
+.zoom-btn, .speed-btn {
+  width: 46px; height: 46px; display: grid; place-items: center;
+  font-family: var(--font-mono); font-size: 21px; line-height: 1; color: var(--bone);
+}
+.zoom-btn + .zoom-btn, .speed-btn + .speed-btn { border-left: 1px solid var(--hairline); }
+.zoom-btn[disabled] { color: var(--concrete-lit); cursor: default; }
+.speed-btn.active { background: var(--sodium); color: var(--ink); }
+.speed-btn.pause i { width: 12px; height: 14px; border: solid currentColor; border-width: 0 4px; }
 
+/* ---- alerts: one small chip, top right. Tap it for the list. ------------- */
 .alert-rail {
-  position: absolute; right: 8px; top: 8px; z-index: 5;
-  display: flex; flex-direction: column; gap: 5px; align-items: flex-end;
-  pointer-events: none; max-width: 72%;
+  position: absolute; right: 8px; top: 8px; z-index: 5; width: 156px;
+  display: flex; flex-direction: column; gap: 6px; align-items: flex-end; pointer-events: none;
 }
-/* An alert is a fact, a cause and a place. The fact is the headline, the
-   cause is one sentence a tap away, and the place is a chip that takes the
-   cross-section there — so "something is wrong" is never the whole message.
-
-   Scoped to the rail, all of it. `alert` is also a log-entry kind and a
-   report-line kind, and a bare `.alert` selector reaches both: adding
-   flex-direction to this card turned every alert in the logbook into a
-   three-line block with its timestamp stranded above it. */
-/* The fold. Small, quiet, and clearly a control rather than another warning —
-   it is the only thing in the rail that is not itself a piece of news. */
-.alert-stack {
-  pointer-events: auto;
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase;
-  color: var(--bone-faint);
-  background: var(--concrete-deeper);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius);
-  padding: 0 8px; min-height: 30px;
-  display: flex; align-items: center;
+.alert-rail.open { width: min(320px, calc(100% - var(--gauge-w) - 16px)); }
+/* Scoped to the rail: `alert` is also a kind of log line and of report line. */
+.alert-rail .alert, .alert-stack {
+  pointer-events: auto; min-height: var(--tap); color: var(--bone);
+  background: var(--concrete-deeper); border: 1px solid var(--concrete-lit);
 }
-.alert-stack:active { color: var(--bone); border-color: var(--sodium-line); }
-
 .alert-rail .alert {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
-  width: 100%; text-align: left; min-height: 34px;
-  background: var(--concrete-deeper); border-left: 3px solid var(--sodium);
-  padding: 6px 9px; border-radius: var(--radius);
-  font-size: 13px; color: inherit; pointer-events: auto; cursor: pointer;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  position: relative; display: flex; align-items: center; gap: 7px; max-width: 100%;
+  padding: 5px 9px; text-align: left; border-left: 3px solid var(--sodium);
+  animation: alert-in .2s ease-out;
 }
-.alert-rail .alert:active { background: var(--concrete-deep); }
-.alert-head { display: flex; align-items: center; gap: 6px; width: 100%; }
-.alert-text { flex: 1 1 auto; min-width: 0; }
-.alert-where {
-  flex: 0 0 auto; font-family: var(--font-mono); font-size: 12px;
-  color: var(--sodium); border: 1px solid var(--sodium-line);
-  border-radius: 8px; padding: 0 5px;
+@keyframes alert-in { from { transform: translateX(14px); opacity: 0; } }
+.alert-rail.open .alert { width: 100%; align-items: flex-start; animation: none; }
+.alert-stack { padding: 0 14px; font-size: 13px; }
+.alert-rail .glyph { flex: 0 0 auto; font-size: 15px; line-height: 17px; color: var(--sodium); }
+.alert-body { flex: 1 1 auto; min-width: 0; }
+.alert-text {
+  font-size: 13px; line-height: 17px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.alert-more { flex: 0 0 auto; font-family: var(--font-mono); color: var(--bone-faint); }
-.alert-why {
-  font-size: 12px; line-height: 18px; color: var(--bone-faint); width: 100%;
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4;
-  overflow: hidden;
+.alert-why { display: block; margin-top: 3px; font-size: 13px; line-height: 18px; color: var(--bone-dim); }
+.alert-go { display: none; color: var(--sodium); font-size: 17px; }
+.alert-rail.open .alert-go { display: block; }
+.alert-count {
+  position: absolute; left: -9px; top: -7px; min-width: 20px; padding: 0 5px;
+  border-radius: 10px; background: var(--sodium); color: var(--ink);
+  font-size: 12px; line-height: 20px; text-align: center;
 }
-.alert-rail .alert.open .alert-more { color: var(--sodium); }
-.alert-rail .alert .glyph { font-family: var(--font-mono); font-size: 15px; }
-.alert-rail .alert.warn { border-left-color: var(--rust); }
-.alert-rail .alert.bad { border-left-color: var(--rust); }
+.alert-count:empty { display: none; }
+.alert-rail :is(.alert.warn, .alert.bad) { border-left-color: var(--danger); }
+.alert-rail :is(.alert.warn, .alert.bad) .glyph { color: var(--danger); }
 .alert-rail .alert.rad { border-left-color: var(--toxin); }
-.alert-rail .alert.good { border-left-color: var(--verdigris); }
+.alert-rail .alert.good { border-left-color: var(--good); }
+
+/* The questions keep to the left of that. Over the sky they are cards; once
+   the sky is off the screen they shrink to squares and leave the rooms alone. */
+.canvas-wrap .inbox { max-width: calc(100% - 176px); }
+.canvas-wrap .inbox-card { min-height: var(--tap); }
+.stage.deep .inbox { flex-direction: row; }
+.stage.deep .inbox-card { width: 48px; height: 48px; padding: 0; align-items: center; justify-content: center; }
+.stage.deep .inbox-title { display: none; }
+.stage.deep .inbox-left { text-align: center; line-height: 14px; }
 
 /* -------------------------------------------------------------- navbar --- */
-/* The bottom bar fits its buttons rather than scrolling them off the edge.
-   It was a horizontal scroller with no fade and no chevron, so once the silo
-   had earned all nine panels it needed 505px in 390px and Order, Stores and
-   Log were simply gone — three primary panels, with nothing on screen to
-   suggest they existed. `flex: 1 1 0` shares the width instead of demanding
-   56px a button; at nine panels that is 43px each, still above the 30px floor,
-   with every label whole (the widest is 37px).
-
-   Silkscreen made that 37px into 46px and there is no dial to turn it back
-   with: the face has one cut, no condensed alternate, and its advance is a
-   fixed six design pixels — track it negative by even one and the letters
-   touch, because the sixth pixel IS the gap. So the side padding went to zero,
-   which gives a label the whole 43px of its button, and the one word that
-   still did not fit got shorter: the Research panel's NAV label is "Labs".
-   Its title, its report chip and everything it says about itself are still
-   Research; the eight-character version simply cannot be drawn in a 43px slot
-   in a bitmap face, and half an H is worse than a shorter word.
-   Measured at 390px with all nine unlocked: widest label 40px (SURFACE). */
+/* The bar shares its width rather than scrolling: at nine panels a button is
+   43px and every label still fits. */
 .navbar {
-  display: flex; min-width: 0; background: var(--concrete-deeper);
-  border-top: 1px solid var(--hairline);
-  overflow-x: hidden;
+  display: flex; min-width: 0; overflow-x: hidden;
+  background: var(--concrete-deeper); border-top: 1px solid var(--hairline);
 }
 .nav-btn {
-  flex: 1 1 0; min-width: 0; min-height: var(--tap);
+  flex: 1 1 0; min-width: 0; min-height: var(--tap); padding: 3px 0; position: relative;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2px; padding: 4px 0; position: relative;
   color: var(--bone-faint);
 }
-.nav-btn .nav-label {
-  max-width: 100%; overflow: hidden; text-overflow: clip; white-space: nowrap;
-}
-/* The glyph the shell puts here is a text character — `⌗`, `☖`, `((•))` — and
-   it is replaced rather than removed, because the shell owns the markup and
-   the panel modules own the character. font-size:0 collapses it and the
-   sprite sheet takes the box. Nothing is lost for a screen reader: the button
-   already carries aria-label="<panel title>".
-
-   28px is the largest even size the bar can hold. --navbar-h is 54, the button
-   spends 8 on padding, 2 on the gap and ~12 on its label; 32 would not fit. */
+/* The panel's text glyph is swapped for its sprite. The button already has an
+   aria-label, so nothing is lost. */
 .nav-btn .nav-glyph {
   width: var(--ui-nav-size); height: var(--ui-nav-size);
   font-size: 0; line-height: 0; color: transparent; overflow: hidden;
   background-image: var(--ui-nav-sheet);
   background-size: var(--ui-nav-sheet-w) var(--ui-nav-sheet-h);
-  background-repeat: no-repeat;
-  image-rendering: pixelated;
-  /* Three frames. Every icon holds its silhouette still and animates a light
-     inside it, so the bar reads as running rather than as wriggling. */
+  background-repeat: no-repeat; image-rendering: pixelated;
   animation: ui-idle-3 1.5s steps(3) infinite;
 }
 .nav-btn .nav-label {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0;
-  text-transform: uppercase;
+  max-width: 100%; overflow: hidden; white-space: nowrap;
+  font-family: var(--font-label); font-size: 13px; line-height: 16px;
 }
-/* Active used to be carried entirely by the glyph turning sodium, and the
-   glyph is now a sprite that does not take a colour. The rule bar at the top
-   and the label already say it; the tint is what replaces the rest. */
 .nav-btn.active { color: var(--sodium); background: var(--sodium-dim); }
 .nav-btn.active::before {
-  content: ''; position: absolute; top: 0; left: 12%; right: 12%; height: 2px;
-  background: var(--sodium);
+  content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; background: var(--sodium);
 }
-/* Nudged out from right:22% now that the glyph is a 28px sprite rather than a
-   15px character: at 22% the badge sat on the middle of the icon instead of
-   on its shoulder. */
 .nav-btn .badge {
-  position: absolute; top: 3px; right: 10%;
-  min-width: 14px; height: 14px; padding: 0 3px;
-  border-radius: 7px; background: var(--rust); color: var(--bone);
-  font-family: var(--font-mono); font-size: 11px; line-height: 14px; text-align: center;
+  position: absolute; top: 2px; left: calc(50% + 5px); min-width: 18px; padding: 0 4px;
+  border-radius: 9px; background: var(--sodium); color: var(--ink);
+  font-size: 12px; line-height: 18px; text-align: center;
 }
 .nav-btn[disabled] { opacity: .35; cursor: not-allowed; }
-/* A panel that arrived while the player was watching, and has not been
-   opened yet. The announcement card expires; this is what is left. */
+/* Arrived while the player was watching, and not opened yet. */
 .nav-btn.fresh { color: var(--sodium); }
-.nav-btn.fresh::after {
-  content: ''; position: absolute; bottom: 4px; left: 34%; right: 34%;
-  height: 2px; background: var(--sodium);
+.nav-btn.fresh:not(:has(.badge))::after {
+  content: ''; position: absolute; top: 5px; left: calc(50% + 10px); width: 8px; height: 8px;
+  background: var(--sodium);
 }
 
 /* ---------------------------------------------------------- panel host --- */
@@ -1031,22 +726,16 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   padding: 10px 12px; border-bottom: 1px solid var(--hairline);
   background: var(--concrete-deeper); flex: 0 0 auto;
 }
+.panel-head canvas { flex: 0 0 auto; image-rendering: pixelated; }
+.panel-names { flex: 1 1 auto; min-width: 0; }
 .panel-title {
-  font-family: var(--font-display); font-size: 16px; letter-spacing: 0;
+  font-family: var(--font-display); font-size: 16px; line-height: 20px;
   text-transform: uppercase; color: var(--bone);
 }
-.panel-sub {
-  font-family: var(--font-mono); font-size: 14px; color: var(--bone-faint);
-  margin-left: auto;
-}
-/* The smallest control in the game was the one you press to leave every
-   screen in it: 30x30, measured, against a 44px thumb. The header has the
-   room — it is 10px of padding around a 16px title — so this grows for real
-   rather than hiding a bigger hit box behind a small glyph. */
+.panel-sub { font-size: 13px; line-height: 17px; color: var(--bone-faint); }
 .panel-close {
-  margin-left: 8px; width: var(--tap); height: var(--tap);
-  display: grid; place-items: center;
-  font-family: var(--font-mono); font-size: 20px; color: var(--bone-faint);
+  flex: 0 0 auto; width: 46px; height: 46px; margin: -4px -6px -4px 0;
+  display: grid; place-items: center; font-size: 18px; color: var(--bone);
 }
 .panel-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; min-height: 0; }
 .panel-foot {
@@ -1094,8 +783,17 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .tab { scroll-snap-align: end; }
 
 /* -------------------------------------------------------------- pieces --- */
+/* Out of reach: quieter by colour, never by opacity, so it can still be read.
+   Only the picture fades. */
+:is(.build-row, .node-row, .gear-row, .band-row, .policy).locked,
+.node-row.done, .priority-row.dark, .silo-row.collapsed, .floor-pip.full, .bay.dark {
+  color: var(--bone-faint);
+}
+:is(.build-row, .node-row, .gear-row, .band-row, .policy).locked :is(canvas, img),
+.silo-row.collapsed canvas { opacity: .45; }
+
 .section-label {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
+  font-family: var(--font-display); font-size: 12px; letter-spacing: 0;
   text-transform: uppercase; color: var(--bone-faint);
   padding: 12px 12px 5px;
 }
@@ -1114,7 +812,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   font-family: var(--font-mono); font-size: 16px; color: var(--bone);
   font-variant-numeric: tabular-nums; flex: 0 0 auto; text-align: right;
 }
-.row-chevron { color: var(--bone-faint); font-family: var(--font-mono); }
+.row-chevron { flex: 0 0 auto; color: var(--sodium); font-size: 18px; }
 
 /* A pressed-steel button. Three states and no more, because three is what the
    markup distinguishes: normal, :active and [disabled]. The 8px border is the
@@ -1142,32 +840,25 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   padding-top: 2px; padding-bottom: 0;
 }
 .btn.primary { background: var(--sodium); color: var(--concrete-deeper); }
-.btn.danger { background: var(--rust-dim); color: var(--rust); }
+.btn.danger { background: var(--rust-dim); color: var(--danger); }
 /* A ghost button is a text button. It keeps the border BOX so it lines up with
    its framed neighbours in a footer, and drops the plate. */
 .btn.ghost { border-image-source: none; background: none; }
-/* Dead: a flat concrete plate with no bevel to invite a press. The colour has
-   to be restated — `.btn.primary` sets dark-on-amber text, and a disabled
-   primary keeps that rule's colour while losing its amber, which put dark grey
-   letters on a dark grey plate. And .4 opacity over a plate that is already
-   the quietest thing in the set left nothing on screen at all, so .55. */
+/* Dead: a flat plate with no bevel to invite a press, and words that can still
+   be read. */
 .btn[disabled] {
-  opacity: .55; cursor: not-allowed;
+  cursor: not-allowed;
   border-image-source: var(--ui-frame-btn-off);
-  background: var(--concrete); color: var(--bone);
+  background: var(--concrete-deep); color: var(--bone-faint);
 }
 .btn.wide { width: 100%; }
-/* 8px, not 11 — the small button drops a whole step rather than a fraction
-   of one. Silkscreen is sharp at 8 and at 12 and smeared at everything
-   between, so "a bit smaller than the big button" is not a size this face
-   offers. GARRISON at 8px is 48px of label in a 72px button. */
 /* 40 painted, 44 pressed. The small button is the action inside a row —
    AUTO-ASSIGN, GARRISON, ISSUE — and at 30px it was the thing you were
    reaching for and the thing you kept missing. It does not go to a full 44
    because a row that is mostly button stops reading as a row, so the last
    four pixels are bought with a hit box instead of ink. The row underneath is
    56px or more, so the overhang costs it nothing it needs. */
-.btn.sm { min-height: 40px; padding: 0 8px; font-size: 8px; position: relative; }
+.btn.sm { min-height: 40px; padding: 0 4px; position: relative; }
 .btn.sm::after {
   content: ''; position: absolute; left: 0; right: 0;
   top: 50%; height: 46px; transform: translateY(-50%);
@@ -1176,11 +867,11 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .chip {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 7px; border-radius: 10px;
-  background: var(--concrete); color: var(--bone-dim);
-  font-family: var(--font-mono); font-size: 13px;
+  background: var(--concrete); color: var(--bone);
+  font-size: 12px; line-height: 18px;
 }
-.chip.good { background: var(--verdigris-dim); color: var(--verdigris); }
-.chip.bad { background: var(--rust-dim); color: var(--rust); }
+.chip.good { background: var(--verdigris-dim); color: var(--good); }
+.chip.bad { background: var(--rust-dim); color: var(--danger); }
 .chip.warn { background: var(--sodium-dim); color: var(--sodium); }
 .chip.rad { background: var(--toxin-dim); color: var(--toxin); }
 
@@ -1205,15 +896,15 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
   border-radius: var(--radius); padding: 8px 10px;
 }
 .stat-tile .k {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint);
 }
 .stat-tile .v {
   font-family: var(--font-mono); font-size: 21px; color: var(--bone);
   font-variant-numeric: tabular-nums;
 }
-.stat-tile .v.good { color: var(--verdigris); }
-.stat-tile .v.bad { color: var(--rust); }
+.stat-tile .v.good { color: var(--good); }
+.stat-tile .v.bad { color: var(--danger); }
 .stat-tile .v.warn { color: var(--sodium); }
 .stat-tile .v.rad { color: var(--toxin); }
 
@@ -1246,23 +937,31 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 }
 
 /* --------------------------------------------------------------- toast --- */
+/* One at a time, and never in the way of a finger: over the dock while the
+   silo is up, over a panel's own title while a panel is, and at the very top
+   while anything is on top of both. */
 .toast-root {
-  position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(var(--navbar-h) + 12px + env(safe-area-inset-bottom));
-  z-index: 70; display: flex; flex-direction: column; gap: 6px;
-  align-items: center; pointer-events: none; width: max-content; max-width: 92vw;
+  position: fixed; z-index: 90; left: 8px; right: 8px;
+  bottom: calc(var(--navbar-h) + var(--dock-h) + 8px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: center; pointer-events: none;
+}
+body:has(.panel-host:not([hidden])) .toast-root {
+  bottom: auto; top: calc(var(--topbar-h) + 10px + env(safe-area-inset-top)); right: 66px;
+}
+body:has(.modal-scrim, .decision, .battle, .report-wrap) .toast-root {
+  bottom: auto; top: calc(6px + env(safe-area-inset-top)); right: 8px;
 }
 .toast {
-  background: var(--concrete-deeper); border: 1px solid var(--concrete-lit);
-  border-left: 3px solid var(--sodium);
-  padding: 7px 12px; border-radius: var(--radius); font-size: 13px;
-  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.5);
-  animation: toastin .18s ease-out;
+  max-width: 100%; padding: 9px 13px; font-size: 14px; line-height: 19px;
+  background: var(--ink); color: var(--bone);
+  border: 1px solid var(--concrete-lit); border-left: 3px solid var(--sodium);
+  animation: rise .18s ease-out;
 }
-.toast.bad { border-left-color: var(--rust); }
-.toast.good { border-left-color: var(--verdigris); }
+/* The two share a place over the dock, and a toast is the answer to a tap. */
+body:has(.toast) .changeline { visibility: hidden; }
+.toast.bad { border-left-color: var(--danger); }
+.toast.good { border-left-color: var(--good); }
 .toast.rad { border-left-color: var(--toxin); }
-@keyframes toastin { from { opacity: 0; transform: translateY(6px); } }
 
 /* ------------------------------------------------------------- log ----- */
 .log-entry {
@@ -1275,11 +974,11 @@ button.log-entry { cursor: pointer; }
 button.log-entry:active { background: var(--sodium-dim); }
 .log-where {
   flex: 0 0 auto; align-self: center;
-  font-family: var(--font-mono); font-size: 12px; color: var(--sodium);
+  font-family: var(--font-mono); font-size: 16px; color: var(--sodium);
   border: 1px solid var(--sodium-line); border-radius: 8px; padding: 0 5px;
 }
 .log-when {
-  font-family: var(--font-mono); font-size: 13px; color: var(--bone-faint);
+  font-family: var(--font-mono); font-size: 16px; color: var(--bone-faint);
   flex: 0 0 52px; padding-top: 1px;
 }
 .log-text { flex: 1; min-width: 0; }
@@ -1295,17 +994,16 @@ button.log-entry:active { background: var(--sodium-dim); }
   display: flex; align-items: center; gap: 9px;
   padding: 8px 12px; min-height: var(--tap);
   border-bottom: 1px solid var(--hairline);
-  background: var(--concrete-deep); touch-action: none;
+  background: var(--concrete-deep); touch-action: pan-y;
 }
 .priority-row.dragging {
   background: var(--concrete); position: relative; z-index: 2;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
-.priority-row.dark { opacity: .42; }
 .priority-row.dark .priority-name { text-decoration: line-through; }
 .grip {
-  flex: 0 0 auto; width: 26px; height: 34px;
-  display: grid; place-items: center; cursor: grab;
+  flex: 0 0 auto; width: 44px; height: 44px; margin: -4px 0 -4px -10px;
+  display: grid; place-items: center; cursor: grab; touch-action: none;
   color: var(--bone-faint); font-family: var(--font-mono); font-size: 19px;
 }
 .grip:active { cursor: grabbing; }
@@ -1321,8 +1019,8 @@ button.log-entry:active { background: var(--sodium-dim); }
   background: var(--rust-dim);
 }
 .cutline-label {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  color: var(--rust); white-space: nowrap;
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--danger); white-space: nowrap;
 }
 .cutline-rule { flex: 1; height: 1px; background: var(--rust); }
 
@@ -1339,8 +1037,8 @@ button.log-entry:active { background: var(--sodium-dim); }
 }
 .why-head .k { color: var(--bone-faint); }
 .why-group {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint); padding: 7px 0 3px;
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint); padding: 7px 0 3px;
 }
 .why-line {
   display: flex; align-items: center; gap: 9px; width: 100%;
@@ -1352,13 +1050,13 @@ button.why-line { cursor: pointer; }
 button.why-line:active { background: var(--sodium-dim); }
 .why-main { flex: 1 1 auto; min-width: 0; }
 .why-name { font-size: 13px; }
-.why-sub { font-size: 11px; color: var(--bone-faint); }
+.why-sub { font-size: 12px; color: var(--bone-faint); }
 .why-rate {
-  flex: 0 0 auto; font-family: var(--font-mono); font-size: 15px;
+  flex: 0 0 auto; font-family: var(--font-mono); font-size: 16px;
   font-variant-numeric: tabular-nums; color: var(--bone-dim);
 }
-.why-rate.up { color: var(--verdigris); }
-.why-rate.down { color: var(--rust); }
+.why-rate.up { color: var(--good); }
+.why-rate.down { color: var(--danger); }
 .why-none { font-size: 12px; color: var(--bone-faint); padding: 4px 0 6px; }
 
 .flow-grid {
@@ -1371,12 +1069,12 @@ button.why-line:active { background: var(--sodium-dim); }
   border-radius: var(--radius); padding: 5px 7px;
 }
 .flow-k {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint);
 }
 .flow-v { font-size: 14px; font-variant-numeric: tabular-nums; }
-.flow-v.up { color: var(--verdigris); }
-.flow-v.down { color: var(--rust); }
+.flow-v.up { color: var(--good); }
+.flow-v.down { color: var(--danger); }
 
 .note {
   padding: 10px 12px; font-size: 13px; color: var(--bone-faint);
@@ -1387,13 +1085,13 @@ button.why-line:active { background: var(--sodium-dim); }
 .branch-head {
   display: flex; align-items: center; gap: 8px;
   padding: 10px 12px 0; border-top: 1px solid var(--hairline);
-  font-family: var(--font-display); font-size: 14px; letter-spacing: 0;
+  font-family: var(--font-display); font-size: 16px; letter-spacing: 0;
   color: var(--bone);
 }
 .branch-head + .note { border-top: none; padding-top: 4px; }
 .branch-glyph { color: var(--sodium); font-family: var(--font-mono); font-size: 16px; }
 .note.warn { color: var(--sodium); background: var(--sodium-dim); border-top: none; }
-.note.bad { color: var(--rust); background: var(--rust-dim); border-top: none; }
+.note.bad { color: var(--danger); background: var(--rust-dim); border-top: none; }
 .pad { padding: 10px 12px; }
 
 .noscript { padding: 40px; text-align: center; color: var(--bone); }
@@ -1409,7 +1107,7 @@ button.why-line:active { background: var(--sodium-dim); }
 .excavate-warn { font-size: 12px; color: var(--sodium); margin-top: 2px; }
 /* What the builders fitted the level behind the seal for. Quieter than the
    cost line above it: this is the reason to want the level, not the price. */
-.excavate-note { font-size: 12px; color: var(--bone-faint); margin-top: 3px; opacity: .8; }
+.excavate-note { font-size: 12px; color: var(--bone-faint); margin-top: 3px; }
 
 /* A level's designation, on the room panel. Not a chip — a chip reads as a
    status the room has, and this is a fact about the floor it stands on. */
@@ -1420,7 +1118,7 @@ button.why-line:active { background: var(--sodium-dim); }
 .room-section-name { font-size: 12px; color: var(--bone-dim); letter-spacing: .05em; }
 .room-section-note { font-size: 12px; color: var(--bone-faint); }
 .room-section.fitted { border-left: 2px solid var(--verdigris); }
-.room-section.fitted .room-section-name { color: var(--verdigris); }
+.room-section.fitted .room-section-name { color: var(--good); }
 
 /* The designation on a floor pip. Three letters is all that fits under a
    46px pip that already carries a number and a free-bay count, so the strip
@@ -1431,14 +1129,20 @@ button.why-line:active { background: var(--sodium-dim); }
   display: flex; flex-direction: column; gap: 1px;
   padding: 6px 12px 8px; border-bottom: 1px solid var(--hairline);
 }
+.call-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 12px; border-bottom: 1px solid var(--hairline);
+}
+.call-row b, .call-row small { display: block; font-weight: 400; }
+.call-row small { font-size: 13px; color: var(--bone-faint); }
 .labour-head { font-size: 13px; color: var(--bone-dim); }
 .labour-when { font-size: 12px; color: var(--bone-faint); }
 .labour.tight { border-left: 2px solid var(--sodium); }
 .labour.tight .labour-head { color: var(--sodium); }
 
-.floor-sec { font-size: 9px; line-height: 10px; color: var(--bone-faint); letter-spacing: .04em; }
+.floor-sec { font-size: 12px; line-height: 10px; color: var(--bone-faint); letter-spacing: .04em; }
 .floor-pip.fitted { border-color: var(--verdigris); }
-.floor-pip.fitted .floor-sec { color: var(--verdigris); }
+.floor-pip.fitted .floor-sec { color: var(--good); }
 
 .floor-strip-wrap { border-bottom: 1px solid var(--hairline); }
 .floor-strip {
@@ -1456,9 +1160,8 @@ button.why-line:active { background: var(--sodium-dim); }
   border-radius: var(--radius); color: var(--bone-dim);
 }
 .floor-pip.active { border-color: var(--sodium); color: var(--sodium); }
-.floor-pip.full { opacity: .5; }
 .floor-n { font-size: 14px; line-height: 15px; }
-.floor-free { font-size: 10px; color: var(--bone-faint); }
+.floor-free { font-size: 12px; color: var(--bone-faint); }
 
 .bay-row { display: flex; gap: 3px; padding: 4px 12px 10px; }
 .bay {
@@ -1469,18 +1172,16 @@ button.why-line:active { background: var(--sodium-dim); }
   border-radius: var(--radius);
 }
 .bay.empty { background: var(--concrete-deeper); color: var(--bone-faint); }
-.bay.dark { opacity: .5; }
 .bay-name {
-  font-size: 10px; text-align: center; line-height: 1.1;
+  font-size: 12px; text-align: center; line-height: 1.1;
   overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
-.bay-lvl { font-size: 10px; color: var(--bone-faint); }
+.bay-lvl { font-size: 12px; color: var(--bone-faint); }
 
 .build-row {
   display: flex; align-items: flex-start; gap: 10px; width: 100%;
   padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--hairline);
 }
-.build-row.locked { opacity: .5; }
 .build-row:not(.locked):active { background: var(--sodium-dim); }
 .build-main { flex: 1; min-width: 0; }
 .build-name { font-size: 14px; }
@@ -1489,32 +1190,6 @@ button.why-line:active { background: var(--sodium-dim); }
 .build-why { font-size: 12px; color: var(--sodium); margin-top: 4px; }
 .build-row .row-chevron { padding-top: 2px; }
 
-/* ── Placing ─────────────────────────────────────────────────────────────
-   Pick a building and every bay that could take it lights up in the
-   cross-section; this bar is what stops that being an invisible mode. It
-   names what is being placed and what it costs, and it is the only thing on
-   this layer that takes a tap — #modal-root is pointer-events:none, so the
-   silo behind it still drags, which is how you reach a bay eleven floors
-   down. Sodium amber throughout: toxin green means radiation, never a
-   selection. */
-.placing {
-  top: auto; transform: translateX(-50%);
-  bottom: calc(var(--navbar-h) + 8px + env(safe-area-inset-bottom));
-  width: min(560px, calc(100vw - 16px));
-  max-height: 52vh;
-  border-color: var(--sodium);
-  border-left: 3px solid var(--sodium);
-}
-.placing-head {
-  display: flex; align-items: flex-start; gap: 10px;
-  padding: 9px 11px; border-bottom: 1px solid var(--hairline);
-  background: var(--concrete-deeper);
-}
-.placing-main { flex: 1; min-width: 0; }
-.placing-eyebrow {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium);
-}
 /* ---- the display face is UNICASE ------------------------------------------
    Silkscreen has lowercase glyphs and they are drawn at cap height and to the
    same widths as the capitals: "Ansel Keel" comes out as ANSEL KEEL, verified
@@ -1528,22 +1203,9 @@ button.why-line:active { background: var(--sodium-dim); }
    takes over, these headings still read the way they were designed to. Case is
    not lost information here — the roster row, the log line and the card's own
    subtitle all set the same name in Pixelify, which has real lowercase. */
-.card-name, .squad-name, .band-name, .active-title, .placing-name {
+.card-name, .squad-name, .band-name, .active-title {
   text-transform: uppercase;
 }
-
-.placing-name {
-  font-family: var(--font-display); font-size: 16px; letter-spacing: 0;
-  color: var(--bone);
-}
-.placing-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
-.placing-hint { padding: 5px 11px; font-size: 12px; color: var(--bone-faint); }
-.placing-list {
-  max-height: 104px; overflow-y: auto; -webkit-overflow-scrolling: touch;
-  border-top: 1px solid var(--hairline);
-}
-.placing-list .row { min-height: 36px; padding: 5px 11px; }
-.placing-list .row-title { font-size: 13px; }
 
 /* ------------------------------------------------------------ research --- */
 .active-research {
@@ -1553,8 +1215,8 @@ button.why-line:active { background: var(--sodium-dim); }
 }
 .active-research.idle { color: var(--bone-faint); }
 .active-eyebrow {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--sodium);
 }
 .active-title { font-family: var(--font-display); font-size: 16px; letter-spacing: 0; }
 .active-sub { font-size: 12px; color: var(--bone-faint); }
@@ -1564,12 +1226,11 @@ button.why-line:active { background: var(--sodium-dim); }
   display: flex; align-items: flex-start; gap: 10px; width: 100%;
   padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--hairline);
 }
-.node-row.locked { opacity: .55; }
-.node-row.done { opacity: .6; border-left: 2px solid var(--verdigris); }
+.node-row.done { border-left: 2px solid var(--verdigris); }
 .node-row.active { border-left: 2px solid var(--sodium); background: var(--sodium-dim); }
 .node-main { flex: 1; min-width: 0; }
 .node-name { font-size: 14px; }
-.node-tick { color: var(--verdigris); }
+.node-tick { color: var(--good); }
 .node-desc { font-size: 12px; color: var(--bone-faint); margin-top: 1px; }
 .node-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
 .node-why { font-size: 12px; color: var(--sodium); margin-top: 4px; }
@@ -1590,7 +1251,7 @@ button.why-line:active { background: var(--sodium-dim); }
 }
 .artifact-n { font-size: 16px; color: var(--bone); }
 .artifact-name { font-size: 13px; }
-.artifact-desc { font-size: 11px; color: var(--bone-faint); }
+.artifact-desc { font-size: 12px; color: var(--bone-faint); }
 
 /* ------------------------------------------------------------- roster --- */
 .roster-head { flex: 0 0 auto; background: var(--concrete-deeper); border-bottom: 1px solid var(--hairline); }
@@ -1603,11 +1264,11 @@ button.why-line:active { background: var(--sodium-dim); }
   display: flex; flex-direction: column;
 }
 .roster-stat .k {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint);
 }
 .roster-stat .v { font-size: 17px; font-variant-numeric: tabular-nums; }
-.roster-stat .v.good { color: var(--verdigris); }
+.roster-stat .v.good { color: var(--good); }
 .roster-stat .v.warn { color: var(--sodium); }
 
 .roster-controls { display: flex; gap: 6px; padding: 8px 10px 4px; }
@@ -1643,8 +1304,8 @@ button.why-line:active { background: var(--sodium-dim); }
   top: 50%; height: 46px; transform: translateY(-50%);
 }
 .chip-label {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint); flex: 0 0 auto;
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint); flex: 0 0 auto;
 }
 
 .roster-body { position: relative; }
@@ -1656,7 +1317,11 @@ button.why-line:active { background: var(--sodium-dim); }
   border-bottom: 1px solid var(--hairline);
 }
 .roster-row:active { background: var(--sodium-dim); }
-.roster-main { flex: 1; min-width: 0; }
+.roster-main {
+  flex: 1; min-width: 0; display: grid; align-items: center; column-gap: 6px;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.roster-main > .roster-sub { grid-column: 1 / 3; }
 .roster-name {
   font-size: 14px; color: var(--bone);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1665,11 +1330,11 @@ button.why-line:active { background: var(--sodium-dim); }
   font-size: 12px; color: var(--bone-faint);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.roster-flags { display: flex; gap: 4px; margin-top: 2px; }
-.roster-flags .chip { font-size: 10px; padding: 1px 5px; }
+.roster-flags { grid-column: 2; grid-row: 1; display: flex; gap: 4px; overflow: hidden; }
+.roster-flags .chip { font-size: 12px; padding: 1px 5px; }
 .roster-right { flex: 0 0 auto; text-align: right; }
-.roster-age { font-size: 15px; color: var(--bone); font-variant-numeric: tabular-nums; }
-.roster-skill { font-size: 11px; color: var(--bone-faint); }
+.roster-age { font-size: 18px; line-height: 18px; color: var(--bone); font-variant-numeric: tabular-nums; }
+.roster-skill { font-size: 12px; color: var(--bone-faint); }
 
 .portrait-sm { width: 32px; height: 32px; flex: 0 0 auto; image-rendering: pixelated; }
 .portrait-lg { width: 64px; height: 64px; flex: 0 0 auto; image-rendering: pixelated; }
@@ -1700,7 +1365,7 @@ button.why-line:active { background: var(--sodium-dim); }
   border-radius: var(--radius); padding: 5px 2px; text-align: center;
 }
 .stat-pip .k {
-  display: block; font-family: var(--font-display); font-size: 8px;
+  display: block; font-family: var(--font-label); font-size: 13px;
   letter-spacing: 0; color: var(--bone-faint);
 }
 .stat-pip .v { font-size: 16px; }
@@ -1718,10 +1383,10 @@ button.why-line:active { background: var(--sodium-dim); }
   display: flex; gap: 9px; padding: 4px 0; font-size: 13px;
   border-bottom: 1px solid var(--hairline);
 }
-.hist-day { color: var(--bone-faint); font-size: 11px; flex: 0 0 44px; }
+.hist-day { color: var(--bone-faint); font-size: 12px; flex: 0 0 44px; }
 
-.row.bond-good .row-value { color: var(--verdigris); }
-.row.bond-bad .row-value { color: var(--rust); }
+.row.bond-good .row-value { color: var(--good); }
+.row.bond-bad .row-value { color: var(--danger); }
 
 /* ------------------------------------------------------- return report --- */
 .report-wrap { position: fixed; inset: 0; z-index: 80; }
@@ -1748,8 +1413,8 @@ button.why-line:active { background: var(--sodium-dim); }
   border-bottom: 1px solid var(--hairline); background: var(--concrete-deeper);
 }
 .report-eyebrow {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--sodium);
 }
 /* 20px, not 24. Silkscreen is a 0.75em face with no condensed cut, so the
    headline the handover opens with — "To whoever has the desk", 23 characters
@@ -1773,21 +1438,21 @@ button.why-line:active { background: var(--sodium-dim); }
 }
 .report-stat { background: var(--concrete-deep); padding: 10px 8px; text-align: center; }
 .report-stat .k {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint);
 }
 .report-stat .v { font-size: 20px; color: var(--bone); font-variant-numeric: tabular-nums; }
 .report-stat .d { font-size: 12px; color: var(--bone-faint); font-variant-numeric: tabular-nums; }
-.report-stat .d.up { color: var(--verdigris); }
-.report-stat .d.down { color: var(--rust); }
+.report-stat .d.up { color: var(--good); }
+.report-stat .d.down { color: var(--danger); }
 
 .report-section {
   font-family: var(--font-display); font-size: 12px; letter-spacing: 0.125em;
   text-transform: uppercase; color: var(--bone-faint);
   padding: 16px 16px 6px;
 }
-.report-section.bad { color: var(--rust); }
-.report-section.good { color: var(--verdigris); }
+.report-section.bad { color: var(--danger); }
+.report-section.good { color: var(--good); }
 
 .report-res {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
@@ -1800,8 +1465,8 @@ button.why-line:active { background: var(--sodium-dim); }
 }
 .report-res-cell .k { font-size: 12px; color: var(--bone-faint); }
 .report-res-cell .v { font-size: 14px; font-variant-numeric: tabular-nums; }
-.report-res-cell .v.up { color: var(--verdigris); }
-.report-res-cell .v.down { color: var(--rust); }
+.report-res-cell .v.up { color: var(--good); }
+.report-res-cell .v.down { color: var(--danger); }
 
 .report-tally { display: flex; flex-wrap: wrap; gap: 5px; padding: 2px 16px 8px; }
 
@@ -1816,7 +1481,7 @@ button.why-line:active { background: var(--sodium-dim); }
   font-family: var(--font-prose);
   border-left: 2px solid transparent;
 }
-.report-line .report-day { color: var(--bone-faint); font-size: 11px; flex: 0 0 24px; padding-top: 1px; }
+.report-line .report-day { color: var(--bone-faint); font-size: 12px; flex: 0 0 24px; padding-top: 1px; }
 .report-line.death { border-left-color: var(--rust); }
 .report-line.birth { border-left-color: var(--verdigris); }
 .report-line.rad { border-left-color: var(--toxin); }
@@ -1842,7 +1507,7 @@ button.why-line:active { background: var(--sodium-dim); }
 .ending .report-head { border-bottom-width: 2px; }
 .ending-won .report-head { border-bottom-color: var(--sodium); }
 .ending-lost .report-head { border-bottom-color: var(--rust); }
-.ending-lost .report-title { color: var(--rust); }
+.ending-lost .report-title { color: var(--danger); }
 
 .ending-prose {
   padding: 14px 16px 0; font-size: 14px; line-height: 22px;
@@ -1879,17 +1544,6 @@ button.why-line:active { background: var(--sodium-dim); }
 }
 .briefing-dots i.on { background: var(--sodium); }
 .report-foot .btn.ghost:first-child { margin-right: auto; min-width: 84px; }
-
-/* ── Scripted crises ─────────────────────────────────────────────────── */
-.crisis-headline {
-  font-family: var(--font-display); font-size: 12px; letter-spacing: 0;
-  text-transform: uppercase; color: var(--sodium); margin-bottom: 10px;
-}
-.crisis-text { font-size: 14px; line-height: 22px; color: var(--bone-dim); }
-.crisis-advice {
-  margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--hairline);
-  font-size: 13px; line-height: 19px; color: var(--bone-faint);
-}
 
 /* ------------------------------------------------------- accessibility --- */
 @media (prefers-reduced-motion: reduce) {
@@ -1932,16 +1586,16 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 .squad-members { display: flex; flex-wrap: wrap; gap: 10px; }
 .squad-member {
   display: flex; flex-direction: column; align-items: center; gap: 1px;
-  width: 46px; padding: 3px; border: 1px solid var(--hairline);
+  width: 52px; padding: 3px; border: 1px solid var(--hairline);
   border-radius: var(--radius); background: var(--concrete-deeper);
 }
 .squad-member-name {
-  font-size: 10px; max-width: 100%; overflow: hidden;
+  font-size: 12px; max-width: 100%; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.squad-member-gear { font-size: 10px; color: var(--bone-faint); letter-spacing: 0.08em; }
+.squad-member-gear { font-size: 12px; color: var(--bone-faint); letter-spacing: 0.08em; }
 .squad-add {
-  width: 46px; min-height: 52px; border: 1px dashed var(--concrete-lit);
+  width: 52px; min-height: 52px; border: 1px dashed var(--concrete-lit);
   border-radius: var(--radius); color: var(--bone-faint); font-size: 19px;
 }
 .squad-actions { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -1950,7 +1604,6 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   display: flex; align-items: flex-start; gap: 10px; width: 100%;
   padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--hairline);
 }
-.gear-row.locked { opacity: .5; }
 /* 24x24 art blitted at 2x. Fixed box, so a frame that fails to load leaves a
    hole rather than reflowing every row under it. */
 .gear-icon {
@@ -1972,7 +1625,6 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   display: flex; align-items: flex-start; gap: 10px; width: 100%;
   padding: 11px 12px; text-align: left; border-bottom: 1px solid var(--hairline);
 }
-.band-row.locked { opacity: .55; }
 .band-main { flex: 1; min-width: 0; }
 .band-name { font-family: var(--font-display); font-size: 12px; letter-spacing: 0; }
 .band-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
@@ -1982,8 +1634,8 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 .risk-verdict { font-size: 14px; color: var(--bone); }
 .risk-bar { display: flex; flex-direction: column; gap: 4px; }
 .risk-k {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint);
 }
 .risk-range { display: flex; align-items: center; gap: 7px; }
 .risk-lo, .risk-hi { font-size: 12px; color: var(--bone-faint); flex: 0 0 auto; }
@@ -2011,8 +1663,8 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 
 .journal-line { font-size: 13px; padding: 3px 0; }
 .journal-day {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium); padding: 10px 0 3px;
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--sodium); padding: 10px 0 3px;
 }
 
 /* --------------------------------------------------------------- world --- */
@@ -2020,7 +1672,6 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   display: flex; align-items: center; gap: 10px; width: 100%;
   padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--hairline);
 }
-.silo-row.collapsed { opacity: .5; }
 .silo-row.war { border-left: 2px solid var(--rust); }
 .silo-n {
   flex: 0 0 26px; text-align: center; font-size: 14px; color: var(--bone-faint);
@@ -2032,11 +1683,11 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 .silo-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .silo-right { flex: 0 0 auto; text-align: right; }
 .silo-rep { font-size: 15px; font-variant-numeric: tabular-nums; }
-.silo-rep.good { color: var(--verdigris); }
-.silo-rep.bad { color: var(--rust); }
+.silo-rep.good { color: var(--good); }
+.silo-rep.bad { color: var(--danger); }
 .silo-rep-k {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  color: var(--bone-faint); text-transform: uppercase;
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint); 
 }
 
 .power-bars { display: flex; flex-direction: column; gap: 5px; }
@@ -2051,7 +1702,7 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 }
 .memory.good { border-left: 2px solid var(--verdigris); padding-left: 8px; }
 .memory.bad { border-left: 2px solid var(--rust); padding-left: 8px; }
-.memory-day { flex: 0 0 34px; font-size: 11px; color: var(--bone-faint); }
+.memory-day { flex: 0 0 34px; font-size: 12px; color: var(--bone-faint); }
 .memory-text { flex: 1; min-width: 0; }
 .memory-w { flex: 0 0 34px; text-align: right; font-size: 12px; color: var(--bone-faint); }
 
@@ -2066,16 +1717,16 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   border-radius: var(--radius); text-align: left;
 }
 .diplo-btn.hostile { border-color: var(--rust); }
-.diplo-btn[disabled] { opacity: .4; }
+.diplo-btn[disabled] { border-color: var(--concrete); }
 .diplo-label { font-size: 13px; }
-.diplo-odds { font-size: 11px; color: var(--bone-faint); }
-.diplo-odds.good { color: var(--verdigris); }
-.diplo-odds.bad { color: var(--rust); }
+.diplo-odds { font-size: 12px; color: var(--bone-faint); }
+.diplo-odds.good { color: var(--good); }
+.diplo-odds.bad { color: var(--danger); }
 
 .stepper { display: flex; align-items: center; gap: 7px; padding: 3px 0; }
 .stepper-k { flex: 1; font-size: 13px; }
 .stepper-v { flex: 0 0 40px; text-align: center; font-size: 14px; }
-.stepper-max { flex: 0 0 44px; font-size: 11px; color: var(--bone-faint); }
+.stepper-max { flex: 0 0 44px; font-size: 12px; color: var(--bone-faint); }
 .stepper .btn { min-width: 32px; padding: 0; }
 
 .offer-verdict {
@@ -2086,15 +1737,15 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 .offer-verdict.bad { border-left-color: var(--rust); }
 .offer-headline { font-size: 14px; }
 .offer-terms { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
-.offer-term { font-size: 11px; color: var(--bone-faint); }
-.offer-term.up { color: var(--verdigris); }
-.offer-term.down { color: var(--rust); }
-.offer-score { font-size: 11px; color: var(--bone-faint); margin-top: 4px; }
+.offer-term { font-size: 12px; color: var(--bone-faint); }
+.offer-term.up { color: var(--good); }
+.offer-term.down { color: var(--danger); }
+.offer-score { font-size: 12px; color: var(--bone-faint); margin-top: 4px; }
 
 .conquest-stage {
   border-left: 2px solid var(--concrete); padding: 5px 0 5px 9px; margin-bottom: 5px;
 }
-.conquest-stage.done { border-left-color: var(--verdigris); opacity: .6; }
+.conquest-stage.done { border-left-color: var(--verdigris); }
 .conquest-stage.current { border-left-color: var(--sodium); }
 .conquest-name { font-size: 13px; }
 .conquest-desc { font-size: 12px; color: var(--bone-faint); }
@@ -2105,10 +1756,10 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 .transmission.collapse { border-left: 2px solid var(--concrete-lit); }
 .transmission-head { display: flex; justify-content: space-between; gap: 8px; }
 .transmission-from {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--sodium);
 }
-.transmission-day { font-size: 11px; color: var(--bone-faint); }
+.transmission-day { font-size: 12px; color: var(--bone-faint); }
 .transmission-text { font-size: 13px; margin-top: 2px; }
 
 .call-to-arms {
@@ -2128,13 +1779,13 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   background: var(--concrete-deeper); border-bottom: 1px solid var(--hairline);
 }
 .order-value { font-size: 40px; line-height: 1; color: var(--bone); flex: 0 0 auto; }
-.order-value.good { color: var(--verdigris); }
+.order-value.good { color: var(--good); }
 .order-value.warn { color: var(--sodium); }
-.order-value.bad { color: var(--rust); }
+.order-value.bad { color: var(--danger); }
 .order-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .order-label {
-  font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-faint);
+  font-family: var(--font-label); font-size: 13px; letter-spacing: 0.03em;
+  color: var(--bone-faint);
 }
 .order-prose { font-size: 13px; color: var(--bone-dim); }
 
@@ -2143,25 +1794,35 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--hairline);
 }
 .policy.active { background: var(--sodium-dim); border-left: 2px solid var(--sodium); }
-.policy.locked { opacity: .5; }
 .policy-switch {
   flex: 0 0 18px; font-family: var(--font-mono); font-size: 19px;
   color: var(--bone-faint); padding-top: 1px;
 }
 .policy.active .policy-switch { color: var(--sodium); }
+/* On or off, as a switch rather than a box with a square in it. */
+.switch {
+  flex: 0 0 40px; height: 22px; margin-top: 1px; position: relative;
+  background: var(--concrete-deeper); border: 1px solid var(--concrete-lit);
+}
+.switch::after {
+  content: ''; position: absolute; top: 2px; bottom: 2px; left: 2px; width: 16px;
+  background: var(--bone-faint);
+}
+.policy.active .switch { border-color: var(--sodium); background: var(--sodium-dim); }
+.policy.active .switch::after { left: auto; right: 2px; background: var(--sodium); }
 .policy-main { flex: 1; min-width: 0; }
 .policy-name { font-size: 14px; }
 .policy-desc { font-size: 12px; color: var(--bone-faint); margin-top: 1px; }
 .policy-trade { display: flex; flex-direction: column; gap: 1px; margin-top: 5px; }
-.policy-benefit { font-size: 12px; color: var(--verdigris); }
-.policy-cost { font-size: 12px; color: var(--rust); }
+.policy-benefit { font-size: 12px; color: var(--good); }
+.policy-cost { font-size: 12px; color: var(--danger); }
 .policy-why { font-size: 12px; color: var(--sodium); margin-top: 4px; }
 
 .crime {
   display: flex; gap: 9px; padding: 6px 12px;
   border-bottom: 1px solid var(--hairline); font-size: 13px;
 }
-.crime-day { flex: 0 0 32px; font-size: 11px; color: var(--bone-faint); }
+.crime-day { flex: 0 0 32px; font-size: 12px; color: var(--bone-faint); }
 .crime-text { flex: 1; }
 
 .investigation {
@@ -2170,7 +1831,7 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
 }
 .inv-title {
   font-family: var(--font-display); font-size: 12px; letter-spacing: 0;
-  text-transform: uppercase; color: var(--rust);
+  text-transform: uppercase; color: var(--danger);
 }
 .inv-sub { font-size: 13px; color: var(--bone-dim); }
 .suspect { display: flex; align-items: center; gap: 8px; }
@@ -2195,35 +1856,10 @@ body.reduced-motion .boot-bar i { animation: none; width: 100%; }
   background: var(--sodium); cursor: pointer;
 }
 
-/* Larger-text mode. Nothing may drop below 13px in either mode.
-   The pixel faces make this cheaper than it was: the secondary copy steps 12
-   -> 14 and the labels step 8 -> 12, which is the next size UP the Silkscreen
-   scale rather than a percentage of the last one, so large-text mode is the
-   only mode in the game where every label is sharp at 3 device pixels a stem
-   instead of 2. Sizes here are still whole steps for that reason — a 112%
-   root scale on its own would put every 8px label at 8.96 and smear it. */
-html.large-text { font-size: 112%; }
+/* Larger text: the sentences step up, the labels on fixed widths do not. */
 html.large-text body { font-size: 16px; }
-html.large-text .row-sub,
-html.large-text .build-desc,
-html.large-text .node-desc,
-html.large-text .policy-desc { font-size: 14px; }
-/* The section headers step up. The navbar label and the resource label do NOT,
-   and cannot: both are pinned by a width the phone does not have — SURFACE is
-   40px of the 43 its button owns and WATER is 29px of a tile the opening four
-   have to fit four of. A 12px Silkscreen label would be half again as wide and
-   clipped in both places, which is not "larger text", it is less text. */
-html.large-text .section-label { font-size: 12px; }
-
-/* The cog is a system glyph, not a game glyph — no pixel face has one, so it
-   is drawn by whatever the platform has and the family here is a fallback
-   chain rather than a choice. 36px because the counters next door need the
-   width more than this does, and it is still over the 30px tap floor. */
-.settings-btn {
-  min-width: 46px; padding: 0 6px;
-  border-left: 1px solid var(--hairline);
-  font-family: var(--font-mono); font-size: 18px; color: var(--bone-faint);
-}
+html.large-text :is(.row-title, .build-name, .node-name, .policy-name, .log-text) { font-size: 16px; }
+html.large-text :is(.row-sub, .build-desc, .node-desc, .policy-desc, .gear-desc, .directive-why, .alert-text) { font-size: 14px; }
 
 /* ---- doctrine pairs -------------------------------------------------------
    The two halves of a rank are one decision, so they are drawn as one bordered
@@ -2239,7 +1875,7 @@ html.large-text .section-label { font-size: 12px; }
 }
 .doctrine-or {
   text-align: center;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--bone-faint);
@@ -2254,7 +1890,7 @@ html.large-text .section-label { font-size: 12px; }
 .report-where {
   display: inline-block;
   min-width: 62px;
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--sodium);

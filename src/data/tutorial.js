@@ -1,270 +1,213 @@
 /**
- * tutorial.js — the guided first session, as content.
+ * tutorial.js — the first ten minutes, as content.
  *
- * Ten steps, each one a real control and a real consequence. Nothing here
- * simulates the game or narrates it: every step points at something that is
- * already on the screen, says one sentence about it, and waits. The engine in
- * `ui/tutorial.js` owns the spotlight, the anchoring and the persistence; this
- * file owns what is taught and in what order.
+ * Six steps, each one a real control and a real consequence: look at a room,
+ * open the next level, restore what is behind it, answer the door, crew the
+ * room, see the goal. The engine in ui/tutorial.js owns the spotlight, the
+ * clock and the persistence; this file owns what is taught and in what order.
  *
- * The order is the first session, in the order a competent mayor would do it:
- * look at the silo, notice the clock is running, read the standing order, do
- * what it says, see what it cost, crew what you built, and know what tomorrow
- * looks like. The standing order (sim/directives.js) is the thread the whole
- * game hangs on, so three of the steps exist to teach the player to read it and
- * follow it rather than to teach any particular building.
+ * Every step asks the silo whether it is done and never counts taps, so the
+ * guide picks up in the right place after a reload, and on a silo that is
+ * already running it walks straight past what the player has already done.
  *
- * Three surfaces answer questions rather than give orders: a counter opened
- * onto its own arithmetic, the shift report under the standing order, and an
- * alert card. Those were built and then never mentioned, which is the same as
- * not having built them. The counter is a step of the guide because a counter
- * is always there; the other two are one-card coaches below, fired the first
- * time each thing actually happens, because neither exists to point at on the
- * first morning.
+ * Step shape:
  *
- * The voice is the silo's: administrative, specific, second person, and never
- * congratulatory. Nothing here says "great job" because nothing in this game
- * ever does.
+ *   target   CSS selector, or (ctx) => Element | rect | null. A rect is a place
+ *            on the cross-section, which has no elements to point at.
+ *   copy     what the card says, or (ctx) => string.
+ *   done     (ctx) => boolean, asked of the game.
+ *   tap      true: a press-and-release on the target also completes it.
+ *   prefer   'above' | 'below', the side of the target the card wants.
+ *   order    (state) => a standing order for the bar while the step is up, so
+ *            the lesson and the order bar never ask for different things.
+ *   enter    (ctx) => void, once when the step starts.
+ *   mark     (ctx) => any, captured on entry and handed back as `ctx.mark`.
+ *   fast     (ctx) => boolean, run the clock quickly instead of holding it.
+ *   overModal true: the step carries on while a room or a card is open.
  *
- * One name per thing, and it is the name the screen already uses: the room
- * definition's own name for a room, the label on the button for a panel. The
- * guide is read two inches under the controls it is describing and cannot
- * afford a second vocabulary.
- *
- * Step shape — all of it optional except `target` and `copy`:
- *
- *   target   CSS selector, or (ctx) => Element|null when the control has to be
- *            found by what it says rather than by what it is.
- *   copy     one sentence, or (ctx) => string when it has to name a real room.
- *   prefer   'above' | 'below' — which side of the target the card wants. A
- *            target too tall to sit outside of gets the card on that inside
- *            edge instead.
- *   tap      true: a real pointer press-and-release on the target completes it.
- *   done     (ctx) => boolean, a predicate on game state. Checked before `back`.
- *   back     (ctx) => boolean, true when the player has undone the step before
- *            it — cancelling a placement, closing a panel — and the guide
- *            should follow them back rather than point at nothing.
- *   mark     (ctx) => any, captured when the step is entered and handed back as
- *            `ctx.mark`, for steps that mean "more of this than there was".
- *   after    (ctx) => void, run once when the step is completed — never on the
- *            way back and never on a skip. For a step that moved something on
- *            the player's behalf and has to put it back.
- *
- * `ctx` is { state, shell, el, mark, directive } — `directive` is the live top
- * standing order, computed once per evaluation.
+ * `ctx` is { state, store, shell, el, mark, roomRect }.
  */
 
 import { BAL } from '../config/balance.js';
 import { getRoom } from './rooms.js';
-import { employmentSummary } from '../sim/jobs.js';
+import { autoAssign, employmentSummary, openSlots } from '../sim/jobs.js';
+import { canExcavate, canRepair, describeCost, excavationCost, nextFloorToExcavate } from '../sim/build.js';
+import { inService, roomDraw, staffSlots } from '../sim/economy.js';
+import { raise, open as openQuestions } from '../sim/decisions.js';
 
-/**
- * How long a shift actually is, in real seconds.
- *
- * Derived, not written down. Three separate places used to assert that a shift
- * was a minute; `TICKS_PER_CYCLE` had been raised to 90 to give the player time
- * to read a shift before the next one landed, and none of the prose moved with
- * it. A figure the player can time with a wristwatch is not a figure to keep a
- * second copy of.
- */
-export const SHIFT_SECONDS = Math.round(
-  (BAL.time.TICKS_PER_CYCLE * BAL.time.TICK_MS) / 1000
-);
+/** How long a shift is in real seconds. Derived, so no sentence can disagree. */
+export const SHIFT_SECONDS = Math.round((BAL.time.TICKS_PER_CYCLE * BAL.time.TICK_MS) / 1000);
 
-/** The speed the silo runs at when nobody has touched the clock. */
-const DEFAULT_SPEED = 1;
-
-/** How many floors are open. Read, never remembered: the player digs more. */
-const dugFloors = (state) => state.silo.floors.filter((f) => f.excavated).length;
-
-/**
- * Bays with something in them. The completion test for "put it somewhere" has
- * to count this rather than rooms, because placing a room against a matching
- * neighbour widens that room instead of creating one — same tap, same cost,
- * same lesson, and a room count that never moves.
- */
-const occupiedBays = (state) =>
-  state.silo.floors.reduce((n, f) => n + f.slots.filter((s) => s != null).length, 0);
-
-/** The name on a catalogue row, so the copy and the ring can never disagree. */
-const rowName = (el) => el?.querySelector('.build-name')?.textContent || null;
-
-/** On screen at all — not merely present, which the shift report always is. */
-const onScreen = (node) => !!node && !node.hidden && node.getClientRects().length > 0;
-
-/**
- * Is this panel actually open?
- *
- * `ui.view` alone is not that. It is persisted, and the shell does not reopen
- * a panel on boot, so a save closed with Construction on top comes back
- * reading `view: 'build'` with nothing on screen. A step that trusted it would
- * complete against a panel that isn't there — and the step after would step
- * straight back, forever. The host element is the honest answer.
- */
+const START = BAL.silo.startExcavatedFloors;
+const rooms = (state) => Object.values(state.silo.rooms);
+const nameOf = (room) => getRoom(room.type)?.name || 'room';
+const visible = (sel) => [...document.querySelectorAll(sel)].find((n) => n.getClientRects().length > 0) || null;
+const orderButton = () => visible('#directive .act-btn') || visible('#directive');
 const showing = (state, view) =>
   state.ui.view === view && document.getElementById('panel-host')?.hidden === false;
 
+/** A lit room with people in it: the first thing worth looking inside. */
+const litRoom = (state) =>
+  rooms(state).filter((r) => inService(r) && r.powered && r.staff.length)
+    .sort((a, b) => (b.type === 'hydroponics') - (a.type === 'hydroponics') || a.floor - b.floor)[0] || null;
+
+/** What a dark room would draw once it was lit and crewed. */
+const drawOf = (state, r) => Math.round(roomDraw(state, { ...r, found: false }, r.width));
+
 /**
- * The catalogue row for the room the standing order asked for.
- *
- * Falls back to the first row that can actually be built. An order the silo
- * cannot pay for is already demoted by directives.js, but a spotlight on a
- * disabled button is a dead end no matter how it got there.
+ * What to restore first: something the stores can pay for that the lights can
+ * stand. The silo starts with no power to spare, and a first lesson that turns
+ * the farm off is a bad lesson.
  */
-function orderedBuildRow({ directive }) {
-  const rows = [...document.querySelectorAll('.build-row')];
-  const open = rows.filter((r) => !r.classList.contains('locked') && !r.disabled);
-  // Matched on the room definition's own name rather than on the order's
-  // wording: the order for a Recycling plant reads "Build a Recycling plant"
-  // and the catalogue row says "Recycling".
-  const wanted = directive?.room ? getRoom(directive.room)?.name : null;
-  if (wanted) {
-    const hit = open.find((r) => rowName(r) === wanted);
-    if (hit) return hit;
-  }
-  return open[0] || null;
+export function lessonRoom(state) {
+  const spare = (state.power?.generation || 0) - (state.power?.demand || 0);
+  return rooms(state)
+    .filter((r) => {
+      if (!r.found || r.occupied || !state.silo.floors[r.floor - 1]?.excavated) return false;
+      const can = canRepair(state, r.id);
+      return can.ok && !can.partial;
+    })
+    .map((r) => ({ r, draw: drawOf(state, r), posts: staffSlots(getRoom(r.type), r) }))
+    .map((x) => ({ ...x, dark: x.draw > Math.max(0, spare) }))
+    .sort((a, b) => a.dark - b.dark || (a.dark ? a.draw - b.draw : b.posts - a.posts) || a.r.floor - b.r.floor)[0]?.r || null;
 }
 
 /**
- * A counter worth opening. Food if it is on the strip, because food is the one
- * with people on both sides of the sum; otherwise whatever is showing.
+ * The room left empty on the first morning, for the player to crew. Never one
+ * of the four that keep people alive.
  */
-function liveCounter() {
-  const strip = document.getElementById('resource-strip');
-  if (!strip) return null;
-  const shown = [...strip.querySelectorAll('.res')].filter(onScreen);
-  return shown.find((n) => n.dataset.res === 'food') || shown[0] || null;
+export function leaveOneEmpty(state) {
+  const room = rooms(state)
+    .filter((r) => inService(r) && r.staff.length && !['generator_hall', 'water_reclaimer', 'air_filtration', 'hydroponics'].includes(r.type))
+    .sort((a, b) => a.staff.length - b.staff.length)[0];
+  return (room?.staff || []).map((id) => ({ type: 'CITIZEN_ASSIGN', citizenId: id, roomId: null }));
 }
+const emptyRoom = (state) => {
+  const slot = openSlots(state).find((x) => x.free > 0);
+  return slot && state.silo.rooms[slot.roomId];
+};
+
+/** What the order bar says while the lesson is somewhere else on the screen. */
+const note = (text, why) => () => ({ id: 'guide', text, why, wait: true, weight: 50 });
+
+const digging = (state) => state.silo.excavating != null;
+const opened = (state) => state.silo.floors.filter((f) => f.excavated).length > START;
+const restored = (state) => rooms(state).some((r) => r.floor > START && inService(r));
+const atTheDoor = (state) => openQuestions(state).some((d) => d.kind === 'arrivals');
 
 /** @type {object[]} */
 export const TUTORIAL = [
   {
-    id: 'silo',
-    target: '#stage',
+    id: 'look',
+    overModal: true,
     prefer: 'below',
-    tap: true,
+    order: note('Look inside a room', 'The clock is stopped. Nothing happens while you read.'),
+    enter: ({ state, shell }) => shell.focusFloor(litRoom(state)?.floor),
+    mark: () => ({ seen: false }),
+    target: ({ state, mark, roomRect }) => {
+      if (document.querySelector('.modal')) {
+        if (state.ui.selectedRoom) mark.seen = true;
+        return [...document.querySelectorAll('.modal-foot .btn')].find((b) => b.textContent === 'Close') || null;
+      }
+      const room = litRoom(state);
+      return room && roomRect(room);
+    },
+    done: ({ state, mark }) => (mark.seen && !document.querySelector('.modal')) || !litRoom(state),
+    copy: ({ state, mark }) =>
+      mark.seen
+        ? 'Who works here, what it makes and how worn it is. Close it when you have looked.'
+        : `These are the lit levels. Tap the ${nameOf(litRoom(state))} to look inside.`,
+  },
+  {
+    id: 'open',
+    prefer: 'below',
+    order: (state) => ({
+      id: 'excavate',
+      verb: 'excavate',
+      text: `Open level ${nextFloorToExcavate(state)}`,
+      why: `${excavationCost(state).scrap} scrap and two shifts. Nobody has been in there for years.`,
+      panel: 'build',
+      weight: 50,
+    }),
+    target: orderButton,
+    done: ({ state }) => digging(state) || opened(state) || !canExcavate(state).ok,
+    copy: 'This bar always shows the most useful thing to do next. Open the level below.',
+  },
+  {
+    id: 'restore',
+    prefer: 'below',
+    fast: ({ state }) => digging(state),
+    order: (state) => {
+      if (digging(state)) return note('The dig is under way', 'Two shifts, and then the doors open.')();
+      const room = lessonRoom(state);
+      return room && {
+        id: 'restore',
+        verb: 'restore',
+        roomId: room.id,
+        text: `Restore the ${nameOf(room)}`,
+        why: `It costs ${describeCost(canRepair(state, room.id).cost)} and ${drawOf(state, room) ? `draws ${drawOf(state, room)} power` : 'needs no power'}.`,
+        panel: 'build',
+        weight: 50,
+      };
+    },
+    target: ({ state, roomRect }) =>
+      digging(state) ? roomRect({ floor: state.silo.excavating.floor, slot: 0, width: BAL.silo.slotsPerFloor }) : orderButton(),
+    done: ({ state }) => !digging(state) && (restored(state) || !lessonRoom(state)),
     copy: ({ state }) =>
-      `Silo 12 in section: ${dugFloors(state)} levels lit of ${BAL.silo.totalFloors}, ` +
-      `${state.citizenIds.length} people inside. Tap a floor to look at it.`,
+      digging(state)
+        ? 'The crew is cutting through. A dig takes two shifts, so this one is sped up.'
+        : 'Every sealed level has old rooms in it. Restore the ones you have power and people for.',
   },
   {
-    id: 'clock',
-    target: '#btn-speed',
+    id: 'door',
     prefer: 'below',
-    tap: true,
-    // Space bar pauses too, and a player who finds that has learned the step.
-    done: ({ state }) => (state.settings.speed ?? DEFAULT_SPEED) !== DEFAULT_SPEED,
-    // And then it is put back. A tap on this button goes to 2×, so a player who
-    // followed the guide exactly used to finish their first session at double
-    // speed without ever having been told they were. The copy says what the
-    // button does and what the guide does; `after` does it.
-    after: ({ shell }) => shell.setSpeed(DEFAULT_SPEED),
-    copy:
-      `A shift is ${SHIFT_SECONDS} seconds of real time and the silo runs whether you are ` +
-      'watching. Tap the clock: 2×, 4×, then ❙❙ for the stop. It goes back to 1× ' +
-      'before the next step.',
-  },
-  {
-    id: 'order',
-    target: '#directive',
-    prefer: 'below',
-    tap: true,
-    // Reaching Construction any other way is the same lesson learned sideways.
-    done: ({ state }) => showing(state, 'build'),
-    copy: 'The standing order is the one thing most worth doing next, recomputed from the silo every shift. Tap it.',
-  },
-  {
-    id: 'pick',
-    target: orderedBuildRow,
-    prefer: 'below',
-    done: ({ shell }) => !!shell.placement,
-    // No catalogue on screen and nothing being placed: the player closed the
-    // panel, or reopened the game with it shut. Go back and ask for it again
-    // rather than ring a row that is not there.
-    back: ({ el, shell }) => !el && !shell.placement,
-    copy: ({ el }) =>
-      `Pick ${rowName(el) || 'the room the order named'} — the catalogue is every room the ` +
-      'silo knows, and the order named that one.',
-  },
-  {
-    id: 'place',
-    target: '#stage',
-    prefer: 'above',
-    mark: ({ state }) => occupiedBays(state),
-    done: ({ state, mark }) => occupiedBays(state) > mark,
-    back: ({ shell }) => !shell.placement,
-    copy: ({ shell }) =>
-      `${shell.placement ? shell.placement.def.name : 'The room'} needs a bay, and every one ` +
-      'that could take it is lit. Tap one — that is where it gets built.',
-  },
-  {
-    id: 'counter',
-    target: liveCounter,
-    prefer: 'below',
-    tap: true,
-    done: ({ state }) => showing(state, 'resources'),
-    // The build just spent scrap, so at least one counter has visibly moved and
-    // the question "where did that go" is already in the player's head.
-    copy: ({ el }) =>
-      `That cost something. Every counter opens onto its own arithmetic — tap ` +
-      `${el?.querySelector('.res-label')?.textContent || 'one'} for what makes it, what ` +
-      'spends it, and what the net comes to.',
-  },
-  {
-    id: 'roster',
-    target: '.nav-btn[data-panel="population"]',
-    prefer: 'above',
-    done: ({ state }) => showing(state, 'population'),
-    copy: 'A room comes up empty and produces nothing at all until somebody is posted to it. Open People.',
+    order: note('Answer the door', 'Who comes in is always your decision.'),
+    enter: ({ state, store }) => {
+      if (state.flags.guideDoor) return;
+      store.dispatch({ type: 'FLAG_SET', flags: { guideDoor: true } });
+      if (!atTheDoor(state)) store.dispatchAll(raise(state, 'arrivals', { party: 'pair', n: 'guide', dirty: false }));
+    },
+    target: '.inbox-card',
+    done: ({ state }) => !atTheDoor(state),
+    copy: 'Somebody is at the door. Tap the card and decide. People are hands, and they also eat.',
   },
   {
     id: 'crew',
-    target: '.roster-controls .btn',
     prefer: 'below',
-    tap: true,
-    back: ({ el }) => !el,
-    // A post on a bay still going up counts as open, so the room ordered two
-    // steps ago is usually already asking for people. Read it rather than
-    // assert it: the room the standing order names is not always the same one,
-    // and a tutorial that says "two" when the panel says four is worse than
-    // one that says nothing.
-    copy: ({ state }) => {
-      const open = employmentSummary(state).open;
-      return open > 0
-        ? `Auto-assign posts people by skill, and ${open} post${open === 1 ? ' is' : 's are'} ` +
-            'standing empty right now. Tap it.'
-        : 'Auto-assign posts people by skill to every empty room — the bay you just ordered will ' +
-            'want it the day it comes online. Tap it.';
+    order: (state) => {
+      const { open, idle } = employmentSummary(state);
+      return {
+        id: 'staff',
+        verb: 'assign',
+        text: `Crew the ${emptyRoom(state) ? nameOf(emptyRoom(state)) : 'empty posts'}`,
+        why: `${open} post${open === 1 ? ' is' : 's are'} empty and ${idle} ${idle === 1 ? 'person is' : 'people are'} free.`,
+        panel: 'population',
+        weight: 50,
+      };
     },
+    target: orderButton,
+    done: ({ state }) => !autoAssign(state).length,
+    copy: 'A room with nobody in it makes nothing. Crew puts free people where their skills fit best.',
   },
   {
-    id: 'tomorrow',
-    target: '.panel-close',
+    id: 'goal',
     prefer: 'below',
-    // There is no close button because there is nothing left open: done.
-    done: ({ el }) => !el,
-    copy: 'Close this. The silo keeps running with the tab shut, and there will be a report and a fresh standing order when you come back.',
+    order: note('See what you are working for', 'Goals pay in scrap, weapons and people.'),
+    target: '#goal-chip',
+    done: ({ state }) => !!state.flags.goalsSeen,
+    copy: 'This is what you are working towards. Tap it for the chapter, the jobs and what they pay.',
   },
 ];
 
+/** The standing order the guide wants on the bar, if it is up and wants one. */
+export function lessonOrder(state) {
+  const step = TUTORIAL[state.flags?.tutorialStep];
+  return step?.order && !step.done({ state, mark: {} }) ? step.order(state) : null;
+}
+
 /**
- * The shift report, taught when there is a shift report.
- *
- * This was the tenth step of the guide and it could not work there. The bar
- * only exists once a shift has ended *with something to put in it*, and the
- * thing the guide has just had the player do — order a room — does not report
- * until that room comes online. Measured on a real first session: the card was
- * reached with `clock.cycle` at 0 and the line did not land until cycle 3, so
- * at 1× the guide spent its last twelve seconds saying "the silo files one
- * line here… Tap it" over an empty strip of screen with no ring under it, then
- * timed out. The final impression of the guided session was a sentence
- * pointing at nothing.
- *
- * Waiting longer is not the fix — three shifts is four and a half minutes at
- * 1×, and a card that sits on the screen that long has stopped being a guide.
- * So this uses the same shape as the alert coach below, for the same reason:
- * some things cannot be taught before they happen, and the honest moment to
- * say one sentence about the shift report is the shift it first appears.
+ * The shift report, taught the first time there is one. It only exists once a
+ * shift has ended with something in it, so no step of the guide can point at it.
  */
 export const REPORT_COACH = [
   {
@@ -273,32 +216,19 @@ export const REPORT_COACH = [
     prefer: 'below',
     tap: true,
     done: ({ state }) => showing(state, 'log'),
-    copy:
-      `That line is the shift report. Every ${SHIFT_SECONDS} seconds the silo files one: the ` +
-      'loudest thing that changed, and a count of what is queued behind it. Tap it for the rest.',
+    copy: `Every ${SHIFT_SECONDS} seconds a shift ends, and this line says what changed most. Tap it for the rest.`,
   },
 ];
 
-/**
- * The one card that is not part of the guide.
- *
- * Alerts are the fourth surface and the only one that cannot be taught in
- * advance, because there is nothing to point at until the silo has something to
- * interrupt you about. So this waits: `main.js` arms it when the guide is
- * finished and fires it on the first alert of that session. One card, once.
- */
+/** And the first alert, for the same reason. main.js arms both. */
 export const ALERT_COACH = [
   {
     id: 'alert',
     target: () => document.querySelector('#alert-rail .alert'),
     prefer: 'below',
     tap: true,
-    // The card expires on its own after a few seconds. When it goes, so does
-    // this — there is no point ringing an empty corner of the screen.
     done: ({ el }) => !el,
-    copy:
-      'That card is the silo interrupting you: something that could not wait for the shift ' +
-      'report. Tap it once for the reason it happened, again to go to the floor it happened on.',
+    copy: 'An alert is something that cannot wait. Tap it once for the reason, and again to go there.',
   },
 ];
 

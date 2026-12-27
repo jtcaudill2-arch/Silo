@@ -57,7 +57,7 @@ address is not one. So over Wi-Fi you get the game; from the Pages URL you
 also get *Add to Home Screen* and genuine offline play afterwards.
 
 A project site is served from `/Silo/`, not `/`. Every path in the game is
-relative for that reason, and `npm run test:mobile` plays the whole game from
+relative for that reason, and `node test/mobile.mjs` plays the whole game from
 a subpath — boot, manifest scope, service worker scope, offline reload — so a
 stray root-absolute path fails locally instead of on the live site.
 
@@ -68,7 +68,7 @@ URL. Settings ⚙ → *Export save* moves one across.
 ## Your first ten minutes
 
 The game opens on two screens of handover note from the previous mayor — who
-is handing over, and that the clock does not stop — and then a guided first
+is handing over, and that time only passes while you play — and then a guided first
 session that spotlights a real control, says one sentence about it, and waits
 for you to use it (the steps are `TUTORIAL` in `src/data/tutorial.js`). Both
 are reopenable from Settings ⚙, along with the full note, which is worth
@@ -93,12 +93,11 @@ reading. The short version:
    Airlock → Suit Bay → Armory → Foundry → Chem Lab, and the near ruins drop
    nothing worth having, so keep climbing the suit tiers.
 
-Time runs at one shift per ninety real seconds — eight shifts to the day, so a
-game day is twelve minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
+Time runs at one shift per fifteen real seconds — eight shifts to the day, so a
+game day is two minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
 `src/config/balance.js`, and the two places the game states it out loud derive
 it from there rather than repeating it. `1×/2×/4×` is top right, space bar
-pauses, and closing the tab is fine — the silo keeps running and hands you a
-report on what you missed.
+pauses, and closing the tab stops the clock: the silo waits exactly as you left it.
 
 ## Importing artwork
 
@@ -132,18 +131,19 @@ runtime: with no `assets/art/` the game draws exactly as it did before.
 ## Tests
 
 ```bash
-npm test                        # everything, in order, ending with the browser
-npm run test:reach              # can the game be finished at all? (milliseconds)
-npm run test:sim                # headless: 100 game days, no rendering
-npm run test:pacing -- --days=800
+npm test                        # every suite, a few at a time
+npm run test:sim                # only the ones with no browser (under a minute)
+npm run test:browser            # only the ones that open one
+node test/all.mjs rivals city   # just these
+node test/pacing.mjs --days=800
 node test/harness.mjs --days=300 --verbose
 node test/browser.mjs --shots   # real browser, incl. offline boot; writes .shots/
-npm run test:mobile             # a phone, by finger, served from /Silo/
-npm run test:campaign -- --days=900   # two whole campaigns, checked every day
+node test/mobile.mjs            # a phone, by finger, served from /Silo/
+node test/campaign.mjs --days=900     # two whole campaigns, checked every day
 ```
 
-`test/browser.mjs` and `test/mobile.mjs` are the only ones that need anything
-installed (`npm i -D playwright`); the rest are pure Node.
+`test/browser.mjs`, `test/mobile.mjs` and the last part of `test/goals.mjs` are the
+only ones that need anything installed (`npm i -D playwright`); the rest are pure Node.
 
 `mobile.mjs` covers what the desktop test structurally cannot: it builds
 `dist/`, serves it from a subpath the way GitHub Pages does, and drives it as
@@ -210,7 +210,7 @@ be available offline.
 index.html  sw.js  manifest.webmanifest
 src/
   config/balance.js    EVERY tunable number. No exceptions.
-  core/                loop, store, reducers, save, catchup, rng, events, game
+  core/                loop, store, reducers, save, rng, events, game
   sim/                 pure (state, ctx) -> actions. No DOM, no mutation.
                        economy, jobs, build, dig, research, expedition,
                        combat, raid, conquest, diplomacy, world, order
@@ -225,8 +225,8 @@ src/
   how the game plays, it is not allowed to be inline.
 - **All randomness routes through `core/rng.js` with an explicit seed.**
   Callers derive a named stream from `(seed, purpose, entityId, tick)`, so a
-  fight resolves identically whether you watched it or it was replayed during
-  offline catch-up. There is no save-scumming.
+  fight resolves identically however often it is replayed. There is no
+  save-scumming.
 - **Sim modules are pure.** They take state and return actions. They never
   touch the DOM and never mutate. That's what makes the headless harness able
   to exercise exactly the code the browser runs.

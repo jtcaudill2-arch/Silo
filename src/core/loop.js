@@ -19,20 +19,20 @@ export class Loop {
    * @param {(cycle:number)=>void} opts.onCycle
    * @param {(day:number)=>void}   opts.onDay
    * @param {(dtMs:number)=>void}  opts.onFrame   render hook, not fixed-step
-   * @param {(spillCycles:number)=>void} opts.onSpill  accumulator overflow
    */
   constructor(opts = {}) {
     this.onTick = opts.onTick || (() => {});
     this.onCycle = opts.onCycle || (() => {});
     this.onDay = opts.onDay || (() => {});
     this.onFrame = opts.onFrame || (() => {});
-    this.onSpill = opts.onSpill || (() => {});
 
     this.tickMs = BAL.time.TICK_MS;
     this.accumulator = 0;
     this.lastFrameTs = 0;
     this.running = false;
     this.paused = false;
+    this.held = false;
+    this.holders = new Set();
     this.speed = 1; // 0 = paused, 1 = normal, 2/4 = fast-forward
     this.rafId = null;
     this.tick = 0; // absolute tick counter, owned by the caller's state normally
@@ -64,6 +64,19 @@ export class Loop {
     this.paused = this.speed === 0;
   }
 
+  /**
+   * Stop the silo's clock from inside a tick, without touching the speed the
+   * player chose. A battle or a question holds it, each by its own name, and
+   * it runs again when the last of them lets go. The frames keep coming so the
+   * screen behind stays drawn.
+   */
+  hold(who, on) {
+    if (on) this.holders.add(who);
+    else this.holders.delete(who);
+    this.held = this.holders.size > 0;
+    if (this.held) this.accumulator = 0;
+  }
+
   start() {
     if (this.running) return;
     this.running = true;
@@ -90,10 +103,11 @@ export class Loop {
     const t = typeof ts === 'number' ? ts : now();
     let dt = t - this.lastFrameTs;
     this.lastFrameTs = t;
-    // A hidden tab can hand us an enormous dt. Clamp it here; the real
-    // long-absence path is catchup.js, not this.
+    // Only time that was actually on screen counts. A tab coming back from the
+    // background hands over one enormous frame; the silo does not run while
+    // nobody is playing it, so everything past one ordinary frame is dropped.
     if (dt < 0) dt = 0;
-    if (dt > 5000) dt = 5000;
+    if (dt > BAL.time.maxFrameMs) dt = BAL.time.maxFrameMs;
 
     // Two clocks, and the renderer needs both.
     //
@@ -104,34 +118,23 @@ export class Loop {
     // has to move on. Passing only `dt` meant the people walked and worked at
     // wall-clock speed however fast the game was running: turn the clock up
     // and the numbers raced while the silo on screen carried on strolling.
-    const simDt = this.paused ? 0 : dt * this.speed;
-    if (!this.paused) this.advance(simDt);
+    const simDt = this.paused || this.held ? 0 : dt * this.speed;
+    if (!this.paused && !this.held) this.advance(simDt);
     this.onFrame(dt, simDt);
     this.schedule();
   }
 
   /**
-   * Drain `ms` of simulated time in whole ticks. Safe to call directly from
-   * tests and from the catch-up fine path.
+   * Drain `ms` of simulated time in whole ticks. Safe to call from tests.
    */
   advance(ms) {
     this.accumulator += ms;
-    const maxTicks = BAL.time.maxCyclesPerFrame * TIME.ticksPerCycle;
     let ticksRun = 0;
 
-    while (this.accumulator >= this.tickMs) {
+    while (!this.held && this.accumulator >= this.tickMs) {
       this.accumulator -= this.tickMs;
       this.stepOneTick();
       ticksRun++;
-      if (ticksRun >= maxTicks) {
-        // Spill: too far behind to catch up inside one frame.
-        const spilledCycles = Math.floor(this.accumulator / this.tickMs / TIME.ticksPerCycle);
-        if (spilledCycles > 0) {
-          this.accumulator = 0;
-          this.onSpill(spilledCycles);
-        }
-        break;
-      }
     }
     this.ticksThisFrame = ticksRun;
     return ticksRun;
@@ -151,7 +154,7 @@ export class Loop {
     }
   }
 
-  /** Run N whole cycles immediately (used by tests and coarse replay). */
+  /** Run N whole cycles immediately (used by tests). */
   runCycles(n) {
     for (let i = 0; i < n; i++) {
       for (let k = 0; k < TIME.ticksPerCycle; k++) this.stepOneTick();

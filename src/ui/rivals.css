@@ -1,0 +1,86 @@
+/* rivals.css — the countdown, the league table, sorties and the door.
+   See ui/rivalsView.js and panels radio, airlock and military. */
+
+/* ---- the countdown over the cross-section ---- */
+.rv-bar-attack {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 6;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 48px; padding: 6px 12px; text-align: left; color: var(--bone);
+  background: color-mix(in srgb, var(--rust) 34%, var(--concrete-deeper));
+  border: 0; border-bottom: 2px solid var(--rust);
+}
+.rv-bar-attack[hidden] { display: none; }
+.rv-bar-attack:active { background: var(--rust); }
+.rv-bar-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.rv-bar-text b { font: 500 15px/1.25 var(--font-prose); }
+.rv-bar-text span { font: 400 13px/1.3 var(--font-prose); color: var(--bone-dim); }
+.rv-bar-days { font-family: var(--font-display); font-size: 20px; color: var(--sodium); }
+.attack-coming .inbox, .attack-coming .alert-rail { top: 58px; }
+
+/* ---- the league ---- */
+.rv-place { padding: 14px 12px 10px; }
+.rv-rank { font-family: var(--font-display); font-size: 20px; line-height: 24px; color: var(--sodium); }
+.rv-next { font: 400 14px/1.4 var(--font-prose); color: var(--bone); margin-top: 4px; }
+.rv-scores { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin-top: 12px; }
+.rv-score { display: flex; align-items: center; gap: 8px; }
+.rv-score-k { flex: 0 0 52px; font: 400 13px/1.2 var(--font-prose); color: var(--bone-dim); }
+.rv-score .meter { flex: 1; }
+.rv-score-v { flex: 0 0 24px; text-align: right; font-size: 13px; }
+
+.rv-row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px;
+  padding: 5px 12px; text-align: left; color: var(--bone);
+  background: none; border: 0; border-bottom: 1px solid var(--hairline);
+}
+button.rv-row:active { background: var(--concrete); }
+.rv-row.me { background: var(--verdigris-dim); box-shadow: inset 3px 0 0 var(--verdigris); }
+.rv-row.unknown .rv-name, .rv-row.fallen { color: var(--bone-faint); }
+.rv-n { flex: 0 0 22px; text-align: right; font-size: 14px; color: var(--bone-faint); }
+.rv-main { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.rv-main .chip { font: 400 12px/1.4 var(--font-prose); }
+.rv-main .chip.bad { color: #e08a63; }
+.rv-name { font: 500 15px/1.25 var(--font-prose); }
+.rv-row.me .rv-name { color: #7fc2ab; }
+.rv-bar { flex: 0 0 64px; }
+.rv-v { flex: 0 0 30px; text-align: right; font-size: 14px; }
+.diplo-odds.rv-wait { color: var(--bone-faint); }
+
+/* ---- sorties ---- */
+.rv-going {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 44px; padding: 6px 12px; font: 400 14px/1.4 var(--font-prose); color: var(--bone-dim);
+}
+.rv-going.warn { color: var(--sodium); }
+.rv-going .btn { flex: 0 0 auto; }
+.rv-target {
+  display: flex; align-items: center; gap: 12px; margin: 0 12px 8px; padding: 10px;
+  background: var(--concrete-deeper); border: 1px solid var(--hairline);
+}
+.rv-target.strike { border: 2px solid var(--rust); }
+.rv-art {
+  flex: 0 0 48px; height: 64px; display: flex; align-items: flex-end; justify-content: center; overflow: hidden;
+}
+.rv-art canvas { image-rendering: pixelated; }
+.rv-t-main { flex: 1; min-width: 0; }
+.rv-t-name { font: 500 15px/1.3 var(--font-prose); color: var(--bone); }
+.rv-t-sub { font: 400 13px/1.4 var(--font-prose); color: var(--bone-dim); }
+.rv-t-odds { font: 500 14px/1.4 var(--font-prose); }
+.rv-t-odds.good { color: #7fc2ab; }
+.rv-t-odds.warn { color: var(--sodium); }
+.rv-t-odds.bad { color: #e08a63; }
+.rv-t-loot { font: 400 13px/1.4 var(--font-prose); color: var(--bone); }
+.rv-send { flex: 0 0 auto; min-width: 64px; min-height: 48px; }
+
+/* ---- the door ---- */
+.rv-door { margin: 0 12px 8px; padding: 12px; background: var(--concrete-deeper); border: 1px solid var(--hairline); }
+.rv-door.coming { border: 2px solid var(--rust); }
+.rv-door-title { font: 500 16px/1.3 var(--font-prose); color: var(--bone); }
+.rv-door-say { font: 400 14px/1.4 var(--font-prose); color: var(--bone-dim); margin-top: 4px; }
+.rv-lines { margin: 10px 0 0; }
+.rv-line {
+  display: flex; justify-content: space-between; gap: 12px; padding: 5px 0;
+  border-top: 1px solid var(--hairline); font: 400 14px/1.4 var(--font-prose); color: var(--bone-faint);
+}
+.rv-line.on { color: var(--bone); }
+.rv-line.on span:last-child { color: #7fc2ab; }
+.rv-door .btn { margin-top: 10px; }

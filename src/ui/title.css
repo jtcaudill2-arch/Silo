@@ -250,6 +250,24 @@
   color: var(--bone-dim);
 }
 
+/* How hard: three rows, one line each. */
+.title-diff { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.title-diff-q {
+  font-family: var(--font-display); font-size: 12px; line-height: 14px;
+  text-transform: uppercase; color: var(--bone); padding: 0 2px 2px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.title-diff-row {
+  display: flex; flex-direction: column; justify-content: center; gap: 1px;
+  min-height: 50px; padding: 6px 14px; text-align: left;
+  border: 1px solid var(--steel-dark); border-left-width: 4px;
+  background: var(--concrete-deep); color: var(--bone);
+}
+.title-diff-row.on { border-color: var(--sodium); background: var(--concrete); }
+.title-diff-name { font-family: var(--font-body); font-weight: 500; font-size: 16px; line-height: 20px; }
+.title-diff-row.on .title-diff-name { color: var(--sodium); }
+.title-diff-line { font-family: var(--font-body); font-size: 13px; line-height: 17px; color: var(--bone-dim); }
+
 /* Anything wider than a small phone gets the big cut. 40px x 0.875em x 9
    letters is 315px, inside the 368 a 412px screen leaves after the plate. */
 @media (min-width: 380px) {

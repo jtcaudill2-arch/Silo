@@ -16,7 +16,10 @@ import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { getRoom } from '../data/rooms.js';
 import { POLICIES, CRIME_LIST, CRIMES, policyEffects } from '../data/policies.js';
-import { inService } from './economy.js';
+import { inService, runningRooms } from './economy.js';
+import { layoutFactor } from './layout.js';
+import { RESEARCH } from '../data/research.js';
+import { raise } from './decisions.js';
 import { fullName, isDissident } from './population.js';
 import { idleDissent } from './jobs.js';
 import { resolve as resolveCombat, applyResolution } from './combat.js';
@@ -48,7 +51,7 @@ export function canTogglePolicy(state, id) {
   const active = state.order.policies.includes(id);
   if (active) return { ok: true, turningOff: true };
   if (p.unlock && !state.research.completed.includes(p.unlock)) {
-    return { ok: false, reason: `Needs research: ${p.unlock.replace(/_/g, ' ')}.` };
+    return { ok: false, reason: `Research ${RESEARCH[p.unlock]?.name || p.unlock} first.` };
   }
   const cap = policyCapacity(state);
   if (state.order.policies.length >= cap) {
@@ -128,7 +131,8 @@ export function simulateDay(state) {
 
   // ---- crime -------------------------------------------------------------
   actions.push(...rollCrime(state, rng, pe));
-  actions.push(...advanceInvestigations(state, rng));
+  actions.push(...advanceInvestigations(state));
+  actions.push(...servedTime(state));
 
   // ---- uprising ----------------------------------------------------------
   actions.push(...checkUprising(state, rng));
@@ -157,7 +161,7 @@ function dissentPressure(state, pe) {
   for (const room of Object.values(state.silo.rooms)) {
     const def = getRoom(room.type);
     if (def?.provides?.order && room.powered) {
-      policing += O.sheriffBonusPerLevel * room.level + room.staff.length * O.deputyBonus;
+      policing += O.sheriffBonusPerLevel * room.level * layoutFactor(state, room) + room.staff.length * O.deputyBonus;
     }
   }
 
@@ -171,7 +175,7 @@ function dissentPressure(state, pe) {
 function exileOne(state, rng, pe) {
   const dissidents = state.citizenIds
     .map((id) => state.citizens[id])
-    .filter((c) => c && c.status !== 'dead' && isDissident(c));
+    .filter((c) => c && isInside(c) && isDissident(c));
   if (!dissidents.length) return [];
   if (!rng.chance(0.2)) return [];
 
@@ -189,6 +193,11 @@ function exileOne(state, rng, pe) {
       reason: 'Silo 12 exiling its own people',
     },
   ];
+}
+
+/** In the building and free to walk about it. */
+function isInside(c) {
+  return c.status !== 'dead' && c.status !== 'expedition' && c.status !== 'imprisoned';
 }
 
 // ------------------------------------------------------------------- crime ---
@@ -219,7 +228,9 @@ export function crimeOdds(state, pe = policyEffects(state)) {
   // The dark part of the building, on top of how well the silo is run. Capped,
   // because a certainty every day is a metronome rather than a threat.
   const dens = hideouts(state);
-  const fromDark = Math.min(C.hideoutChanceCap, dens.length * C.perHideout);
+  // Somebody living on a level is worse than a dark room, and counts on top.
+  const lodgers = state.silo.floors.filter((f) => f.excavated && f.occupied).length;
+  const fromDark = Math.min(C.hideoutChanceCap, dens.length * C.perHideout) + Math.min(BAL.occupied.crimeCap, lodgers * BAL.occupied.crimePerFloor);
   return { base, fromDark, chance: base + fromDark, dens };
 }
 
@@ -268,7 +279,12 @@ function rollCrime(state, rng, pe) {
       if (amount > 0) actions.push({ type: 'RESOURCE_DELTA', deltas: { [key]: -amount } });
       actions.push({
         type: 'CRIME_ADD',
-        crime: { id: crime.id, day, text: `${amount} ${key} is missing from stores. The ledger does not explain it.${where}` },
+        crime: {
+          id: crime.id, day,
+          text: (amount > 0
+            ? `Somebody took ${amount} ${key} from stores. The ledger does not explain it.`
+            : 'Somebody went through the stores and found nothing worth taking.') + where,
+        },
       });
       break;
     }
@@ -291,7 +307,7 @@ function rollCrime(state, rng, pe) {
       break;
     }
     case 'sabotage': {
-      const rooms = Object.values(state.silo.rooms).filter((r) => r.condition > 20);
+      const rooms = runningRooms(state).filter((r) => r.condition > 20);
       const target = rng.pick(rooms);
       if (target) {
         actions.push({
@@ -312,7 +328,11 @@ function rollCrime(state, rng, pe) {
       break;
     }
     case 'murder': {
-      const living = state.citizenIds.map((id) => state.citizens[id]).filter((c) => c && c.status !== 'dead');
+      // Grown, in the building and not already in a cell: the only people who
+      // could have been there.
+      const living = state.citizenIds
+        .map((id) => state.citizens[id])
+        .filter((c) => c && isInside(c) && c.age >= BAL.citizens.workingAgeMin);
       if (living.length < 6) break;
       const victim = rng.pick(living);
       const culprit = rng.pick(living.filter((c) => c.id !== victim.id));
@@ -367,8 +387,7 @@ function rollCrime(state, rng, pe) {
  * The Sheriff's office produces evidence over three days. Evidence points at
  * the culprit *on average* and at an innocent often enough that the player
  * can convict the wrong person and never find out.
- */
-/**
+ *
  * One day of legwork on one case. Exported so the evidence model can be
  * measured directly over many trials rather than inferred from however many
  * murders a campaign happens to produce.
@@ -387,25 +406,85 @@ export function accumulateEvidence(state, inv, deputies) {
   return evidence;
 }
 
-function advanceInvestigations(state, rng) {
+function advanceInvestigations(state) {
   const actions = [];
   for (const inv of state.order.investigations || []) {
-    if (inv.verdict) continue;
-    const deputies = sheriffStrength(state);
-    const evidence = accumulateEvidence(state, inv, deputies);
-    actions.push({ type: 'INVESTIGATION_PATCH', id: inv.id, patch: { evidence } });
-
-    if (state.clock.day >= inv.resolvesDay && !inv.verdict) {
-      actions.push({
-        type: 'LOG',
-        entry: {
-          kind: 'alert',
-          text: `The investigation into ${nameOf(state, inv.victimId)}'s death is ready for a verdict.`,
-        },
-      });
-    }
+    if (inv.verdict || inv.ready) continue; // finished work is finished once
+    const evidence = accumulateEvidence(state, inv, sheriffStrength(state));
+    const ready = state.clock.day >= inv.resolvesDay;
+    actions.push({ type: 'INVESTIGATION_PATCH', id: inv.id, patch: ready ? { evidence, ready } : { evidence } });
+    if (!ready) continue;
+    actions.push({
+      type: 'LOG',
+      entry: {
+        kind: 'crime',
+        text: `The investigation into ${nameOf(state, inv.victimId)}'s death is ready for a verdict.`,
+        data: { citizenId: inv.victimId },
+      },
+    });
+    // The question closes itself: a case nobody answers goes cold.
+    actions.push(...raise(state, 'verdict', { invId: inv.id }));
   }
   return actions;
+}
+
+// ---------------------------------------------------------------- holding ---
+
+/** Ask about everybody whose time is up, once each. */
+function servedTime(state) {
+  const actions = [];
+  for (const id of state.citizenIds) {
+    const c = state.citizens[id];
+    if (c?.status !== 'imprisoned') continue;
+    if (state.clock.day < (c.releaseDay ?? 0)) continue;
+    if ((state.decisions?.open || []).some((d) => d.kind === 'release' && d.data?.citizenId === id)) continue;
+    actions.push(...raise(state, 'release', { citizenId: id }));
+  }
+  return actions;
+}
+
+/** Take a question off the desk that has just been answered on another screen. */
+function answered(state, kind, about) {
+  return (state.decisions?.open || [])
+    .filter((d) => d.kind === kind && about(d.data || {}))
+    .map((d) => ({ type: 'DECISION_DONE', id: d.id, optionId: null }));
+}
+
+/** What the answer at the cell door does: free, keep or exile. */
+export function prisonerActions(state, id, choice) {
+  const c = state.citizens[id];
+  if (!c || c.status !== 'imprisoned') return [];
+  const P = BAL.people;
+  const done = answered(state, 'release', (d) => d.citizenId === id);
+  if (choice === 'exile') {
+    return [
+      ...done,
+      { type: 'CITIZEN_EXILE', id, text: `${fullName(c)} was taken from holding to the airlock and put outside.` },
+      { type: 'BROADCAST_REPUTATION', amount: -4, reason: 'putting a prisoner outside' },
+    ];
+  }
+  if (choice === 'keep') {
+    return [
+      ...done,
+      { type: 'CITIZENS_PATCH', patches: [{ id, releaseDay: state.clock.day + P.holdLongerDays }] },
+      { type: 'ORDER_DELTA', amount: P.holdLongerOrder, reason: 'holding somebody past their time' },
+      { type: 'LOG', entry: { kind: 'crime', text: `${fullName(c)} stays in holding another ${P.holdLongerDays} days.`, data: { citizenId: id } } },
+    ];
+  }
+  return [
+    ...done,
+    { type: 'CITIZEN_RELEASE', id },
+    { type: 'LOG', entry: { kind: 'crime', text: `${fullName(c)} was let out of holding.`, data: { citizenId: id } } },
+  ];
+}
+
+/** Can this person be charged today? */
+export function canCharge(state, id) {
+  const c = state.citizens[id];
+  if (!c || c.status === 'dead') return { ok: false, reason: 'They are dead.' };
+  if (c.status === 'expedition') return { ok: false, reason: 'They are outside the silo.' };
+  if (c.status === 'imprisoned') return { ok: false, reason: 'They are already in holding.' };
+  return { ok: true };
 }
 
 function sheriffStrength(state) {
@@ -420,21 +499,42 @@ function sheriffStrength(state) {
 /** The player's verdict. Returns actions; being wrong is expensive. */
 export function deliverVerdict(state, investigationId, accusedId, sentence) {
   const inv = (state.order.investigations || []).find((i) => i.id === investigationId);
-  if (!inv) return [];
+  if (!inv || inv.verdict) return [];
   const C = O.crime;
-  const right = accusedId === inv.culpritId;
-  const accused = state.citizens[accusedId];
-  if (sentence !== 'unsolved' && (!accused || accused.status === 'dead')) {
+  const closed = (verdict) => [
+    { type: 'INVESTIGATION_PATCH', id: investigationId, patch: { verdict } },
+    ...answered(state, 'verdict', (d) => d.invId === investigationId),
+  ];
+
+  if (sentence === 'unsolved') {
     return [
-      { type: 'INVESTIGATION_PATCH', id: investigationId, patch: { verdict: { accusedId, sentence: 'moot', right } } },
+      ...closed({ accusedId: null, sentence, right: false }),
+      { type: 'ORDER_DELTA', amount: BAL.people.coldCaseOrder, reason: 'an unsolved murder' },
       {
         type: 'LOG',
-        entry: { kind: 'alert', text: 'The accused died before the verdict could be delivered. The case is closed.' },
+        entry: {
+          kind: 'crime',
+          text: `The case of ${nameOf(state, inv.victimId)} was closed without an answer.`,
+          data: { citizenId: inv.victimId },
+        },
       },
     ];
   }
-  const actions = [{ type: 'INVESTIGATION_PATCH', id: investigationId, patch: { verdict: { accusedId, sentence, right } } }];
 
+  const right = accusedId === inv.culpritId;
+  const accused = state.citizens[accusedId];
+  if (!accused || accused.status === 'dead') {
+    return [
+      ...closed({ accusedId, sentence: 'moot', right }),
+      {
+        type: 'LOG',
+        entry: { kind: 'crime', text: 'The accused died before the verdict could be delivered. The case is closed.' },
+      },
+    ];
+  }
+  if (!canCharge(state, accusedId).ok) return [];
+
+  const actions = closed({ accusedId, sentence, right });
   if (sentence === 'execute') {
     actions.push({
       type: 'CITIZEN_DIE',
@@ -443,11 +543,13 @@ export function deliverVerdict(state, investigationId, accusedId, sentence) {
       text: `${fullName(accused)}, ${Math.floor(accused.age)}, was executed for the murder of ${nameOf(state, inv.victimId)}.`,
     });
     actions.push({ type: 'ORDER_DELTA', amount: O.executionPenalty, reason: 'an execution' });
-  } else if (sentence === 'imprison') {
-    actions.push({ type: 'CITIZEN_STATUS', id: accusedId, status: 'imprisoned' });
-    actions.push({ type: 'CITIZEN_ASSIGN', citizenId: accusedId, roomId: null, status: 'imprisoned' });
   } else {
-    actions.push({ type: 'ORDER_DELTA', amount: -3, reason: 'an unsolved murder' });
+    actions.push({
+      type: 'CITIZEN_IMPRISON',
+      id: accusedId,
+      untilDay: state.clock.day + BAL.people.sentenceDays,
+      text: `Put in holding for the death of ${nameOf(state, inv.victimId)}.`,
+    });
   }
 
   actions.push({
@@ -461,10 +563,11 @@ export function deliverVerdict(state, investigationId, accusedId, sentence) {
   actions.push({
     type: 'LOG',
     entry: {
-      kind: 'alert',
+      kind: 'crime',
       text: right
         ? `The verdict on ${fullName(accused)} was accepted. The floors are quieter than they were.`
         : `The verdict on ${fullName(accused)} has not settled anything. People are still talking.`,
+      data: { citizenId: accusedId },
     },
   });
   return actions;
@@ -486,8 +589,7 @@ function checkUprising(state, rng) {
   const rebel = [];
   for (const id of state.citizenIds) {
     const c = state.citizens[id];
-    if (!c || c.status === 'dead' || c.age < BAL.citizens.workingAgeMin) continue;
-    const side = traitMod(c.traits, 'uprisingSide');
+    if (!c || !isInside(c) || c.age < BAL.citizens.workingAgeMin) continue;
     if (c.traits.includes('loyalist')) loyal.push(c);
     else if (isDissident(c) || c.morale < 25) rebel.push(c);
     else if (c.morale < 45 && rng.chance(0.4)) rebel.push(c);
@@ -525,6 +627,7 @@ function checkUprising(state, rng) {
     },
   ];
 
+  actions.push({ type: 'LOG_MANY', entries: res.log.filter(Boolean).map((text) => ({ kind: 'combat', text })) });
   actions.push(...applyResolution(state, res, { context: 'uprising', kiaKind: 'killed in uprising' }));
 
   // The rebel dead are your people too, and they get named.
@@ -538,8 +641,6 @@ function checkUprising(state, rng) {
       text: `${fullName(c)}, ${Math.floor(c.age)}, was killed on the residential floors. They were unarmed.`,
     });
   }
-
-  actions.push({ type: 'LOG_MANY', entries: res.log.map((text) => ({ kind: 'alert', text })) });
 
   if (res.outcome.win) {
     actions.push({ type: 'ORDER_SET', value: 45 });

@@ -10,6 +10,7 @@
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { inService } from '../sim/economy.js';
+import { isLit } from './lit.js';
 
 /** The skill a room's post trains, or null for rooms with no crew. */
 function roomSkill(room) {
@@ -91,7 +92,9 @@ export function citizensInView(state, cam) {
   for (const id of state.citizenIds) {
     const c = state.citizens[id];
     if (!c || c.status === 'dead') continue;
-    const room = c.job ? state.silo.rooms[c.job.roomId] : null;
+    // A post in the dark is not somewhere to stand: they wait with everybody else.
+    const post = c.job ? state.silo.rooms[c.job.roomId] : null;
+    const room = post && isLit(state, post) ? post : null;
     const floorN = room ? room.floor : idleFloor(state, c);
     // Somewhere to be, rather than the whole width of the level.
     //
@@ -101,7 +104,7 @@ export function citizensInView(state, cam) {
     // every bay arrives furnished. So they drifted across the top of every
     // room on the level, lit or dark, which is the other half of the same
     // report. Off shift, people are in the canteen or in their bunks.
-    const living = room ? null : livingRoomOn(state, floorN);
+    const living = room ? null : livingRoomOn(state, floorN, night);
     // Everybody living who has no post, including the ones who are not here:
     // somebody on the stair is coming back, and so is somebody on the surface.
     // A room already holds a place for both — `room.staff` keeps an
@@ -149,7 +152,6 @@ export function citizensInView(state, cam) {
   // `citizenAction` takes them as context: a citizen record cannot know that
   // raiders are at the door.
   const defending = new Set(state.world?.pendingRaid ? raidDefenders(state) : []);
-  const beds = bedFloors(state);
 
   for (const floorN of order) {
     const list = byFloor.get(floorN);
@@ -229,21 +231,22 @@ export function citizensInView(state, cam) {
     for (const item of shown) home.set(item.c.id, laneHome(item.room, item.lane, item.lanes, extent));
     const chatting = talkers(shown, home);
 
-    for (const { c, room, lane, lanes } of shown) {
+    for (const { c, room, lane, lanes, idle } of shown) {
+      const duty = !idle && onDuty(c);
       if (out.length >= BAL.render.maxSpritesPerFrame - cam.drawn) return out;
       const fighting = defending.has(c.id);
       const talking = chatting.has(c.id);
       // Standing still: at a post, in a conversation, asleep, or in the
       // stationary half of an off-duty wander. Anything else is walking.
-      const sleeping = night && !onDuty(c) && beds.has(floorN);
+      const sleeping = night && !duty && room?.type === 'residences';
       // On duty and in a room: they work a round between two stations, and
       // `moving` comes back from that rather than being assumed false. Reduced
       // motion pins them to the lane, which is what it did for everybody
       // before and is the whole point of the setting.
-      const round = onDuty(c) && room && !reduced
+      const round = duty && room && !reduced
         ? postRound(c, room, t, lane, lanes, extent)
         : null;
-      const still = onDuty(c) ? !round?.moving : (talking || sleeping || loitering(c, t));
+      const still = duty ? !round?.moving : (talking || sleeping || loitering(c, t));
       const x = fighting
         ? citizenX(c, room, t, reduced, lane, lanes, extent)
         : round
@@ -264,6 +267,7 @@ export function citizensInView(state, cam) {
         fighting,
         talking,
         sleeping,
+        offPost: idle,
         moving: !still && !reduced,
       });
       out.push({ c, x, y, action });
@@ -493,19 +497,19 @@ function laneUp(group, roster, cap) {
  * here: render code must never write to the store, or the cache is serialised
  * into a save file.
  */
-let roomFloorCache = { cycle: -1, byType: new Map() };
+let roomFloorCache = { cycle: -1, rooms: null, byType: new Map() };
 
 function floorsWith(state, ...types) {
-  if (roomFloorCache.cycle !== state.clock.cycle) {
+  if (roomFloorCache.cycle !== state.clock.cycle || roomFloorCache.rooms !== state.silo.rooms) {
     const byType = new Map();
     for (const room of Object.values(state.silo.rooms)) {
-      if (room.buildingUntilCycle !== 0) continue;
+      if (room.buildingUntilCycle !== 0 || !inService(room)) continue;
       if (!byType.has(room.type)) byType.set(room.type, []);
       const arr = byType.get(room.type);
       if (!arr.includes(room.floor)) arr.push(room.floor);
     }
     for (const arr of byType.values()) arr.sort((a, b) => a - b);
-    roomFloorCache = { cycle: state.clock.cycle, byType };
+    roomFloorCache = { cycle: state.clock.cycle, rooms: state.silo.rooms, byType };
   }
   const out = [];
   for (const type of types) {
@@ -638,19 +642,6 @@ function drawSkullFallback(ctx, x, y) {
   ctx.fillRect(Math.round(x), y - 11, 2, 2);
 }
 
-/** Floors with somewhere to sleep, so the night shift means something. */
-let bedCache = { cycle: -1, floors: new Set() };
-function bedFloors(state) {
-  if (bedCache.cycle !== state.clock.cycle) {
-    const floors = new Set();
-    for (const room of Object.values(state.silo.rooms)) {
-      if (room.type === 'residences') floors.add(room.floor);
-    }
-    bedCache = { cycle: state.clock.cycle, floors };
-  }
-  return bedCache.floors;
-}
-
 /** Where a lane sits before any drift is applied. */
 function laneHome(room, lane, lanes, extent) {
   return citizenX({ id: 0 }, room, 0, true, lane, lanes, extent);
@@ -738,7 +729,7 @@ const lerp = (a, b, k) => a + (b - a) * k;
 function talkers(shown, home) {
   const out = new Set();
   const loose = shown
-    .filter((it) => !it.room)
+    .filter((it) => it.idle)
     .sort((a, b) => home.get(a.c.id) - home.get(b.c.id));
   for (let i = 0; i + 1 < loose.length; i++) {
     const a = loose[i];
@@ -764,8 +755,9 @@ function talkers(shown, home) {
 function builtExtent(state, floorN) {
   let lo = Infinity;
   let hi = -Infinity;
-  for (const room of Object.values(state.silo.rooms)) {
-    if (room.floor !== floorN) continue;
+  for (const id of new Set(state.silo.floors[floorN - 1]?.slots || [])) {
+    const room = id != null && state.silo.rooms[id];
+    if (!room) continue;
     lo = Math.min(lo, room.slot);
     hi = Math.max(hi, room.slot + room.width);
   }
@@ -829,22 +821,28 @@ function drawOne(ctx, c, x, y) {
  * The cache lives in this module, not on `state` — render code must never
  * write to the store, or the cache ends up serialised into save files.
  */
-let idleFloorCache = { cycle: -1, floors: [1] };
+let idleFloorCache = { cycle: -1, rooms: null, floors: [1] };
+
+/** Canteen by day, bunks by night, then any room with the lights on. */
+function socialRank(room, night) {
+  if (room.type === 'cafeteria') return night ? 1 : 0;
+  if (room.type === 'residences') return night ? 0 : 1;
+  return 2;
+}
 
 /**
  * Where somebody off shift is, on a floor that has somewhere to be.
  *
- * The canteen first, then the bunks, and only rooms that are actually running:
- * a seized Residences is four dark walls and a hole in the floor, not a place
- * anybody is sitting. Widest first, because a wider room has more lanes and a
- * crowd reads better spread across a hall than stacked in a cupboard.
+ * Only rooms with the lights on. Widest first, because a wider room has more
+ * lanes and a crowd reads better spread across a hall than stacked in a
+ * cupboard. In a full blackout they are still drawn, in a room that is theirs.
  */
-function livingRoomOn(state, floorN) {
+function livingRoomOn(state, floorN, night) {
   let best = null;
-  for (const room of Object.values(state.silo.rooms)) {
-    if (room.floor !== floorN || !inService(room)) continue;
-    if (room.type !== 'cafeteria' && room.type !== 'residences') continue;
-    const rank = room.type === 'cafeteria' ? 0 : 1;
+  for (const id of state.silo.floors[floorN - 1]?.slots || []) {
+    const room = id != null && state.silo.rooms[id];
+    if (!room || !inService(room)) continue;
+    const rank = socialRank(room, night) + (isLit(state, room) ? 0 : 10);
     if (!best || rank < best.rank || (rank === best.rank && room.width > best.room.width)) {
       best = { room, rank };
     }
@@ -853,31 +851,18 @@ function livingRoomOn(state, floorN) {
 }
 
 function idleFloor(state, c) {
-  if (idleFloorCache.cycle !== state.clock.cycle) {
-    // Every floor with somewhere to be, not the first one that matched.
-    //
-    // This took the *first* cafeteria or residence it found and put everybody
-    // on that floor or the one below it, which meant the whole off-shift
-    // population of the silo stood on two floors. With
-    // `maxIdleCitizensPerFloor` at 8 that showed at most sixteen of them
-    // however many there were — measured, 53 people off shift and 16 drawn —
-    // so the silo read as empty in exactly the places people actually live.
-    // IN SERVICE, and that qualifier is the whole of a reported bug. Silo 12
-    // is inherited rather than built: every level opens with its bays already
-    // furnished, and one of the two lodger bays on almost every one of them is
-    // a Residences — seized, dark, never commissioned. Counting those put the
-    // off-shift population on every level the player had opened, standing
-    // inside rooms that have no lights on, which is what "the idle characters
-    // just sit around in between areas" was. A room nobody has restored is not
-    // somewhere anybody lives.
-    const floors = [];
+  if (idleFloorCache.cycle !== state.clock.cycle || idleFloorCache.rooms !== state.silo.rooms) {
+    // Every floor with a lit canteen or bunks, not the first that matched, or
+    // the whole off-shift population stands on two floors. Failing that, any
+    // lit room; failing that, the ones that would be lit if there were power.
+    const tiers = [new Set(), new Set(), new Set()];
     for (const room of Object.values(state.silo.rooms)) {
-      if (room.type !== 'cafeteria' && room.type !== 'residences') continue;
       if (!inService(room)) continue;
-      if (!floors.includes(room.floor)) floors.push(room.floor);
+      const lit = isLit(state, room);
+      tiers[lit ? (socialRank(room, false) < 2 ? 0 : 1) : 2].add(room.floor);
     }
-    floors.sort((a, b) => a - b);
-    idleFloorCache = { cycle: state.clock.cycle, floors: floors.length ? floors : [1] };
+    const floors = [...(tiers.find((t) => t.size) || [1])].sort((a, b) => a - b);
+    idleFloorCache = { cycle: state.clock.cycle, rooms: state.silo.rooms, floors };
   }
   // Dealt out by id, so the same person is always in the same place and the
   // crowd does not shuffle between frames.

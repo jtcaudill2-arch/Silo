@@ -81,7 +81,21 @@ export const MUTANTS = [
   },
 ];
 
-export const ENEMIES = Object.fromEntries([...RAIDERS, ...MUTANTS].map((e) => [e.id, e]));
+/** Only ever met inside the silo, on a level that opened with somebody in it. */
+export const DWELLERS = [
+  {
+    id: 'squatters', name: 'Squatters', tier: 1, power: 6, human: true,
+    flee: 0.6, count: [3, 6],
+    desc: 'Cold, hungry and holding kitchen knives. They have been drinking your water for months.',
+  },
+  {
+    id: 'husks', name: 'Husks', tier: 1, power: 5, human: false,
+    flee: 0, count: [4, 8], swarm: true,
+    desc: 'Grey and quiet and half asleep. They wake up when the lights do.',
+  },
+];
+
+export const ENEMIES = Object.fromEntries([...RAIDERS, ...MUTANTS, ...DWELLERS].map((e) => [e.id, e]));
 
 export function getEnemy(id) {
   return ENEMIES[id] || null;
@@ -154,37 +168,41 @@ export const ENCOUNTERS = [
   E({
     id: 'collapsed_hospital', type: 'scavenge', weight: 14, bands: ['near', 'mid', 'deep'],
     text: 'A hospital, three floors of it still standing, and the pharmacy wing is intact.',
+    title: 'A hospital, still standing',
     choices: [
-      { id: 'enter', label: 'Go in', loot: 1.6, rad: 12, riskCollapse: 0.18, lootBias: 'meds' },
-      { id: 'surface', label: 'Strip the ground floor only', loot: 0.5, rad: 3, riskCollapse: 0.02 },
-      { id: 'leave', label: 'Leave it', loot: 0, rad: 0, riskCollapse: 0 },
+      { id: 'enter', label: 'Go in', detail: 'Risky. The pharmacy and everything else. One in five the ceiling comes down on somebody.', loot: 1.6, rad: 12, riskCollapse: 0.18, lootBias: 'meds' },
+      { id: 'surface', label: 'Strip the ground floor only', detail: 'A third of the haul, and hardly any dust.', loot: 0.5, rad: 3, riskCollapse: 0.02, tone: 'good' },
+      { id: 'leave', label: 'Leave it', detail: 'Nothing gained, no dose taken.', loot: 0, rad: 0, riskCollapse: 0 },
     ],
   }),
   E({
     id: 'fuel_depot', type: 'scavenge', weight: 12, bands: ['near', 'mid'],
     text: 'A tank farm. Most of it burst decades ago; two tanks did not.',
+    title: 'Two full tanks',
     choices: [
-      { id: 'siphon', label: 'Siphon both', loot: 1.4, rad: 4, riskFire: 0.15, lootBias: 'fuel' },
-      { id: 'one', label: 'Take one and go', loot: 0.6, rad: 1, riskFire: 0.02 },
-      { id: 'leave', label: 'Leave it', loot: 0, rad: 0 },
+      { id: 'siphon', label: 'Siphon both', detail: 'Risky. A great deal of fuel. One in seven it goes up and they lose the lot.', loot: 1.4, rad: 4, riskFire: 0.15, lootBias: 'fuel' },
+      { id: 'one', label: 'Take one and go', detail: 'Less than half as much, and quick.', loot: 0.6, rad: 1, riskFire: 0.02, tone: 'good' },
+      { id: 'leave', label: 'Leave it', detail: 'Nothing gained.', loot: 0, rad: 0 },
     ],
   }),
   E({
     id: 'motor_pool', type: 'scavenge', weight: 11, bands: ['mid', 'deep'],
     text: 'A maintenance pit with four vehicles over it, all of them stripped except one.',
+    title: 'One good vehicle',
     choices: [
-      { id: 'cut', label: 'Cut it apart', loot: 1.3, rad: 2, timeCost: 1, lootBias: 'parts' },
-      { id: 'quick', label: 'Take what lifts out', loot: 0.55, rad: 1 },
-      { id: 'leave', label: 'Leave it', loot: 0, rad: 0 },
+      { id: 'cut', label: 'Cut it apart', detail: 'Plenty of parts. Another day in the open, with the dose that goes with it.', loot: 1.3, rad: 2, timeCost: 1, lootBias: 'parts' },
+      { id: 'quick', label: 'Take what lifts out', detail: 'Less than half as much, and gone in an hour.', loot: 0.55, rad: 1, tone: 'good' },
+      { id: 'leave', label: 'Leave it', detail: 'Nothing gained.', loot: 0, rad: 0 },
     ],
   }),
   E({
     id: 'hot_cache', type: 'scavenge', weight: 9, bands: ['deep', 'approach', 'scar'],
     text: 'A sealed pre-Collapse cache. The dosimeter is not happy about the seal.',
+    title: 'A sealed cache, ticking',
     choices: [
-      { id: 'open', label: 'Open it', loot: 2.0, rad: 26, artifactBonus: 0.35 },
-      { id: 'mark', label: 'Mark it and come back with better suits', loot: 0, rad: 2, marks: true },
-      { id: 'leave', label: 'Leave it', loot: 0, rad: 0 },
+      { id: 'open', label: 'Open it', detail: 'The best haul out here, and one chance in three of something old. Everybody takes a heavy dose.', loot: 2.0, rad: 26, artifactBonus: 0.35, tone: 'bad' },
+      { id: 'mark', label: 'Mark it and sell the position', detail: '90 chits, and it is somebody else’s hands that glow.', loot: 0, rad: 2, chits: 90 },
+      { id: 'leave', label: 'Leave it', detail: 'Nothing gained, no dose taken.', loot: 0, rad: 0 },
     ],
   }),
 
@@ -253,28 +271,31 @@ export const ENCOUNTERS = [
   E({
     id: 'starving_family', type: 'moral', weight: 10, bands: ['near', 'mid'],
     text: 'Four of them under a culvert. Two are children. They have no water and they know it.',
+    title: 'Four under a culvert',
     choices: [
-      { id: 'feed', label: 'Give them supplies', cost: { food: 40, water: 30 }, order: 3, morale: 4, recruit: 0.5 },
-      { id: 'recruit', label: 'Bring them back to Silo 12', order: -2, recruit: 1, crowding: true },
-      { id: 'pass', label: 'Walk on', order: -4, morale: -6 },
+      { id: 'feed', label: 'Give them supplies', detail: 'Order goes up at home. One of them may come back with the squad.', cost: { food: 40, water: 30 }, order: 3, morale: 4, recruit: 0.5, tone: 'good' },
+      { id: 'recruit', label: 'Bring all four back', detail: 'Two pairs of hands and two children. Not everybody at home will like it.', order: -2, recruit: 1, party: [[24, 48], [22, 46], [4, 10], [7, 13]] },
+      { id: 'pass', label: 'Walk on', detail: 'The squad will talk about it, and so will everybody else.', order: -4, morale: -6, tone: 'bad' },
     ],
   }),
   E({
     id: 'wounded_raider', type: 'moral', weight: 9, bands: ['mid', 'deep'],
     text: 'One of them is still alive. Not for long without help, and he knows the ground here.',
+    title: 'One of them is still alive',
     choices: [
-      { id: 'treat', label: 'Treat him', cost: { meds: 12 }, intel: 1, order: -2, recruit: 0.35 },
-      { id: 'question', label: 'Question him and leave him', intel: 1, order: -3, morale: -3 },
-      { id: 'finish', label: 'Finish it', order: -5, morale: -5, hardens: true },
+      { id: 'treat', label: 'Treat him', detail: 'He talks, and the Laboratory writes it down. One in three he comes home with them.', cost: { meds: 12 }, intel: 1, order: -2, recruit: 0.35, tone: 'good' },
+      { id: 'question', label: 'Question him and leave him', detail: 'He talks, and the Laboratory writes it down. Nobody in the squad enjoys it.', intel: 1, order: -3, morale: -3 },
+      { id: 'finish', label: 'Finish it', detail: 'The squad comes back better at this, and worse for it.', order: -5, morale: -5, hardens: 3, tone: 'bad' },
     ],
   }),
   E({
     id: 'silo_exile_plea', type: 'moral', weight: 7, bands: ['deep', 'approach'],
     text: 'Gallow Deep exiled her for something she will not name. She is asking for the airlock.',
+    title: 'An exile on the road',
     choices: [
-      { id: 'admit', label: 'Take her in', recruit: 1, reputation: { silo: 16, amount: -10 } },
-      { id: 'trade', label: 'Sell her back to Gallow Deep', chits: 180, order: -8, reputation: { silo: 16, amount: 12 } },
-      { id: 'refuse', label: 'Refuse', order: -1, morale: -2 },
+      { id: 'admit', label: 'Take her in', detail: 'One more pair of hands. Gallow Deep will hear of it.', recruit: 1, reputation: { silo: 16, amount: -10 }, tone: 'good' },
+      { id: 'trade', label: 'Sell her back to Gallow Deep', detail: '180 chits. Order falls hard when this gets home.', chits: 180, order: -8, reputation: { silo: 16, amount: 12 }, tone: 'bad' },
+      { id: 'refuse', label: 'Refuse', detail: 'She nods, and sits down where she is.', order: -1, morale: -2 },
     ],
   }),
 ];

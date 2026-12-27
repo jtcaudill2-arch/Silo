@@ -14,18 +14,16 @@
  *      caught it: the headless harness does not look at panels and the browser
  *      tests only ever see the first morning.
  *
- *   2. A spine that arrives in the wrong order, or all at once, or not for
- *      forty days. "One system at a time" is the whole premise of the module
- *      and it was untested prose. This drives the project's own autopilot and
- *      prints the day each panel actually landed.
+ *   2. A system that arrives too late to matter. An hour of play is thirty
+ *      days, and everything the game is made of has to turn up inside it.
  *
- * The first is an assertion. The second is mostly a *report* — the arrival
- * order is emergent from what the player chooses to build and this file is
- * not going to pretend otherwise — with three claims held to account:
- * Research is first, the Surface panel lands inside the first third, and it is
- * not hostage to a finished Airlock. Order is deliberately *not* one of them:
- * it arrives when the silo has politics, which on one of the three seeds is a
- * murder on day 32.
+ * Two players are driven: the project's own autopilot, and one who presses
+ * whatever the standing order says. The day each panel lands is printed.
+ *
+ * It used to insist that Research came first, because every other gate stood
+ * behind a node it paid for. None of them does now: the Laboratory and the
+ * Armory are both on level 5 and either may be restored first. What is held to
+ * instead is the hour.
  *
  * Run: node test/unlocks.mjs [--days=160]
  */
@@ -35,7 +33,9 @@ import { registerCoreReducers } from '../src/core/reducers.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
 import { autoAssign } from '../src/sim/jobs.js';
-import { autopilot } from './autopilot.mjs';
+import { BAL } from '../src/config/balance.js';
+import { topDirective } from '../src/sim/directives.js';
+import { autopilot, followOrder, answerAll } from './autopilot.mjs';
 import { UNLOCKS, unlocked, unlockedIds, newlyUnlocked, liveResourceKeys } from '../src/sim/unlocks.js';
 
 const args = Object.fromEntries(
@@ -59,7 +59,7 @@ const LABEL = Object.fromEntries(UNLOCKS.map((u) => [u.id, u.label]));
  * One campaign. Returns the day each system arrived, plus every gate that was
  * ever seen to close.
  */
-function campaign(seed, { days = DAYS, wreck = false } = {}) {
+function campaign(seed, { days = DAYS, wreck = false, obedient = false } = {}) {
   const store = createStore(createNewGame({ seed, now: 1_700_000_000_000 }));
   store.silent = true;
   const game = new Game(store);
@@ -74,9 +74,12 @@ function campaign(seed, { days = DAYS, wreck = false } = {}) {
   let prev = unlockedIds(s);
 
   for (let d = 0; d < days; d++) {
-    if (!wreck) store.dispatchAll(autopilot(s));
-    else wreckTheSilo(store, s, d);
-    game.runDays(1);
+    if (obedient) obeyForADay(store, s, game);
+    else {
+      if (!wreck) store.dispatchAll(autopilot(s));
+      else wreckTheSilo(store, s, d);
+      game.runDays(1);
+    }
 
     // Every gate, every day. A gate that reads true and then false is the
     // failure this file exists for, so it is checked at day resolution rather
@@ -130,6 +133,19 @@ function wreckTheSilo(store, s, day) {
   if (day % 7 === 0) store.dispatchAll(autoAssign(s));
 }
 
+/** Look in every shift, answer whoever is waiting, press the order's button. */
+function obeyForADay(store, s, game) {
+  for (let shift = 0; shift < BAL.time.CYCLES_PER_DAY; shift++) {
+    store.dispatchAll(answerAll(s));
+    for (let press = 0; press < 2; press++) {
+      const actions = followOrder(s, topDirective(s));
+      if (!actions) break;
+      store.dispatchAll(actions);
+    }
+    game.runCycles(1);
+  }
+}
+
 // ---------------------------------------------------------------- report ---
 
 console.log('');
@@ -178,28 +194,33 @@ if (wrecked.every((r) => r.arrived.has('policy'))) {
   ok('a silo in genuine trouble still gets the Order panel, and keeps it');
 }
 
-// ---- 2. the shape of the spine ---------------------------------------------
-for (let i = 0; i < runs.length; i++) {
-  const r = runs[i];
+// ---- 2. inside the hour ----------------------------------------------------
+const HOUR = 30;
+const obeyed = SEEDS.map((seed) => campaign(seed, { days: HOUR, obedient: true }));
+for (let i = 0; i < SEEDS.length; i++) {
   const seed = `0x${SEEDS[i].toString(16)}`;
-  const order = [...r.arrived].sort((a, b) => a[1] - b[1]).map(([id]) => id);
-  if (order[0] !== 'research') {
-    fail(`${seed}: ${LABEL[order[0]] || 'nothing'} arrived before Research — Research pays for every gate below it`);
-  }
-  // The hinge of the early game must not be the last thing to happen. It used
-  // to be gated on a finished Airlock, which put it on day 72-91.
-  const surface = r.arrived.get('airlock');
-  if (surface == null) fail(`${seed}: the Surface panel never arrived in ${DAYS} days`);
-  else if (surface > DAYS * 0.4) {
-    fail(`${seed}: the Surface panel arrived on day ${surface} — the hinge of the early game is too late`);
+  // Order is the exception for the autopilot, which leaves the Sheriff's
+  // Office to near the end of its list. The standing order does not.
+  for (const [who, r, ids] of [
+    ['the autopilot', runs[i], UNLOCKS.map((u) => u.id).filter((id) => id !== 'policy')],
+    ['an obedient player', obeyed[i], UNLOCKS.map((u) => u.id)],
+  ]) {
+    for (const id of ids) {
+      const day = r.arrived.get(id);
+      if (day == null || day > HOUR) {
+        fail(`${seed}: ${who} ${day == null ? 'never got' : `waited until day ${day} for`} the ${LABEL[id]} panel; an hour is ${HOUR} days`);
+      }
+    }
+    // The first attack opens both of these, whatever the silo has restored.
+    for (const id of ['military', 'radio']) {
+      if (!(r.arrived.get(id) <= 7)) fail(`${seed}: ${who} did not get ${LABEL[id]} with the first attack (day ${r.arrived.get(id)})`);
+    }
   }
 }
-if (!failures.length) {
-  ok('Research first and Surface inside the first third, on every seed');
-}
-for (const r of runs) {
-  const order = [...r.arrived].sort((a, b) => a[1] - b[1]).map(([id]) => LABEL[id]);
-  console.log(`  · ${order.join(' → ')}`);
+if (!failures.length) ok(`every panel lands inside the first hour, on every seed`);
+for (const r of obeyed) {
+  const order = [...r.arrived].sort((a, b) => a[1] - b[1]).map(([id, day]) => `d${day} ${LABEL[id]}`);
+  console.log(`  · obeying: ${order.join(' → ')}`);
 }
 
 // ---- 2b. Order is earned, never waited for ---------------------------------
@@ -258,4 +279,4 @@ if (failures.length) {
   console.error(`\n  ${failures.length} failure(s)\n`);
   process.exit(1);
 }
-console.log('  PASS — the spine arrives in order and nothing that arrives goes away\n');
+console.log('  PASS: everything arrives inside the hour and nothing that arrives goes away\n');

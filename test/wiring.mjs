@@ -39,7 +39,8 @@ import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
 import { autoAssign, manageSchool, reassignmentAvailable, labourForecast, employmentSummary } from '../src/sim/jobs.js';
 import autopilot from './autopilot.mjs';
-import { directives, topDirective } from '../src/sim/directives.js';
+import { directives, directiveVerb, topDirective } from '../src/sim/directives.js';
+import { GROUPS } from './all.mjs';
 import { readEnvironment, simulateDay as populationDay } from '../src/sim/population.js';
 import { gearStorageCap, craftableItems } from '../src/sim/military.js';
 import { computeCaps, staffSlots, roomCapability, roomDraw } from '../src/sim/economy.js';
@@ -47,7 +48,7 @@ import { hideouts, crimeOdds, simulateDay as orderDay } from '../src/sim/order.j
 import { getRoom, ROOM_LIST } from '../src/data/rooms.js';
 import { RESEARCH, RESEARCH_LIST } from '../src/data/research.js';
 import { ITEM_LIST, getItem, itemsOfKind, bestCraftable, LOOT } from '../src/data/items.js';
-import { build as buildRoom } from '../src/sim/build.js';
+import { build as buildRoom, joinNeighbours } from '../src/sim/build.js';
 import { digOutcome } from '../src/sim/dig.js';
 import { sectionFor, suitsSection, manifestFor } from '../src/data/sections.js';
 // The floors sections.js authors by hand; the generated pick is tested on the rest.
@@ -65,17 +66,18 @@ import { UNLOCKS, announce } from '../src/sim/unlocks.js';
 import { TUTORIAL, ALERT_COACH, REPORT_COACH } from '../src/data/tutorial.js';
 import { canLaunchRun, nextStage, garrisonForce, accumulate, resolveRun as resolveConquestRun, sack as sackSilo } from '../src/sim/conquest.js';
 import { resolve as resolveCombat, unitPower, rollEnemyForce, applyResolution } from '../src/sim/combat.js';
-import { conquestState, simulateTick as diploTick, availableActions } from '../src/sim/diplomacy.js';
-import { playerPower, simulateDay as worldDay } from '../src/sim/world.js';
+import { conquestState, availableActions } from '../src/sim/diplomacy.js';
+import { simulateDay as rivalsDay } from '../src/sim/rivals.js';
+import { DECISIONS } from '../src/data/decisions.js';
+import { siloDef } from '../src/data/silos.js';
+import { simulateDay as worldDay } from '../src/sim/world.js';
 import { formSquad, unassignedGear, equipBest, canCraft, readiness, simulateCycle as militaryCycle } from '../src/sim/military.js';
 import { placeRoom } from '../src/core/newgame.js';
 import * as raid from '../src/sim/raid.js';
 import { NODES as DOCTRINE_NODES, NODE_LIST as DOCTRINE_LIST } from '../src/data/doctrine.js';
-import { commendationsFor, doctrineMod, whyNot, spent as doctrineSpent } from '../src/sim/doctrine.js';
+import { commendationsFor } from '../src/sim/doctrine.js';
 import { ammoFactor } from '../src/sim/combat.js';
 import { squadCap } from '../src/sim/military.js';
-import { caretakerDay } from '../src/sim/caretaker.js';
-import { runCatchup } from '../src/core/catchup.js';
 import { CRISIS_LIST, CRISES } from '../src/data/events.js';
 import { drawCitizens, citizensInView, deathMarks, deathMarkAt } from '../src/render/citizens.js';
 import { stairLeft } from '../src/render/floors.js';
@@ -114,6 +116,12 @@ function measuredBuild(type, width) {
 const newStore = (seed = 11) => {
   const store = new Store(createNewGame({ seed, now: 1_700_000_000_000 }));
   store.silent = true;
+  return store;
+};
+
+/** No attacks from other silos, for a fixture that plays out days about something else. */
+const inPeace = (store) => {
+  store.state.rivals.nextRaidDay = 99999;
   return store;
 };
 
@@ -357,19 +365,34 @@ console.log('');
     else ok('no transfer into a room that already has crew');
   }
 
-  // (b) never take the last person out of the source.
+  // (b) the last person leaves a room only for one that matters clearly more,
+  // and never leaves what keeps the silo alive. It was never at all, and a silo
+  // with one person in every room then left its Laboratory dark for a month.
   {
     const { s, place } = mk(77);
     const eng = s.citizenIds.filter((id) => (s.citizens[id].skills.engineering || 0) > 0).slice(0, 1);
     for (const id of s.citizenIds) if (!eng.includes(id)) s.citizens[id].job = { roomId: 'parked' };
-    place('foundry', 3, []);                            // dark, ranks higher
-    const mine = place('deep_mine', 4, [eng[0]]);       // exactly one engineer
-    const acts = autoAssign(s);
-    if (acts.some((a) => a.type === 'CITIZEN_ASSIGN' && a.citizenId === eng[0])) {
-      fail('the transfer stripped a room down to nobody to fill another — it just moved the dark room');
-    } else if (s.silo.rooms[mine].staff.length !== 1) {
-      fail('the source room lost its last worker');
-    } else ok('a source room with one worker is left alone');
+    const bench = place('foundry', 3, []);              // dark, ranks far higher
+    place('deep_mine', 4, [eng[0]]);                    // exactly one engineer
+    const goes = autoAssign(s).some((a) => a.type === 'CITIZEN_ASSIGN' && a.citizenId === eng[0] && a.roomId === bench);
+    if (!goes) fail('a dark Foundry was left dark with somebody keeping a Deep Mine company');
+    else ok('one person alone goes where they are missed more');
+  }
+  {
+    const { s, place } = mk(77);
+    const eng = s.citizenIds.filter((id) => (s.citizens[id].skills.engineering || 0) > 0).slice(0, 2);
+    for (const id of s.citizenIds) if (!eng.includes(id)) s.citizens[id].job = { roomId: 'parked' };
+    place('workshop', 3, []);
+    const plant = place('water_reclaimer', 4, eng.slice()); // more than enough water
+    s.flows.water = { in: 9, out: 2 };
+    s.resources.water = 900;
+    const lends = autoAssign(s).filter((a) => a.type === 'CITIZEN_ASSIGN').length;
+    s.silo.rooms[plant].staff = [eng[0]];
+    s.citizens[eng[1]].job = { roomId: 'parked' };
+    const empties = autoAssign(s).filter((a) => a.type === 'CITIZEN_ASSIGN').length;
+    if (!lends) fail('fixture problem: a water plant with a surplus lent nobody, so keeping the last one proves nothing');
+    else if (empties) fail('the last person was taken off the water');
+    else ok('but the water plant lends its second and keeps its last');
   }
 }
 
@@ -411,7 +434,8 @@ console.log('');
   {
     const store = newStore(31);
     const s = store.state;
-    for (const f of s.silo.floors) f.excavated = true;
+    s.resources.scrap = 5000;
+    s.resources.parts = 500;
     let pool = s.citizenIds.slice();
     for (const r of Object.values(s.silo.rooms)) {
       const def = getRoom(r.type);
@@ -421,16 +445,23 @@ console.log('');
         for (const c of r.staff) s.citizens[c].job = { roomId: r.id };
       }
     }
-    const tight = () => { s.power = { generation: 60, demand: 59 }; };
+    const tight = () => { s.power = { generation: 60, demand: 75 }; };
     tight();
-    const before = directives(s).some((d) => d.id === 'power');
-    openFloor(store, 103); // Second Plant — a seized generator_hall
+    // Before there is one to restore, the order is to dig towards one.
+    const before = directives(s).some((d) => d.id === 'power_open');
+    // Floor 9 carries a seized Generator Hall.
+    for (let n = 4; n <= 9; n++) {
+      store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: n, outcome: {}, manifest: manifestFor(n) });
+    }
     tight();
-    const after = directives(s).some((d) => d.id === 'power');
-    if (!before) fail('fixture problem: the power order was not offered even before the seized hall');
+    const hall = Object.values(s.silo.rooms).find((r) => r.type === 'generator_hall' && r.found);
+    const after = directives(s).find((d) => d.id === 'power');
+    if (!before || !hall) fail('fixture problem: the power order was not offered even before the seized hall');
     else if (!after) {
-      fail('opening floor 103 silenced "Build a Generator Hall" — a seized hall is being counted as plant');
-    } else ok('a seized Generator Hall does not silence the power order');
+      fail('opening a level with a seized Generator Hall silenced the power order, so it is being counted as plant');
+    } else if (after.roomId !== hall.id) {
+      fail(`the power order says "${after.text}" with a Generator Hall standing dark on floor ${hall.floor}`);
+    } else ok(`a seized Generator Hall does not silence the power order: "${after.text}"`);
   }
 
   // (b) housing, gear storage and the caps.
@@ -604,7 +635,7 @@ console.log('');
 // an expedition, run the clock, read the stage back. Nothing here dispatches
 // CONQUEST_PATCH itself; if the wiring breaks, the stage stops moving.
 {
-  const store = newStore(0x1234);
+  const store = inPeace(newStore(0x1234));
   const s = store.state;
   const game = new Game(store);
   const TARGET = 6;
@@ -778,123 +809,44 @@ console.log('');
 
 // ---- 10. a raid can actually be triggered by the world ----------------------
 //
-// The resolver is only half the feature. For the whole of this project's
-// history the dynamic trigger required `reputation < -40`, and measured, no
-// playstyle reached it: a 400-day campaign left the worst reputation in the
-// world at -15, and 300 days of deliberately antagonising The Anvil reached
-// -23. So a raid could resolve and still never happen — the only one a player
-// ever saw was a scripted event on day 26.
-//
-// Counting raids in a campaign cannot assert this: the rate is deliberately
-// low enough to leave the descent affordable, so a short window is luck. So
-// the conditions are built here and the tick is run directly.
-{
-  const store = newStore(31337);
-  const s = store.state;
-  s.clock.day = 200;
-  s.world.lastDiploDay = 0;
+// The resolver is only half the feature: for most of this project's history
+// the dynamic trigger was out of reach and the only raid a player ever saw was
+// a scripted one. Raids are planned in sim/rivals.js now. test/rivals.mjs
+// covers the campaign; this pins the two reasons a silo has for coming.
 
-  // An aggressive silo, in contact, with no pact.
-  const attacker = Object.values(s.world.silos).find((x) => x.disposition?.aggression > BAL.diplomacy.raidAggression);
-  if (!attacker) fail('no silo in the world table is aggressive enough to ever raid');
-  else {
-    attacker.contact = 'radio';
-    attacker.status = 'stable';
-    attacker.treaties = [];
-    attacker.reputation = 0;
-
-    // A fat, softly-held silo: the opportunity path, which is the only one a
-    // peaceful player will ever meet.
-    //
-    // With one squad, deliberately. A silo with *no* soldiers reads
-    // `playerPower.military` 0 and passes any threshold, so a fixture without
-    // one cannot tell 20 from 40 — and 20 was the value that made this whole
-    // path dead, because a single squad of four with pipe guns scores 24 and
-    // every real campaign has one by the time it is worth robbing. A fixture
-    // that is softer than any silo a player will ever run proves nothing
-    // about the thresholds it is meant to be pinning.
-    store.dispatchAll(formSquad(s, 'Watch'));
-    const sqId = s.military.squadIds[0];
-    for (const c of s.citizenIds.map((i) => s.citizens[i]).filter((c) => c.age >= 20).slice(0, BAL.military.squadMin)) {
-      store.dispatch({ type: 'SQUAD_MEMBER', squadId: sqId, citizenId: c.id });
-    }
-    // And the weapons node. `playerPower.military` is soldiers x 4 plus
-    // weaponTier x 8, so a squad alone reads 16 and a squad plus Firearms I
-    // reads 24 — and 24 is the number that mattered: it is what every
-    // autopilot campaign sits at, and it is what a threshold of 20 was
-    // silently excluding. Without this line the fixture reads 16, passes
-    // either threshold, and cannot tell the broken value from the fixed one.
-    store.dispatch({ type: 'RESEARCH_COMPLETE', id: 'firearms_1' });
-
-    const rich = () => {
-      const p = playerPower(s);
-      return p.economy >= BAL.diplomacy.raidTemptEconomy && p.military <= BAL.diplomacy.raidTemptMilitary;
-    };
-    for (const f of s.silo.floors) f.excavated = true;
-    let slot = 0, floor = 20;
-    while (!rich() && floor < 60) {
-      placeRoom(s, { type: 'storage_depot', floor, slot, width: 1, level: 1 });
-      if (++slot >= BAL.silo.slotsPerFloor) { slot = 0; floor++; }
-    }
-    if (!rich()) {
-      fail('could not build a silo that reads as worth raiding — check playerPower against raidTempt*');
-    } else {
-      let queued = 0;
-      for (let day = 200; day < 900; day++) {
-        s.clock.day = day;
-        for (const a of diploTick(s)) {
-          if (a.type === 'WORLD_EVENT_QUEUE' && a.event?.kind === 'raid') queued++;
-          if (a.type === 'DIPLO_TICK') s.world.lastDiploDay = a.day;
-        }
-      }
-      if (!queued) {
-        fail(
-          `a wealthy, undefended silo next to ${attacker.name} was never raided in 700 days — ` +
-          'the dynamic raid trigger is unreachable, which is the state this feature shipped in'
-        );
-      } else {
-        ok(`the world raids a rich, lightly-held silo: ${queued} raids queued over 700 days next to ${attacker.name}`);
-      }
-
-      // The other path, pinned separately. A well-defended silo is not an
-      // opportunity, so this is the clause that has to carry an aggressive
-      // player who has made an enemy — and it is the clause whose threshold
-      // measured unreachable at -40.
-      //
-      // What this pins is the mechanism, not the number: the fixture sets
-      // reputation relative to `raidGrudgeReputation`, so it follows the
-      // constant wherever it goes. Pinning the *value* would mean asserting
-      // that ordinary play reaches it, which needs a campaign, and a
-      // stochastic assertion on a rate this deliberately low is either flaky
-      // or pins the balance to whatever made the test pass — see the note in
-      // test/campaign.mjs where exactly that assertion was removed. The
-      // evidence for -20 is the measurement recorded on the constant itself.
-      s.research.completed = [...s.research.completed, 'firearms_3'];
-      for (const c of s.citizenIds.map((i) => s.citizens[i])
-        .filter((c) => c.age >= 20 && c.squadId == null).slice(0, BAL.military.squadMax - BAL.military.squadMin)) {
-        store.dispatch({ type: 'SQUAD_MEMBER', squadId: sqId, citizenId: c.id });
-      }
-      if (playerPower(s).military <= BAL.diplomacy.raidTemptMilitary) {
-        fail('the grudge fixture is still soft enough to be an opportunity — it cannot isolate the grudge path');
-      } else {
-        attacker.reputation = BAL.diplomacy.raidGrudgeReputation - 1;
-        s.world.lastDiploDay = 0;
-        let grudged = 0;
-        for (let day = 200; day < 900; day++) {
-          s.clock.day = day;
-          for (const a of diploTick(s)) {
-            if (a.type === 'WORLD_EVENT_QUEUE' && a.event?.kind === 'raid') grudged++;
-            if (a.type === 'DIPLO_TICK') s.world.lastDiploDay = a.day;
-          }
-        }
-        if (!grudged) {
-          fail(`a defended silo that ${attacker.name} hates was never raided in 700 days — the grudge path is dead`);
-        } else {
-          ok(`and comes for a defended silo it has a grudge against: ${grudged} over 700 days`);
-        }
-      }
-    }
+/**
+ * Days out of `days` on which this silo would announce an attack, with every
+ * other silo out of the picture. The state is only read, so each day is fresh.
+ */
+function attacksFrom(s, silo, days = 60) {
+  for (const x of Object.values(s.world.silos)) if (x !== silo) x.status = 'collapsed';
+  let n = 0;
+  for (let d = 30; d < 30 + days; d++) {
+    s.clock.day = d;
+    s.rivals = { ...s.rivals, attack: null, count: 1, nextRaidDay: d };
+    n += rivalsDay(s).filter((a) => a.type === 'RIVALS_PATCH' && a.patch.attack?.siloId === silo.id).length;
   }
+  return n;
+}
+{
+  const s = newStore(31337).state;
+  const warlike = Object.values(s.world.silos).find((x) => x.disposition?.aggression >= BAL.rivals.warlike && x.status !== 'collapsed');
+  warlike.reputation = 0;
+  warlike.treaties = [];
+  const wanted = attacksFrom(s, warlike);
+  if (!wanted) fail(`${warlike.name} is warlike and never came for a silo it has nothing against in 60 days`);
+  else ok(`a warlike silo comes without being provoked: ${warlike.name}, ${wanted} days in 60`);
+
+  const t = newStore(31337).state;
+  const mild = Object.values(t.world.silos).find((x) => x.disposition?.aggression < BAL.rivals.warlike && x.status === 'stable' && Math.abs(x.id - 12) <= BAL.rivals.reach);
+  mild.treaties = [];
+  mild.reputation = 0;
+  const before = attacksFrom(t, mild);
+  mild.reputation = BAL.rivals.grudgeReputation - 20;
+  const after = attacksFrom(t, mild);
+  if (before) fail(`${mild.name} is peaceful and has no grudge, and still attacked on ${before} days`);
+  else if (!after) fail(`${mild.name} hates this silo and never came: the grudge path is dead`);
+  else ok(`and a peaceful one comes only once it has a grudge: ${mild.name}, 0 then ${after} days in 60`);
 }
 
 // ---- 11. the hold's five fights actually accumulate -------------------------
@@ -1423,27 +1375,13 @@ console.log('');
 // moved back onto the field that gets overwritten.
 {
   const raidsAgainst = (mutate) => {
-    const store = newStore(31337);
-    const s = store.state;
+    const s = newStore(31337).state;
     const silo = s.world.silos[5];
     silo.contact = 'radio';
-    silo.reputation = BAL.diplomacy.raidGrudgeReputation - 50;
-    // A crewed squad, because nobody raids a silo that cannot answer the door
-    // — see the gate in sim/diplomacy.js. This fixture is about the conquest
-    // clause, not about that gate, so it gives the silo a garrison and holds
-    // the rest of the question still.
-    s.military.squads[1] = { id: 1, name: 'A', members: s.citizenIds.slice(0, 4), leaderId: s.citizenIds[0], deployed: false, assignment: 'garrison' };
-    s.military.squadIds = [1];
+    silo.reputation = BAL.rivals.grudgeReputation - 50;
     silo.treaties = [];
     mutate(s, silo);
-    let queued = 0;
-    for (let d = 0; d < 400; d++) {
-      s.clock.day = d;
-      for (const a of diploTick(s)) {
-        if (a.type === 'WORLD_EVENT_QUEUE' && a.event?.kind === 'raid' && a.event.siloId === 5) queued++;
-      }
-    }
-    return queued;
+    return attacksFrom(s, silo);
   };
 
   const hostile = raidsAgainst(() => {});
@@ -1455,9 +1393,9 @@ console.log('');
   if (!hostile) {
     fail('the fixture never produced a raid at all, so it cannot show that conquest stops one');
   } else if (taken) {
-    fail(`a silo you have conquered sent ${taken} raiding parties at you over 400 days`);
+    fail(`a silo you have conquered sent ${taken} raiding parties at you over 60 days`);
   } else {
-    ok(`a conquered silo stops raiding you: ${hostile} raids over 400 days as a neighbour, 0 as a holding`);
+    ok(`a conquered silo stops raiding you: ${hostile} attacks as a neighbour, 0 as a holding`);
   }
 
   // And the dead write is still dead, which is why the skip must not use it.
@@ -1490,8 +1428,10 @@ console.log('');
   // Drive it under the collapse line. Stability chases a target rather than
   // holding whatever it is set to, so zeroing it alone just lets it drift
   // back up — the target has to be zero as well, which is a silo with no
-  // economy, no people and nothing but soldiers.
+  // economy, no people and nothing but soldiers. And a war, because silos grow
+  // a little every day now and that alone would hold it up.
   Object.assign(s.world.silos[16].power, { stability: 0, economy: 0, population: 0, military: 100 });
+  s.world.silos[16].treaties = [{ kind: 'war', with: 5, since: s.clock.day }];
   store.dispatchAll(worldDay(s));
 
   if (s.world.satellites.some((x) => x.siloId === 16)) {
@@ -1725,6 +1665,9 @@ console.log('');
   const store = newStore(2024);
   const s = store.state;
   const TARGET = 6;
+  // Grown to its full size: silos start below their table figures now, and
+  // nobody is in a position to take one before it has caught up.
+  s.world.silos[TARGET].power = { ...siloDef(TARGET).power };
   store.dispatch({ type: 'SATELLITE_ADD', siloId: TARGET, order: BAL.conquest.conqueredStartOrder });
   // A garrison squad standing on it, which is what the yield has to beat.
   // Six, which is what the campaign measurement used and what a player
@@ -1848,6 +1791,7 @@ console.log('');
   const store = newStore(808);
   const s = store.state;
   store.dispatch({ type: 'SATELLITE_ADD', siloId: 16, order: BAL.conquest.conqueredStartOrder });
+  s.stats.expeditionsLaunched = 1; // nobody takes a silo without having gone out, which opens the panel
 
   const quiet = directives(s).find((d) => d.id === 'satellite_order');
   if (quiet) fail('a freshly-taken holding at full starting order already nagged about revolting');
@@ -1911,31 +1855,17 @@ console.log('');
   // fixture could never see this guard at all: deleting it left the suite
   // green while every pact in the game stopped meaning anything.
   const raidsWith = (treaties) => {
-    const store = newStore(9001);
-    const s = store.state;
+    const s = newStore(9001).state;
     const silo = s.world.silos[5];
     silo.contact = 'radio';
-    silo.reputation = BAL.diplomacy.raidGrudgeReputation - 50;
-    // A crewed squad, because nobody raids a silo that cannot answer the door
-    // — see the gate in sim/diplomacy.js. This fixture is about the treaty
-    // clause, not about that gate, so it gives the silo a garrison and holds
-    // the rest of the question still.
-    s.military.squads[1] = { id: 1, name: 'A', members: s.citizenIds.slice(0, 4), leaderId: s.citizenIds[0], deployed: false, assignment: 'garrison' };
-    s.military.squadIds = [1];
+    silo.reputation = BAL.rivals.grudgeReputation - 50;
     silo.treaties = treaties;
-    let n = 0;
-    for (let d = 0; d < 400; d++) {
-      s.clock.day = d;
-      for (const a of diploTick(s)) {
-        if (a.type === 'WORLD_EVENT_QUEUE' && a.event?.kind === 'raid' && a.event.siloId === 5) n++;
-      }
-    }
-    return n;
+    return attacksFrom(s, silo);
   };
   const without = raidsWith([]);
   const withNap = raidsWith([{ kind: 'nap', with: 12, since: 0 }]);
   if (!without) fail('the pact fixture never produced a raid, so it cannot show a pact stopping one');
-  else if (withNap) fail(`a non-aggression pact did not stop the raids: ${withNap} over 400 days`);
+  else if (withNap) fail(`a non-aggression pact did not stop the raids: ${withNap} over 60 days`);
   else ok(`a non-aggression pact stops the raids it promises to: ${without} without one, 0 with`);
 }
 {
@@ -2904,7 +2834,6 @@ console.log('');
   const play = (n) => {
     for (let d = 0; d < n; d++) {
       game.runDays(1);
-      s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
       for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
     }
   };
@@ -4619,234 +4548,6 @@ console.log('');
   }
 }
 
-// ---- 55. a weekend away does not kill the silo ------------------------------
-//
-// A game day is twelve real minutes, so closing the app on a Friday and
-// opening it on a Sunday is sixty game days of simulation with nobody in them.
-// The catch-up cap is doing its job — it clamps any absence to twelve real
-// hours — but sixty unattended days was still lethal in one specific and
-// deeply unfair way.
-//
-// Measured before the fix, on a silo whose life-support rooms were standing
-// uncrewed when the player closed the app: extinct on all three seeds, first
-// loss on day eighteen of the absence, cause of death "dehydration" fifty
-// times over. A silo of forty-eight people does not stand around dying of
-// thirst next to a working pump because the mayor is asleep — somebody
-// notices and goes and turns it on.
-//
-// A settled silo already survived this, which is why it went unnoticed: it is
-// specifically the *new* player, who has built rooms and not yet crewed them,
-// who loses everything.
-{
-  const away = (crewed) => {
-    const store = newStore(303);
-    const s = store.state;
-    const game = new Game(store);
-    store.dispatchAll(autoAssign(s));
-    for (let d = 0; d < 20; d++) {
-      game.runDays(1);
-      s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
-      for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
-    }
-    if (!crewed) {
-      // The state a distracted new player leaves behind.
-      for (const r of Object.values(s.silo.rooms)) r.staff = [];
-      for (const id of s.citizenIds) {
-        const c = s.citizens[id];
-        if (c.job) { c.job = null; c.status = 'idle'; }
-      }
-    }
-    const before = s.citizenIds.length;
-    // Exactly what `runCatchup` runs for an absence past the cap.
-    const days = Math.floor(BAL.catchup.capMs / (BAL.time.TICK_MS * TIME.ticksPerDay));
-    for (let d = 0; d < days; d++) {
-      if (s.meta.gameOver) break;
-      game.coarseDay();
-    }
-    return { before, after: s.citizenIds.length, over: s.meta.gameOver, days };
-  };
-
-  const neglected = away(false);
-  const tended = away(true);
-  const lost = (r) => (r.before - r.after) / Math.max(1, r.before);
-
-  if (neglected.days < 40) {
-    fail(`the catch-up cap simulates only ${neglected.days} days, so this section is not testing an absence`);
-  } else if (neglected.over) {
-    fail(`${neglected.days} days away ended the run outright (${neglected.over}) — a player who closed the ` +
-      'app on a silo they had not finished crewing lost everything');
-  } else if (lost(neglected) > 0.25) {
-    fail(`${neglected.days} days away cost ${Math.round(100 * lost(neglected))}% of an uncrewed silo ` +
-      `(${neglected.before} → ${neglected.after})`);
-  } else if (lost(tended) > 0.25) {
-    fail(`${neglected.days} days away cost ${Math.round(100 * lost(tended))}% of a properly crewed silo`);
-  } else {
-    ok(`${neglected.days} days away is survivable: an uncrewed silo goes ${neglected.before} → ` +
-      `${neglected.after}, a crewed one ${tended.before} → ${tended.after}`);
-  }
-}
-
-// And the caretaker keeps its hands off everything else.
-//
-// It exists to stop people dying of thirst, not to play the game. A player who
-// comes back to a living silo must not also come back to one that has been
-// re-planned: nothing built, nothing researched, nothing crafted, no squad
-// formed, no expedition launched, nobody moved out of a post they were already
-// standing in.
-{
-  // A silo far enough along to have workshops, a clinic and an armoury as well
-  // as pumps, and enough people already at posts that moving them would show.
-  // A three-day fixture has neither, so both halves of this passed against a
-  // caretaker that crewed everything and reshuffled the whole roster.
-  const store = newStore(304);
-  const s = store.state;
-  const g = new Game(store);
-  store.dispatchAll(autoAssign(s));
-  for (let d = 0; d < 40; d++) {
-    g.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
-    for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
-  }
-  // Empty one room that is NOT life support, so there is an open post the
-  // caretaker has to refuse. Without this the check is unfalsifiable: after
-  // forty days every other room is already fully crewed, so a caretaker that
-  // crewed anything at all had nothing spare to crew it with.
-  const LIFE = new Set(['water_reclaimer', 'hydroponics', 'generator_hall', 'reactor', 'air_filtration',
-    'protein_vats', 'deep_well']);
-  const stray = Object.values(s.silo.rooms).find((r) => !LIFE.has(r.type) && (r.staff?.length || 0) > 0);
-  if (!stray) fail('the fixture has no crewed room outside life support, so restraint cannot be tested');
-  for (const cid of stray?.staff || []) {
-    const c = s.citizens[cid];
-    if (c) { c.job = null; c.status = 'idle'; }
-  }
-  if (stray) stray.staff = [];
-
-  const posted = s.citizenIds.filter((id) => s.citizens[id].job).map((id) => [id, s.citizens[id].job.roomId]);
-  const actions = caretakerDay(s);
-  const kinds = [...new Set(actions.map((a) => a.type))];
-
-  if (kinds.some((k) => k !== 'CITIZEN_ASSIGN')) {
-    fail(`the caretaker did more than crew: ${kinds.filter((k) => k !== 'CITIZEN_ASSIGN').join(', ')}`);
-  } else {
-    // Nobody already at a post may be moved by it.
-    const moved = actions.filter((a) => posted.some(([id]) => id === a.citizenId));
-    if (moved.length) {
-      fail(`the caretaker moved ${moved.length} people who were already posted — it is re-planning the silo`);
-    } else {
-      // And it only crews things that keep people alive.
-      const types = [...new Set(actions.map((a) => s.silo.rooms[a.roomId].type))];
-      const strayed = types.filter((t) => !LIFE.has(t));
-      if (strayed.length) fail(`the caretaker crewed ${strayed.join(', ')}, which is not life support`);
-      else ok(`and the caretaker only crews life support, and only with people who were idle`);
-    }
-  }
-}
-
-// ---- 56. coming back is not a funeral notice --------------------------------
-//
-// The return report bucketed the log into deaths, births, expeditions, radio
-// and alerts. `unlock` and `good` matched none of those, so a research node
-// finishing, a floor opening or a system arriving while you were away was
-// dropped on the floor and never shown — and the report opened on the
-// casualty list and scrolled itself to the bottom on arrival. Two days away
-// read as a funeral notice even in a week where the silo did well.
-//
-// It also only ever recorded what happened. Nothing told a returning player
-// what was *waiting*, which is the half that gives the first thirty seconds
-// back somewhere to go.
-{
-  const store = newStore(310);
-  const s = store.state;
-  const game = new Game(store);
-  store.dispatchAll(autoAssign(s));
-  for (let d = 0; d < 30; d++) {
-    game.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
-    for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
-  }
-  // An absence long enough to be reported, and a silo with things pending.
-  //
-  // Thirty days in is deliberate: it is early enough that panels are still
-  // opening, so the absence itself unlocks something and `finished` has to be
-  // non-empty. A late fixture cannot tell "the diff works" from "nothing
-  // happened to diff".
-  s.research.active = null;
-  s.doctrine = { points: 40, earned: 40, taken: [], frontier: 0 };
-  s.meta.lastSaveTs = 1;
-  const report = runCatchup(store, game, { now: 1 + BAL.catchup.capMs * 2 });
-
-  const problems = [];
-  if (!report) {
-    problems.push('a two-day absence produced no report at all');
-  } else {
-    if (!Array.isArray(report.finished)) problems.push('the report has no `finished` list');
-    else if (!report.finished.length) {
-      problems.push('sixty days passed and nothing at all was reported as finished — a panel opening ' +
-        'during an absence is the single most "come and look" thing in the game, and it was arriving ' +
-        'as a toast on top of the report instead of in it');
-    }
-    if (!Array.isArray(report.waiting)) problems.push('the report has no `waiting` list');
-    // The two pending things planted above must both be named.
-    const where = (report.waiting || []).map((w) => w.where);
-    if (!where.includes('Labs')) problems.push('idle labs were not reported as waiting');
-    if (!where.includes('Doctrine')) problems.push('40 unspent commendations were not reported as waiting');
-    // Every entry says where to go and what about.
-    for (const w of report.waiting || []) {
-      if (!w.where || !w.text) problems.push(`a waiting entry is missing where/text: ${JSON.stringify(w)}`);
-    }
-  }
-
-  // Every log kind the game emits has to land in some bucket.
-  //
-  // The bug was not a wrong number, it was a kind that matched no branch — so
-  // this asserts the property that was violated, rather than relying on the
-  // fixture happening to produce an unlock in its sixty days. It did not, and
-  // an empty `finished` array passed the checks above quite happily.
-  const cat = readSource('../src/core/catchup.js');
-  // The BUCKET table, read as data. Keys are bare identifiers there, which is
-  // the point — a table can be checked for completeness where a chain of
-  // `else if`s could only be read.
-  const table = cat.slice(cat.indexOf('const BUCKET = {'), cat.indexOf('const bins ='));
-  const routed = new Set([...table.matchAll(/(\w+):\s*'(?:deaths|births|expeditions|radio|alerts|finished)'/g)]
-    .map((m) => m[1]));
-  // Every module the day loop can log from, not a hand-picked three — the
-  // first version of this scanned build/research/unlocks, none of which emit
-  // `unlock` or `good`, so deleting the bucket that was the whole point of
-  // this section passed it.
-  const SOURCES = ['build', 'research', 'unlocks', 'dig', 'economy', 'population',
-    'military', 'expedition', 'raid', 'conquest', 'world', 'order', 'diplomacy', 'events'];
-  const emitted = new Set(
-    SOURCES.flatMap((m) => [...readSource(`../src/sim/${m}.js`).matchAll(/kind: '([a-z_]+)'/g)].map((x) => x[1]))
-      .concat([...readSource('../src/core/reducers.js').matchAll(/kind: '([a-z_]+)'/g)].map((x) => x[1]))
-  );
-  // `plain` is the catch-all the log itself uses for ordinary chatter and is
-  // deliberately not surfaced in the report; everything else must land.
-  const dropped = [...emitted].filter((k) => !routed.has(k) && k !== 'plain');
-  if (dropped.length) {
-    problems.push(`the report routes no bucket for log kind${dropped.length > 1 ? 's' : ''} ` +
-      `${dropped.join(', ')} — anything logged that way while the player is away is never shown`);
-  }
-
-  // And the renderer leads with them rather than with the dead.
-  const ui = readSource('../src/ui/returnReport.js');
-  const iFinished = ui.indexOf('Finished while you were out');
-  const iWaiting = ui.indexOf('Waiting on you');
-  const iDeaths = ui.indexOf("r.deaths.length === 1 ? 'One death'");
-  if (iFinished < 0 || iWaiting < 0) problems.push('the report does not render finished/waiting at all');
-  else if (iDeaths >= 0 && (iFinished > iDeaths || iWaiting > iDeaths)) {
-    problems.push('the report still renders the casualty list above what finished and what is waiting');
-  }
-  if (/body\.scrollTop = body\.scrollHeight/.test(ui)) {
-    problems.push('the report still opens scrolled to the bottom, past both new sections');
-  }
-
-  if (problems.length) fail(problems.join('; '));
-  else {
-    ok(`coming back leads with what finished and what is waiting (${report.waiting.length} decisions ` +
-      `pending, ${report.finished.length} things done)`);
-  }
-}
-
 // ---- 57. the game keeps happening ------------------------------------------
 //
 // Every scripted crisis in the game fired inside the first hundred game days
@@ -4860,7 +4561,7 @@ console.log('');
 // This asserts the shape rather than the eight new entries, so filling the
 // hole and then quietly re-opening it fails here.
 {
-  const perDay = (c) => c.atMinutes / (BAL.time.TICK_MS * TIME.ticksPerDay / 60000);
+  const perDay = (c) => c.atDay;
   const days = CRISIS_LIST.map(perDay).sort((a, b) => a - b);
   const last = days[days.length - 1];
 
@@ -4883,15 +4584,18 @@ console.log('');
 
   // Every one has to be reachable: a crisis whose `requires` never holds is a
   // hole that measures as content.
-  const store = newStore(311);
+  // In peace: the autopilot never forms a squad, and this is about the calendar.
+  const store = inPeace(newStore(311));
   const s = store.state;
   const game = new Game(store);
   store.dispatchAll(autoAssign(s));
   const seen = new Set();
   for (let d = 0; d < 700; d++) {
+    // Winning is not the end of the question: the autopilot walks out of the
+    // silo around day 300 now, and the later crises are for whoever stays.
+    if (s.meta.gameOver && s.meta.ending) { s.meta.gameOver = false; s.meta.ending = null; }
     if (s.meta.gameOver) break;
     game.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
     for (const id of Object.keys(s.flags.crises || {})) seen.add(id);
   }
@@ -5145,7 +4849,7 @@ console.log('');
     ['research', /research|labs/i],
     ['conquest', /conquer|silo can be taken|or take one/i],
     ['policies', /polic|verdict|sheriff/i],
-    ['excavation', /excavat|dig/i],
+    ['excavation', /excavat|dig|open the next level/i],
     ['the schoolhouse', /schoolhouse|school/i],
   ];
   const silent = SYSTEMS.filter(([, re]) => !re.test(taught)).map(([name]) => name);
@@ -5163,13 +4867,16 @@ console.log('');
   store.dispatchAll(autoAssign(s));
   for (let d = 0; d < 40; d++) {
     game.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
   }
   // Plant exactly the conditions each one is for.
   s.doctrine = { points: 40, earned: 40, taken: [], frontier: 0 };
   s.military.squads[1] = { id: 1, name: 'A', members: s.citizenIds.slice(0, 4), leaderId: s.citizenIds[0], deployed: false, assignment: 'garrison' };
   s.military.squadIds = [1];
+  for (const id of s.military.squads[1].members) {
+    s.military.gear[`pipe_${id}`] = { id: `pipe_${id}`, item: 'pipe_gun', kind: 'weapon', durability: 100, integrity: 100, assignedTo: id };
+    s.citizens[id].gear = { ...(s.citizens[id].gear || {}), weapon: `pipe_${id}` };
+  }
   s.military.gear.loot1 = { id: 'loot1', item: 'rail_carbine', kind: 'weapon', durability: 100, integrity: 100, assignedTo: null, loot: true };
 
   const ids = (directives(s) || []).map((d) => d.id);
@@ -5318,34 +5025,19 @@ console.log('');
 // the training assignment were named by nothing in the game — a silo of 223
 // with fifty expeditions behind it had one person above combat 40.
 {
-  // (a) Nobody raids a silo that cannot answer the door.
+  // (a) An attack finds somebody at the door even in a silo with no squad:
+  // making ready calls volunteers, and saying nothing counts as making ready.
   {
     const s = newStore(4242).state;
-    const silo = s.world.silos[5];
-    silo.contact = 'radio';
-    silo.reputation = BAL.diplomacy.raidGrudgeReputation - 50;
-    silo.treaties = [];
-    const queued = () => {
-      let n = 0;
-      for (let d = 0; d < 300; d++) {
-        s.clock.day = d;
-        for (const a of diploTick(s)) {
-          if (a.type === 'WORLD_EVENT_QUEUE' && a.event?.kind === 'raid') n++;
-        }
-      }
-      return n;
-    };
-    const defenceless = queued();
-    s.military.squads[1] = { id: 1, name: 'A', members: s.citizenIds.slice(0, 4), leaderId: s.citizenIds[0], deployed: false, assignment: 'garrison' };
-    s.military.squadIds = [1];
-    const armed = queued();
-    if (defenceless > 0) {
-      fail(`${defenceless} raids queued against a silo with no squad and no armoury — the first ` +
-        'raid of every measured campaign landed on day 26 with nothing to meet it');
-    } else if (armed === 0) {
-      fail('gating raids on the military unlock turned raids off entirely');
+    s.rivals.attack = { siloId: 5, day: s.clock.day + 1, band: 0, count: 3, strength: 0.1, ready: false };
+    const caught = raid.defenders(s).length;
+    s.rivals.attack.ready = true;
+    const ready = raid.defenders(s).length;
+    if (DECISIONS.raid_warning.lapse !== 'ready') fail('an attack nobody answers for no longer braces the door by itself');
+    else if (caught !== 0 || ready < BAL.rivals.volunteers[0]) {
+      fail(`making ready put ${ready} people at the door against ${caught} without it`);
     } else {
-      ok(`raids wait for a silo that can answer: 0 against a defenceless one, ${armed} once it can`);
+      ok(`a silo with no squad still meets its first attack: ${ready} volunteers once the door is braced`);
     }
   }
 
@@ -5566,7 +5258,6 @@ console.log('');
   store.dispatchAll(autoAssign(s));
   for (let d = 0; d < 30; d++) {
     game.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
   }
   // A bay with a bigger roster than the silo will draw at once, and one of its
@@ -5769,7 +5460,6 @@ const ERRAND_ROOM = {
   store.dispatchAll(autoAssign(s));
   for (let d = 0; d < 30; d++) {
     game.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
   }
   const big = Object.values(s.silo.rooms).find((r) => getRoom(r.type)?.staff && r.floor <= 22);
@@ -5886,7 +5576,9 @@ const ERRAND_ROOM = {
           if (c?.job?.roomId === small.id) c.job = null;
         }
         small.staff = crew;
-        for (const id of crew) s.citizens[id].job = { roomId: small.id };
+        // Lit, with its crew at work: people do not stand in a dark room.
+        small.powered = true;
+        for (const id of crew) Object.assign(s.citizens[id], { job: { roomId: small.id }, status: 'working' });
       }
 
       for (const room of [big, small]) {
@@ -5975,7 +5667,6 @@ const ERRAND_ROOM = {
   store.dispatchAll(autoAssign(s));
   for (let d = 0; d < 60; d++) {
     game.runDays(1);
-    s.meta.playedMs = s.clock.cycle * BAL.time.TICK_MS * TIME.ticksPerCycle;
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
   }
   const cam = {
@@ -6059,8 +5750,13 @@ const ERRAND_ROOM = {
   const messless = new Set();
   {
     const saved = {};
+    const cooks = [];
     for (const [id, r] of Object.entries(s.silo.rooms)) {
-      if (r.type === 'cafeteria') { saved[id] = r; delete s.silo.rooms[id]; }
+      if (r.type !== 'cafeteria') continue;
+      saved[id] = r;
+      delete s.silo.rooms[id];
+      // Its cooks are off shift, not posted to a room that is not there.
+      for (const cid of r.staff) { cooks.push([s.citizens[cid], s.citizens[cid].job]); s.citizens[cid].job = null; }
     }
     // `floorsWith` caches per cycle, so the cache has to be stepped past.
     s.clock.cycle += 1;
@@ -6069,11 +5765,14 @@ const ERRAND_ROOM = {
       for (const w of sweep().postedPurpose) messless.add(w);
     }
     Object.assign(s.silo.rooms, saved);
+    for (const [c, job] of cooks) c.job = job;
     s.clock.cycle += 1;
   }
 
   const perFrame = live.seen / live.frames;
-  const moved = live.climbs.filter((r) => r >= FLOOR_H).length;
+  // Three frames a second does not catch anybody exactly on the landing, so a
+  // trip of one floor measures a pixel or two short of one.
+  const moved = live.climbs.filter((r) => r >= FLOOR_H * 0.9).length;
   if (!live.people) {
     fail('nobody is ever on the stair — a hundred and forty-four floors and no traffic between ' +
       'them, which is what this section exists to stop coming back');
@@ -6136,21 +5835,22 @@ const ERRAND_ROOM = {
     // states what it needs instead of hoping for it: a clinic on an open floor
     // that has room and no bunks, which is the arrangement the errand is
     // actually about.
+    // Every level comes furnished, so there is no empty bay to put one in: a
+    // standing room on a floor with nobody's bunk on it becomes the clinic.
     const bunkFloors = new Set(
-      Object.values(s.silo.rooms).filter((r) => r.type === 'residences').map((r) => r.floor)
+      Object.values(s.silo.rooms).filter((r) => r.type === 'residences' && inService(r)).map((r) => r.floor)
     );
     let clinicFloors = Object.values(s.silo.rooms)
-      .filter((r) => r.type === 'clinic' && !bunkFloors.has(r.floor)).map((r) => r.floor);
+      .filter((r) => r.type === 'clinic' && inService(r) && !bunkFloors.has(r.floor)).map((r) => r.floor);
     if (!clinicFloors.length) {
-      const spot = s.silo.floors.find(
-        (f) => f.excavated && !bunkFloors.has(f.n) && f.slots.some((x) => x == null)
-      );
+      const spot = Object.values(s.silo.rooms).find((r) => r.type === 'clinic' && !bunkFloors.has(r.floor)) ||
+        Object.values(s.silo.rooms).find((r) => r.found && !bunkFloors.has(r.floor));
       if (spot) {
-        placeRoom(s, { type: 'clinic', floor: spot.n, slot: spot.slots.indexOf(null), width: 1, level: 1 });
+        Object.assign(spot, { type: 'clinic', found: false, powered: true, condition: 100, buildingUntilCycle: 0 });
         // `floorsWith` caches per cycle, so a room added mid-fixture is
         // invisible until the cache is stepped past.
         s.clock.cycle += 1;
-        clinicFloors = [spot.n];
+        clinicFloors = [spot.floor];
       }
     }
     if (!clinicFloors.length) {
@@ -6159,10 +5859,17 @@ const ERRAND_ROOM = {
       // A ward's worth rather than one person: which floor any individual
       // idles on is decided inside the renderer, and somebody who already
       // stands on the clinic floor has nowhere to walk to.
+      // Taken off their posts, because an obedient silo leaves nobody idle.
       const patients = s.citizenIds
         .map((i) => s.citizens[i])
-        .filter((c) => c && !c.job && c.status !== 'dead')
+        .filter((c) => c && c.status !== 'dead')
         .slice(0, 12);
+      for (const c of patients) {
+        const post = s.silo.rooms[c.job?.roomId];
+        if (post) post.staff = post.staff.filter((id) => id !== c.id);
+        c.job = null;
+        c.status = 'idle';
+      }
       if (!patients.length) {
         fail('nobody in the fixture is off duty, so no errand can be shown at all');
       } else {
@@ -6214,7 +5921,7 @@ const ERRAND_ROOM = {
   kid.age = C.schoolMinAge + 2;
   kid.status = 'idle';
 
-  // Nowhere to put one yet: a fresh silo has six floors and a Schoolhouse is
+  // Nowhere to put one yet: a fresh silo has three floors and a Schoolhouse is
   // `tierGate: 'mids'`. An order the bay refuses is the thing directives.js
   // exists to avoid, and without this half of the check the guard can be
   // deleted and nothing notices — measured before it went in, an obedient silo
@@ -6223,8 +5930,14 @@ const ERRAND_ROOM = {
   const tooEarly = (directives(s) || []).some((d) => d.id === 'schoolhouse');
 
   // Now open the Mids, which is the whole of what it was waiting for.
+  const withSchool = [...Array(BAL.silo.totalFloors).keys()].map((i) => i + 1)
+    .find((n) => manifestFor(n).some((r) => r.type === 'schoolhouse'));
   s.research.completed.push('deep_excavation_1');
-  s.silo.floors[20].excavated = true;
+  s.resources.scrap = 5000;
+  s.resources.parts = 500;
+  s.power = { generation: 200, demand: 20 };
+  store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: withSchool, outcome: {}, manifest: manifestFor(withSchool) });
+  const school = Object.values(s.silo.rooms).find((r) => r.type === 'schoolhouse');
   const asked = (directives(s) || []).find((d) => d.id === 'schoolhouse');
 
   // The fixture school goes in unconditionally, before anything is asserted.
@@ -6243,8 +5956,8 @@ const ERRAND_ROOM = {
   if (!asked) {
     fail('a silo with children and no Schoolhouse raises no order about it — eleven years of ' +
       'the best return in the game, mentioned nowhere');
-  } else if (asked.room !== 'schoolhouse') {
-    fail('the school order does not name the room it wants, so tapping it builds nothing');
+  } else if (!school || asked.roomId !== school.id) {
+    fail('the school order does not name the room it wants, so tapping it restores nothing');
   } else if (stillAsked) {
     fail('the school order keeps firing at a silo that already has one');
   } else if (tooEarly) {
@@ -6280,7 +5993,7 @@ const ERRAND_ROOM = {
     } else if (!/finished school/i.test(said[0].text)) {
       fail(`the graduation line does not say what happened: "${said[0].text}"`);
     } else if (said[0].kind !== 'good') {
-      fail(`a graduation is logged as "${said[0].kind}", which catchup.js does not bucket under ` +
+      fail(`a graduation is logged as "${said[0].kind}", which the shift report does not bucket under ` +
         '"Finished while you were out" — so a player who was away never sees it');
     } else if (dark.length) {
       fail('a child pulled out of class by a power cut is logged as having graduated');
@@ -6499,7 +6212,7 @@ const ERRAND_ROOM = {
     // one is about digging the next floor and the other is about keeping the
     // ones already dug. A silo whose floors are coming apart has no business
     // opening another.
-    for (let n = 7; n <= 20; n++) s.silo.floors[n - 1].excavated = true;
+    for (let n = 4; n <= 20; n++) s.silo.floors[n - 1].excavated = true;
     const dug = canExcavate(s);
     const both = (directives(s) || []).find((d) => d.id === 'research');
     if (!dug.needsResearch) {
@@ -6822,7 +6535,7 @@ const ERRAND_ROOM = {
       fail(`an empty room's wear is explained as though the lights depended on it: "${empty.why}"`);
     } else if (!/nobody is posted|costing nothing/i.test(empty.why)) {
       fail(`an empty room's repair order does not say the wear is costing nothing today: "${empty.why}"`);
-    } else if (!/making power/.test(manned.why)) {
+    } else if (!/making \w+/.test(manned.why)) {
       fail(`a crewed room's repair order lost the reason it matters: "${manned.why}"`);
     } else {
       ok('a repair order tells an empty room from a working one: ' +
@@ -6885,8 +6598,7 @@ const ERRAND_ROOM = {
   // order's own `research` field reaches an action, and a button labelled
   // "Open" is the failure.
   const shell = codeIn(readSource('../src/ui/shell.js'));
-  const hasStart = /d\.research\)?\s*return\s*\{\s*label:\s*'Start'/.test(shell) ||
-    /if\s*\(d\.research\)[\s\S]{0,120}doResearch/.test(shell);
+  const hasStart = directiveVerb(s, order)?.verb === 'research' && /research: \(\) => this\.doResearch\(/.test(shell);
   if (!hasStart) {
     fail('the standing order names a research node and the shell has no action for it, so the ' +
       'button falls through to "Open" and one tap lands the player in front of the whole tree');
@@ -7015,56 +6727,21 @@ const ERRAND_ROOM = {
 
 // ---- 72. every suite runs where it is supposed to run ----------------------
 //
-// The suite list now exists twice: once in `npm test`, and once in
-// `.github/workflows/test.yml`, split across a job with no browser and a job
-// with one. Two copies of a list is how a suite quietly stops being run —
-// somebody adds a file, wires it into `npm test`, and CI never learns about
-// it. That is exactly the failure this whole file exists for, and it would be
-// invisible: the workflow stays green because everything it knows about
-// passes.
-//
-// This checks the pair against each other and against the directory, so a new
-// suite has to be added to both or wiring.mjs goes red on the machine of
-// whoever wrote it.
+// test/all.mjs is the one list. A file in test/ that is not on it, and is not a
+// helper, is a suite nobody runs; so is a group the workflow never asks for.
 {
-  const script = JSON.parse(readSource('../package.json')).scripts?.test || '';
-  const suitesIn = (text) => new Set((text.match(/node\s+test\/([\w.-]+)\.mjs/g) || [])
-    .map((m) => m.replace(/.*test\//, '').replace(/\.mjs$/, '')));
-
-  const inNpm = suitesIn(script);
-  const inCI = suitesIn(readSource('../.github/workflows/test.yml'));
-
-  // Files that are suites, as opposed to the helpers they import. A suite is
-  // run; a helper is imported by one. `autopilot.mjs` and `chromium.mjs` are
-  // the second kind, and the test for it is the file's own shebang — every
-  // suite here starts with one and neither helper does.
-  const onDisk = new Set(
-    readdirSync(new URL('.', import.meta.url))
-      .filter((f) => f.endsWith('.mjs'))
-      .filter((f) => readSource('./' + f).startsWith('#!'))
-      .map((f) => f.replace(/\.mjs$/, ''))
-  );
-
-  const ciMissing = [...inNpm].filter((s) => !inCI.has(s));
-  const npmMissing = [...inCI].filter((s) => !inNpm.has(s));
-  const unrun = [...onDisk].filter((s) => !inNpm.has(s));
-
-  if (!inNpm.size || !inCI.size) {
-    fail(`fixture problem: read ${inNpm.size} suites from npm test and ${inCI.size} from the ` +
-      'workflow, so this section is comparing nothing');
-  } else if (ciMissing.length) {
-    fail(`${ciMissing.join(', ')} run under \`npm test\` and nowhere in CI — the workflow is ` +
-      'green on a subset and nobody is told which');
-  } else if (npmMissing.length) {
-    fail(`${npmMissing.join(', ')} run in CI and not under \`npm test\`, so a developer's green ` +
-      'run means less than the workflow\'s');
-  } else if (unrun.length) {
-    fail(`test/${unrun.join('.mjs, test/')}.mjs ${unrun.length === 1 ? 'is a suite that is' : 'are suites that are'} ` +
-      'never run by anything');
-  } else {
-    ok(`all ${inNpm.size} suites run both under \`npm test\` and in CI, and every suite on disk ` +
-      'is one of them');
-  }
+  const helpers = ['all', 'autopilot'];
+  const listed = Object.values(GROUPS).flat();
+  const onDisk = readdirSync(new URL('.', import.meta.url))
+    .filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).filter((f) => !helpers.includes(f));
+  const unrun = onDisk.filter((f) => !listed.includes(f));
+  const gone = listed.filter((f) => !onDisk.includes(f));
+  const workflow = readSource('../.github/workflows/test.yml');
+  const unasked = Object.keys(GROUPS).filter((g) => !workflow.includes(`test/all.mjs --group=${g}`));
+  if (unrun.length) fail(`never run by anything: ${unrun.join(', ')}`);
+  else if (gone.length) fail(`listed and not there: ${gone.join(', ')}`);
+  else if (unasked.length) fail(`the workflow never runs the ${unasked.join(' or ')} suites`);
+  else ok(`all ${listed.length} suites are on the one list, and the workflow runs all of it`);
 }
 
 // ---- 76. the silo was built, and every level is on the plan ----------------
@@ -7154,9 +6831,12 @@ const ERRAND_ROOM = {
     for (const f of p.silo.floors) { f.excavated = true; f.slots.fill(null); }
     for (const id of Object.keys(p.silo.rooms)) delete p.silo.rooms[id];
     // Bay by bay, the way a player widens a room: build the same type next
-    // door and it merges, until the floor's ceiling refuses the next one.
+    // door and it joins once finished, until the floor's ceiling refuses.
     for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
       probe.dispatchAll(buildRoom(p, n, slot, 'hydroponics'));
+      const id = p.silo.floors[n - 1].slots[slot];
+      p.silo.rooms[id].buildingUntilCycle = 0;
+      probe.dispatchAll(joinNeighbours(p, id));
     }
     return Math.max(0, ...Object.values(p.silo.rooms).map((r) => r.width));
   };
@@ -7192,7 +6872,7 @@ const ERRAND_ROOM = {
 // Every room has five ranks and nothing ever asked for one — measured, three
 // 300-day campaigns finished at a mean rank of 1.1 and the standing-order tally
 // over nine hundred order-days had no upgrade in it at all. test/obedient.mjs
-// covers whether obeying buys ranks; this covers WHICH room it names, because
+// covers whether obeying goes anywhere; this covers WHICH room it names, because
 // a rank on a room nobody is standing in buys exactly nothing: output scales
 // with the crew in it, so an upgrade there is scrap spent on a number that does
 // not move.
@@ -7207,6 +6887,8 @@ const ERRAND_ROOM = {
   const width = pair.length ? pair[0].width : 0;
   const same = pair.filter((r) => r.width === width);
   const [crewed, empty] = same;
+  // Benches, because a silo with a million of everything needs no more water.
+  if (crewed && empty) crewed.type = empty.type = 'laboratory';
   const hands = s.citizenIds.slice(0, 4);
   if (!crewed || !empty || hands.length < 2) {
     fail('fixture problem: the opening silo has no two staffed rooms of the same width, so ' +
@@ -7221,7 +6903,7 @@ const ERRAND_ROOM = {
       if (r !== crewed && r !== empty) r.level = BAL.silo.upgrade.maxLevel;
     }
     crewed.staff = hands.slice();
-    for (const id of hands) s.citizens[id].job = { roomId: crewed.id };
+    for (const id of hands) Object.assign(s.citizens[id], { job: { roomId: crewed.id }, status: 'working' });
     crewed.level = 2;
     empty.level = 1; // the cheaper step, so rank order alone would pick the empty one
     const order = directives(s).find((d) => d.id === 'upgrade');
@@ -7249,9 +6931,8 @@ const ERRAND_ROOM = {
 // 105 wanted, thirteen posts and ten people across three halls, zero idle
 // adults — and that hold on the bar for 109 of the 200 days.
 //
-// A rank on a hall is the move, because `staffSlotsPerLevel` is [1,1,2,2,3]:
-// rank 1 to 2 opens no new posts and makes 35% more power out of the same
-// crew. This checks that the state produces an order somebody can act on.
+// A rank on a hall is the move: it opens no posts and makes more power out of
+// the same crew. This checks that the state produces an order to act on.
 {
   const store = newStore(0x9017);
   const s = store.state;
@@ -7264,7 +6945,11 @@ const ERRAND_ROOM = {
   // Short of power, and the plant short of the people to fill it — which is
   // what gates `power` out. Set after the roster so the census reads it.
   const halls = Object.values(s.silo.rooms).filter((r) => getRoom(r.type)?.produces?.power);
-  for (const h of halls) h.staff = [];
+  // One person each: a rank does nothing for a hall with nobody in it.
+  halls.forEach((h, i) => {
+    h.staff = s.citizenIds.slice(i, i + 1);
+    s.citizens[h.staff[0]].status = 'working';
+  });
   s.power = { generation: 60, demand: 90, brownout: true, powered: {} };
 
   const all = directives(s);
@@ -7284,93 +6969,36 @@ const ERRAND_ROOM = {
     ok(`a silo short of power with nobody spare is told to rank up the plant it has: "${rank.text}"`);
   }
 
-  // And it does not offer the step that wants more bodies. `staffSlotsPerLevel`
-  // is [1,1,2,2,3], so rank 2 to 3 opens a post per bay — on a silo with nobody
-  // spare that is the same order it already cannot follow, dressed as a new
-  // one. Checked separately because the case above cannot see it: every hall
-  // there is at rank 1, where the guard is a no-op and deleting it changes
-  // nothing. It escaped a mutation for exactly that reason.
+  // It used to be refused at rank 2, where the next rank opened a post per bay.
+  // Posts go by width alone now, so every rank is a gain.
   for (const h of halls) h.level = 2;
   const stepUp = directives(s).find((d) => d.id === 'power_rank');
-  if (stepUp) {
-    const room = s.silo.rooms[stepUp.roomId];
-    fail(`with every hall at rank ${room?.level} — where the next rank opens a post per bay — the ` +
-      `silo is still told "${stepUp.text}". It has nobody to put in the posts it already has`);
-  } else {
-    ok('and not the rank that would open posts it has nobody to fill');
-  }
+  if (!stepUp) fail('and at rank 2, where a rank no longer asks for more people, it is told nothing');
+  else ok('and again at rank 2, now that a rank opens no posts');
 }
 
-// ---- 79. two of the four ranks make a room worse --------------------------
+// ---- 79. every rank makes a room better ------------------------------------
 //
-// `roomCapability` is ceiling × (crew / slots) and `staffSlotsPerLevel` is
-// [1, 1, 2, 2, 3], so at unchanged crew the four rungs multiply a room's
-// output by 1.35, 0.63, 1.21 and 0.78. Two of them are cuts — a 37% one and a
-// 22% one — and they are not a corner case: measured on the 200-day obedient
-// run the silo carries 39 workers against 65 posts with zero idle adults from
-// about day 50, so a rank that opens posts is always a cut on the silo this
-// order actually meets.
-//
-// The arithmetic is checked here rather than taken from the constants, because
-// the constants are exactly what a change would move: if `outputPerLevel` or
-// `staffSlotsPerLevel` is retuned so that every rung is a gain, this section
-// should go quiet on its own and not have to be remembered.
+// Ranks used to open posts, so on a silo with nobody spare two of the four made
+// a room worse. Posts come from bays now (test/city.mjs has the rest).
 {
-  const per = BAL.silo.upgrade.outputPerLevel;
-  const slots = BAL.silo.upgrade.staffSlotsPerLevel;
-  const cuts = [];
-  for (let lvl = 1; lvl < BAL.silo.upgrade.maxLevel; lvl++) {
-    const now = (1 + per * (lvl - 1)) / (slots[lvl - 1] || 1);
-    const next = (1 + per * lvl) / (slots[lvl] || 1);
-    if (next < now) cuts.push(lvl);
-  }
-
   const store = newStore(0x4B17);
   const s = store.state;
-  for (const k of Object.keys(s.resources)) s.resources[k] = 1e6;
-  // A one-bay staffed room, so the smallest possible opening — a single post —
-  // is in the fixture. Without one every room here is two or three bays wide
-  // and every cutting rung opens at least two posts, which is enough slack for
-  // an off-by-one in the guard to pass: `spare < opens - 1` walked through
-  // green until this room existed.
-  s.silo.floors[5].excavated = true;
-  placeRoom(s, { type: 'maintenance_bay', floor: 6, slot: 0, width: 1, level: 1 });
-  // Everybody posted, so there is nobody for a new post — which is the silo
-  // the order meets, per the measurement above.
-  const first = Object.keys(s.silo.rooms)[0];
-  for (const id of s.citizenIds) {
-    const c = s.citizens[id];
-    if (c && c.age >= BAL.citizens.workingAgeMin) c.job = c.job || { roomId: first };
-  }
-  const staffed = Object.values(s.silo.rooms).filter((r) => getRoom(r.type)?.staff);
-  for (const r of staffed) r.staff = [s.citizenIds[0]];
-
-  const offered = [];
-  for (const lvl of cuts) {
-    // Only the staffed rooms are candidates. A room with no posts — beds,
-    // stores — is a perfectly good answer to "what should I upgrade" whatever
-    // the roster is doing, so leaving the Residences upgradable let the order
-    // duck the question entirely and an off-by-one in the guard passed.
-    for (const r of Object.values(s.silo.rooms)) {
-      r.level = getRoom(r.type)?.staff ? lvl : BAL.silo.upgrade.maxLevel;
+  const worse = [];
+  let looked = 0;
+  for (const r of Object.values(s.silo.rooms)) {
+    if (!getRoom(r.type)?.staff) continue;
+    const hand = s.citizens[s.citizenIds.find((id) => s.citizens[id].age >= BAL.citizens.workingAgeMin)];
+    Object.assign(hand, { job: { roomId: r.id }, status: 'working' });
+    r.staff = [hand.id];
+    for (let level = 1; level < BAL.silo.upgrade.maxLevel; level++) {
+      looked++;
+      if (roomCapability(s, { ...r, level: level + 1 }) <= roomCapability(s, { ...r, level })) worse.push(`${r.type} ${level} to ${level + 1}`);
     }
-    const d = directives(s).find((o) => o.id === 'upgrade' || o.id === 'power_rank');
-    if (!d) continue;
-    const room = s.silo.rooms[d.roomId];
-    if (room && getRoom(room.type)?.staff && room.level === lvl) offered.push({ lvl, text: d.text });
   }
-
-  if (!cuts.length) {
-    ok(`every rank is a gain at unchanged crew (${slots.join('/')} posts per rank), so there is ` +
-      'nothing here for the order to get wrong');
-  } else if (offered.length) {
-    fail(`with every room at rank ${offered[0].lvl} and nobody spare, the silo is told ` +
-      `"${offered[0].text}" — that rank opens posts it cannot fill, and a room runs at the ` +
-      'fraction of its posts that are crewed, so it is a cut sold as an upgrade');
-  } else {
-    ok(`the ${cuts.length} rank${cuts.length === 1 ? '' : 's'} that cut a short-handed room's ` +
-      `output (${cuts.map((l) => `${l}→${l + 1}`).join(', ')}) are never recommended`);
-  }
+  if (!looked) fail('fixture problem: no staffed room to rank up');
+  else if (worse.length) fail(`short-handed, these ranks make a room worse: ${worse.join(', ')}`);
+  else ok(`all ${looked} ranks tried make a short-handed room better`);
 }
 
 // ---- 80. the wall the silo cannot see -------------------------------------
@@ -7388,7 +7016,7 @@ const ERRAND_ROOM = {
 // posted, idle, open posts — and none of them can answer "will waiting fix
 // this". `labourForecast` is the number that can.
 {
-  const store = newStore(0x10B0);
+  const store = inPeace(newStore(0x10B0));
   const s = store.state;
   const f = labourForecast(s);
 
@@ -7653,15 +7281,23 @@ const ERRAND_ROOM = {
   // Reached by playing it out rather than by contriving it — take the parts
   // away, which every repair wants and a dig does not, and then restore whatever
   // is still affordable until nothing is.
+  // Not before level 20: the first hours are for lighting rooms, and telling
+  // somebody to strip out what they have just opened is the wrong lesson.
   const broke = store.state;
+  const early = rank(broke, 'hideouts');
+  for (let n = BAL.silo.startExcavatedFloors + 7; n <= BAL.directives.hideoutFromFloor; n++) {
+    store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: n, outcome: {}, manifest: manifestFor(n) });
+  }
   broke.resources.parts = 0;
   for (let guard = 0; guard < 40; guard++) {
     const next = rank(broke, 'restore');
     if (!next) break;
     store.dispatchAll(repair(broke, next.roomId));
   }
+  broke.resources.scrap = 0;
   const den = rank(broke, 'hideouts');
   const stillDigs = rank(broke, 'excavate');
+  if (early) fail(`a silo on level ${BAL.silo.startExcavatedFloors + 6} is told "${early.text}"`);
   if (rank(broke, 'restore')) {
     fail('fixture problem: the silo can still afford to restore something, so stripping is not yet the answer');
   } else if (hideouts(broke).length < 10) {
@@ -7753,7 +7389,7 @@ const ERRAND_ROOM = {
   const s = store.state;
   const game = new Game(store);
   store.dispatchAll(autoAssign(s));
-  for (let n = BAL.silo.startExcavatedFloors + 1; n <= BAL.silo.startExcavatedFloors + 8; n++) {
+  for (let n = BAL.silo.startExcavatedFloors + 1; n <= BAL.directives.hideoutFromFloor; n++) {
     store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: n, outcome: {}, manifest: manifestFor(n) });
   }
   game.runDays(2);
@@ -7779,23 +7415,17 @@ const ERRAND_ROOM = {
     store.dispatchAll(demolish(s, d.roomId));
   }
 
-  // Bunks and shelves, and nothing else. Written as the design claim rather
-  // than as "nothing with a post in it", which was the first attempt and was
-  // worthless: an Airlock has no staff and produces nothing — what it gives the
-  // silo is a *provision* — so the assertion sailed through a run that named
-  // `airlock` and `suit_bay` among the four rooms it offered up.
-  const FILLER = new Set(['storage_depot', 'residences']);
-  const wrong = [...new Set(named)].filter((t) => !FILLER.has(t));
-  // And the invariant underneath it, which holds whatever the filler list says:
-  // whatever was stripped, the silo still has one of its kind somewhere.
+  // What it names can be anything the silo has no use for, since a room can be
+  // built again. What it may not do is take the last of a kind, or the way
+  // outside, whose rooms earn nothing the ranking can see.
+  const wrong = [...new Set(named)].filter((t) => ['airlock', 'suit_bay'].includes(t));
   const lost = [...new Set(named)].filter(
     (t) => !Object.values(s.silo.rooms).some((r) => r.type === t)
   );
   if (!named.length) {
-    fail('eight levels opened and the strip order never fired, so nothing was tested');
+    fail('twenty levels opened and the strip order never fired, so nothing was tested');
   } else if (wrong.length) {
-    fail(`the silo was told to strip out ${wrong.join(', ')} — there is no construction, so that ` +
-      'capability is gone until another one is found behind a seal');
+    fail(`the silo was told to strip out ${wrong.join(', ')}, which is the way outside`);
   } else if (lost.length) {
     fail(`stripping left the silo with no ${lost.join(' and no ')} anywhere in the building`);
   } else {

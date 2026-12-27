@@ -8,60 +8,74 @@
 
 import { BAL } from '../../config/balance.js';
 import { getRoom, SKILLS } from '../../data/rooms.js';
-import { fullName, topSkill } from '../../sim/population.js';
+import { fullName, topSkill, readEnvironment } from '../../sim/population.js';
+import { moodOf, canPost } from '../../sim/people.js';
 import { employmentSummary, autoAssign, labourForecast } from '../../sim/jobs.js';
-import { facePortrait } from '../../render/portraits.js';
+import { canCall } from '../../sim/arrivals.js';
+import { describeCost } from '../../sim/build.js';
+import { face } from '../face.js';
 import { openCitizen } from '../citizenCard.js';
 import { el, clear, humanise, button, emptyState, toast, chip } from '../dom.js';
 
-const ROW_H = 56;
-const OVERSCAN = 6;
+const ROW_H = 64;
+const OVERSCAN = 4;
+
+/** Free to work and not working: what the Idle filter and sort both mean. */
+const isIdle = (c) => c.status === 'idle' && canPost(c).ok;
+const byName = (a, b) => fullName(a).localeCompare(fullName(b));
 
 const SORTS = [
-  { id: 'name', label: 'Name', fn: (a, b) => fullName(a).localeCompare(fullName(b)) },
-  { id: 'age', label: 'Age', fn: (a, b) => b.age - a.age },
-  { id: 'skill', label: 'Best skill', fn: (a, b) => topSkill(b).value - topSkill(a).value },
-  { id: 'health', label: 'Health', fn: (a, b) => a.health - b.health },
-  { id: 'morale', label: 'Morale', fn: (a, b) => a.morale - b.morale },
-  { id: 'rad', label: 'Radiation', fn: (a, b) => b.radiation - a.radiation },
+  { id: 'idle', label: 'Idle first', fn: (a, b) => isIdle(b) - isIdle(a) || topSkill(b).value - topSkill(a).value },
+  { id: 'unhappy', label: 'Unhappy first', fn: (a, b) => a.morale - b.morale },
+  { id: 'skill', label: 'Best at', fn: (a, b) => (b.skills[skill] || 0) - (a.skills[skill] || 0) },
+  { id: 'health', label: 'Hurt first', fn: (a, b) => a.health - b.health || b.radiation - a.radiation },
+  { id: 'age', label: 'Oldest', fn: (a, b) => b.age - a.age },
+  { id: 'name', label: 'Name', fn: byName },
 ];
 
 const FILTERS = [
   { id: 'all', label: 'All', fn: () => true },
-  { id: 'idle', label: 'Idle', fn: (c) => c.status === 'idle' && c.age >= BAL.citizens.workingAgeMin },
+  { id: 'pinned', label: 'Pinned', fn: (c) => !!c.pinned },
+  { id: 'idle', label: 'Idle', fn: isIdle },
+  { id: 'unhappy', label: 'Unhappy', fn: (c) => c.morale < BAL.people.unhappyBelow },
+  { id: 'hurt', label: 'Hurt', fn: (c) => c.health < 60 || c.radiation >= BAL.citizens.radiation.sicknessThreshold },
   { id: 'working', label: 'Posted', fn: (c) => c.status === 'working' },
-  { id: 'hurt', label: 'At risk', fn: (c) => c.health < 60 || c.radiation >= 30 || c.morale < 30 },
   { id: 'young', label: 'Children', fn: (c) => c.age < BAL.citizens.workingAgeMin },
-  { id: 'old', label: 'Ageing', fn: (c) => c.vitality < 60 },
 ];
 
-let sort = 'name';
+let sort = 'idle';
+let skill = SKILLS[0];
 let filter = 'all';
 let query = '';
+/** Where the list is scrolled to, so a rebuild draws the rows on screen. */
+let scrolledTo = 0;
 
 export const populationPanel = {
   id: 'population',
-  // One name. The button said PEOPLE, this said Residents, and the guide said
-  // "the roster" — three words for one panel, two of them only ever seen by
-  // someone who had already found it.
   title: 'People',
   nav: 'People',
   glyph: '☖',
   subtitle: (s) => `${s.citizenIds.length}`,
 
+  onOpen() {
+    scrolledTo = 0;
+  },
+
   render(state, shell) {
     const emp = employmentSummary(state);
+    const idle = state.citizenIds.filter((id) => isIdle(state.citizens[id])).length;
 
     const head = el(
       'div.roster-head',
       el(
         'div.roster-stats',
-        stat('Residents', state.citizenIds.length),
+        stat('People', state.citizenIds.length),
         stat('Posted', emp.working, emp.working > 0 ? 'good' : ''),
-        stat('Idle', emp.idle, emp.idle > 20 ? 'warn' : ''),
+        stat('Idle', idle, idle > 0 ? 'warn' : ''),
         stat('Open posts', emp.open, emp.open > 0 ? 'warn' : 'good')
       ),
       labourLine(state),
+      callRow(state, shell),
       el(
         'div.roster-controls',
         el('input.roster-search', {
@@ -79,11 +93,11 @@ export const populationPanel = {
         }),
         button('Auto-assign', {
           class: 'sm',
-          title: 'Fills open posts by skill. Ignores morale and who works well together — hand-tuning still beats it.',
+          title: 'Fills open posts by skill.',
           onclick: () => {
             const actions = autoAssign(state);
             if (!actions.length) {
-              toast('Nothing to assign.');
+              toast('No open post, or nobody free to fill it.');
               return;
             }
             shell.store.dispatchAll(actions);
@@ -92,24 +106,11 @@ export const populationPanel = {
           },
         })
       ),
-      el('div.chip-row', ...FILTERS.map((f) => filterChip(f, shell))),
-      el(
-        'div.chip-row',
-        el('span.chip-label', 'Sort'),
-        ...SORTS.map((s) =>
-          el(
-            'button.chip' + (sort === s.id ? '.warn' : ''),
-            {
-              type: 'button',
-              onclick: () => {
-                sort = s.id;
-                shell.renderPanel(true);
-              },
-            },
-            s.label
-          )
-        )
-      )
+      chips('Show', FILTERS, filter, (id) => { filter = id; }, shell),
+      chips('Sort', SORTS, sort, (id) => { sort = id; }, shell),
+      sort === 'skill'
+        ? chips('At', SKILLS.map((id) => ({ id, label: humanise(id) })), skill, (id) => { skill = id; }, shell)
+        : null
     );
 
     const body = el('div.panel-body.roster-body');
@@ -118,6 +119,7 @@ export const populationPanel = {
     body.appendChild(spacer);
     spacer.appendChild(viewport);
 
+    const env = readEnvironment(state);
     let list = [];
     function rebuild() {
       const f = FILTERS.find((x) => x.id === filter) || FILTERS[0];
@@ -126,20 +128,20 @@ export const populationPanel = {
       list = state.citizenIds
         .map((id) => state.citizens[id])
         .filter((c) => c && c.status !== 'dead' && f.fn(c) && (!q || fullName(c).toLowerCase().includes(q)))
-        .sort(s.fn);
+        .sort((a, b) => !!b.pinned - !!a.pinned || s.fn(a, b) || byName(a, b));
       spacer.style.height = `${list.length * ROW_H}px`;
       draw();
     }
 
     function draw() {
-      const top = body.scrollTop;
-      const height = body.clientHeight || 600;
+      const top = body.isConnected ? (scrolledTo = body.scrollTop) : scrolledTo;
+      const height = body.clientHeight || 700;
       const from = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
       const to = Math.min(list.length, Math.ceil((top + height) / ROW_H) + OVERSCAN);
       clear(viewport);
       viewport.style.transform = `translateY(${from * ROW_H}px)`;
       for (let i = from; i < to; i++) {
-        viewport.appendChild(rosterRow(state, list[i], shell));
+        viewport.appendChild(rosterRow(state, list[i], shell, env));
       }
       if (!list.length) {
         viewport.appendChild(emptyState(query ? `Nobody called "${query}".` : 'Nobody matches that filter.'));
@@ -148,102 +150,110 @@ export const populationPanel = {
 
     body.addEventListener('scroll', draw, { passive: true });
     rebuild();
-    requestAnimationFrame(draw);
 
     return el('div', { style: { display: 'contents' } }, head, body);
   },
 };
 
-function filterChip(f, shell) {
+function chips(label, list, active, pick, shell) {
   return el(
-    'button.chip' + (filter === f.id ? '.warn' : ''),
-    {
-      type: 'button',
-      onclick: () => {
-        filter = f.id;
-        shell.renderPanel(true);
-      },
-    },
-    f.label
-  );
-}
-
-function rosterRow(state, c, shell) {
-  const room = c.job ? state.silo.rooms[c.job.roomId] : null;
-  const def = room ? getRoom(room.type) : null;
-  const top = topSkill(c);
-
-  const flags = [];
-  if (c.radiation >= BAL.citizens.radiation.sicknessThreshold) flags.push(chip(`rad ${Math.round(c.radiation)}`, 'rad'));
-  else if (c.health < 50) flags.push(chip('hurt', 'bad'));
-  if (c.morale < 25) flags.push(chip('low morale', 'bad'));
-  if (c.status === 'idle' && c.age >= BAL.citizens.workingAgeMin) flags.push(chip('idle', 'warn'));
-  if (c.pregnantUntilDay != null) flags.push(chip('expecting', 'good'));
-
-  const portrait = facePortrait(c, 32, state);
-  portrait.className = 'portrait-sm';
-
-  return el(
-    'button.roster-row',
-    {
-      type: 'button',
-      onclick: () =>
-        openCitizen(shell.store, c.id, {
-          onOpenRoom: (roomId) => shell.onOpenRoom?.(roomId),
-          onAssign: () => shell.open('population'),
-        }),
-    },
-    portrait,
-    el(
-      'div.roster-main',
-      el('div.roster-name', fullName(c)),
+    'div.chip-row',
+    el('span.chip-label', label),
+    ...list.map((x) =>
       el(
-        'div.roster-sub',
-        def
-          ? `${def.name} · floor ${room.floor}`
-          : c.status === 'school'
-          ? 'In school'
-          : c.age < BAL.citizens.workingAgeMin
-          ? 'Child'
-          : 'Unassigned'
-      ),
-      flags.length ? el('div.roster-flags', ...flags) : null
-    ),
-    el(
-      'div.roster-right',
-      el('div.roster-age.mono', Math.floor(c.age)),
-      el('div.roster-skill', `${humanise(top.skill).slice(0, 4)} ${Math.round(top.value)}`)
+        'button.chip' + (x.id === active ? '.warn' : ''),
+        {
+          type: 'button',
+          'aria-pressed': x.id === active ? 'true' : 'false',
+          onclick: () => {
+            pick(x.id);
+            scrolledTo = 0;
+            shell.renderPanel(true);
+            shell.host?.querySelector('.roster-body')?.scrollTo(0, 0);
+          },
+        },
+        x.label
+      )
     )
   );
 }
 
+/** Where they are and what they are doing, in three or four words. */
+function whereabouts(state, c) {
+  const room = c.job ? state.silo.rooms[c.job.roomId] : null;
+  if (c.status === 'expedition') return 'Outside';
+  if (c.status === 'imprisoned') return 'In holding';
+  if (room) return `${getRoom(room.type)?.name || 'Room'}, floor ${room.floor}`;
+  if (c.squadId != null) return state.military.squads[c.squadId]?.name || 'On guard';
+  if (c.status === 'school') return 'In school';
+  return c.age < BAL.citizens.workingAgeMin ? 'Child' : 'No post';
+}
+
+function rosterRow(state, c, shell, env) {
+  const mood = moodOf(state, c, env);
+  // Sorted by mood, the row says why. Any other time it says where.
+  const sad = c.morale < BAL.people.unhappyBelow;
+  const why = sort === 'unhappy' || filter === 'unhappy';
+  const shown = sort === 'skill' ? { skill, value: c.skills[skill] || 0 } : topSkill(c);
+
+  const flags = [];
+  if (c.radiation >= BAL.citizens.radiation.sicknessThreshold) flags.push(chip(`rad ${Math.round(c.radiation)}`, 'rad'));
+  if (c.health < 50) flags.push(chip('hurt', 'bad'));
+  if (sad && !why) flags.push(chip(mood.word, 'bad'));
+  if (c.pregnantUntilDay != null) flags.push(chip('expecting', 'good'));
+
+  return el(
+    'button.roster-row' + (c.pinned ? '.pinned' : ''),
+    { type: 'button', onclick: () => openCitizen(shell.store, c.id, { shell }) },
+    face(c, state, 'portrait-sm'),
+    el(
+      'div.roster-main',
+      el(
+        'div.roster-line',
+        el('div.roster-name', c.pinned ? el('span.roster-star', '★') : null, fullName(c)),
+        ...flags
+      ),
+      el(
+        'div.roster-sub' + (why && sad ? '.low' : !why && isIdle(c) ? '.idle' : ''),
+        why ? `${cap(mood.word)}: ${mood.reason}` : whereabouts(state, c)
+      )
+    ),
+    el(
+      'div.roster-right',
+      el('div.roster-age.mono', c.age < BAL.citizens.workingAgeMin ? '' : Math.round(shown.value)),
+      el('div.roster-skill', c.age < BAL.citizens.workingAgeMin ? `age ${Math.floor(c.age)}` : humanise(shown.skill))
+    )
+  );
+}
+
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+
 /**
- * When the next pair of hands arrives.
- *
- * The four counters above this are all the state right now, and the number
- * that actually decides what a silo can do is not in them: how many people are
- * of working age, against how many posts there are to stand in. Measured over
- * 500 days, that first number goes 42 at day 50, 40 at 150, 38 at 250 —
- * falling — while the second goes 45 to 81, and it only turns around at about
- * day 300 when the first children born in play come of age. A birth is not a
- * worker for sixteen years and a year is twelve days, so the wall is 192 days
- * long and nothing anywhere said it existed.
- *
- * It is the same information the four counters were reaching for and could not
- * give: "Open posts 26" says the silo is short and says nothing about whether
- * waiting will fix it. See `labourForecast`.
+ * Hands against posts, and when the next pair comes of age. "Open posts 26"
+ * says the silo is short; this says whether waiting will fix it.
  */
 function labourLine(state) {
   const f = labourForecast(state);
   const tight = f.posts > f.adults;
   const when = f.nextInDays == null
     ? 'Nobody comes of age from here.'
-    : `Next of age in ${f.nextInDays} day${f.nextInDays === 1 ? '' : 's'}` +
+    : `Next one in ${f.nextInDays} day${f.nextInDays === 1 ? '' : 's'}` +
       (f.comingWithinYear > 1 ? `, ${f.comingWithinYear} within the year.` : '.');
   return el(
     'div.labour' + (tight ? '.tight' : ''),
-    el('span.labour-head', `${f.adults} of working age for ${f.posts} post${f.posts === 1 ? '' : 's'}`),
+    `${f.adults} of working age for ${f.posts} post${f.posts === 1 ? '' : 's'}. `,
     el('span.labour-when', when)
+  );
+}
+
+/** Asking for people over the radio. Hidden until there is a radio to ask on. */
+function callRow(state, shell) {
+  const check = canCall(state);
+  if (!check.ok && /Crew a Radio/.test(check.reason)) return null;
+  return el(
+    'div.call-row',
+    el('div', el('b', 'Call for settlers'), el('small', check.ok ? `Costs ${describeCost(check.cost)}` : check.reason)),
+    button('Call', { class: 'primary sm', disabled: !check.ok, onclick: () => shell.doCall() })
   );
 }
 

@@ -28,7 +28,7 @@ import { registerCoreReducers } from '../src/core/reducers.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { streamFor } from '../src/core/rng.js';
 import { simulateDay, canShore, shoreFloor, shoreCost, strainedFloors } from '../src/sim/build.js';
-import { topDirective, directives } from '../src/sim/directives.js';
+import { directives } from '../src/sim/directives.js';
 import { BAL } from '../src/config/balance.js';
 
 const failures = [];

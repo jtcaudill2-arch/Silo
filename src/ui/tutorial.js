@@ -1,61 +1,30 @@
 /**
- * tutorial.js — the guided first session.
+ * tutorial.js — the guided first session: the machinery. Steps live in
+ * data/tutorial.js.
  *
- * The handover note used to be the whole tutorial: seven screens of prose, and
- * then the player was on their own in front of nine panels. This replaces most
- * of it. The silo now points at the control it wants, says one sentence about
- * it, and waits — and nothing advances until the player actually does the
- * thing. Steps live in `data/tutorial.js`; this file is only the machinery.
- *
- * Five rules it is built around:
- *
- *   1. It never intercepts a tap. The whole overlay is `pointer-events: none`
- *      except the Skip button, so every step is completed on the real control,
- *      not on a copy of it drawn over the top. A guide that eats input is a
- *      guide that has to be got out of the way, and a player who wants to
- *      ignore it can simply play.
- *   2. It advances on evidence, never on a timer. A step finishes when a
- *      pointer press-and-release lands on the target, or when a predicate on
- *      game state says the thing is done — a room now standing, a panel now
- *      open. That is also what makes it honest about the game's own pace: a
- *      building takes shifts, and the guide does not pretend otherwise.
- *   3. It re-anchors every frame. Panels rebuild themselves twice a second and
- *      replace every node in them, the cross-section scrolls, and the phone
- *      rotates; the spotlight is recomputed from the target's live rect rather
- *      than positioned once and trusted.
- *   4. It follows the player back. Cancelling a placement or closing a panel
- *      undoes the step before it, so the guide steps back too rather than
- *      pointing at a control that is no longer there.
- *   5. It never covers what it is talking about. The chrome in `KEEP_CLEAR` —
- *      the clock, the counters, the standing order and the shift report — is a
- *      floor the card sits under, not space it may borrow. Half the guide
- *      points at a target that is most of the screen, and "outside" a target
- *      that tall is the chrome.
- *
- * The current step index is persisted in `flags.tutorialStep`, so a reload in
- * the middle resumes in the middle; -1 means finished or skipped, and is never
- * shown again — except from Settings ⚙, which sets it back to 0. A run started
- * with `persist: false` writes no flag at all: that is the one-card alert
- * coach, which is offered in memory and only to somebody who has just finished
- * the guide. Sodium amber throughout — toxin green means radiation in this
- * game and nothing else, least of all "look here".
+ *   1. It never intercepts a tap. The overlay is `pointer-events: none` except
+ *      Skip, so every step is completed on the real control.
+ *   2. It advances on evidence, never on a timer.
+ *   3. It re-anchors every frame. Panels rebuild and the cross-section scrolls,
+ *      so the ring is recomputed from the target's live rect.
+ *   4. It never covers what it is talking about. The chrome in `KEEP_CLEAR` is
+ *      a floor the card sits under, not space it may borrow.
+ *   5. It owns the clock while it is up. The silo stands still while the player
+ *      reads, and runs fast through the one wait there is, so nobody's first
+ *      minutes are spent watching a bar.
  */
 
 import { el } from './dom.js';
 import { TUTORIAL } from '../data/tutorial.js';
-import { topDirective } from '../sim/directives.js';
+import { SLOT_W, FLOOR_H } from '../render/canvas.js';
 
 /** Persisted step index meaning "finished or skipped; never again". */
 export const TUTORIAL_DONE = -1;
 
 /** Predicates and target lookups are cheap but not free; 10Hz is plenty. */
 const EVAL_MS = 96;
-/**
- * How long a step is safe from its own `back` rule after being entered. A tap
- * completes on pointerup and the click that opens the panel lands after it, so
- * without this a slow press would step forward and immediately back again.
- */
-const BACK_GRACE_MS = 800;
+/** How fast the silo runs through a wait the guide has sent the player into. */
+const FAST = 12;
 /** A press that travels further than this was a drag, not a tap. */
 const TAP_SLOP = 12;
 /** Attempts to scroll a step's control into view, per step. See `resolve`. */
@@ -63,38 +32,10 @@ const SCROLL_TRIES = 4;
 
 const GAP = 10; // between the spotlight and the card
 const EDGE = 8; // between the card and the edge of the screen
-const BOTTOM_SAFE = 62; // the navbar, plus air — the card never sits on it
+const BOTTOM_SAFE = 114; // the navbar and the dock over it, plus air: the card never sits on either
 
-/**
- * Chrome the card is never allowed to sit on.
- *
- * This is not politeness. The first step of the guide targets `#stage`, which
- * is 634px of a 844px screen: there is no room outside it on either side, and
- * the card used to resolve that by going "above" — which on a full-height
- * target is not empty space, it is the clock, the counters and the standing
- * order. Measured on the first frame of a new game, the card covered 79% of
- * `#directive`, one screen after the cold open said "there is a standing order
- * across the top of the screen".
- *
- * The target of the current step is exempt — a card pointing at the standing
- * order is allowed to be near the standing order, and the geometry below puts
- * it under rather than over it anyway. That is also why `#resource-strip` is
- * named as well as the `#topbar` it sits in: a step that points at one counter
- * exempts the topbar, and the strip still has to be readable.
- */
-const KEEP_CLEAR = ['#topbar', '#resource-strip', '#directive', '#change-line'];
-
-/*
- * There used to be a `when` gate here: a step could declare that it was about
- * something not on screen yet, wait twelve seconds for it, and stand aside if
- * it never came. One step ever used it — the shift report — and waiting was
- * the wrong answer for it. The bar needs a shift that had something to report,
- * which for the room the guide has just had the player order means the shift
- * it comes online: measured, cycle 3, four and a half minutes at 1×. Twelve
- * seconds was never going to reach it and four minutes of a card on the screen
- * is not a guide. It is a one-card coach now (`REPORT_COACH`), fired the shift
- * the line first appears, so nothing here has to guess how long to wait.
- */
+/** Chrome the card is never allowed to sit on, unless it is the target. */
+const KEEP_CLEAR = ['#topbar', '#resource-strip', '#directive', '#goal-chip', '#change-line'];
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
@@ -104,6 +45,8 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
  * @param {object} opts
  * @param {object} opts.store   the game store
  * @param {object} opts.shell   the UI shell (placement state, panels)
+ * @param {object} [opts.loop]  the clock, held while the guide is up
+ * @param {object} [opts.renderer]  for steps that point at the cross-section
  * @param {object[]} [opts.steps]
  * @param {boolean} [opts.alreadySeen]  true when this save had already read the
  *        handover before this build existed. A silo on day 200 does not get
@@ -124,6 +67,8 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export function startTutorial({
   store,
   shell,
+  loop,
+  renderer,
   steps = TUTORIAL,
   alreadySeen = false,
   onPersist,
@@ -146,10 +91,9 @@ export function startTutorial({
   let alive = true;
   let raf = 0;
   let lastEval = 0;
-  let lastTick = 0;
-  let enteredAt = 0;
   let mark = null;
-  let current = null; // the resolved target element
+  let current = null; // the resolved target: an element, or a rect on the canvas
+  let fast = null; // is the clock being run through a wait
   let tapped = false;
   let scrollTries = 0;
   let press = null; // { x, y } of a pointerdown inside the target
@@ -158,7 +102,7 @@ export function startTutorial({
 
   // ---- furniture ---------------------------------------------------------
   const pulse = el('i.tut-pulse');
-  const spot = el('div.tut-spot', { 'aria-hidden': 'true' }, pulse);
+  const spot = el('div.tut-spot.off', { 'aria-hidden': 'true' }, pulse);
   const caret = el('i.tut-caret');
   const eyebrow = el('div.tut-eyebrow');
   const copy = el('div.tut-copy');
@@ -232,19 +176,11 @@ export function startTutorial({
   function tick(t) {
     if (!alive) return;
     raf = requestAnimationFrame(tick);
-    const dt = lastTick ? t - lastTick : 0;
-    lastTick = t;
-
     // A report, a dialog or the ending owns the screen while it is up. Nothing
-    // that happens behind one is an answer to the step in front of the player,
-    // and one of them is actively misread: the returning-player report stops
-    // the clock, which is precisely what the clock step watches for. That step
-    // would complete unseen, and then hand the silo back at 1× from behind a
-    // modal that had deliberately paused it. So the guide stops thinking, and
-    // the time does not count against any step's grace period either.
-    if (document.querySelector('.modal-scrim')) {
-      enteredAt += dt;
+    // that happens behind one is an answer to the step in front of the player.
+    if (blocked()) {
       lastEval = t;
+      drive(false); // and never fast behind something being read
       anchor();
       return;
     }
@@ -253,7 +189,7 @@ export function startTutorial({
       lastEval = t;
       // A step change resolves a different target, so re-run once it has moved
       // rather than spending a frame pointing at the last step's control.
-      for (let i = 0; i < 3 && alive && evaluate(t); i++);
+      for (let i = 0; i < 3 && alive && evaluate(); i++);
     }
     if (alive) anchor();
   }
@@ -267,9 +203,9 @@ export function startTutorial({
    * cannot see failing. A broken step reports itself once and gets out of the
    * way; the silo is not held up by its own tutorial.
    */
-  function evaluate(now) {
+  function evaluate() {
     try {
-      return evaluateStep(now);
+      return evaluateStep();
     } catch (err) {
       console.warn('[tutorial] step "%s" failed; ending the guide.', steps[index]?.id, err);
       finish();
@@ -277,37 +213,59 @@ export function startTutorial({
     }
   }
 
-  function evaluateStep(now) {
+  function context() {
+    return { state: store.state, store, shell, mark, el: null, roomRect };
+  }
+
+  /** Where a room is on the screen right now. */
+  function roomRect(room) {
+    if (!renderer || !room) return null;
+    const c = renderer.canvas.getBoundingClientRect();
+    const left = c.left + renderer.w / 2 + (room.slot * SLOT_W - renderer.camX) * renderer.scale;
+    const top = c.top + ((room.floor - 1) * FLOOR_H - renderer.camY) * renderer.scale;
+    const width = room.width * SLOT_W * renderer.scale;
+    const height = FLOOR_H * renderer.scale;
+    return { left, top, width, height, right: left + width, bottom: top + height };
+  }
+
+  /** Hold the clock while the player reads; run it through a wait. */
+  function drive(on) {
+    if (!loop || on === fast) return;
+    fast = on;
+    loop.hold('guide', !on);
+    loop.setSpeed(on ? FAST : store.state.settings.speed ?? 1);
+  }
+
+  function evaluateStep() {
     const step = steps[index];
     if (!step) return false;
-    const state = store.state;
-
-    let directive;
-    const ctx = {
-      state,
-      shell,
-      mark,
-      el: null,
-      get directive() {
-        if (directive === undefined) directive = safeDirective(state);
-        return directive;
-      },
-    };
+    const ctx = context();
     current = resolve(step.target, ctx);
     ctx.el = current;
+    const close = wayOut(step);
+    drive(!close && !!step.fast?.(ctx));
 
     if (tapped) {
       tapped = false;
-      return complete(ctx);
+      return advance();
     }
-    // `done` before `back`, always: finishing a step and undoing the one before
-    // it can look identical for an instant — placement ends both ways.
-    if (step.done?.(ctx)) return complete(ctx);
-    if (index > 0 && now - enteredAt > BACK_GRACE_MS && step.back?.(ctx)) {
-      enter(index - 1);
-      return true;
+    if (step.done?.(ctx)) return advance();
+    if (close) {
+      current = close;
+      return paint({ copy: 'Close this first, then carry on.' }, ctx);
     }
     return paint(step, ctx);
+  }
+
+  /** A panel or a room's card over the thing being pointed at: the way out of it. */
+  function wayOut(step) {
+    if (!persist) return null;
+    if (!step?.overModal && document.querySelector('.modal-scrim')) return modalClose();
+    return visibleRect(current) ? null : document.querySelector('#panel-host:not([hidden]) .panel-close');
+  }
+
+  function modalClose() {
+    return [...document.querySelectorAll('.modal-foot .btn')].find((b) => b.textContent === 'Close') || null;
   }
 
   /** Write the step's sentence, if it has changed. */
@@ -321,15 +279,24 @@ export function startTutorial({
     return false;
   }
 
+  /** Something else owns the screen, and the step in front of it does not mind. */
+  function blocked() {
+    if (document.querySelector('.decision, .battle, .report-wrap, .goal-board')) return true;
+    if (steps[index]?.overModal || !document.querySelector('.modal-scrim')) return false;
+    return !(persist && modalClose());
+  }
+
   function anchor() {
     // A dialog, a report or the ending owns the screen while it is up, and the
     // player has to deal with it before anything here means anything. Every one
     // of them lays a scrim over the game, so one query catches the lot.
-    if (document.querySelector('.modal-scrim')) {
+    if (blocked()) {
       if (!root.hidden) root.hidden = true;
       return;
     }
     if (root.hidden) root.hidden = false;
+    // The cross-section scrolls under a ring that is only a rectangle.
+    if (current && !current.nodeType) current = wayOut(steps[index]) || resolve(steps[index]?.target, context());
 
     if (!measured) measured = { w: card.offsetWidth, h: card.offsetHeight };
     const vw = window.innerWidth;
@@ -396,7 +363,6 @@ export function startTutorial({
 
   function enter(n, initial = false) {
     index = n;
-    enteredAt = performance.now();
     tapped = false;
     press = null;
     current = null;
@@ -404,7 +370,7 @@ export function startTutorial({
     lastCopy = '';
     measured = null;
     const step = steps[index];
-    mark = step?.mark ? step.mark({ state: store.state, shell }) : null;
+    mark = step?.mark ? step.mark(context()) : null;
     // "1 of 1" is not a position, it is an apology. A single-card run — the
     // alert coach — says what it is and shows no dots.
     eyebrow.textContent =
@@ -421,20 +387,7 @@ export function startTutorial({
     if (persist && (!initial || store.state.flags.tutorialStep !== index)) {
       store.dispatch({ type: 'FLAG_SET', flags: { tutorialStep: index } });
     }
-  }
-
-  /**
-   * The step is done. `after` runs here and nowhere else — not on `back`, not
-   * on skip — so a step that changed something on the player's behalf only
-   * puts it back when the player actually finished the step.
-   */
-  function complete(ctx) {
-    try {
-      steps[index]?.after?.(ctx);
-    } catch (err) {
-      console.warn('[tutorial] step "%s" could not tidy up:', steps[index]?.id, err);
-    }
-    return advance();
+    step?.enter?.(context());
   }
 
   function advance() {
@@ -457,6 +410,10 @@ export function startTutorial({
     window.removeEventListener('orientationchange', onResize);
     root.replaceChildren();
     root.hidden = true;
+    if (loop) {
+      loop.hold('guide', false);
+      loop.setSpeed(store.state.settings.speed ?? 1);
+    }
     if (persist) {
       store.dispatch({ type: 'FLAG_SET', flags: { tutorialStep: TUTORIAL_DONE } });
       onPersist?.();
@@ -490,7 +447,7 @@ export function startTutorial({
     for (const sel of KEEP_CLEAR) {
       const node = document.querySelector(sel);
       if (!node || node.hidden || !node.getClientRects().length) continue;
-      if (target && (node === target || node.contains(target) || target.contains(node))) continue;
+      if (target?.nodeType && (node === target || node.contains(target) || target.contains(node))) continue;
       top = Math.max(top, node.getBoundingClientRect().bottom + GAP);
     }
     return top;
@@ -505,8 +462,8 @@ export function startTutorial({
    * at that point is the only answer that survives that.
    */
   function visibleRect(node) {
-    if (!node || !node.isConnected) return null;
-    const r = node.getBoundingClientRect();
+    if (!node || (node.nodeType && !node.isConnected)) return null;
+    const r = node.nodeType ? node.getBoundingClientRect() : node;
     if (r.width < 1 || r.height < 1) return null;
     if (r.bottom <= 0 || r.right <= 0 || r.top >= window.innerHeight || r.left >= window.innerWidth) {
       return null;
@@ -514,7 +471,7 @@ export function startTutorial({
     const x = clamp(r.left + r.width / 2, 1, window.innerWidth - 1);
     const y = clamp(r.top + r.height / 2, 1, window.innerHeight - 1);
     const hit = document.elementFromPoint(x, y);
-    if (!hit || !(hit === node || node.contains(hit))) return null;
+    if (!hit || !(node.nodeType ? node.contains(hit) : hit === renderer.canvas)) return null;
     return r;
   }
 
@@ -529,7 +486,7 @@ export function startTutorial({
       // A handful of attempts on entering the step, and then it stops. A guide
       // that kept scrolling the list back would be taking the panel off the
       // player every time they looked at something else in it.
-      if (node && scrollTries < SCROLL_TRIES && !visibleRect(node)) {
+      if (node?.nodeType && scrollTries < SCROLL_TRIES && !visibleRect(node)) {
         scrollTries++;
         node.scrollIntoView({ block: 'center', inline: 'nearest' });
       }
@@ -550,23 +507,14 @@ export function startTutorial({
    */
   function inTarget(node) {
     if (!node) return false;
-    if (current?.isConnected && (current === node || current.contains(node))) return true;
+    if (current?.isConnected && current.contains(node)) return true;
     const target = steps[index]?.target;
     return typeof target === 'string' && !!node.closest?.(target);
   }
 
 }
 
-/** The live standing order, or null. Never allowed to break the guide. */
-function safeDirective(state) {
-  try {
-    return topDirective(state);
-  } catch {
-    return null;
-  }
-}
-
-/** Write geometry only when it has actually moved — this runs every frame. */
+/** Write geometry only when it has actually moved: this runs every frame. */
 function setBox(node, x, y, w, h) {
   const last = node.__box || (node.__box = {});
   if (last.x !== x) node.style.left = (last.x = x) + 'px';

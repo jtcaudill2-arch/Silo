@@ -20,7 +20,7 @@ import { LOOT, getItem } from '../data/items.js';
 import { getRoom } from '../data/rooms.js';
 import { fullName, makeCitizen } from './population.js';
 import { effects as researchEffects } from './research.js';
-import { rollEnemyForce, resolve as resolveCombat, applyResolution, ammoAppetite, averageSuitStat } from './combat.js';
+import { rollEnemyForce, resolve as resolveCombat, applyResolution, ammoAppetite, averageSuitStat, odds } from './combat.js';
 import { squadMembers, readiness, lootGear } from './military.js';
 import { isConquestRun, resolveRun as resolveConquestRun, canLaunchRun, accumulate } from './conquest.js';
 import { doctrineMod } from './doctrine.js';
@@ -154,7 +154,7 @@ export function launch(state, squadId, bandKey, opts = {}) {
       type: 'LOG',
       entry: {
         kind: 'expedition',
-        text: `${sq.name} went out through the airlock — ${members.length} bodies, ${band.name}, back in ${band.travelDays} days.`,
+        text: `${sq.name} went out through the airlock: ${members.length} people, ${band.name}, back in ${band.travelDays} day${band.travelDays === 1 ? '' : 's'}.`,
       },
     },
   ];
@@ -202,15 +202,22 @@ export function launchConquest(state, squadId, siloId) {
 
 // -------------------------------------------------------------- resolution ---
 
+const NOBODY_LEFT = 'There was nobody left to carry anything home.';
+
 /**
  * Resolve an expedition, deterministically, from its id. Safe to call at any
  * time on or after the return day; the result never depends on when.
+ *
+ * `results` lets a player fight part of it: a map of battleId to a result that
+ * has already been played. Every battle on the run comes back in `fights`, in
+ * order, so the caller can resolve once, play the first fight it has no result
+ * for, and resolve again. Everything before a given fight is the same each time.
  */
-export function resolveExpedition(state, expedition) {
+export function resolveExpedition(state, expedition, { results = {} } = {}) {
   // A run with a target silo and a purpose that is not salvage is a conquest
   // sortie, and none of what follows applies to it: no wasteland encounter
   // table, no loot, no artifacts, no recruits. sim/conquest.js owns it.
-  if (isConquestRun(expedition)) return resolveConquestRun(state, expedition);
+  if (isConquestRun(expedition)) return resolveConquestRun(state, expedition, { results });
 
   const seed = state.meta.seed;
   const band = getBand(expedition.band);
@@ -222,6 +229,9 @@ export function resolveExpedition(state, expedition) {
   const loot = {};
   const artifacts = {};
   const recruits = [];
+  const fights = [];
+  const asks = [];
+  const mood = { morale: 0, combat: 0 }; // what the choices did to them, settled once at home
 
   // Snapshot the squad as it left. Anyone who somehow died at home in the
   // meantime is simply not out there.
@@ -236,6 +246,7 @@ export function resolveExpedition(state, expedition) {
         { type: 'LOG', entry: { kind: 'expedition', text: 'The expedition never reported in. Nobody came back.' } },
       ],
       journal: ['Nobody came back.'],
+      fights: [],
     };
   }
 
@@ -280,19 +291,21 @@ export function resolveExpedition(state, expedition) {
   // below.
   let fightDays = 0;
   const dayCount = Math.max(1, Math.round(travelDays));
-  for (let day = 0; day < dayCount; day++) {
+  for (let day = 0; day < dayCount && roster.length; day++) {
     const rng = streamFor(seed, 'expedition-day', expedition.id, day);
-    const pool = poolFor(expedition.band, state.clock.day);
+    const pool = poolFor(expedition.band, expedition.launchDay ?? state.clock.day);
     const enc = rng.weighted(pool, (e) => e.weight);
     if (!enc) continue;
 
-    journal.push(`— Day ${day + 1} —`);
+    journal.push(`Day ${day + 1}`);
     journal.push(enc.text);
 
     const ctx = {
       state, rng, expedition, band, bi, roster, journal, loot, artifacts,
-      recruits, actions, casualties, day, hurt,
+      recruits, actions, casualties, day, hurt, results, fights, mood,
     };
+    // Something the player can be asked about: see questionsDue below.
+    if (enc.choices) asks.push({ day, on: clockDay(expedition, day), enc: enc.id });
 
     switch (enc.type) {
       case 'combat': {
@@ -306,7 +319,7 @@ export function resolveExpedition(state, expedition) {
             if (i >= 0) roster.splice(i, 1);
           }
           if (!roster.length) {
-            journal.push('There was nobody left to carry anything home.');
+            journal.push(NOBODY_LEFT);
             // Their kit does not come home either, and nothing here has to
             // arrange that. CITIZEN_DIE hands a dead citizen's gear back to
             // the rack — right for a death in a corridor, wrong for one four
@@ -330,9 +343,14 @@ export function resolveExpedition(state, expedition) {
       }
       case 'scavenge':
         radAccrued += runScavenge(ctx, enc);
+        extraDays += ctx.extraDays || 0;
         break;
       case 'survivor':
         runSurvivor(ctx, enc);
+        if (!roster.length) {
+          journal.push('There was nobody left to carry anything home.');
+          day = dayCount;
+        }
         break;
       case 'hazard': {
         const dmg = enc.suitDamage || 0;
@@ -361,6 +379,7 @@ export function resolveExpedition(state, expedition) {
         runMoral(ctx, enc);
         break;
     }
+    if (!roster.length) break;
   }
 
   // ---- radiation from time outside ----------------------------------------
@@ -382,7 +401,24 @@ export function resolveExpedition(state, expedition) {
 
   // ---- home ----------------------------------------------------------------
   const survivors = roster.slice();
+  if (!survivors.length) {
+    // Nobody to carry it. What was found out there stays out there.
+    for (const k of Object.keys(loot)) delete loot[k];
+    for (const k of Object.keys(artifacts)) delete artifacts[k];
+    recruits.length = 0;
+    for (let i = actions.length - 1; i >= 0; i--) if (actions[i].type === 'GEAR_CRAFT') actions.splice(i, 1);
+  }
   const radEach = Math.round(radAccrued);
+
+  // Nobody left to carry it: what they had picked up stays where they fell.
+  if (!survivors.length) {
+    for (const bag of [loot, artifacts]) for (const k of Object.keys(bag)) delete bag[k];
+    recruits.length = 0;
+    const lost = ['GEAR_CRAFT', 'MAP_REVEAL', 'SILO_DISCOVER', 'RESOURCE_DELTA'];
+    const kept = actions.filter((a) => !lost.includes(a.type) && !(a.type === 'STAT_BUMP' && a.stats.intel));
+    actions.splice(0, actions.length, ...kept);
+    if (!journal.includes(NOBODY_LEFT)) journal.push(NOBODY_LEFT);
+  }
 
   // Unfired ammunition comes back.
   //
@@ -428,6 +464,14 @@ export function resolveExpedition(state, expedition) {
       .map(([id, v]) => (v.rad ? { id, health: v.health, radiation: v.radiation } : { id, health: v.health }));
     if (patches.length) actions.push({ type: 'CITIZENS_PATCH', patches });
   }
+  if (mood.morale || mood.combat) {
+    const patches = survivors.map((id) => state.citizens[id]).filter(Boolean).map((c) => ({
+      id: c.id,
+      morale: Math.max(0, Math.min(100, c.morale + mood.morale)),
+      skills: { ...c.skills, combat: Math.min(100, (c.skills.combat || 0) + mood.combat) },
+    }));
+    if (patches.length) actions.push({ type: 'CITIZENS_PATCH', patches });
+  }
 
   actions.push({
     type: 'EXPEDITION_RESOLVE',
@@ -442,10 +486,30 @@ export function resolveExpedition(state, expedition) {
     journal,
   });
 
-  return { actions, journal, survivors, casualties, loot, artifacts, radiation: radEach };
+  return { actions, journal, survivors, casualties, loot, artifacts, radiation: radEach, fights, asks };
 }
 
 // ------------------------------------------------------- encounter runners ---
+
+/** The day on the silo's clock that day `n` of a run lands on. */
+const clockDay = (expedition, n) => (expedition.launchDay ?? 0) + n + 1;
+
+/** What the player told them to do here, or null when it was left to the squad. */
+const told = (ctx, enc) => enc.choices?.find((c) => c.id === ctx.expedition.choices?.[ctx.day]) || null;
+
+/** One battle on the run: played already, or resolved here. Recorded either way. */
+function fight(ctx, battleId, enemy, opts, intro) {
+  const memberIds = ctx.roster.slice();
+  // On the day it happens, not the day it is worked out: the same fight has to
+  // come out the same whether it is resolved as it lands or on the way home.
+  const day = clockDay(ctx.expedition, ctx.day);
+  opts = { ...opts, day };
+  const res = ctx.results[battleId] ||
+    resolveCombat(ctx.state, memberIds, enemy, { battleId, ...opts });
+  const health = Object.fromEntries([...ctx.hurt].map(([id, v]) => [id, v.health]));
+  ctx.fights.push({ battleId, memberIds, enemy, opts, res, intro, day, health, place: ctx.band.key });
+  return res;
+}
 
 function runCombat(ctx, enc, suitIntegrity) {
   const { state, rng, expedition, bi, roster, journal, actions } = ctx;
@@ -454,17 +518,16 @@ function runCombat(ctx, enc, suitIntegrity) {
 
   const enemy = rollEnemyForce(rng, def, {
     bandIndex: bi,
-    dayIndex: state.clock.day,
+    dayIndex: expedition.launchDay ?? state.clock.day,
     sizeScale: 0.6 + roster.length / 12,
   });
 
-  const res = resolveCombat(state, roster, enemy, {
-    battleId: `${expedition.id}:${ctx.day}`,
+  const res = fight(ctx, `${expedition.id}:${ctx.day}`, enemy, {
     leaderId: expedition.leaderId,
     ambush: def.ambush ? -def.ambush : rng.float(-0.2, 0.3),
     terrain: rng.float(-0.3, 0.3),
     suitIntegrity,
-  });
+  }, enc.text);
 
   journal.push(...res.log);
   // Everything except the wounds; see `hurt` in resolveExpedition.
@@ -501,9 +564,8 @@ function rollDrops(ctx, def) {
 
 function runScavenge(ctx, enc) {
   const { rng, journal } = ctx;
-  // The squad chooses on the player's standing orders; without a UI decision
-  // in flight, they take the middle option unless the run is going badly.
-  const choice = pickScavengeChoice(rng, enc, ctx);
+  const choice = told(ctx, enc) || pickScavengeChoice(rng, enc, ctx);
+  sideEffects(ctx, choice);
   journal.push(`They ${choice.label.toLowerCase()}.`);
 
   if (choice.riskCollapse && rng.chance(choice.riskCollapse)) {
@@ -539,12 +601,11 @@ function runSurvivor(ctx, enc) {
   if (rng.chance(enc.trapChance ?? 0.1)) {
     journal.push('It was bait. They were waiting in the building behind.');
     const def = getEnemy('dust_runners');
-    const enemy = rollEnemyForce(rng, def, { bandIndex: ctx.bi, dayIndex: state.clock.day, sizeScale: 0.7 });
-    const res = resolveCombat(state, ctx.roster, enemy, {
-      battleId: `${ctx.expedition.id}:trap:${ctx.day}`,
+    const enemy = rollEnemyForce(rng, def, { bandIndex: ctx.bi, dayIndex: ctx.expedition.launchDay ?? state.clock.day, sizeScale: 0.7 });
+    const res = fight(ctx, `${ctx.expedition.id}:trap:${ctx.day}`, enemy, {
       leaderId: ctx.expedition.leaderId,
       ambush: -0.5,
-    });
+    }, 'It was bait. They were waiting in the building behind.');
     journal.push(...res.log);
     for (const a of applyResolution(state, res, { context: 'expedition' })) {
       if (a.type === 'CITIZENS_PATCH') { accumulate(ctx.hurt, a.patches, state); continue; }
@@ -614,25 +675,28 @@ function runMoral(ctx, enc) {
   // high-Order silo behaves decently, a desperate one does not.
   const order = state.order.value;
   const idx = order > 60 ? 0 : order > 35 ? 1 : choices.length - 1;
-  const choice = choices[Math.min(idx, choices.length - 1)];
-  journal.push(`Standing orders: ${choice.label.toLowerCase()}.`);
+  const given = told(ctx, enc);
+  const choice = given || choices[Math.min(idx, choices.length - 1)];
+  journal.push(`${given ? 'Your orders' : 'Standing orders'}: ${choice.label.toLowerCase()}.`);
 
   if (choice.cost) {
     const deltas = {};
     for (const [k, v] of Object.entries(choice.cost)) deltas[k] = -v;
     actions.push({ type: 'RESOURCE_DELTA', deltas });
   }
-  if (choice.chits) actions.push({ type: 'RESOURCE_DELTA', deltas: { chits: choice.chits } });
+  sideEffects(ctx, choice);
   if (choice.order) actions.push({ type: 'ORDER_DELTA', amount: choice.order, reason: 'a decision on the surface' });
   if (choice.reputation) {
     actions.push({ type: 'SILO_REPUTATION', siloId: choice.reputation.silo, amount: choice.reputation.amount });
   }
   if (choice.recruit && rng.chance(choice.recruit)) {
     const rng2 = streamFor(state.meta.seed, 'moral-recruit', ctx.expedition.id, ctx.day);
-    const recruit = makeCitizen(rng2, { age: rng2.float(14, 50), origin: 'survivor', radiation: rng2.int(0, 20) });
-    recruit.history.push({ day: state.clock.day, text: 'Taken in from the wasteland.' });
-    ctx.recruits.push(recruit);
-    journal.push(`${fullName(recruit)} walked back with them.`);
+    for (const [from, to] of choice.party || [[14, 50]]) {
+      const recruit = makeCitizen(rng2, { age: rng2.float(from, to), origin: 'survivor', radiation: rng2.int(0, 20) });
+      recruit.history.push({ day: state.clock.day, text: 'Taken in from the wasteland.' });
+      ctx.recruits.push(recruit);
+      journal.push(`${fullName(recruit)} walked back with them.`);
+    }
   }
   if (choice.morale) {
     journal.push(
@@ -641,6 +705,20 @@ function runMoral(ctx, enc) {
         : 'It was the right call and everyone knew it.'
     );
   }
+}
+
+/** The parts of a choice that are not loot, a dose or a recruit. */
+function sideEffects(ctx, choice) {
+  const { actions, journal } = ctx;
+  if (choice.timeCost) ctx.extraDays = (ctx.extraDays || 0) + choice.timeCost;
+  if (choice.chits) actions.push({ type: 'RESOURCE_DELTA', deltas: { chits: choice.chits } });
+  if (choice.intel) {
+    const points = BAL.incidents.intelResearch * choice.intel;
+    actions.push({ type: 'STAT_BUMP', stats: { intel: choice.intel } }, { type: 'RESEARCH_POINTS', amount: points });
+    journal.push(`What they learned went to the Laboratory. ${points} research.`);
+  }
+  ctx.mood.morale += choice.morale || 0;
+  ctx.mood.combat += choice.hardens || 0;
 }
 
 // --------------------------------------------------------------- loot ---
@@ -685,13 +763,58 @@ function addLoot(ctx, tier, mult, bias, artifactBonus = 0) {
 
 // ------------------------------------------------------------------ daily ---
 
-/** Resolve every expedition whose return day has arrived. */
-export function simulateDay(state) {
-  const actions = [];
+/** Runs that are due home today and are not standing about waiting for an answer. */
+export function dueExpeditions(state) {
+  return state.expeditions.active.filter((e) => !e.resolved && state.clock.day >= e.returnDay && !waiting(state, e));
+}
+
+/** Has this squad asked something that still has time to be answered? */
+export function waiting(state, exp) {
+  return (state.decisions?.open || []).some(
+    (d) => d.kind === 'road' && d.data.exp === exp.id && state.clock.day < d.until
+  );
+}
+
+/**
+ * Choices that have come up on the road and nobody has been asked about yet:
+ * [{exp, day, enc}]. A run with no answer behaves as the squad would have.
+ */
+export function questionsDue(state) {
+  const out = [];
+  for (const exp of state.expeditions.active) {
+    if (exp.resolved || isConquestRun(exp) || waiting(state, exp)) continue;
+    const { asks = [] } = resolveExpedition(state, exp, { results: exp.results || {} });
+    const ask = asks.find((a) => a.on === state.clock.day && exp.choices?.[a.day] === undefined);
+    if (ask) out.push({ exp: exp.id, day: ask.day, enc: ask.enc });
+  }
+  return out;
+}
+
+/**
+ * The next battle a player should be asked about: the first on any run whose
+ * day has come and which has not been played yet.
+ */
+export function nextFight(state) {
   for (const exp of state.expeditions.active) {
     if (exp.resolved) continue;
-    if (state.clock.day < exp.returnDay) continue;
-    const { actions: a } = resolveExpedition(state, exp);
+    const results = exp.results || {};
+    const { fights } = resolveExpedition(state, exp, { results });
+    // In order: what happens after an unplayed fight is a guess until it is
+    // played, because who is left to fight the next one depends on it.
+    const fight = (fights || []).find((f) => !results[f.battleId]);
+    if (fight && state.clock.day >= fight.day) return { expedition: exp, fight };
+  }
+  return null;
+}
+
+/**
+ * Resolve every expedition whose return day has arrived. Battles the player
+ * fought are already on the run; anything else is resolved here.
+ */
+export function simulateDay(state) {
+  const actions = [];
+  for (const exp of dueExpeditions(state)) {
+    const { actions: a } = resolveExpedition(state, exp, { results: exp.results || {} });
     actions.push(...a);
   }
   return actions;
@@ -724,27 +847,18 @@ export function riskPreview(state, squadId, bandKey) {
   const ready = readiness(state, squadId);
   const bi = bandIndex(bandKey);
 
-  // Rough expected threat for the band, from the encounter pool.
-  const pool = poolFor(bandKey, state.clock.day).filter((e) => e.type === 'combat');
+  // The resolver's own arithmetic against an average party of each thing that
+  // walks this band, so weapons, armour and ammunition count here exactly as
+  // much as they will out there.
+  const pool = poolFor(bandKey, state.clock.day).filter((e) => e.type === 'combat' && getEnemy(e.enemy));
   const totalW = pool.reduce((a, e) => a + e.weight, 0) || 1;
-  const expectedThreat = pool.reduce((a, e) => {
+  const ids = members.map((c) => c.id);
+  const ratio = pool.reduce((a, e) => {
     const def = getEnemy(e.enemy);
-    if (!def) return a;
-    const mid = (def.count[0] + def.count[1]) / 2;
-    return a + (e.weight / totalW) * def.power * mid;
+    const count = Math.max(1, Math.round(((def.count[0] + def.count[1]) / 2) * (0.6 + ids.length / 12)));
+    const enemy = { def, count, power: def.power * count, human: def.human };
+    return a + (e.weight / totalW) * odds(state, ids, enemy, { leaderId: state.military.squads[squadId]?.leaderId ?? ids[0] });
   }, 0);
-
-  const ours = members.reduce(
-    (a, c) =>
-      a +
-      (c.stats.str * BAL.combat.weights.str +
-        c.stats.agi * BAL.combat.weights.agi +
-        (c.skills.combat || 0) * BAL.combat.weights.combat) *
-        (c.health / 100),
-    0
-  );
-
-  const ratio = ours / Math.max(1, expectedThreat);
   const lo = ratio * BAL.combat.rollClamp[0];
   const hi = ratio * BAL.combat.rollClamp[1];
 
@@ -824,4 +938,4 @@ function verdictFor(lo, hi) {
   return 'They are not coming back. Do not send them.';
 }
 
-export default { launch, canLaunch, resolveExpedition, simulateDay, riskPreview, homeCost, airlockCapacity };
+export default { launch, canLaunch, resolveExpedition, simulateDay, questionsDue, riskPreview, homeCost, airlockCapacity };

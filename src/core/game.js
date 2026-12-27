@@ -11,8 +11,8 @@ import { Loop } from './loop.js';
 import { emit } from './events.js';
 import * as economy from '../sim/economy.js';
 import * as jobs from '../sim/jobs.js';
+import { layoutFactor } from '../sim/layout.js';
 import * as population from '../sim/population.js';
-import { caretakerDay } from '../sim/caretaker.js';
 import * as research from '../sim/research.js';
 import * as build from '../sim/build.js';
 import * as military from '../sim/military.js';
@@ -22,6 +22,14 @@ import * as raid from '../sim/raid.js';
 import * as diplomacy from '../sim/diplomacy.js';
 import * as order from '../sim/order.js';
 import * as events from '../sim/events.js';
+import * as decisions from '../sim/decisions.js';
+import * as arrivals from '../sim/arrivals.js';
+import * as occupied from '../sim/occupied.js';
+import * as sorties from '../sim/sorties.js';
+import * as rivals from '../sim/rivals.js';
+import * as goals from '../sim/goals.js';
+import { resolve as resolveCombat } from '../sim/combat.js';
+import { planCost } from '../sim/battle.js';
 import { streamFor } from './rng.js';
 import { digOutcome } from '../sim/dig.js';
 import { manifestFor } from '../data/sections.js';
@@ -38,13 +46,19 @@ export class Game {
       onCycle: (c) => this.cycle(c),
       onDay: (d) => this.day(d),
       onFrame: (dt, simDt) => this.frame(dt, simDt),
-      onSpill: (n) => this.spill(n),
     });
     this.loop.setTick(store.state.clock.tick);
     this.ctx = { jobSkillFor: jobs.jobSkillFor };
     population.setRoomDefLookup(getRoom);
     world.setRefugeeFactory(population.makeCitizen);
     this.frameHooks = new Set();
+    /**
+     * Set by the UI: `(battle) => Promise<{res, plan}>`. While it is set, a
+     * battle stops the clock and is handed to the player; without it — every
+     * headless run — battles resolve on the spot exactly as they always did.
+     */
+    this.battleHandler = null;
+    this.battling = null;
   }
 
   get state() {
@@ -53,9 +67,17 @@ export class Game {
 
   start() {
     this.loop.start();
+    // A battle that was on the screen when the app was closed is still there.
+    this.playBattles();
   }
   stop() {
     this.loop.stop();
+  }
+  /** Put a different silo in the slot. The clock goes with it. */
+  reset(state) {
+    this.store.replace(state);
+    this.loop.setTick(state.clock.tick);
+    this.loop.accumulator = 0;
   }
   setSpeed(m) {
     this.loop.setSpeed(m);
@@ -84,6 +106,7 @@ export class Game {
     store.dispatchAll(research.simulateCycle(this.state));
     store.dispatchAll(military.simulateCycle(this.state));
     this.advanceConstruction(cycleNo);
+    store.dispatchAll(goals.check(this.state));
 
     emit('cycle', cycleNo);
   }
@@ -98,20 +121,114 @@ export class Game {
     // Expeditions resolve on their scheduled return day from a stream seeded
     // on the expedition id, so the result is identical whether the player
     // watched it or slept through it (spec §3.4).
-    store.dispatchAll(expedition.simulateDay(this.state));
+    //
+    // With a player present both wait for `playBattles`, at the end of the day.
+    if (!this.battleHandler) store.dispatchAll(expedition.simulateDay(this.state));
     store.dispatchAll(world.simulateDay(this.state));
     // After the world, so a raid queued today gets its grace day before this
     // looks at it, and before events so the day's alert reads in order.
-    store.dispatchAll(raid.simulateDay(this.state));
+    if (!this.battleHandler) store.dispatchAll(raid.simulateDay(this.state));
     store.dispatchAll(diplomacy.simulateTick(this.state));
     this.resolveWorldEvents(dayNo);
     this.syncRadioTier();
     this.dailyOrder();
     store.dispatchAll(order.simulateDay(this.state));
     store.dispatchAll(events.simulateDay(this.state));
+    // Old questions lapse before new ones are asked.
+    store.dispatchAll(decisions.simulateDay(this.state));
+    store.dispatchAll(arrivals.simulateDay(this.state));
+    store.dispatchAll(rivals.simulateDay(this.state));
+    // Fought before the day's tidying, which calls off anybody who never went.
+    if (!this.battleHandler) this.fightUnwatched();
+    store.dispatchAll(sorties.simulateDay(this.state));
+    store.dispatchAll(occupied.simulateDay(this.state));
+    store.dispatchAll(goals.simulateDay(this.state));
     this.checkRunway();
     this.checkFailure();
     emit('day', dayNo);
+    this.playBattles();
+  }
+
+  /** The battle waiting to be fought, and how to record its result. */
+  nextBattle() {
+    const state = this.state;
+    const fight = raid.raidFight(state);
+    if (fight) {
+      return {
+        ...fight,
+        kind: 'raid',
+        intro: `${fight.attacker} is at the airlock.`,
+        place: 'airlock',
+        health: {},
+        settle: (res) => this.store.dispatchAll(raid.settleRaid(state, fight, res)),
+      };
+    }
+    // Sorties and level clearances: ordered by the player, fought at once.
+    for (const source of [sorties, occupied]) {
+      const f = source.nextFight(state);
+      if (f) return { health: {}, ...f, settle: (res) => this.store.dispatchAll(source.settleFight(state, f, res)) };
+    }
+    const out = expedition.nextFight(state);
+    if (!out) return null;
+    const { expedition: exp, fight: f } = out;
+    return {
+      ...f,
+      kind: exp.target ? 'siege' : 'expedition',
+      squad: state.military.squads[exp.squadId]?.name || 'The squad',
+      settle: (res) =>
+        this.store.dispatch({ type: 'EXPEDITION_FOUGHT', id: exp.id, battleId: f.battleId, result: res }),
+    };
+  }
+
+  /** Sorties and clearances with nobody at the screen: settled on the spot. */
+  fightUnwatched() {
+    for (const source of [sorties, occupied]) {
+      for (let f = source.nextFight(this.state), n = 0; f && n < 20; f = source.nextFight(this.state), n++) {
+        const res = resolveCombat(this.state, f.memberIds, f.enemy, { battleId: f.battleId, ...f.opts });
+        this.store.dispatchAll(source.settleFight(this.state, f, res));
+      }
+    }
+  }
+
+  /**
+   * Hand every battle that is due to the player, one at a time, with the clock
+   * held; then bring home the runs that were waiting on one.
+   */
+  playBattles() {
+    if (!this.battleHandler) return null;
+    if (!this.battling) {
+      this.battling = this.runBattles().finally(() => {
+        this.battling = null;
+        this.loop.hold('battle', false);
+      });
+    }
+    return this.battling;
+  }
+
+  async runBattles() {
+    for (let battle = this.nextBattle(); battle; battle = this.nextBattle()) {
+      this.loop.hold('battle', true);
+      let played = null;
+      try {
+        played = await this.battleHandler(battle);
+      } catch (err) {
+        // A broken screen must not leave the silo stuck at the same battle.
+        console.error('[battle] the screen failed; resolving without it:', err);
+      }
+      const cost = planCost(played?.plan);
+      if (Object.keys(cost).length) {
+        const deltas = Object.fromEntries(Object.entries(cost).map(([k, v]) => [k, -v]));
+        this.store.dispatch({ type: 'RESOURCE_DELTA', deltas });
+      }
+      battle.settle(
+        played?.res ||
+          (battle.memberIds.length
+            ? resolveCombat(this.state, battle.memberIds, battle.enemy, { battleId: battle.battleId, ...battle.opts })
+            : null)
+      );
+    }
+    this.store.dispatchAll(expedition.simulateDay(this.state));
+    this.checkFailure();
   }
 
   /**
@@ -187,7 +304,7 @@ export class Game {
     // every producing room with it, and the tanks are empty three days later.
     const wornWarned = state.flags.wornWarned || {};
     const nextWorn = { ...wornWarned };
-    for (const room of Object.values(state.silo.rooms)) {
+    for (const room of economy.runningRooms(state)) {
       if (room.buildingUntilCycle && state.clock.cycle < room.buildingUntilCycle) continue;
       const def = getRoom(room.type);
       const band =
@@ -208,8 +325,7 @@ export class Game {
             band === 'critical'
               ? `${where} is at ${Math.round(room.condition)} and close to failing outright. ` +
                 'Repair it or plan to do without it.'
-              : `${where} is wearing out — condition ${Math.round(room.condition)}. ` +
-                'Maintenance crews slow this down; they do not stop it.',
+              : `${where} is wearing out. It is at ${Math.round(room.condition)} of 100, and repairs cost less now than later.`,
           // Where it is, carried as data rather than left in the prose for
           // the UI to parse back out. The log makes an entry with a floor on
           // it tappable, and it takes the cross-section there.
@@ -276,40 +392,6 @@ export class Game {
   }
 
   /**
-   * One game day resolved in a single coarse step, for offline catch-up.
-   * Deliberately routes through the same day() as live play so the two paths
-   * can't drift apart — only the economy is averaged.
-   */
-  coarseDay() {
-    const store = this.store;
-    const tick = this.state.clock.tick + TIME.ticksPerDay;
-    const clock = Loop.clockFromTick(tick);
-
-    store.dispatch({
-      type: 'CLOCK_SET',
-      emit: false,
-      clock: { tick, cycle: clock.cycle, day: clock.day, year: clock.year, shift: clock.shift },
-    });
-    this.loop.setTick(tick);
-
-    // Somebody keeps the pumps running while nobody is watching.
-    //
-    // A game day is twelve real minutes, so a weekend away is sixty game days
-    // with no player in them. Measured before this line existed: a silo whose
-    // life-support rooms were standing uncrewed when the player closed the app
-    // was extinct inside twenty days, all three seeds, cause of death
-    // dehydration fifty times over. A silo of forty-eight people does not die
-    // of thirst next to a working pump because the mayor is asleep.
-    //
-    // Deliberately only on the coarse path, which is only ever reached from
-    // catch-up: while the player is watching, crewing is their job.
-    store.dispatchAll(caretakerDay(this.state));
-    store.dispatchAll(economy.simulateDayCoarse(this.state, this.ctx));
-    this.advanceConstruction(clock.cycle);
-    this.day(clock.day);
-  }
-
-  /**
    * The Order drift + the pressures that feed it. This is the economic half,
    * which the economy needs from day one so shortages actually bite; the
    * political half — policies, crime, investigations, uprisings — is in
@@ -331,7 +413,7 @@ export class Game {
 
     for (const room of Object.values(state.silo.rooms)) {
       const def = getRoom(room.type);
-      if (def?.provides.order && room.powered) delta += O.sheriffBonusPerLevel * room.level;
+      if (def?.provides.order && room.powered) delta += O.sheriffBonusPerLevel * room.level * layoutFactor(state, room);
     }
 
     this.store.dispatch({ type: 'ORDER_DELTA', amount: delta, emit: false });
@@ -361,7 +443,10 @@ export class Game {
 
   /** Radio range follows research; the world tick reads it. */
   syncRadioTier() {
-    const tier = research.effects(this.state).radioTier || 0;
+    // A working Radio Room reaches the near silos with nothing researched.
+    const room = Object.values(this.state.silo.rooms)
+      .some((r) => getRoom(r.type)?.provides?.radio && economy.inService(r) && r.powered);
+    const tier = Math.max(research.effects(this.state).radioTier || 0, room ? 1 : 0);
     if (tier > (this.state.world.radioTier || 0)) {
       this.store.dispatch({ type: 'RADIO_TIER', tier });
     }
@@ -389,10 +474,13 @@ export class Game {
         floor: dig.floor,
         outcome,
         manifest: manifestFor(dig.floor),
+        occupied: occupied.rollOccupants(this.state, dig.floor),
       });
+      this.store.dispatchAll(occupied.announce(this.state, dig.floor));
     }
     for (const id of Object.keys(this.state.silo.rooms)) {
       const room = this.state.silo.rooms[id];
+      if (!room) continue; // joined to the one beside it a moment ago
       if (room.buildingUntilCycle && cycleNo >= room.buildingUntilCycle) {
         this.store.dispatch({ type: 'ROOM_PATCH', id, patch: { buildingUntilCycle: 0 } });
         const def = getRoom(room.type);
@@ -404,6 +492,7 @@ export class Game {
             data: { floor: room.floor, roomId: id },
           },
         });
+        this.store.dispatchAll(build.joinNeighbours(this.state, id));
       }
       if (room.upgradingUntilCycle && cycleNo >= room.upgradingUntilCycle) {
         this.store.dispatch({
@@ -411,6 +500,7 @@ export class Game {
           id,
           patch: { upgradingUntilCycle: 0, level: Math.min(BAL.silo.upgrade.maxLevel, room.level + 1) },
         });
+        this.store.dispatchAll(build.joinNeighbours(this.state, id));
       }
     }
   }
@@ -440,12 +530,6 @@ export class Game {
   onFrame(fn) {
     this.frameHooks.add(fn);
     return () => this.frameHooks.delete(fn);
-  }
-
-  spill(cycles) {
-    // The loop fell far enough behind that draining inline would lock the
-    // frame. Hand it to the coarse path instead.
-    emit('spill', cycles);
   }
 
   // --------------------------------------------------- headless driving --

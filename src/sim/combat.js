@@ -23,6 +23,7 @@ import { getItem, SUITS } from '../data/items.js';
 import { fullName } from './population.js';
 import { traitMod } from '../data/traits.js';
 import { effects as researchEffects } from './research.js';
+import { planMods } from './battle.js';
 
 const C = BAL.combat;
 
@@ -211,7 +212,7 @@ export function rollEnemyForce(rng, enemyDef, { bandIndex = 0, dayIndex = 0, siz
  * @returns {object} { outcome, ratio, casualties, injuries, loot, log, gearLost }
  */
 export function resolve(state, memberIds, enemy, opts = {}) {
-  const rng = streamFor(state.meta.seed, 'combat', opts.battleId ?? 'battle', state.clock.day);
+  const rng = streamFor(state.meta.seed, 'combat', opts.battleId ?? 'battle', opts.day ?? state.clock.day);
   const members = memberIds.map((id) => state.citizens[id]).filter((c) => c && c.status !== 'dead');
   const log = [];
 
@@ -220,52 +221,27 @@ export function resolve(state, memberIds, enemy, opts = {}) {
   }
 
   const leader = opts.leaderId != null ? state.citizens[opts.leaderId] : members[0];
-  const lb = leaderBonus(leader);
   // Normally what is in the armoury at home. `ammoFactorOverride` is for a
   // fight where that is the wrong question: a squad five floors inside
   // somebody else's silo is carrying what it carried in, and the stores back
   // home are irrelevant to it. See sim/conquest.js, the hold stage.
   const af = opts.ammoFactorOverride ?? ammoFactor(state, members);
 
-  // ---- our effective power ----------------------------------------------
-  const powers = members.map((c) => ({
-    c,
-    p: unitPower(state, c, {
-      ammoFactor: af, leaderBonus: lb, partySize: members.length, mutant: enemy.def ? !enemy.def.human : false,
-    }),
-  }));
-  let squadPower = powers.reduce((a, b) => a + b.p, 0);
+  // The player's plan, if there was a player. Null for every headless fight,
+  // and null changes nothing below.
+  const plan = planMods(opts.plan, enemy);
 
-  const avgMorale = members.reduce((a, c) => a + c.morale, 0) / members.length;
-  const moraleMod = C.moraleModBase + (avgMorale / 100) * C.moraleModRange +
-    traitMod(members.map((m) => m.traits).flat(), 'squadMorale') / 100;
-  const sizeMod = 1 + Math.log2(Math.max(1, members.length)) * C.sizeModPerLog2;
-
-  const ambush = opts.ambush ?? 0; // -1 (ambushed) .. +1 (ambushing)
-  const ambushMod = 1 + ambush * C.ambushSwing;
-  const terrainMod = 1 + (opts.terrain ?? 0) * C.terrainSwing;
-  const suitMod = opts.suitIntegrity !== undefined
-    ? C.suitIntegrityMin + (1 - C.suitIntegrityMin) * (opts.suitIntegrity / 100)
-    : 1;
+  const { powers, strength } = ourStrength(state, members, enemy, { ...opts, leader, ammo: af, plan });
 
   const roll = rng.gaussianClamped(C.rollMean, C.rollSd, C.rollClamp[0], C.rollClamp[1]);
-  const effectiveOurs = squadPower * moraleMod * sizeMod * ambushMod * terrainMod * suitMod * roll;
+  const effectiveOurs = strength * roll;
 
   // ---- theirs -------------------------------------------------------------
-  let theirPower = enemy.power;
-  if (enemy.modifier?.incomingMult) theirPower /= enemy.modifier.incomingMult; // carapace = harder to hurt
-  // A Hulk is immune to weapons below tier 3 (spec §11). What gets through is
-  // the weapon's own `pierce`, not its rank: the Slag Autogun is a tier-4
-  // piece that pierces 3, so it out-hits a Mag Rifle everywhere except in
-  // front of the one thing that needs punching through.
-  if (enemy.def?.minWeaponTier) {
-    const best = bestPierce(state, members);
-    if (best < enemy.def.minWeaponTier) {
-      theirPower *= 3.5;
-      log.push(
-        `Nothing the squad is carrying will go through it. Pierce ${enemy.def.minWeaponTier} or nothing.`
-      );
-    }
+  const theirPower = theirStrength(state, members, enemy);
+  if (enemy.def?.minWeaponTier && bestPierce(state, members) < enemy.def.minWeaponTier) {
+    log.push(
+      `Nothing the squad is carrying will go through it. Pierce ${enemy.def.minWeaponTier} or nothing.`
+    );
   }
   const theirRoll = rng.gaussianClamped(C.rollMean, C.rollSd, C.rollClamp[0], C.rollClamp[1]);
   const effectiveTheirs = Math.max(0.001, theirPower * theirRoll);
@@ -274,7 +250,7 @@ export function resolve(state, memberIds, enemy, opts = {}) {
   const outcome = C.outcomes.find((o) => ratio >= o.min) || C.outcomes[C.outcomes.length - 1];
 
   // ---- casualties, weighted inversely to unit power -----------------------
-  const casFraction = rng.float(outcome.cas[0], outcome.cas[1]);
+  const casFraction = rng.float(outcome.cas[0], outcome.cas[1]) * (plan?.losses ?? 1);
   let casCount = Math.round(members.length * casFraction);
   // Raiders break rather than fight to the last, which caps how bad it gets.
   if (enemy.human && outcome.win) casCount = Math.min(casCount, Math.ceil(members.length * C.raiderFleeLossFraction));
@@ -285,10 +261,22 @@ export function resolve(state, memberIds, enemy, opts = {}) {
   for (let i = 0; i < casCount; i++) {
     if (!pool.length) break;
     // Weak members die first, but roll it — it must not be deterministic.
-    const pick = rng.weighted(pool, (u) => Math.pow(1 / Math.max(0.2, u.p), C.casualtyWeightExponent));
+    const pick = rng.weighted(pool, (u) =>
+      Math.pow(1 / Math.max(0.2, u.p), C.casualtyWeightExponent) *
+      (plan ? (plan.front.has(u.c.id) ? BAL.battle.frontRisk : BAL.battle.backRisk) : 1));
     if (!pick) break;
     casualties.push(pick.c);
     pool.splice(pool.indexOf(pick), 1);
+  }
+
+  // A medkit is a chance that somebody who went down gets back up. They go
+  // back in the pool, so they come home wounded like everybody else.
+  const saved = [];
+  for (let i = 0; i < (plan?.medkits ?? 0) && casualties.length; i++) {
+    if (!rng.chance(BAL.battle.medkitSaveChance)) continue;
+    const c = casualties.pop();
+    saved.push(c.id);
+    pool.push(powers.find((u) => u.c === c));
   }
 
   // ---- survivors: injuries, traits, bleed, rad ----------------------------
@@ -329,22 +317,77 @@ export function resolve(state, memberIds, enemy, opts = {}) {
   }
 
   // ---- the log ------------------------------------------------------------
-  log.push(...writeCombatLog(rng, { members, casualties, enemy, outcome, ratio, leader, ammoFactor: af, ambush }));
+  log.push(...writeCombatLog(rng, { members, casualties, enemy, outcome, ratio, leader, ammoFactor: af, ambush: opts.ambush ?? 0 }));
 
   return {
     outcome,
     ratio,
     casualties: casualties.map((c) => c.id),
     injuries,
-    loot: outcome.loot,
+    loot: outcome.loot * (plan?.loot ?? 1),
     gearLost,
     log,
+    saved,
+    matchup: plan?.matchup ?? 0,
     captured:
       outcome.captureRisk && enemy.def?.takesPrisoners && rng.chance(outcome.captureRisk)
         ? rng.sample(casualties.map((c) => c.id), 1)
         : [],
     enemyKilled: Math.round(enemy.count * Math.min(1, ratio * 0.7)),
   };
+}
+
+/**
+ * What a side is worth before the dice. Shared by the resolver and by the odds
+ * the plan screen shows, so the two cannot drift apart.
+ */
+function ourStrength(state, members, enemy, opts) {
+  const lb = leaderBonus(opts.leader);
+  const powers = members.map((c) => ({
+    c,
+    p: unitPower(state, c, {
+      ammoFactor: opts.ammo, leaderBonus: lb, partySize: members.length,
+      mutant: enemy.def ? !enemy.def.human : false,
+    }) * (opts.plan?.front.has(c.id) ? BAL.battle.frontPower : 1),
+  }));
+  const total = powers.reduce((a, b) => a + b.p, 0);
+
+  const avgMorale = members.reduce((a, c) => a + c.morale, 0) / members.length;
+  const moraleMod = C.moraleModBase + (avgMorale / 100) * C.moraleModRange +
+    traitMod(members.map((m) => m.traits).flat(), 'squadMorale') / 100;
+  const sizeMod = 1 + Math.log2(Math.max(1, members.length)) * C.sizeModPerLog2;
+  const ambushMod = 1 + (opts.ambush ?? 0) * C.ambushSwing; // -1 ambushed .. +1 ambushing
+  const terrainMod = 1 + (opts.terrain ?? 0) * C.terrainSwing;
+  const suitMod = opts.suitIntegrity !== undefined
+    ? C.suitIntegrityMin + (1 - C.suitIntegrityMin) * (opts.suitIntegrity / 100)
+    : 1;
+  return {
+    powers,
+    strength: total * moraleMod * sizeMod * ambushMod * terrainMod * suitMod * (opts.plan?.power ?? 1),
+  };
+}
+
+function theirStrength(state, members, enemy) {
+  let power = enemy.power;
+  if (enemy.modifier?.incomingMult) power /= enemy.modifier.incomingMult; // carapace = harder to hurt
+  // A Hulk is immune to weapons below tier 3 (spec §11). What gets through is
+  // the weapon's own `pierce`, not its rank.
+  if (enemy.def?.minWeaponTier && bestPierce(state, members) < enemy.def.minWeaponTier) power *= 3.5;
+  return power;
+}
+
+/**
+ * The odds as the player is allowed to know them: the same strengths with the
+ * two dice left out. Consumes no rng, so looking at a fight never changes it.
+ */
+export function odds(state, memberIds, enemy, opts = {}) {
+  const members = memberIds.map((id) => state.citizens[id]).filter((c) => c && c.status !== 'dead');
+  if (!members.length) return 0;
+  const leader = opts.leaderId != null ? state.citizens[opts.leaderId] : members[0];
+  const ammo = opts.ammoFactorOverride ?? ammoFactor(state, members);
+  const plan = planMods(opts.plan, enemy);
+  const { strength } = ourStrength(state, members, enemy, { ...opts, leader, ammo, plan });
+  return strength / Math.max(0.001, theirStrength(state, members, enemy));
 }
 
 /** The fraction of a wound this citizen's armour absorbs. Bare skin is 0. */
@@ -508,6 +551,7 @@ const LOSS_PLACE = {
   uprising: 'losses putting down an uprising',
   raid: 'losses defending the airlock',
   conquest: 'losses taking another silo',
+  clearance: 'losses clearing one of our own levels',
 };
 
 const DEATH_PLACE = {
@@ -515,6 +559,7 @@ const DEATH_PLACE = {
   uprising: 'was killed holding the admin floor.',
   raid: 'was killed holding the airlock.',
   conquest: 'was killed inside somebody else’s silo.',
+  clearance: 'was killed clearing one of our own levels.',
 };
 
 export function applyResolution(state, res, { context = 'expedition', kiaKind = 'killed in action' } = {}) {
@@ -598,9 +643,10 @@ export function applyResolution(state, res, { context = 'expedition', kiaKind = 
 
   if (res.outcome.win) {
     actions.push({ type: 'ORDER_DELTA', amount: BAL.order.victoryBonus, reason: 'a victory' });
+    actions.push({ type: 'STAT_BUMP', stats: { fightsWon: 1 } });
   }
 
   return actions;
 }
 
-export default { resolve, unitPower, rollEnemyForce, applyResolution, ammoFactor, ammoAppetite };
+export default { resolve, odds, unitPower, rollEnemyForce, applyResolution, ammoFactor, ammoAppetite };

@@ -14,17 +14,23 @@ import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { siloDef, PLAYER_SILO_ID } from '../data/silos.js';
 import { effects as researchEffects } from './research.js';
+import { inService } from './economy.js';
+import { raise } from './decisions.js';
 
 const W = BAL.world;
+const V = BAL.rivals;
 
 /** Player strength, in the same 0-100 terms the world silos use. */
 export function playerPower(state) {
   const pop = state.citizenIds.length;
   let soldiers = 0;
   for (const id of state.military.squadIds) {
-    soldiers += state.military.squads[id]?.members.length || 0;
+    for (const cid of state.military.squads[id]?.members || []) {
+      if (state.citizens[cid] && state.citizens[cid].status !== 'dead') soldiers++;
+    }
   }
-  const rooms = Object.keys(state.silo.rooms).length;
+  // Rooms that are running. A sealed level full of dark ones is not wealth.
+  const rooms = Object.values(state.silo.rooms).filter(inService).length;
   const research = state.research.completed.length;
   return {
     military: clamp(soldiers * 4 + (researchEffects(state).weaponTier || 0) * 8, 0, 100),
@@ -35,66 +41,109 @@ export function playerPower(state) {
   };
 }
 
+// ---------------------------------------------------------- the table ---
+
+/** One number for a whole silo. The same sum for them and for you. */
+export function strengthOf(power) {
+  let total = 0;
+  for (const [k, w] of Object.entries(V.strength)) total += (power?.[k] || 0) * w;
+  return Math.round(total);
+}
+
+/**
+ * Every silo by strength, yours included, strongest first. Fallen ones go to
+ * the bottom; the one nobody has ever heard from is not on it.
+ */
+export function league(state) {
+  const rows = Object.values(state.world.silos)
+    .filter((s) => s.status !== 'unknown')
+    .map((s) => ({
+      id: s.id, name: s.name, me: false, known: !!s.known,
+      fallen: s.status === 'collapsed', held: s.contact === 'satellite',
+      strength: s.status === 'collapsed' ? 0 : strengthOf(s.power),
+    }));
+  rows.push({ id: PLAYER_SILO_ID, name: 'Silo 12', me: true, known: true, fallen: false, held: false, strength: strengthOf(playerPower(state)) });
+  rows.sort((a, b) => a.fallen - b.fallen || b.strength - a.strength || b.me - a.me || a.id - b.id);
+  let rank = 0;
+  for (const r of rows) r.rank = r.fallen ? null : ++rank;
+  return rows;
+}
+
+// ------------------------------------------------------------ the day ---
+
+const living = (s) => s.status !== 'collapsed' && s.status !== 'unknown';
+
+/** Where a silo is heading: a little past its table figure, and creeping up. */
+function ceilingOf(silo, key, day) {
+  const table = siloDef(silo.id)?.power?.[key] ?? silo.power[key];
+  return Math.min(100, table * V.growShare + day * V.ceilingPerDay);
+}
+
+function grow(silo, p, day) {
+  const D = silo.disposition || {};
+  const well = p.stability >= 30 ? 1 : -0.5; // a silo coming apart shrinks
+  const by = {
+    // Arms are bought, so a rich warlike silo arms fastest.
+    military: (V.military[0] + V.military[1] * (D.aggression || 0)) * (0.4 + p.economy / 100),
+    economy: V.economy[0] + V.economy[1] * (D.greed || 0),
+    population: V.population[0] + V.population[1] * (1 - (D.paranoia || 0)),
+  };
+  for (const [k, rate] of Object.entries(by)) {
+    const top = ceilingOf(silo, k, day);
+    p[k] = p[k] < top ? Math.min(top, Math.max(0, p[k] + rate * well)) : Math.max(top, p[k] - 0.1);
+  }
+}
+
 /**
  * One world day. Returns actions.
  *
- * Silos drift, collapse, and occasionally go to war with each other. Nothing
- * here consults the player unless the player is a party to it.
+ * The other silos grow by temperament, fight each other, win and lose outposts
+ * and sometimes go under. What they do about you is in sim/rivals.js.
  */
 export function simulateDay(state) {
   const actions = [];
   const day = state.clock.day;
   const rng = streamFor(state.meta.seed, 'world', day);
   const silos = Object.values(state.world.silos);
-
-  const patches = [];
   const transmissions = [];
 
+  // Worked out on copies, so a war settled today sees both sides as they are.
+  const next = new Map();
   for (const silo of silos) {
-    if (silo.status === 'collapsed' || silo.status === 'unknown') continue;
-
+    if (!living(silo)) continue;
     const p = { ...silo.power };
+    grow(silo, p, day);
 
-    // Population drifts on economy minus the cost of a standing army.
-    p.population = clamp(
-      p.population + (p.economy - p.military * W.militaryDriftWeight) / W.populationDriftDivisor,
-      0,
-      100
-    );
-
-    // Stability chases a target set by how well fed and how militarised the
-    // silo is, plus whatever happened to it recently.
     const target = clamp(p.economy * 0.6 + p.population * 0.2 + (100 - p.military) * 0.2, 0, 100);
     p.stability = clamp(p.stability + Math.sign(target - p.stability) * W.stabilityDrift, 0, 100);
-
-    // Economy follows population, slowly.
-    p.economy = clamp(p.economy + (p.population - p.economy) * 0.004, 0, 100);
-
-    // Wars drain both sides.
-    const atWar = (silo.treaties || []).some((t) => t.kind === 'war');
-    if (atWar) {
+    if ((silo.treaties || []).some((t) => t.kind === 'war' && t.with !== PLAYER_SILO_ID)) {
       p.stability = clamp(p.stability - W.warStabilityDrain, 0, 100);
       p.military = clamp(p.military - W.warMilitaryDrain, 0, 100);
     }
+    next.set(silo.id, { silo, p, holdings: silo.holdings ?? 2, falls: false });
+  }
 
-    // Status follows stability, and the label the player sees follows status.
-    let status = silo.status;
-    if (p.stability <= W.collapseAtStability) status = 'collapsed';
+  actions.push(...fightWars(state, day, next, transmissions));
+
+  let left = [...next.values()].filter((n) => !n.falls).length;
+  const patches = [];
+  for (const n of next.values()) {
+    const { silo, p } = n;
+    // There is always somebody left to trade with, or be afraid of.
+    if (!n.falls && p.stability <= W.collapseAtStability) {
+      if (left > V.minLiving) { n.falls = true; left--; } else p.stability = 1;
+    }
+    let status;
+    if (n.falls) status = 'collapsed';
     else if (p.stability < 30) status = 'struggling';
     else if (p.stability > 70 && p.economy > 60) status = 'thriving';
     else status = 'stable';
 
-    if (status === 'collapsed' && silo.status !== 'collapsed') {
-      actions.push(...collapseSilo(state, rng, silo));
-    } else if (status !== silo.status) {
-      transmissions.push({
-        day,
-        siloId: silo.id,
-        text: statusChangeText(silo, status),
-      });
+    if (n.falls) actions.push(...collapseSilo(state, rng, silo, n.takenBy));
+    else if (status !== silo.status && silo.known) {
+      transmissions.push({ day, siloId: silo.id, text: statusChangeText(silo, status) });
     }
-
-    patches.push({ id: silo.id, power: p, status });
+    patches.push({ id: silo.id, power: p, status, holdings: n.holdings });
   }
 
   // ---- wars the player has nothing to do with ---------------------------
@@ -117,11 +166,68 @@ export function simulateDay(state) {
   return actions;
 }
 
-function collapseSilo(state, rng, silo) {
+/**
+ * Wars between two other silos. Every so often one takes an outpost off the
+ * other, and after a few weeks somebody has won.
+ */
+function fightWars(state, day, next, transmissions) {
+  const actions = [];
+  const seed = state.meta.seed;
+  const say = (silo, text) => {
+    if (silo.known) transmissions.push({ day, siloId: silo.id, kind: 'war', text });
+  };
+
+  for (const one of next.values()) {
+    for (const t of one.silo.treaties || []) {
+      if (t.kind !== 'war' || t.with === PLAYER_SILO_ID || t.with < one.silo.id) continue;
+      const two = next.get(t.with);
+      const over = { type: 'WORLD_PEACE', a: one.silo.id, b: t.with };
+      if (!two || one.falls || two.falls) { actions.push(over); continue; }
+
+      const age = day - (t.since ?? day);
+      const length = streamFor(seed, 'war-length', one.silo.id, t.with, t.since ?? 0).int(V.warDays[0], V.warDays[1]);
+      const clash = age > 0 && age % V.warClashEveryDays === 0;
+      if (age < length && !clash) continue;
+
+      const rng = streamFor(seed, 'war-clash', one.silo.id, t.with, day);
+      const roll = (n) => (n.p.military + n.p.economy * 0.3) * rng.gaussianClamped(1, 0.25, 0.5, 1.5);
+      const [won, lost] = roll(one) >= roll(two) ? [one, two] : [two, one];
+
+      if (lost.holdings > 0) {
+        lost.holdings--;
+        won.holdings++;
+        lost.p.economy = Math.max(0, lost.p.economy - V.holdingEconomy);
+        won.p.economy = Math.min(100, won.p.economy + V.holdingEconomy * 0.75);
+        if (age < length) say(won.silo.known ? won.silo : lost.silo, `${won.silo.name} has taken an outpost from ${lost.silo.name}.`);
+      }
+      if (age < length) continue;
+
+      // Over. The winner goes home with part of what the loser had.
+      for (const k of ['military', 'economy']) {
+        const taken = lost.p[k] * V.warSpoils;
+        lost.p[k] -= taken;
+        won.p[k] = Math.min(100, won.p[k] + taken * 0.6);
+      }
+      lost.p.stability = Math.max(0, lost.p.stability - 6);
+      actions.push(over);
+      const alive = [...next.values()].filter((n) => !n.falls).length;
+      if (lost.holdings <= 0 && alive > V.minLiving && strengthOf(lost.p) < strengthOf(won.p) * 0.7) {
+        lost.falls = true;
+        lost.takenBy = won.silo;
+        won.holdings++;
+      } else {
+        say(won.silo.known ? won.silo : lost.silo, `${won.silo.name} has beaten ${lost.silo.name}. The shooting has stopped.`);
+      }
+    }
+  }
+  return actions;
+}
+
+function collapseSilo(state, rng, silo, takenBy) {
   const actions = [
     {
       type: 'WORLD_PATCH',
-      patches: [{ id: silo.id, status: 'collapsed', contact: 'none' }],
+      patches: [{ id: silo.id, status: 'collapsed', contact: 'none', treaties: [], takenBy: takenBy?.id ?? null }],
     },
   ];
 
@@ -143,7 +249,9 @@ function collapseSilo(state, rng, silo) {
         day: state.clock.day,
         siloId: silo.id,
         kind: 'collapse',
-        text: `${silo.name} has stopped transmitting. The carrier is still up. Nobody is answering it.`,
+        text: takenBy
+          ? `${silo.name} has fallen. ${takenBy.name} holds it now.`
+          : `${silo.name} has fallen. The carrier is still up and nobody is answering it.`,
       },
     }
   );
@@ -176,25 +284,22 @@ function collapseSilo(state, rng, silo) {
 
 function maybeStartWar(state, rng, silos, day, transmissions) {
   const actions = [];
-  const active = silos.filter((s) => s.status !== 'collapsed' && s.status !== 'unknown' && s.id !== PLAYER_SILO_ID);
+  const active = silos.filter((s) => living(s) && s.contact !== 'satellite' &&
+    !(s.treaties || []).some((t) => t.kind === 'war'));
   if (active.length < 2) return actions;
 
   for (let i = 0; i < 3; i++) {
     const a = rng.pick(active);
     const b = rng.pick(active);
     if (!a || !b || a.id === b.id) continue;
-    if ((a.treaties || []).some((t) => t.kind === 'war' && t.with === b.id)) continue;
 
     const aggression = (a.disposition.aggression + b.disposition.greed) / 2;
     if (!rng.chance(W.warChancePerDayPerPair * (1 + aggression * 3))) continue;
 
     actions.push({ type: 'WORLD_WAR', a: a.id, b: b.id, at: day });
-    transmissions.push({
-      day,
-      siloId: a.id,
-      kind: 'war',
-      text: `${a.name} is shooting at ${b.name}. Nobody asked you, and nobody is going to.`,
-    });
+    if (a.known || b.known) {
+      transmissions.push({ day, siloId: a.id, kind: 'war', text: `${a.name} has gone to war with ${b.name}.` });
+    }
     break;
   }
   return actions;
@@ -333,18 +438,10 @@ export function applyWorldEvent(state, event) {
       return actions;
     }
 
+    // A question with a clock on it: see data/rivalDecisions.js.
     case 'call_to_arms':
-      // Presented, not auto-resolved: refusing is a decision with a price.
-      return [
-        { type: 'WORLD_EVENT_QUEUE', event: { ...event, kind: 'call_to_arms_pending', day: state.clock.day } },
-        {
-          type: 'LOG',
-          entry: {
-            kind: 'diplomacy',
-            text: `${silo?.name || 'An ally'} is under attack and is invoking the alliance. They are waiting on an answer.`,
-          },
-        },
-      ];
+    case 'call_to_arms_pending':
+      return silo ? raise(state, 'call_to_arms', { siloId: silo.id }) : [];
 
     case 'raid': {
       const strength = (silo?.power.military || 40) / 100;
@@ -418,4 +515,4 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-export default { simulateDay, playerPower, inRange };
+export default { simulateDay, playerPower, strengthOf, league, inRange };

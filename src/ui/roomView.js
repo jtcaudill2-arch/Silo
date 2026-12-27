@@ -1,565 +1,390 @@
 /**
- * roomView.js — the panel you get when you tap a room.
+ * roomView.js — the card you get when you tap a room.
  *
- * Shows what the room is actually doing right now, not what it could do in
- * theory: real output after staffing, condition and power, with the reason
- * spelled out when it's producing less than its rating.
+ * What state it is in, what it makes, and the one thing worth doing about it.
+ * Then Refit, then what stands next door, then the details for whoever wants
+ * them. Every number is a shift's worth, the same as the strip at the top.
  */
 
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { sectionFor, suitsSection, maxWidthOn } from '../data/sections.js';
-import { roomCapability, roomDraw, staffSlots, powerPicture } from '../sim/economy.js';
+import { roomCapability, roomDraw, staffSlots, powerPicture, underWork } from '../sim/economy.js';
 import { workFactor, fullName, topSkill } from '../sim/population.js';
-import { employableCitizens, bestCandidateFor } from '../sim/jobs.js';
-import { canUpgrade, upgrade, upgradeCost, canDemolish, demolish, describeCost, canRepair, repair } from '../sim/build.js';
+import { employableCitizens } from '../sim/jobs.js';
+import {
+  canUpgrade, upgrade, canDemolish, demolish, canRepair, repair, restore, siteAt, siteBlocked,
+} from '../sim/build.js';
+import { forecastRestore, yields, afterUpgrade } from '../sim/forecast.js';
+import { boosts, goodPartners } from '../sim/layout.js';
 import { roomArt, artImage } from './artwork.js';
-import * as sprites from '../render/sprites.js';
-import { el, modal, row, button, fmt, fmtDelta, meter, chip, emptyState, sectionLabel, toast, humanise } from './dom.js';
+import { openRefit } from './refitView.js';
+import { openOccupied } from './occupiedView.js';
+import {
+  amount, art, bays, changeLines, costText, liveModal, neighbourLines, people, powerLine, shifts, status, useOf,
+} from './cityParts.js';
+import { el, modal, row, button, meter, emptyState, toast, humanise } from './dom.js';
 
 export function openRoom(store, roomId, shell) {
-  const state = store.state;
-  const room = state.silo.rooms[roomId];
-  if (!room) return;
-  const def = getRoom(room.type);
-  if (!def) return;
-
+  const first = store.state.silo.rooms[roomId];
+  if (!first || !getRoom(first.type)) return null;
+  if (store.state.silo.floors[first.floor - 1]?.occupied) return openOccupied(first.floor);
   store.dispatch({ type: 'UI_SET', ui: { selectedRoom: roomId } });
+  // Held by its bay. A refit or a join can take the id away, never the bay.
+  const at = { floor: first.floor, slot: first.slot };
+  let details = false;
 
-  let handle = null;
-  const rerender = () => {
-    handle?.close();
-    handle = show();
-  };
+  return liveModal({
+    title: getRoom(first.type).name,
+    cls: 'city-card',
+    onClose: () => store.dispatch({ type: 'UI_SET', ui: { selectedRoom: null } }),
+    paint: (card) => {
+      const s = store.state;
+      const r = s.silo.rooms[s.silo.floors[at.floor - 1].slots[at.slot]];
+      if (!r) return null;
+      const def = getRoom(r.type);
+      const posts = staffSlots(def, r);
+      const st = status(s, r, posts);
+      const act = mainAction(store, r, def, posts, card, shell);
+      const dark = r.found || !r.powered;
+      const refitWhy = siteBlocked(s, siteAt(s, { roomId: r.id }));
 
-  function show() {
-    const s = store.state;
-    const r = s.silo.rooms[roomId];
-    if (!r) return null;
-    const cap = roomCapability(s, r);
-    const slots = staffSlots(def, r);
-    const draw = roomDraw(s, r, cap);
-    const rating = ratingCapability(r);
-
-    const body = el('div');
-
-    // ---- the room itself --------------------------------------------------
-    // A cutaway, when one has been imported for this room type. The silo
-    // cross-section draws this room into a 64×40 slot; this is the one place
-    // it gets to be looked at. Absent art costs nothing — the panel simply
-    // starts at the numbers, as it always did.
-    // Imported artwork wins if any has been imported; otherwise the atlas
-    // cutaway, which ships with the game. Either way the panel opens on the
-    // room rather than on a grid of percentages.
-    const imported = roomArt(r.type);
-    const art = imported
-      ? artImage(imported, def.name)
-      : sprites.frameCanvas(`cutaway_${r.type}`, 3);
-    if (art) {
-      if (art.tagName === 'CANVAS') art.setAttribute('aria-hidden', 'true');
-      body.appendChild(el('div.room-art' + (r.powered ? '' : '.dark'), art));
-    }
-
-    // ---- what level this is, in the silo's own words ----------------------
-    //
-    // A room on a level the builders fitted for it can carry a fourth bay and
-    // cost a quarter less to put up, and neither of those is legible from a
-    // percentage. This is the one place a player can be told why this
-    // particular Hydroponics is wider than the one two floors up.
-    const section = sectionFor(r.floor);
-    if (section) {
-      const fitted = suitsSection(r.floor, def);
-      body.appendChild(
+      const body = [
+        roomPicture(r, def, dark, st),
+        el('div.city-state.' + st.tone, st.text),
+        r.found || underWork(s, r) ? null : makes(s, r, def),
+        act?.say ? el('div.city-say', act.say) : null,
         el(
-          'div.room-section' + (fitted ? '.fitted' : ''),
-          el('span.room-section-name', section.name),
-          el(
-            'span.room-section-note',
-            fitted
-              ? `Fitted for this. ${section.blurb} Up to ${maxWidthOn(r.floor, def)} bays here.`
-              : section.blurb
-          )
-        )
-      );
-    }
-
-    // ---- headline numbers -------------------------------------------------
-    body.appendChild(
-      el(
-        'div.grid-3',
-        tile('Level', `${r.level}/${BAL.silo.upgrade.maxLevel}`),
-        tile('Condition', Math.round(r.condition), r.condition < BAL.silo.condition.penaltyBelow ? 'bad' : ''),
-        tile('Output', Math.round((cap / Math.max(rating, 0.0001)) * 100) + '%', outputClass(cap, rating))
-      )
-    );
-
-    // ---- what the mayor can do about it, before anything else -------------
-    //
-    // Every verb in this panel already existed — repair, upgrade, crew, strip —
-    // and every one of them was below a screen of readout. Tapping a room gave
-    // you a report and left the acting to somebody who scrolled, which is most
-    // of "it feels like a sit and wait game": the game was mostly read.
-    //
-    // So the actions come first, as one row, with their price on them. Each is
-    // the same call the section further down makes — this is a shortcut to
-    // them, not a second implementation — and a disabled one keeps its reason
-    // in the title so the row still says why not.
-    {
-      const acts = [];
-      const fixNow = canRepair(s, roomId);
-      const upNow = canUpgrade(s, roomId);
-      const short = def.staff && r.staff.length < slots;
-      const hurt = r.condition < BAL.silo.condition.penaltyBelow;
-
-      if (short) {
-        const best = bestCandidateFor(s, roomId);
-        acts.push({
-          label: best ? 'Crew it' : 'Nobody free',
-          primary: r.staff.length === 0,
-          disabled: !best,
-          title: best ? `Post ${fullName(best)}` : 'Everybody who could do this already has a post',
-          run: () => {
-            store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: best.id, roomId });
-            toast(`${fullName(best)} posted to the ${def.name}.`);
-            rerender();
+          'div.room-acts',
+          act ? bigButton(act) : null,
+          el('button.btn.city-refit', {
+            type: 'button',
+            title: refitWhy || 'Rip it out and put another room here',
+            disabled: !!refitWhy,
+            // Once it is ordered, the thing to look at is the silo.
+            onclick: () => openRefit(store, { roomId: r.id }, shell, () => card.close()),
           },
-        });
-      }
-      if (r.condition < 100) {
-        acts.push({
-          label: fixNow.partial ? 'Patch' : 'Repair',
-          primary: hurt,
-          disabled: !fixNow.ok,
-          title: fixNow.ok ? describeCost(fixNow.cost) : fixNow.reason,
-          run: () => {
-            store.dispatchAll(repair(store.state, roomId));
-            toast(`${def.name} repaired.`);
-            rerender();
-          },
-        });
-      }
-      if (r.level < BAL.silo.upgrade.maxLevel && r.upgradingUntilCycle <= s.clock.cycle) {
-        // Never the loud button when the rank would open posts the silo has
-        // nobody for: at unchanged crew that step is a 37% cut, not an
-        // upgrade, and this row is the one most players press. The reason
-        // rides in the title, which is what a disabled or hesitant row says.
-        const cutting = postsShortfall(s, r, def) > 0;
-        acts.push({
-          label: `Upgrade to ${r.level + 1}`,
-          primary: !hurt && r.staff.length > 0 && !cutting,
-          disabled: !upNow.ok,
-          title: !upNow.ok
-            ? upNow.reason
-            : cutting
-              ? `${describeCost(upNow.cost || upgradeCost(r))} — opens posts nobody can fill, ` +
-                'so it makes this room produce less until they are crewed'
-              : describeCost(upNow.cost || upgradeCost(r)),
-          run: () => {
-            store.dispatchAll(upgrade(store.state, roomId));
-            toast(`${def.name} upgrading.`);
-            rerender();
-          },
-        });
-      }
-
-      if (acts.length) {
-        // Only one may be the loud one, and it is the most urgent thing true of
-        // this room: crew an empty one, then fix a failing one, then grow a
-        // working one. A row of three primaries is a row of none.
-        const lead = acts.find((a) => a.primary && !a.disabled);
-        body.appendChild(
-          el(
-            'div.room-acts',
-            ...acts.map((a) =>
-              button(a.label, {
-                class: (a === lead ? 'primary' : '') + ' room-act',
-                disabled: a.disabled,
-                title: a.title,
-                onclick: a.run,
-              })
-            )
-          )
-        );
-      }
-    }
-
-    // ---- why it isn't at 100% --------------------------------------------
-    const reasons = [];
-    // A seized room is dark because it has never been commissioned, not because
-    // the power list cut it — it is not in the power list at all until it is
-    // restored. Saying "no power" there sends the player to the wrong panel.
-    if (r.found) {
-      reasons.push('Seized. It came with the level and has never run — restoring it is what turns it on.');
-    } else if (!r.powered) {
-      reasons.push('No power — it is below the cut line in the priority list.');
-    }
-    if (!r.found && def.staff && r.staff.length === 0) reasons.push('Nobody is assigned to it.');
-    else if (def.staff && r.staff.length < slots) {
-      reasons.push(`Crewed ${r.staff.length} of ${slots}. Empty seats mean proportionally less output.`);
-    }
-    if (r.condition < BAL.silo.condition.penaltyBelow) {
-      reasons.push(`Condition ${Math.round(r.condition)} is below ${BAL.silo.condition.penaltyBelow}; output scales down from here to zero.`);
-    }
-    if (r.buildingUntilCycle > s.clock.cycle) {
-      reasons.push(`Under construction — online in ${r.buildingUntilCycle - s.clock.cycle} shifts.`);
-    }
-    if (reasons.length) {
-      body.appendChild(el('div.note.warn', reasons.join(' ')));
-    }
-
-    // ---- throughput -------------------------------------------------------
-    // Priced at `rate × capability × load`, not `rate × capability`. Generator
-    // halls throttle to the silo's actual draw, so a hall's plate rate is a
-    // ceiling rather than a bill — and this panel is where a player goes to
-    // ask what the room in front of them is costing. Without the load it
-    // over-reports a part-loaded hall's fuel burn, which is the same defect
-    // the Stores ledger had, in the one place a player would go to check it.
-    const load = powerPicture(s).load[r.id] ?? 1;
-    const flows = [];
-    for (const [k, v] of Object.entries(def.produces || {})) {
-      flows.push({ k, v: v * cap * load, dir: 1 });
-    }
-    for (const [k, v] of Object.entries(def.consumes || {})) {
-      if (k === 'power') flows.push({ k, v: draw, dir: -1 });
-      else flows.push({ k, v: v * cap * load, dir: -1 });
-    }
-    if (flows.length) {
-      body.appendChild(sectionLabel('Per cycle'));
-      // A hall running under its rating is not broken, and the Output tile
-      // above says 100% — say which it is before the numbers.
-      if (load < 0.995) {
-        body.appendChild(
-          el(
-            'div.note',
-            `Part-loaded at ${Math.round(load * 100)}% — the silo is not drawing everything ` +
-              'this room could make, so it is burning less than its rating.'
-          )
-        );
-      }
-      const grid = el('div.flow-grid');
-      for (const f of flows) {
-        grid.appendChild(
-          el(
-            'div.flow-cell',
-            el('span.flow-k', humanise(f.k)),
-            el('span.flow-v.mono' + (f.dir > 0 ? '.up' : '.down'), fmtDelta(f.dir * f.v))
-          )
-        );
-      }
-      body.appendChild(grid);
-    }
-
-    if (def.provides?.airCapacity) {
-      body.appendChild(
-        row({
-          title: 'Air capacity',
-          sub: 'Residents this bay can keep breathing.',
-          value: String(Math.round(def.provides.airCapacity * r.level * r.width)),
-        })
-      );
-    }
-    if (def.provides?.housing) {
-      body.appendChild(
-        row({
-          title: 'Housing',
-          sub: 'Bunks. Counted whether or not the lights are on.',
-          value: String(def.provides.housing * r.level * r.width),
-        })
-      );
-    }
-
-    // ---- crew -------------------------------------------------------------
-    if (def.staff) {
-      body.appendChild(sectionLabel(`Crew — ${humanise(def.staff.skill)} (${r.staff.length}/${slots})`));
-      if (!r.staff.length) {
-        // Crewing a seized room is a trap: `openSlots` skips it, so auto-assign
-        // will never take the person back, and the restore order drops off the
-        // board the moment somebody is standing in it. The panel used to offer
-        // an Assign button here regardless.
-        body.appendChild(emptyState(
-          r.found
-            ? 'No crew, and none can be posted until it is restored. Nothing works in here yet.'
-            : 'Unstaffed. This room is producing nothing.'
-        ));
-      }
-      for (const cid of r.staff) {
-        const c = s.citizens[cid];
-        if (!c) continue;
-        const eff = Math.round(workFactor(c, def.staff.skill) * 100);
-        body.appendChild(
-          el(
-            'div.row',
-            el(
-              'div.row-main',
-              el('div.row-title', fullName(c)),
-              el(
-                'div.row-sub',
-                `${humanise(def.staff.skill)} ${Math.round(c.skills[def.staff.skill] || 0)}` +
-                  `  ·  health ${Math.round(c.health)}  ·  morale ${Math.round(c.morale)}`
-              )
-            ),
-            el('div.row-value.mono', eff + '%'),
-            button('Remove', {
-              class: 'sm ghost',
-              onclick: () => {
-                store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: cid, roomId: null });
-                rerender();
-              },
-            })
-          )
-        );
-      }
-      // Not while it is seized — see the note above the empty state.
-      if (r.staff.length < slots && !r.found) {
-        const best = bestCandidateFor(s, roomId);
-        body.appendChild(
-          el(
-            'div.pad',
-            button(best ? `Assign ${fullName(best)}` : 'Nobody available', {
-              class: 'primary wide',
-              disabled: !best,
-              onclick: () => {
-                if (!best) return;
-                store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: best.id, roomId });
-                rerender();
-              },
-            }),
-            button('Choose someone…', {
-              class: 'wide',
-              onclick: () => pickCrew(store, roomId, def, rerender),
-            })
-          )
-        );
-      }
-    }
-
-    // ---- condition --------------------------------------------------------
-    body.appendChild(sectionLabel('Condition'));
-    body.appendChild(el('div.pad', meter(r.condition, 100, r.condition < 40 ? 'bad' : 'good')));
-    body.appendChild(
-      el(
-        'div.note',
-        r.condition >= BAL.silo.condition.penaltyBelow
-          ? 'Wearing normally. A Maintenance Bay crew restores condition across the silo.'
-          : 'Below safe condition. Output is falling and at zero this room can breach.'
-      )
-    );
-
-    // ---- repair -----------------------------------------------------------
-    if (r.condition < BAL.silo.condition.start - 1) {
-      const fix = canRepair(s, roomId);
-      body.appendChild(
-        el(
-          'div.pad',
-          button(
-            fix.ok
-              ? fix.partial
-                ? `Patch up (+${Math.round(fix.points)} condition, ${describeCost(fix.cost)})`
-                : `Repair to full (${describeCost(fix.cost)})`
-              : 'Cannot repair',
-            {
-              class: 'wide' + (r.condition < BAL.silo.condition.penaltyBelow ? ' primary' : ''),
-              disabled: !fix.ok,
-              title: fix.ok ? '' : fix.reason,
-              onclick: () => {
-                store.dispatchAll(repair(store.state, roomId));
-                toast(`${def.name} repaired.`);
-                rerender();
-              },
-            }
-          )
-        )
-      );
-      if (!fix.ok) body.appendChild(el('div.note.warn', fix.reason));
-    }
-
-    // ---- upgrade ----------------------------------------------------------
-    const up = canUpgrade(s, roomId);
-    body.appendChild(sectionLabel('Upgrade'));
-    if (r.upgradingUntilCycle > s.clock.cycle) {
-      body.appendChild(
-        el('div.note.warn', `Being upgraded — offline for ${r.upgradingUntilCycle - s.clock.cycle} more shifts.`)
-      );
-    } else if (r.level >= BAL.silo.upgrade.maxLevel) {
-      body.appendChild(el('div.note', 'At maximum level. Widen it instead: build the same room in the bay beside it.'));
-    } else {
-      const cost = up.cost || upgradeCost(r);
-      body.appendChild(
-        el(
-          'div.note',
-          `Level ${r.level} → ${r.level + 1}: ${describeCost(cost)}, and ` +
-            `${BAL.silo.upgrade.downtimeCycles} shifts offline. ${rankGains(r, def)}`
-        )
-      );
-      // A rank that opens posts you cannot fill is a CUT, not an upgrade, and
-      // this button is the one place a player can walk into it on their own.
-      //
-      // `roomCapability` is ceiling × (crew / slots) and `staffSlotsPerLevel`
-      // is [1, 1, 2, 2, 3], so at unchanged crew a step from rank 2 to 3
-      // multiplies output by 0.63 and rank 4 to 5 by 0.78. This panel said
-      // "Adds output and staff slots" for all four steps, which is true of the
-      // slots and false of the output on two of them.
-      const short = postsShortfall(s, r, def);
-      if (short > 0) {
-        body.appendChild(
-          el('div.note.warn',
-            `This rank opens ${short === 1 ? 'a post' : `${short} posts`} the silo has nobody for. ` +
-            'A room runs at the fraction of its posts that are crewed, so until they are filled ' +
-            'this makes it produce less than it does now, not more.')
-        );
-      }
-      if (!up.ok) body.appendChild(el('div.note.warn', up.reason));
-      body.appendChild(
-        el(
-          'div.pad',
-          button(`Upgrade to level ${r.level + 1}`, {
-            class: 'primary wide',
-            disabled: !up.ok,
-            onclick: () => {
-              store.dispatchAll(upgrade(store.state, roomId));
-              toast(`${def.name} upgrading.`);
-              rerender();
-            },
-          })
-        )
-      );
-    }
-
-    const actions = [button('Close', { onclick: () => handle?.close() })];
-    const dem = canDemolish(s, roomId);
-    actions.unshift(
-      button('Strip out', {
-        class: 'danger',
-        disabled: !dem.ok,
-        title: dem.ok ? `Recovers ${describeCost(dem.refund)}` : dem.reason,
-        onclick: () => confirmDemolish(store, roomId, def, handle),
-      })
-    );
-
-    return modal({
-      title: `${def.name} · Floor ${r.floor}`,
-      body,
-      actions,
-      onClose: () => store.dispatch({ type: 'UI_SET', ui: { selectedRoom: null } }),
-    });
-  }
-
-  handle = show();
-  return handle;
+          el('span.city-go-main', 'Refit'),
+          ' ', el('span.city-go-sub', refitWhy || 'Rip it out and choose another room'))
+        ),
+        beside(s, r, def),
+        detailBlock(store, r, def, posts, card, refitWhy, details, (open) => { details = open; }),
+      ];
+      return {
+        title: def.name,
+        body,
+        foot: [
+          el('span.city-where', `Floor ${r.floor} · ${bays(r.width)} · Rank ${r.level}`),
+          button('Close', { onclick: () => card.close() }),
+        ],
+      };
+    },
+  });
 }
+
+/** The cutaway, as wide as the card and dark when the room is. */
+function roomPicture(r, def, dark, st) {
+  const imported = roomArt(r.type);
+  const node = imported ? artImage(imported, def.name) : art(`cutaway_${r.type}`);
+  if (!node) return null;
+  return el('div.city-picture' + (dark ? '.dark' : '') + (st.tone === 'busy' ? '.busy' : ''), node);
+}
+
+// ------------------------------------------------------- what it makes ---
+
+const UNIT = { beds: 'beds', air: 'people breathing', store: 'more scrap held', wear: 'wear undone', research: 'research', power: 'power' };
+
+/** What it makes now, large, and what it eats, small. */
+function makes(s, r, def) {
+  const cap = roomCapability(s, r);
+  const load = powerPicture(s).load[r.id] ?? 1;
+  const out = yields(s, r).map((y) =>
+    el('div.city-make' + (y.value > 0 && (r.powered || y.key === 'beds' || y.key === 'store') ? '' : '.none'),
+      art(`ui_res_${y.key}0`, 'icon'),
+      el('b', amount('makes', r.powered || y.key === 'beds' || y.key === 'store' ? y.value : 0)),
+      el('span', UNIT[y.key] || y.name.toLowerCase())));
+  const eats = Object.entries(def.consumes || {})
+    .map(([k, v]) => [k, k === 'power' ? roomDraw(s, r, cap) : v * cap * load])
+    .filter(([, v]) => v >= 0.05)
+    .map(([k, v]) => `${amount('makes', v)} ${k}`);
+  const use = useOf(r.type);
+  return el(
+    'div.city-makes',
+    out.length ? el('div.city-make-row', out) : null,
+    use ? el('div.city-use', use + '.') : null,
+    el('div.city-eats', [
+      Object.keys(def.produces || {}).length || def.provides?.research || def.provides?.maintenance ? 'Each shift.' : '',
+      eats.length ? `Uses ${eats.join(', ')}.` : '',
+      load < 0.995 && cap > 0 ? `Running at ${Math.round(load * 100)}%, which is all the silo needs.` : '',
+    ].filter(Boolean).join(' '))
+  );
+}
+
+/** "Food 7.1 → 9.5", for the button that promises it. */
+function lift(before, after) {
+  return after
+    .map((a) => ({ a, b: before.find((x) => x.key === a.key)?.value || 0 }))
+    .filter(({ a, b }) => amount('makes', a.value) !== amount('makes', b))
+    .map(({ a, b }) => `${a.name} ${amount('makes', b)} → ${amount('makes', a.value)}`)
+    .join(', ');
+}
+
+// ------------------------------------------------- the one thing to do ---
 
 /**
- * How many posts a rank opens that the silo has nobody standing ready for.
- *
- * Zero for a room with no posts at all, and zero for the two rungs that open
- * none — `staffSlotsPerLevel` is [1, 1, 2, 2, 3], so rank 1 to 2 and rank 3 to
- * 4 are free of this entirely and are the two that are unambiguously worth
- * buying.
+ * The single action that matters most for the state the room is in:
+ * { label, sub, run, disabled, say }. Null while there is nothing to press.
  */
-function postsShortfall(state, room, def) {
-  if (!def?.staff) return 0;
-  const slots = BAL.silo.upgrade.staffSlotsPerLevel;
-  const opens = ((slots[room.level] || 1) - (slots[room.level - 1] || 1)) * room.width;
-  if (opens <= 0) return 0;
-  const spare = employableCitizens(state).filter((c) => !c.job).length;
-  return Math.max(0, opens - spare);
+function mainAction(store, r, def, posts, card, shell) {
+  const s = store.state;
+  const done = (actions, text) => {
+    store.dispatchAll(actions);
+    toast(text);
+    card.redraw();
+  };
+
+  if (r.found) {
+    const f = forecastRestore(s, r.id);
+    const { check } = f;
+    const short = f.posts && check.crew.length < f.posts
+      ? el('div.city-why', check.crew.length ? `Wants ${people(f.posts)}, ${check.crew.length} free.` : `Wants ${people(f.posts)}. Nobody is free.`)
+      : null;
+    return {
+      label: 'Restore',
+      sub: check.ok ? costText(check.cost) : check.reason,
+      disabled: !check.ok,
+      say: [
+        el('div.city-say-head', 'If you switch it on:'),
+        useOf(r.type) ? el('div.city-use', useOf(r.type)) : null,
+        changeLines(f.changes, 3),
+        short,
+        powerLine(f, def),
+      ],
+      run: () => done(restore(store.state, r.id), `The ${def.name} is back on.`),
+    };
+  }
+  if (underWork(s, r)) return null;
+
+  const hurt = r.breached || r.condition < BAL.silo.condition.penaltyBelow;
+  if (hurt) {
+    const fix = canRepair(s, r.id);
+    return {
+      label: fix.partial ? 'Patch up' : 'Repair',
+      sub: fix.ok ? `${costText(fix.cost)}. ${Math.round(r.condition)} → ${Math.round(r.condition + fix.points)} condition` : fix.reason,
+      disabled: !fix.ok,
+      run: () => done(repair(store.state, r.id), fix.partial ? 'Patched as far as the stores allow.' : `The ${def.name} is mended.`),
+    };
+  }
+
+  const open = posts - r.staff.length;
+  if (def.staff && open > 0) {
+    const hands = freeHands(s, def).slice(0, open);
+    if (hands.length || !r.staff.length) {
+      const with_ = {
+        ...r,
+        staff: [...r.staff, ...hands.map((c) => c.id)],
+      };
+      const gain = hands.length
+        ? lift(yields(s, r), yields({ ...s, citizens: working(s, hands) }, with_))
+        : '';
+      return {
+        label: hands.length ? `Send ${people(hands.length)}` : 'Nobody is free',
+        sub: hands.length ? gain || hands.map(fullName).join(', ') : 'Take someone off another job below',
+        disabled: !hands.length,
+        run: () => done(
+          hands.map((c) => ({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: r.id })),
+          hands.length === 1 ? `${fullName(hands[0])} starts work.` : `${people(hands.length)} start work.`
+        ),
+      };
+    }
+  }
+
+  if (r.upgradingUntilCycle > s.clock.cycle) {
+    return {
+      say: [
+        el('div.city-busy', `Going to rank ${r.level + 1}. ${shifts(r.upgradingUntilCycle - s.clock.cycle)} left, and it keeps running.`),
+        meter(BAL.silo.upgrade.downtimeCycles - (r.upgradingUntilCycle - s.clock.cycle), BAL.silo.upgrade.downtimeCycles),
+      ],
+    };
+  }
+  if (r.level < BAL.silo.upgrade.maxLevel) {
+    const up = canUpgrade(s, r.id);
+    const gain = lift(yields(s, r), afterUpgrade(s, r));
+    return {
+      label: `Upgrade to rank ${r.level + 1}`,
+      sub: up.ok ? `${costText(up.cost)}${gain ? `. ${gain}` : ''}` : up.reason,
+      disabled: !up.ok,
+      run: () => done(upgrade(store.state, r.id), `${def.name}: rank ${r.level + 1} in ${shifts(BAL.silo.upgrade.downtimeCycles)}.`),
+    };
+  }
+  return null;
 }
 
-/** What the next rank actually buys, in the terms the player is deciding in. */
-function rankGains(room, def) {
-  const per = BAL.silo.upgrade.outputPerLevel;
-  // A share of BASE output, so a step off rank 1 is +35% and a step off rank 4
-  // is 0.35/2.05 — a little over 17%. The flat number would be selling the
-  // fifth rank at the first rank's price.
-  const lift = Math.round((per / (1 + per * (room.level - 1))) * 100);
-  if (!def?.staff) return `About ${lift}% more out of it.`;
-  const slots = BAL.silo.upgrade.staffSlotsPerLevel;
-  const opens = ((slots[room.level] || 1) - (slots[room.level - 1] || 1)) * room.width;
-  return opens > 0
-    ? `About ${lift}% more out of it, across ${opens} more post${opens === 1 ? '' : 's'} to crew.`
-    : `About ${lift}% more out of it, with the same crew.`;
+/** People with no post, best at this first. */
+function freeHands(s, def) {
+  const skill = def.staff.skill;
+  const score = (c) => workFactor(c, skill) * (c.skills[skill] || 0);
+  return employableCitizens(s).filter((c) => !c.job).sort((a, b) => score(b) - score(a) || a.id - b.id);
 }
 
-/** Capability with a perfect crew, for the "% of rating" readout. */
-function ratingCapability(room) {
-  const level = 1 + (room.level - 1) * BAL.silo.upgrade.outputPerLevel;
-  const merge = room.width * (1 + (room.width - 1) * BAL.silo.merge.efficiencyPerStep);
-  return level * merge;
+function working(s, hands) {
+  const citizens = { ...s.citizens };
+  for (const c of hands) citizens[c.id] = { ...c, status: 'working' };
+  return citizens;
 }
 
-function outputClass(cap, rating) {
-  const pct = cap / Math.max(rating, 0.0001);
-  if (pct <= 0.01) return 'bad';
-  if (pct < 0.5) return 'warn';
-  return 'good';
+function bigButton(act) {
+  if (!act.label) return null;
+  return el('button.btn.primary.city-go', {
+    type: 'button', title: textOf(act.sub), disabled: act.disabled, onclick: act.run,
+  },
+  el('span.city-go-main', act.label),
+  ' ', act.sub ? el('span.city-go-sub', act.sub) : null);
+}
+
+const textOf = (x) => (typeof x === 'string' ? x : '');
+
+// ----------------------------------------------------------- next door ---
+
+function beside(s, r, def) {
+  const got = r.found ? [] : boosts(s, r);
+  const lines = neighbourLines({ beside: got, helps: [] });
+  if (!lines.length) {
+    const better = goodPartners(r.type).slice(0, 2).map((t) => getRoom(t).name);
+    if (!better.length) return null;
+    lines.push(el('div.city-beside.hint', `Works better beside ${better.join(' or ')}.`));
+  }
+  return el('div.city-next', lines);
+}
+
+// ------------------------------------------------------------- details ---
+
+function detailBlock(store, r, def, posts, card, refitWhy, open, remember) {
+  const s = store.state;
+  const kids = [];
+  if (def.staff && !r.found) kids.push(crewBlock(store, r, def, posts, card));
+
+  if (!r.found) {
+    const fix = canRepair(s, r.id);
+    kids.push(
+      el('div.city-line', el('span', 'Condition'), el('b.mono', `${Math.round(r.condition)}`)),
+      meter(r.condition, 100, r.condition < BAL.silo.condition.penaltyBelow ? 'bad' : 'good')
+    );
+    if (r.condition >= BAL.silo.condition.penaltyBelow && r.condition < BAL.silo.condition.start - 1) {
+      kids.push(button(fix.ok ? `Repair: ${costText(fix.cost)}` : fix.reason, {
+        class: 'wide',
+        disabled: !fix.ok,
+        onclick: () => {
+          store.dispatchAll(repair(store.state, r.id));
+          toast(`The ${def.name} is mended.`);
+          card.redraw();
+        },
+      }));
+    }
+  }
+
+  const section = sectionFor(r.floor);
+  if (section && suitsSection(r.floor, def)) {
+    kids.push(el('p.city-fine', `${section.name}: a ${def.name} here can grow to ${bays(maxWidthOn(r.floor, def))}.`));
+  }
+  if (def.canMerge) kids.push(el('p.city-fine', 'Put the same room beside it at the same rank and they become one wider room.'));
+  if (def.desc) kids.push(el('p.city-fine', def.desc));
+
+  const strip = canDemolish(s, r.id);
+  kids.push(button('Strip out', {
+    class: 'danger wide',
+    disabled: !strip.ok,
+    title: strip.ok ? `Gives back ${costText(strip.refund)}` : strip.reason,
+    onclick: () => confirmStrip(store, r, def, card),
+  }));
+  if (!strip.ok && strip.reason !== refitWhy) kids.push(el('p.city-fine', strip.reason));
+
+  const box = el('details.city-details', { open }, el('summary', def.staff && !r.found ? `Crew and details · ${r.staff.length}/${posts}` : 'Details'), kids);
+  box.addEventListener('toggle', () => remember(box.open));
+  return box;
+}
+
+function crewBlock(store, r, def, posts, card) {
+  const s = store.state;
+  const skill = def.staff.skill;
+  const rows = r.staff.map((id) => s.citizens[id]).filter(Boolean).map((c) =>
+    el(
+      'div.row',
+      el('div.row-main',
+        el('div.row-title', fullName(c)),
+        el('div.row-sub', `${humanise(skill)} ${Math.round(c.skills[skill] || 0)}, works at ${Math.round(workFactor(c, skill) * 100)}%`)),
+      button('Remove', {
+        class: 'ghost',
+        onclick: () => {
+          store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: null });
+          card.redraw();
+        },
+      })
+    ));
+  return el(
+    'div.city-crew',
+    rows,
+    r.staff.length < posts
+      ? button('Choose someone', { class: 'wide', onclick: () => pickCrew(store, r.id, def, card.redraw) })
+      : null
+  );
 }
 
 function pickCrew(store, roomId, def, done) {
   const s = store.state;
+  const skill = def.staff.skill;
   const candidates = employableCitizens(s)
     .filter((c) => c.job?.roomId !== roomId)
-    .sort((a, b) => (b.skills[def.staff.skill] || 0) - (a.skills[def.staff.skill] || 0))
+    // Free people first: taking someone off a job leaves a hole somewhere else.
+    .sort((a, b) => (a.job ? 1 : 0) - (b.job ? 1 : 0) || (b.skills[skill] || 0) - (a.skills[skill] || 0))
     .slice(0, 60);
 
   const body = el('div');
-  if (!candidates.length) body.appendChild(emptyState('Everyone is already posted.'));
+  if (!candidates.length) body.appendChild(emptyState('Everyone is already here.'));
   for (const c of candidates) {
     const top = topSkill(c);
+    const from = c.job ? getRoom(s.silo.rooms[c.job.roomId]?.type)?.name : null;
     body.appendChild(
       row({
         title: fullName(c),
-        sub:
-          `${humanise(def.staff.skill)} ${Math.round(c.skills[def.staff.skill] || 0)}` +
-          `  ·  best: ${humanise(top.skill)} ${Math.round(top.value)}` +
-          (c.job ? '  ·  currently posted' : '  ·  idle'),
-        value: Math.round(workFactor(c, def.staff.skill) * 100) + '%',
+        sub: `${humanise(skill)} ${Math.round(c.skills[skill] || 0)}. ` +
+          (from ? `Works in the ${from}.` : `Free. Best at ${humanise(top.skill).toLowerCase()}.`),
+        value: Math.round(workFactor(c, skill) * 100) + '%',
         onclick: () => {
           store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId });
           h.close();
-          toast(`${fullName(c)} posted.`);
+          toast(`${fullName(c)} starts work.`);
           done?.();
         },
       })
     );
   }
-  const h = modal({ title: 'Assign crew', body, actions: [button('Cancel', { onclick: () => h.close() })] });
+  const h = modal({ title: 'Who works here', body, actions: [button('Cancel', { onclick: () => h.close() })] });
 }
 
-/**
- * Stripping a room out is cheap to do and expensive to undo, so it asks —
- * and it says exactly what the silo loses, not just "are you sure".
- */
-function confirmDemolish(store, roomId, def, parent) {
-  const room = store.state.silo.rooms[roomId];
-  const check = canDemolish(store.state, roomId);
-  const body = el(
-    'div',
-    el('div.note', `${def.name} on floor ${room.floor}, level ${room.level}, ${room.width} bay${room.width === 1 ? '' : 's'}.`),
-    el('div.note', `Salvage recovered: ${describeCost(check.refund)}. The crew is reassigned.`),
-    room.staff.length
-      ? el('div.note.warn', `${room.staff.length} resident${room.staff.length === 1 ? '' : 's'} posted here will be left idle.`)
-      : null
-  );
+/** Stripping leaves bare bays, so it asks and says what is lost. */
+function confirmStrip(store, r, def, parent) {
+  const check = canDemolish(store.state, r.id);
   const h = modal({
     title: `Strip out the ${def.name}?`,
-    body,
+    body: el(
+      'div',
+      el('p.city-fine', `Leaves ${bays(r.width)} empty and gives back ${costText(check.refund)}. To put another room here, use Refit instead.`),
+      r.staff.length ? el('p.city-fine', `${people(r.staff.length)} will need new work.`) : null
+    ),
     actions: [
       button('Cancel', { onclick: () => h.close() }),
       button('Strip it out', {
         class: 'danger',
         onclick: () => {
-          store.dispatchAll(demolish(store.state, roomId));
+          store.dispatchAll(demolish(store.state, r.id));
           h.close();
           parent?.close();
-          toast(`${def.name} stripped out.`);
+          toast(`The ${def.name} is gone.`);
         },
       }),
     ],
   });
-}
-
-function tile(k, v, cls = '') {
-  return el('div.stat-tile', el('div.k', k), el('div.v' + (cls ? '.' + cls : ''), String(v)));
 }
 
 export default openRoom;

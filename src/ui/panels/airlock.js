@@ -8,22 +8,24 @@
  */
 
 import { BAL } from '../../config/balance.js';
-import {
-  BANDS, canLaunch, launch, riskPreview, homeCost, airlockCapacity, supplyCost,
-} from '../../sim/expedition.js';
+import { BANDS, canLaunch, launch, riskPreview, homeCost, airlockCapacity } from '../../sim/expedition.js';
 import { squadMembers, readiness } from '../../sim/military.js';
-import { fullName } from '../../sim/population.js';
 import { effects as researchEffects } from '../../sim/research.js';
 import { lockReason } from '../../sim/unlocks.js';
+import { KINDS, targets, canSend, send, chances, squadsToSend, strikeTarget, doseOf } from '../../sim/sorties.js';
+import { attackOn, raiseWatch, bestSquad } from '../../sim/rivals.js';
 import * as sprites from '../../render/sprites.js';
-import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
+import { el, button, row, sectionLabel, chip, toast, modal, humanise } from '../dom.js';
+
+/** Which squad the sortie buttons send. */
+let going = null;
 
 export const airlockPanel = {
   id: 'airlock',
-  title: 'Airlock',
+  title: 'Surface',
   nav: 'Surface',
   glyph: '☀',
-  subtitle: (s) => (s.expeditions.active.length ? `${s.expeditions.active.length} out` : 'sealed'),
+  subtitle: (s) => (s.expeditions.active.length ? `${s.expeditions.active.length} out` : `${targets(s).length} sorties`),
 
   badge(state) {
     return state.pendingDecon ? 1 : 0;
@@ -47,6 +49,9 @@ export const airlockPanel = {
       sky.setAttribute('aria-hidden', 'true');
       body.appendChild(el('div.sky-banner', sky, el('div.sky-caption', 'The surface, from the outer door')));
     }
+    // What can be done today comes before what takes a week.
+    body.appendChild(sortieSection(state, shell));
+
     const cap = airlockCapacity(state);
     const suitTier = researchEffects(state).suitTier || 0;
 
@@ -54,7 +59,7 @@ export const airlockPanel = {
       el(
         'div.grid-3',
         tile('Decon capacity', cap, cap ? '' : 'bad'),
-        tile('Best suit', suitTier ? `T${suitTier}` : '—', suitTier ? '' : 'bad'),
+        tile('Best suit', suitTier ? `T${suitTier}` : 'none', suitTier ? '' : 'bad'),
         tile('Filters', Math.round(state.resources.filters), state.resources.filters < 20 ? 'bad' : '')
       )
     );
@@ -83,7 +88,7 @@ export const airlockPanel = {
     }
 
     // ---- the ladder -------------------------------------------------------
-    body.appendChild(sectionLabel('Destinations'));
+    body.appendChild(sectionLabel('Expeditions'));
     for (const band of BANDS) {
       body.appendChild(bandRow(state, shell, band, suitTier));
     }
@@ -95,12 +100,12 @@ export const airlockPanel = {
         const sq = state.military.squads[exp.squadId];
         body.appendChild(
           row({
-            title: `${sq?.name || 'Squad'} — ${humanise(exp.band)}`,
+            title: `${sq?.name || 'Squad'}, ${humanise(exp.band)}`,
             sub:
               exp.casualties.length === 0
                 ? `All ${exp.survivors.length} came back.`
                 : `${exp.casualties.length} lost, ${exp.survivors.length} home.`,
-            value: `D${exp.returnDay % 12}`,
+            value: `Day ${exp.returnDay}`,
             class: exp.casualties.length ? 'bond-bad' : '',
             onclick: () => showJournal(exp, sq),
           })
@@ -111,6 +116,97 @@ export const airlockPanel = {
     return body;
   },
 };
+
+// --------------------------------------------------------------- sorties ---
+
+function sortieSection(state, shell) {
+  const wrap = el('div.rv-sorties');
+  const can = canSend(state);
+  const attack = attackOn(state);
+  const list = targets(state);
+  const squads = squadsToSend(state);
+  if (!squads.includes(going)) going = bestSquad(state, squads);
+
+  wrap.appendChild(sectionLabel('Sorties: home the same day'));
+  if (can.ok) {
+    const sq = state.military.squads[going];
+    wrap.appendChild(
+      el(
+        'div.rv-going',
+        el('span', `${sq.name} goes, ${squadMembers(state, going).length} people. Basic suits are enough.`),
+        squads.length > 1
+          ? button('Change', {
+              class: 'sm',
+              onclick: () => { going = squads[(squads.indexOf(going) + 1) % squads.length]; shell.renderPanel(true); },
+            })
+          : null
+      )
+    );
+  } else {
+    wrap.appendChild(
+      el(
+        'div.rv-going.warn',
+        el('span', can.reason),
+        can.need === 'squad'
+          ? button('Form a watch', {
+              class: 'primary',
+              onclick: () => {
+                const acts = raiseWatch(shell.store.state);
+                if (!acts.length) { toast('Nobody free to stand a watch.'); return; }
+                shell.store.dispatchAll(acts);
+                toast('Four people taken off their jobs. They are your watch.');
+                shell.renderPanel(true);
+              },
+            })
+          : can.need === 'airlock'
+          ? button('Build', { class: 'primary', onclick: () => shell.open('build') })
+          : null
+      )
+    );
+  }
+
+  if (attack && !attack.struck && !state.world.pendingRaid) {
+    wrap.appendChild(targetCard(state, shell, strikeTarget(state, attack), can.ok));
+  }
+  for (const t of list) wrap.appendChild(targetCard(state, shell, t, can.ok));
+  if (!list.length) wrap.appendChild(el('div.note', 'Nothing worth hitting today. New targets turn up every few days.'));
+  return wrap;
+}
+
+function targetCard(state, shell, t, ready) {
+  const silo = state.world.silos[t.siloId];
+  const kind = KINDS[t.kind];
+  const luck = going ? chances(state, t, going) : null;
+  const days = t.until - state.clock.day;
+  const art = sprites.frameCanvas(kind.art, 2);
+  if (art) art.setAttribute('aria-hidden', 'true');
+  const loot = Object.entries(t.loot || {}).map(([k, v]) => `${v} ${k}`);
+  if (t.gear) loot.push(`${t.gear} gun${t.gear > 1 ? 's' : ''}`);
+
+  return el(
+    'div.rv-target' + (t.strike ? '.strike' : ''),
+    el('div.rv-art', art),
+    el(
+      'div.rv-t-main',
+      el('div.rv-t-name', t.strike ? `Strike first: ${silo.name}` : `${kind.name}, ${silo.name}`),
+      el('div.rv-t-sub', `${t.count} ${kind.who}${t.strike ? '' : `, ${days} day${days === 1 ? '' : 's'} left`}`),
+      luck ? el('div.rv-t-odds.' + luck.tone, luck.verdict) : null,
+      luck ? el('div.rv-t-sub', `Costs each of them ${doseOf(state, t, going).join(' to ')} rad.`) : null,
+      el('div.rv-t-loot', loot.join(' · '))
+    ),
+    button('Send', {
+      class: 'primary rv-send',
+      disabled: !ready,
+      onclick: () => {
+        const acts = send(shell.store.state, t, going);
+        if (!acts.length) { toast(canSend(shell.store.state, going).reason || 'They cannot go.'); return; }
+        shell.store.dispatchAll(acts);
+        shell.close();
+        shell.game.playBattles();
+      },
+    })
+  );
+}
 
 function bandRow(state, shell, band, suitTier) {
   const locked = suitTier < band.suitTier;
@@ -325,7 +421,7 @@ function confirmSkip(shell, d) {
       el(
         'div.note',
         `The squad walks straight in carrying a dose of ${Math.round(d.radiation)}. ` +
-          'About a third of it spreads through the silo — thin, but it lands on everybody, ' +
+          'About a third of it spreads through the silo: thin, but it lands on everybody, ' +
           'including the children.'
       ),
       el('div.note.warn', `Order will fall by ${Math.abs(BAL.expedition.decon.skipOrderPenalty)}. People notice this sort of thing.`)
@@ -350,7 +446,7 @@ function showJournal(exp, sq) {
   body.appendChild(
     el(
       'div.note',
-      `${sq?.name || 'The squad'} — ${humanise(exp.band)}, days ${exp.launchDay} to ${exp.returnDay}.`
+      `${sq?.name || 'The squad'}, ${humanise(exp.band)}, days ${exp.launchDay} to ${exp.returnDay}.`
     )
   );
   for (const line of exp.journal || []) {

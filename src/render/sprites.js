@@ -192,7 +192,7 @@ export function citizenAction(c, ctx = {}) {
   if (ctx.fighting) return 'fight';
   if (c.health < BAL.render.injuredBelowHealth) return 'injured';
   if (ctx.sleeping) return 'sleep';
-  if (onDuty(c) && !ctx.moving) return 'work';
+  if (onDuty(c) && !ctx.offPost && !ctx.moving) return 'work';
   if (ctx.talking) return 'talk';
   if (ctx.moving) return 'walk';
   return 'idle';

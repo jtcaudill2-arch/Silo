@@ -13,7 +13,7 @@
  * Run: node test/expedition.mjs
  */
 
-import { createStore, Store } from '../src/core/store.js';
+import { Store } from '../src/core/store.js';
 import { registerCoreReducers } from '../src/core/reducers.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
@@ -22,7 +22,7 @@ import { build, upgrade, canUpgrade, allPlacements } from '../src/sim/build.js';
 import { inService } from '../src/sim/economy.js';
 import { craft, formSquad, equipBest, readiness } from '../src/sim/military.js';
 import { launch, canLaunch, resolveExpedition, riskPreview, airlockCapacity } from '../src/sim/expedition.js';
-import { resolve as resolveCombat, rollEnemyForce, unitPower } from '../src/sim/combat.js';
+import { resolve as resolveCombat, rollEnemyForce } from '../src/sim/combat.js';
 import { getEnemy, RAIDERS, MUTANTS } from '../src/data/encounters.js';
 import { streamFor } from '../src/core/rng.js';
 import { fullName } from '../src/sim/population.js';
@@ -249,7 +249,8 @@ function store2Launch(run, band) {
     const res = resolveCombat(s, members, enemy, { battleId: `test:${def.id}`, leaderId: members[0] });
 
     if (res.log.length < 4) fail(`combat with ${def.name} produced only ${res.log.length} log lines`);
-    if (res.log.length > 8) fail(`combat with ${def.name} produced ${res.log.length} log lines — too long to read`);
+    // Eight, and one more when the squad loses people: every one of them is named.
+    if (res.log.length > (res.casualties.length ? 9 : 8)) fail(`combat with ${def.name} produced ${res.log.length} log lines — too long to read`);
     if (!Number.isFinite(res.ratio)) fail(`combat with ${def.name} produced a non-finite ratio`);
     if (!res.outcome) fail(`combat with ${def.name} produced no outcome`);
 

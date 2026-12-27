@@ -1,5 +1,5 @@
 /**
- * build.js — excavation, placement, merging, upgrades, demolition.
+ * build.js — excavation, refits, joining, upgrades, repair, demolition.
  *
  * Every operation is split into a `canX()` that returns a reason string when
  * it can't, and a `doX()` that returns actions. The UI shows the reason
@@ -7,18 +7,21 @@
  * say rather than error codes (spec §15: failure states explain and offer the
  * fix).
  *
- * Merging is the interesting one. Building a room adjacent to an identical
- * room of the same level absorbs it into a wider unit, up to three slots.
- * Wider units produce more per slot and draw less power per slot, so floor
- * layout is a real puzzle rather than a filing exercise.
+ * Layout is the interesting part. Two rooms of the same kind and rank, side by
+ * side, join into a wider one that makes more per bay and draws less, and some
+ * different kinds help each other (sim/layout.js).
  */
 
 import { BAL } from '../config/balance.js';
-import { getRoom, ROOM_LIST } from '../data/rooms.js';
-import { sectionFor, suitsSection, maxWidthOn } from '../data/sections.js';
+import { getRoom } from '../data/rooms.js';
+import { getResearch } from '../data/research.js';
+import { maxWidthOn } from '../data/sections.js';
 import { roomUnlocked, tierUnlocked, tierForFloor, effects } from './research.js';
-import { fullName } from './population.js';
-import { inService } from './economy.js';
+import { fullName, workFactor } from './population.js';
+import { inService, staffSlots, underWork } from './economy.js';
+import { employableCitizens } from './jobs.js';
+import { besides, counts, pairRule } from './layout.js';
+import { occupantsOf } from './occupied.js';
 
 // ------------------------------------------------------------ excavation ---
 
@@ -42,11 +45,12 @@ export function excavationCost(state) {
   // the one above it, and a tier boundary is a step on top rather than a
   // reset. The growth rate is correspondingly gentler, because it now applies
   // over a hundred and forty-four floors instead of restarting five times.
+  const X = BAL.silo.excavation;
   const growth =
     Math.pow(BAL.silo.excavation.growth, next - 1) *
     Math.pow(BAL.silo.excavation.tierMultiplier, tierIdx);
   const cost = {
-    scrap: Math.round(BAL.silo.excavation.baseScrap * growth),
+    scrap: Math.round((X.baseScrap + X.scrapByDepth * Math.pow(next - 1, X.scrapDepthPower)) * Math.pow(X.scrapTierStep, tierIdx)),
     labor: Math.round(BAL.silo.excavation.baseLabor * growth),
   };
   if (next && next >= BAL.silo.excavation.shoringRequiredBelowFloor) {
@@ -69,6 +73,13 @@ export function nextFloorToExcavate(state) {
     if (!state.silo.floors[i].excavated) return i + 1;
   }
   return null;
+}
+
+/** How many people have to live here before level `n` opens. */
+export function peopleNeeded(n) {
+  const C = BAL.silo.crowd;
+  const need = C.base + C.each * Math.min(n, C.deepFrom) + C.deepEach * Math.max(0, n - C.deepFrom);
+  return Math.max(0, Math.round(need / C.roundTo) * C.roundTo);
 }
 
 export function canExcavate(state) {
@@ -101,6 +112,12 @@ export function canExcavate(state) {
       needsResearch: gate || null,
       reason: `Floor ${n} is in the ${tier.name}. Research ${gate ? gate.replace(/_/g, ' ') : 'the next excavation tier'} first.`,
     };
+  }
+
+  const need = peopleNeeded(n);
+  const here = state.citizenIds.length;
+  if (here < need) {
+    return { ok: false, needsPeople: need, reason: `Floor ${n} opens once ${need} people live here. You have ${here}.` };
   }
 
   const cost = excavationCost(state);
@@ -139,58 +156,271 @@ export function startExcavation(state) {
   ];
 }
 
-// ------------------------------------------------------------- placement ---
+// ----------------------------------------------------------------- refit ---
+//
+// The silo is inherited, so city building is ripping rooms out and choosing
+// what goes there instead. A site is one room, or a run of empty bays. The new
+// room can take fewer bays than the old one had, and the rest stay as they
+// were. Every question about a site is answered by `refitPlan`, and `refit`
+// does exactly what that plan says, so the sheet promises what is delivered.
 
-/**
- * The whole room catalogue, judged against the silo rather than against one
- * floor.
- *
- * Construction is pick-then-place: the player chooses a building and only then
- * a bay, so the question this answers is "could this go anywhere at all?" — and
- * when the answer is no, `reason` is the single sentence the panel prints
- * underneath it (spec §15). `bays` is how many legal spots it has right now,
- * which is what the cross-section is about to light up.
- */
-export function catalogue(state) {
-  return ROOM_LIST.map((def) => {
-    let reason = null;
-    let bays = 0;
+/** Rooms a silo cannot be left without, and what it loses. */
+const LIFE_SUPPORT = {
+  water_reclaimer: { of: ['water_reclaimer'], what: 'water' },
+  air_filtration: { of: ['air_filtration'], what: 'air' },
+  generator_hall: { of: ['generator_hall', 'reactor'], what: 'power' },
+  reactor: { of: ['generator_hall', 'reactor'], what: 'power' },
+  hydroponics: { of: ['hydroponics', 'protein_vats'], what: 'food' },
+  protein_vats: { of: ['hydroponics', 'protein_vats'], what: 'food' },
+};
 
-    if (!roomUnlocked(state, def)) {
-      reason = `Needs research: ${(def.unlock || '').replace(/_/g, ' ')}.`;
-    } else if (def.tierGate && !tierUnlocked(state, def.tierGate)) {
-      reason = `Needs the ${tierName(def.tierGate)} excavated.`;
-    } else {
-      const short = shortfall(state, def.buildCost);
-      if (short) reason = `Not enough ${short}. It costs ${describeCost(def.buildCost)}.`;
-      else {
-        bays = allPlacements(state, def.id).length;
-        if (!bays) {
-          reason = def.tierGate
-            ? `Every bay in the ${tierName(def.tierGate)} is already taken. Dig deeper.`
-            : 'Every bay in the silo is already taken. Excavate another floor.';
-        }
+/** Why this room cannot go, or null. A dark or half-built room is not a spare. */
+function lastOfItsKind(state, room) {
+  const life = LIFE_SUPPORT[room.type];
+  if (!life || !inService(room)) return null;
+  const spare = Object.values(state.silo.rooms).some(
+    (r) => r.id !== room.id && life.of.includes(r.type) && inService(r) && !underWork(state, r)
+  );
+  if (spare) return null;
+  return `This is the only ${getRoom(room.type).name}. Without it the silo has no ${life.what}.`;
+}
+
+/** The bays a refit would work on: a room, or the empty run around a slot. */
+export function siteAt(state, target) {
+  if (target?.roomId != null) {
+    const room = state.silo.rooms[target.roomId];
+    return room ? { room, floor: room.floor, slot: room.slot, width: room.width, tapped: null } : null;
+  }
+  const floor = state.silo.floors[(target?.floor || 0) - 1];
+  if (!floor?.excavated || target.slot == null) return null;
+  const id = floor.slots[target.slot];
+  if (id != null) return siteAt(state, { roomId: id });
+  let from = target.slot;
+  let to = target.slot;
+  while (from > 0 && floor.slots[from - 1] == null) from--;
+  while (to < BAL.silo.slotsPerFloor - 1 && floor.slots[to + 1] == null) to++;
+  return { room: null, floor: floor.n, slot: from, width: to - from + 1, tapped: target.slot };
+}
+
+/** Why nothing can be done with this site right now, or null. */
+export function siteBlocked(state, site) {
+  if (!site) return 'There is nothing here to work on.';
+  if (occupantsOf(state, site.floor)) return `Floor ${site.floor} is not ours yet. Clear it first.`;
+  const room = site.room;
+  if (!room) return null;
+  if (underWork(state, room)) return 'It is still being fitted out.';
+  if (room.upgradingUntilCycle > state.clock.cycle) return 'Wait for the upgrade to finish.';
+  return lastOfItsKind(state, room);
+}
+
+/** Can the silo fit one of these out at all? Finding a working one teaches it. */
+export function roomKnown(state, def) {
+  return roomUnlocked(state, def) ||
+    Object.values(state.silo.rooms).some((r) => r.type === def.id && inService(r));
+}
+
+/** Does a second bay of this room do anything? */
+export function wideHelps(def) {
+  const p = def.provides || {};
+  return Object.keys(def.produces || {}).length > 0 ||
+    !!(p.airCapacity || p.housing || p.depot || p.maintenance || p.research || p.training ||
+      p.healing || p.moraleBonusPerCycle || p.militaryHousing);
+}
+
+/** Widest this room could be on this site. */
+export function widestOn(site, def) {
+  if (!def.canMerge) return 1;
+  return Math.min(site.width, maxWidthOn(site.floor, def));
+}
+
+/** Which bays of the site it takes: beside its own kind first, then a good partner. */
+function seatOn(state, site, def, width) {
+  let best = site.slot;
+  let bestScore = -Infinity;
+  const last = site.slot + site.width - width;
+  for (let slot = site.slot; slot <= last; slot++) {
+    // Empty bays: wherever the finger was. A room: one end of it, never the middle.
+    if (site.room ? slot !== site.slot && slot !== last : site.tapped < slot || site.tapped >= slot + width) continue;
+    const beside = Object.values(besides(state, site.floor, slot, width));
+    let score = -Math.abs(slot - (site.tapped ?? site.slot)) * 0.01;
+    for (const other of beside) {
+      if (!other) continue;
+      if (joinable(state, { type: def.id, level: 1, width, floor: site.floor }, other)) score += 1;
+      if (counts(state, other)) {
+        score += pairRule(def.id, other.type)?.amount || 0;
+        score += pairRule(other.type, def.id)?.amount || 0;
       }
     }
-    return { def, ok: !reason, reason, bays };
-  });
+    if (score > bestScore) {
+      bestScore = score;
+      best = slot;
+    }
+  }
+  return best;
+}
+
+/** Shifts to fit a room out. */
+export function refitShifts(def, width) {
+  const C = BAL.city;
+  const perBay = Object.values(def.buildCost).reduce((a, b) => a + b, 0);
+  const one = Math.max(C.minShifts, Math.min(C.maxShifts, Math.round(perBay / C.pricePerShift)));
+  return one + (width - 1);
+}
+
+/** Who would work it: anyone the old room lets go and anyone without a post, best first. */
+function crewFor(state, def, posts, released = []) {
+  if (!def.staff || posts < 1) return [];
+  const skill = def.staff.skill;
+  const mine = new Set(released);
+  return employableCitizens(state)
+    .filter((c) => !c.job || mine.has(c.id))
+    .map((c) => ({ c, score: workFactor(c, skill) * (c.skills[skill] || 0) }))
+    .sort((a, b) => b.score - a.score || a.c.id - b.c.id)
+    .slice(0, posts)
+    .map((x) => x.c.id);
 }
 
 /**
- * Every legal placement for a room type, across every floor that will take it.
- * This is what the cross-section highlights while the player is placing.
+ * Everything about putting `typeId` on this site: { ok, reason, floor, slot,
+ * width, widest, cost, salvage, net, shifts, posts, crew, keep }. `net` is the
+ * bill after salvage, and a negative line is change handed back. `keep` is what
+ * is left of the old room, or null.
  */
-export function allPlacements(state, typeId) {
+export function refitPlan(state, target, typeId, opts = {}) {
+  const site = siteAt(state, target);
   const def = getRoom(typeId);
-  if (!def) return [];
-  const out = [];
-  for (const floor of state.silo.floors) {
-    if (!floor.excavated) continue;
-    if (!floorAcceptsRoom(state, floor.n, def)) continue;
-    for (const spot of placements(state, floor.n, typeId)) out.push(spot);
+  if (!site || !def) return { ok: false, reason: 'There is nothing here to work on.' };
+
+  const widest = widestOn(site, def);
+  const width = Math.max(1, Math.min(widest, opts.width ?? (wideHelps(def) ? widest : 1)));
+  const slot = seatOn(state, site, def, width);
+  const cost = buildCostFor(def, width);
+  const old = site.room;
+  let keep = null;
+  if (old && old.width > width) {
+    const stay = staffSlots(getRoom(old.type), { ...old, width: old.width - width });
+    keep = { slot: slot === old.slot ? slot + width : old.slot, width: old.width - width, staff: old.staff.slice(0, stay) };
   }
-  return out;
+  const salvage = old ? refundFor(getRoom(old.type), old.width - (keep?.width || 0), old.condition) : {};
+  const net = { ...cost };
+  for (const [k, v] of Object.entries(salvage)) net[k] = (net[k] || 0) - v;
+  for (const k of Object.keys(net)) if (!net[k]) delete net[k];
+  const posts = staffSlots(def, { type: typeId, width, level: 1 });
+  const plan = {
+    ok: false,
+    reason: null,
+    room: old,
+    def,
+    floor: site.floor,
+    slot,
+    width,
+    widest,
+    cost,
+    salvage,
+    net,
+    shifts: refitShifts(def, width),
+    posts,
+    crew: opts.crew ?? crewFor(state, def, posts, (old?.staff || []).filter((id) => !keep?.staff.includes(id))),
+    keep,
+  };
+
+  const blocked = siteBlocked(state, site);
+  if (blocked) plan.reason = blocked;
+  else if (old?.type === typeId) plan.reason = `It is already a ${def.name}.`;
+  else if (!roomKnown(state, def)) plan.reason = `Research ${nodeName(def.unlock)} first.`;
+  else if (def.tierGate && !tierUnlocked(state, def.tierGate)) plan.reason = `Open the ${tierName(def.tierGate)} first.`;
+  else if (!floorAcceptsRoom(state, site.floor, def)) plan.reason = `Only fits in the ${tierName(def.tierGate)} or below.`;
+  else {
+    const short = shortfall(state, net);
+    if (short) plan.reason = `Not enough ${short}. It needs ${net[short]}.`;
+    // A locked room and a dear one are different answers on the sheet.
+    plan.dear = !!short;
+  }
+  plan.ok = !plan.reason;
+  return plan;
 }
+
+/** Rip out what is there and start fitting out the new room. */
+export function refit(state, target, typeId, opts = {}) {
+  const plan = refitPlan(state, target, typeId, opts);
+  if (!plan.ok) return [];
+  const deltas = {};
+  for (const [k, v] of Object.entries(plan.net)) deltas[k] = -v;
+  const was = plan.room ? getRoom(plan.room.type).name : null;
+  return [
+    { type: 'RESOURCE_DELTA', deltas },
+    {
+      type: 'ROOM_REFIT',
+      oldId: plan.room?.id ?? null,
+      keep: plan.keep,
+      crew: plan.crew,
+      room: {
+        type: typeId,
+        floor: plan.floor,
+        slot: plan.slot,
+        width: plan.width,
+        level: 1,
+        condition: BAL.silo.condition.start,
+        staff: [],
+        powered: false,
+        found: false,
+        breached: false,
+        buildingUntilCycle: state.clock.cycle + plan.shifts,
+        upgradingUntilCycle: 0,
+      },
+    },
+    {
+      type: 'LOG',
+      entry: {
+        kind: 'alert',
+        text: was
+          ? `${plan.keep ? 'Part of the' : 'The'} ${was} on floor ${plan.floor} is being ripped out for a ${plan.def.name}.`
+          : `A ${plan.def.name} is being fitted out on floor ${plan.floor}.`,
+        data: { floor: plan.floor },
+      },
+    },
+  ];
+}
+
+// --------------------------------------------------------- joining rooms ---
+
+/** Would these two become one wider room? Same kind, same rank, both working. */
+function joinable(state, a, b) {
+  const def = getRoom(a.type);
+  if (!def?.canMerge || !b || b.type !== a.type || b.level !== a.level) return false;
+  if (!counts(state, b) || b.upgradingUntilCycle > state.clock.cycle) return false;
+  return a.width + b.width <= maxWidthOn(a.floor, def);
+}
+
+/**
+ * Join a room to its own kind on either side. Asked whenever a room is
+ * finished, restored or ranked up, which are the only times the answer changes.
+ */
+export function joinNeighbours(state, roomId) {
+  const room = state.silo.rooms[roomId];
+  if (!room || !counts(state, room) || room.upgradingUntilCycle > state.clock.cycle) return [];
+  const { left, right } = besides(state, room.floor, room.slot, room.width);
+  const actions = [];
+  let width = room.width;
+  for (const other of [left, right]) {
+    if (!joinable(state, { ...room, width }, other)) continue;
+    width += other.width;
+    actions.push({ type: 'ROOM_JOIN', id: room.id, other: other.id });
+  }
+  if (actions.length) {
+    actions.push({
+      type: 'LOG',
+      entry: {
+        kind: 'alert',
+        text: `The ${getRoom(room.type).name} on floor ${room.floor} is now ${width} bays wide.`,
+        data: { floor: room.floor, roomId: room.id },
+      },
+    });
+  }
+  return actions;
+}
+
+// ------------------------------------------------------ one empty bay ------
 
 /** Deep-tier rooms belong deep: a floor above their tier will not take them. */
 export function floorAcceptsRoom(state, floorN, def) {
@@ -207,147 +437,33 @@ function tierName(key) {
   return BAL.silo.tiers.find((t) => t.key === key)?.name || key;
 }
 
-/**
- * Where a room of this type can go on this floor, and what merging would
- * happen if it did. Returns one entry per legal starting slot.
- */
-export function placements(state, floorN, typeId) {
-  const def = getRoom(typeId);
-  const floor = state.silo.floors[floorN - 1];
-  if (!def || !floor || !floor.excavated) return [];
+function nodeName(id) {
+  return getResearch(id)?.name || String(id || 'it').replace(/_/g, ' ');
+}
 
+/** Every empty bay that would take this room. */
+export function allPlacements(state, typeId) {
+  const def = getRoom(typeId);
+  if (!def) return [];
   const out = [];
-  for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
-    const fit = fitsAt(state, floor, def, slot);
-    if (fit) out.push(fit);
+  for (const floor of state.silo.floors) {
+    if (!floor.excavated || floor.occupied || !floorAcceptsRoom(state, floor.n, def)) continue;
+    floor.slots.forEach((id, slot) => { if (id == null) out.push({ floor: floor.n, slot }); });
   }
   return out;
 }
 
-/**
- * Can a 1-wide unit of `def` start at `slot`? Returns the placement, with
- * the room it would merge into if there is one.
- */
-function fitsAt(state, floor, def, slot) {
-  const occupant = floor.slots[slot];
-  if (occupant != null) return null;
-
-  // Look for an identical neighbour to merge with.
-  let merge = null;
-  if (def.canMerge) {
-    for (const adj of [slot - 1, slot + 1]) {
-      if (adj < 0 || adj >= BAL.silo.slotsPerFloor) continue;
-      const id = floor.slots[adj];
-      if (id == null) continue;
-      const neighbour = state.silo.rooms[id];
-      if (!neighbour || neighbour.type !== def.id) continue;
-      // The ceiling is the floor's, not the silo's: a level fitted for this
-      // kind of work has the span for a fourth bay. See data/sections.js.
-      if (neighbour.width >= maxWidthOn(floor.n, def)) continue;
-      // Merging must not skip a slot: the neighbour has to be contiguous.
-      const wouldSpan = adj < slot ? neighbour.slot : slot;
-      const wouldWidth = neighbour.width + 1;
-      if (wouldSpan + wouldWidth > BAL.silo.slotsPerFloor) continue;
-      merge = { roomId: id, newSlot: wouldSpan, newWidth: wouldWidth };
-      break;
-    }
-  }
-
-  const fitted = suitsSection(floor.n, def);
-  return {
-    floor: floor.n,
-    slot,
-    merge,
-    fitted,
-    section: sectionFor(floor.n),
-    label: merge
-      ? `Merge into the ${def.name} beside it — ${merge.newWidth} wide`
-      : `New ${def.name}`,
-  };
-}
-
+/** One bay of a room in an empty bay. */
 export function canBuild(state, floorN, slot, typeId) {
-  const def = getRoom(typeId);
-  if (!def) return { ok: false, reason: 'No such room.' };
   const floor = state.silo.floors[floorN - 1];
-  if (!floor) return { ok: false, reason: 'No such floor.' };
-  if (!floor.excavated) return { ok: false, reason: `Floor ${floorN} has not been excavated.` };
-  if (!roomUnlocked(state, def)) {
-    return { ok: false, reason: `${def.name} needs research: ${(def.unlock || '').replace(/_/g, ' ')}.` };
-  }
-  if (def.tierGate && !tierUnlocked(state, def.tierGate)) {
-    return { ok: false, reason: `${def.name} needs the ${def.tierGate} opened first.` };
-  }
-  if (def.tierGate && tierIndex(tierForFloor(floorN).key) < tierIndex(def.tierGate)) {
-    return { ok: false, reason: `${def.name} belongs in the ${def.tierGate}, not up here.` };
-  }
-  if (floor.slots[slot] != null) return { ok: false, reason: 'That bay is occupied.' };
-
-  const short = shortfall(state, def.buildCost);
-  if (short) {
-    return { ok: false, reason: `Not enough ${short}. ${def.name} costs ${describeCost(def.buildCost)}.` };
-  }
-  return { ok: true };
+  if (!floor?.excavated) return { ok: false, reason: `Floor ${floorN} is not open.` };
+  if (floor.slots[slot] != null) return { ok: false, reason: 'That bay is taken.' };
+  return refitPlan(state, { floor: floorN, slot }, typeId, { width: 1, crew: [] });
 }
 
 export function build(state, floorN, slot, typeId) {
-  const check = canBuild(state, floorN, slot, typeId);
-  if (!check.ok) return [];
-  const def = getRoom(typeId);
-  const floor = state.silo.floors[floorN - 1];
-  const place = fitsAt(state, floor, def, slot);
-
-  const deltas = {};
-  for (const [k, v] of Object.entries(def.buildCost)) deltas[k] = -v;
-  const cycles = buildCycles(def);
-  const actions = [{ type: 'RESOURCE_DELTA', deltas }];
-
-  if (place?.merge) {
-    const target = state.silo.rooms[place.merge.roomId];
-    actions.push({
-      type: 'ROOM_MERGE',
-      id: target.id,
-      slot: place.merge.newSlot,
-      width: place.merge.newWidth,
-      claimSlot: slot,
-      // Merging into a running room shouldn't take it offline; the new bay
-      // comes up on its own schedule.
-      untilCycle: state.clock.cycle + cycles,
-    });
-    actions.push({
-      type: 'LOG',
-      entry: {
-        kind: 'alert',
-        text: `Extending the ${def.name} on floor ${floorN} to ${place.merge.newWidth} bays.`,
-      },
-    });
-  } else {
-    actions.push({
-      type: 'ROOM_BUILD',
-      room: {
-        type: typeId,
-        floor: floorN,
-        slot,
-        width: 1,
-        level: 1,
-        condition: BAL.silo.condition.start,
-        staff: [],
-        powered: true,
-        buildingUntilCycle: state.clock.cycle + cycles,
-        upgradingUntilCycle: 0,
-      },
-    });
-    actions.push({
-      type: 'LOG',
-      entry: { kind: 'alert', text: `Construction started: ${def.name}, floor ${floorN}.` },
-    });
-  }
-  return actions;
-}
-
-export function buildCycles(def) {
-  const total = Object.values(def.buildCost).reduce((a, b) => a + b, 0);
-  return Math.max(2, Math.round(total / 40));
+  if (!canBuild(state, floorN, slot, typeId).ok) return [];
+  return refit(state, { floor: floorN, slot }, typeId, { width: 1, crew: [] });
 }
 
 // --------------------------------------------------------------- upgrade ---
@@ -356,7 +472,7 @@ export function upgradeCost(room) {
   const step = room.level - 1;
   return {
     scrap: Math.round(BAL.silo.upgrade.scrapBase * Math.pow(BAL.silo.upgrade.scrapGrowth, step) * room.width),
-    chits: Math.round(BAL.silo.upgrade.chitsBase * Math.pow(BAL.silo.upgrade.chitsGrowth, step) * room.width),
+    parts: Math.round(BAL.silo.upgrade.partsBase * Math.pow(BAL.silo.upgrade.partsGrowth, step) * room.width),
   };
 }
 
@@ -375,12 +491,10 @@ export function canUpgrade(state, roomId) {
   if (room.upgradingUntilCycle > state.clock.cycle) {
     return { ok: false, reason: 'Already being upgraded.' };
   }
-  if (room.buildingUntilCycle > state.clock.cycle) {
-    return { ok: false, reason: 'Still under construction.' };
-  }
+  if (underWork(state, room)) return { ok: false, reason: 'It is still being fitted out.' };
   const cost = upgradeCost(room);
   const short = shortfall(state, cost);
-  if (short) return { ok: false, reason: `Not enough ${short}. This upgrade costs ${describeCost(cost)}.`, cost };
+  if (short) return { ok: false, reason: `Not enough ${short}. This rank costs ${describeCost(cost)}.`, cost };
   return { ok: true, cost };
 }
 
@@ -402,7 +516,7 @@ export function upgrade(state, roomId) {
       type: 'LOG',
       entry: {
         kind: 'alert',
-        text: `${def.name} on floor ${room.floor} is being upgraded to level ${room.level + 1}. Offline for ${BAL.silo.upgrade.downtimeCycles} shifts.`,
+        text: `The ${def.name} on floor ${room.floor} is being raised to rank ${room.level + 1}. It keeps running while they work.`,
       },
     },
   ];
@@ -467,6 +581,10 @@ export function repairCost(room, points) {
   // here claimed the opposite, on the same mistaken 900-instead-of-2,700
   // denominator this file was corrected for.
   for (const [k, v] of Object.entries(buildCostFor(def, room.width))) {
+    // Patching a running room takes scrap only, and so does lighting one the
+    // silo cannot live without. Parts come from a Workshop, a Workshop needs
+    // power, and a silo with none of the three has to be able to start again.
+    if (k !== 'scrap' && (!room.found || BAL.silo.repair.scrapOnly.includes(room.type))) continue;
     // The epsilon is not decoration: `(100/100) * fraction` lands on
     // 0.55000000000000004 for the old constant, so a full restore ceilinged one
     // unit over on every resource whose share is an exact integer.
@@ -483,7 +601,7 @@ export function repairCost(room, points) {
  */
 export function affordableRepairPoints(state, room) {
   const missing = BAL.silo.condition.start - room.condition;
-  if (missing < 1) return 0;
+  if (missing <= 0) return 0;
   // Binary search would be overkill; the cost is linear in points.
   const full = repairCost(room, missing);
   let ratio = 1;
@@ -491,17 +609,30 @@ export function affordableRepairPoints(state, room) {
     if (v <= 0) continue;
     ratio = Math.min(ratio, (state.resources[k] || 0) / v);
   }
-  return Math.floor(missing * Math.max(0, Math.min(1, ratio)));
+  // Wear is fractional. Rounding down is only for a store that cannot cover the
+  // lot; rounding a full repair down stops every room at 99.
+  return ratio >= 1 ? missing : Math.floor(missing * Math.max(0, ratio));
+}
+
+/** Nothing on a level can be touched while somebody else lives there. See sim/occupied.js. */
+export function floorHeld(state, floorN) {
+  return state.silo.floors[floorN - 1]?.occupied
+    ? { ok: false, held: true, reason: `Floor ${floorN} belongs to somebody else. Clear it first.` }
+    : null;
 }
 
 export function canRepair(state, roomId) {
   const room = state.silo.rooms[roomId];
   if (!room) return { ok: false, reason: 'No such room.' };
+  const held = floorHeld(state, room.floor);
+  if (held) return held;
   const missing = BAL.silo.condition.start - room.condition;
-  if (missing < 1) return { ok: false, reason: 'Nothing to repair.' };
+  // A dark room is repairable down to the last fraction: that is what puts it
+  // back into service.
+  if (missing < 1 && !room.found) return { ok: false, reason: 'Nothing to repair.' };
   const points = affordableRepairPoints(state, room);
   const fullCost = repairCost(room, missing);
-  if (points < 1) {
+  if (points < 1 && points < missing) {
     const short = shortfall(state, fullCost);
     return {
       ok: false,
@@ -525,11 +656,17 @@ export function repair(state, roomId, requestedPoints) {
   if (!check.ok) return [];
   const room = state.silo.rooms[roomId];
   const def = getRoom(room.type);
-  const points = Math.max(1, Math.min(requestedPoints ?? check.points, check.points));
+  const whole = check.points >= check.missing && (requestedPoints ?? Infinity) >= check.missing;
+  const points = whole ? check.missing : Math.max(1, Math.min(requestedPoints ?? check.points, check.points));
   const cost = repairCost(room, points);
   const deltas = {};
   for (const [k, v] of Object.entries(cost)) deltas[k] = -v;
-  const next = Math.min(BAL.silo.condition.start, room.condition + points);
+  const next = whole ? BAL.silo.condition.start : Math.min(BAL.silo.condition.start, room.condition + points);
+  const fixed = { condition: next, breached: false, ...(whole ? { found: false } : {}) };
+  // A dark room coming on may join its own kind next door.
+  const joins = whole && room.found
+    ? joinNeighbours({ ...state, silo: { ...state.silo, rooms: { ...state.silo.rooms, [roomId]: { ...room, ...fixed } } } }, roomId)
+    : [];
   return [
     { type: 'RESOURCE_DELTA', deltas },
     {
@@ -538,18 +675,48 @@ export function repair(state, roomId, requestedPoints) {
       // Brought all the way back, a found room stops being a discovery and
       // becomes an ordinary room of the silo — so the next time it falls, it
       // is an emergency like any other.
-      patch: { condition: next, breached: false, ...(next >= BAL.silo.condition.start ? { found: false } : {}) },
+      patch: fixed,
     },
     {
       type: 'LOG',
       entry: {
         kind: 'alert',
         text:
-          next >= BAL.silo.condition.start
-            ? `${def?.name || room.type} on floor ${room.floor} has been repaired back to full condition.`
+          whole
+            ? room.found
+              ? `The ${def?.name || room.type} on floor ${room.floor} is running again.`
+              : `${def?.name || room.type} on floor ${room.floor} has been repaired back to full condition.`
             : `${def?.name || room.type} on floor ${room.floor} patched up to ${Math.round(next)}. It needs more than you could spare.`,
       },
     },
+    ...joins,
+  ];
+}
+
+/**
+ * Switch a dark room on: the whole bill at once, and anyone without a post
+ * sent to work it. Half a restore is money spent on a room that is still dark.
+ */
+export function canRestore(state, roomId) {
+  const room = state.silo.rooms[roomId];
+  if (!room?.found) return { ok: false, reason: 'It is already running.' };
+  const cost = repairCost(room, BAL.silo.condition.start - room.condition);
+  const def = getRoom(room.type);
+  const crew = crewFor(state, def, staffSlots(def, room));
+  if (occupantsOf(state, room.floor)) {
+    return { ok: false, cost, crew, reason: `Floor ${room.floor} is not ours yet. Clear it first.` };
+  }
+  const short = shortfall(state, cost);
+  if (short) return { ok: false, cost, crew, short, reason: `Not enough ${short}. It needs ${cost[short]}.` };
+  return { ok: true, cost, crew };
+}
+
+export function restore(state, roomId) {
+  const check = canRestore(state, roomId);
+  if (!check.ok) return [];
+  return [
+    ...repair(state, roomId),
+    ...check.crew.map((citizenId) => ({ type: 'CITIZEN_ASSIGN', citizenId, roomId })),
   ];
 }
 
@@ -558,27 +725,11 @@ export function repair(state, roomId, requestedPoints) {
 export function canDemolish(state, roomId) {
   const room = state.silo.rooms[roomId];
   if (!room) return { ok: false, reason: 'No such room.' };
-  const def = getRoom(room.type);
-
-  // Refuse to remove the last of anything the silo cannot live without.
-  const critical = { water_reclaimer: 'water', air_filtration: 'air', generator_hall: 'power' };
-  if (critical[room.type]) {
-    // Seized rooms do not count as a spare. A found Generator Hall on floor 103
-    // is dark and uncrewable, and letting it stand in for a working one meant
-    // the guard cheerfully allowed stripping the silo's only real power plant.
-    const others = Object.values(state.silo.rooms).filter(
-      (r) => r.type === room.type && r.id !== roomId && inService(r)
-    );
-    const hasReactor = room.type === 'generator_hall' &&
-      Object.values(state.silo.rooms).some((r) => r.type === 'reactor' && inService(r));
-    if (!others.length && !hasReactor) {
-      return {
-        ok: false,
-        reason: `This is the only ${def.name}. Removing it ends the silo's ${critical[room.type]} supply. Build another first.`,
-      };
-    }
-  }
-  return { ok: true, refund: refundFor(def, room.width, room.condition) };
+  const held = floorHeld(state, room.floor);
+  if (held) return held;
+  const last = lastOfItsKind(state, room);
+  if (last) return { ok: false, reason: last };
+  return { ok: true, refund: refundFor(getRoom(room.type), room.width, room.condition) };
 }
 
 function refundFor(def, width, condition) {
@@ -811,7 +962,8 @@ export function simulateDay(state, rng) {
   }
 
   for (const room of Object.values(state.silo.rooms)) {
-    if (room.condition > BAL.silo.condition.failAt) continue;
+    // Once, for a room that was running. A dark one had already failed.
+    if (room.condition > BAL.silo.condition.failAt || room.breached || !inService(room)) continue;
     if (!rng.chance(BAL.silo.condition.breachChancePerDayAtZero)) continue;
     const def = getRoom(room.type);
     actions.push({
@@ -857,7 +1009,9 @@ export default {
   demolish,
   startExcavation,
   canExcavate,
-  placements,
+  refit,
+  refitPlan,
+  restore,
+  joinNeighbours,
   allPlacements,
-  catalogue,
 };

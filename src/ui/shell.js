@@ -6,16 +6,11 @@
  * when the store changes, throttled to animation frames so a burst of actions
  * costs one repaint, not fifty.
  *
- * It also owns placement mode — the half of construction that happens on the
- * cross-section rather than in a panel. See the placement section below.
- *
- * And it owns the four questions a player asks while watching a silo run,
+ * It also owns the four questions a player asks while watching a silo run,
  * because all four are answered by the chrome rather than by any one panel:
  *
- *   what just changed — the shift report under the standing order, and the
- *     flash on the counter that moved. One line per shift, not a firehose;
- *     the returning-player report covers absences, this covers the minute
- *     you looked away from the screen.
+ *   what just changed — a line over the dock for a few seconds, and the
+ *     flash on the counter that moved. The Log keeps the whole list.
  *   why it happened   — every alert carries a sentence of cause, and every
  *     counter can be opened onto what produces it, what spends it and what
  *     the net is.
@@ -27,48 +22,56 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { el, clear, fmt, fmtDelta, fmtClock, closeTopModal, button, chip, row, toast } from './dom.js';
-import { on } from '../core/events.js';
-import { topDirective } from '../sim/directives.js';
+import { el, clear, fmt, fmtDelta, closeTopModal, button, chip, toast } from './dom.js';
+import { on, emit } from '../core/events.js';
+import * as orders from '../sim/directives.js';
+import { lessonOrder } from '../data/tutorial.js';
+import { canCall, call } from '../sim/arrivals.js';
 import { getRoom } from '../data/rooms.js';
-import { setPlacement } from '../render/canvas.js';
+import { runningRooms } from '../sim/economy.js';
+import { frameCanvas } from '../render/sprites.js';
+import { shiftFraction } from '../render/lit.js';
 import {
-  allPlacements,
-  canBuild,
-  build,
   describeCost,
   canRepair,
   repair,
+  canRestore,
+  restore,
   canExcavate,
   startExcavation,
   canShore,
   shoreFloor,
   canUpgrade,
   upgrade,
+  canDemolish,
+  demolish,
 } from '../sim/build.js';
+import { openRefit } from './refitView.js';
 import { autoAssign } from '../sim/jobs.js';
+import { powerPicture } from '../sim/economy.js';
 import { canStart as canStartResearch } from '../sim/research.js';
 import { getResearch } from '../data/research.js';
 import { liveResourceKeys, newlyUnlocked, unlockedIds, lockReason, announce } from '../sim/unlocks.js';
 
 /** Resources shown in the top strip, in this order. */
 const STRIP = [
-  { key: 'power', label: 'PWR', name: 'Power' },
-  { key: 'food', label: 'FOOD', name: 'Food' },
-  { key: 'water', label: 'WATER', name: 'Water' },
-  { key: 'scrap', label: 'SCRAP', name: 'Scrap' },
-  { key: 'parts', label: 'PARTS', name: 'Parts' },
-  { key: 'fuel', label: 'FUEL', name: 'Fuel' },
-  { key: 'meds', label: 'MEDS', name: 'Meds' },
-  { key: 'alloy', label: 'ALLOY', name: 'Alloy' },
-  { key: 'ammo', label: 'AMMO', name: 'Ammunition' },
-  { key: 'chits', label: 'CHITS', name: 'Chits' },
-  { key: 'filters', label: 'FILT', name: 'Filters' },
+  { key: 'power', label: 'Power', name: 'Power' },
+  { key: 'food', label: 'Food', name: 'Food' },
+  { key: 'water', label: 'Water', name: 'Water' },
+  { key: 'scrap', label: 'Scrap', name: 'Scrap' },
+  { key: 'parts', label: 'Parts', name: 'Parts' },
+  { key: 'fuel', label: 'Fuel', name: 'Fuel' },
+  { key: 'meds', label: 'Meds', name: 'Meds' },
+  { key: 'alloy', label: 'Alloy', name: 'Alloy' },
+  { key: 'ammo', label: 'Ammo', name: 'Ammunition' },
+  { key: 'chits', label: 'Chits', name: 'Chits' },
+  { key: 'filters', label: 'Filters', name: 'Filters' },
 ];
 
 const RES_NAME = Object.fromEntries(STRIP.map((d) => [d.key, d.name]));
 
-const SPEEDS = [0, 1, 2, 4];
+/** Changes something louder has already said: an alert, a toast, a lit room. */
+const SAID_ALREADY = new Set(['unlock', 'brownout', 'counter']);
 
 /**
  * How loud each kind of change is, when a shift produced several.
@@ -116,11 +119,6 @@ export class Shell {
     this.activePanel = null;
     this.dirty = true;
     this.rafPending = false;
-    // Placement mode lives here rather than in the store: it is a half-finished
-    // gesture, not a fact about the silo, and it must not survive a reload or
-    // need a save migration to exist.
-    this.placement = null;
-    this.placementBar = null;
 
     this.topbar = document.getElementById('topbar');
     this.strip = document.getElementById('resource-strip');
@@ -132,16 +130,17 @@ export class Shell {
     this.alertRail = document.getElementById('alert-rail');
     this.crewReadout = document.getElementById('crew-readout');
     this.directive = document.getElementById('directive');
+    this.directiveMain = document.getElementById('directive-main');
     this.directiveText = document.getElementById('directive-text');
     this.directiveWhy = document.getElementById('directive-why');
-    this.buildDirective();
-    this.directive.addEventListener('click', () => this.openDirective());
+    this.directiveFloor = document.getElementById('directive-floor');
+    this.directiveAct = document.getElementById('directive-act');
+    this.directiveMeta = el('div.directive-meta');
+    this.directiveMeta.hidden = true;
+    this.directive.append(this.directiveMeta);
+    this.directiveMain.addEventListener('click', () => this.expandDirective());
 
-    // ---- what just changed ------------------------------------------------
-    // A shift report, one line, directly under the order it may well have
-    // invalidated. It is its own row in the app grid rather than an overlay:
-    // the cross-section is the thing the player is looking at and nothing new
-    // is allowed to sit on top of it.
+    // ---- what just changed: one line over the dock, a few seconds long ----
     this.changes = [];
     this.unreadChanges = 0;
     this._snap = null;
@@ -160,10 +159,16 @@ export class Shell {
     this._announced = new Set();
     this._freshPanels = new Set();
 
-    this.speedBtn.addEventListener('click', () => this.cycleSpeed());
+    this.speedBtn.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-speed]');
+      if (btn) this.setSpeed(Number(btn.dataset.speed));
+    });
+    this.crewReadout?.addEventListener('click', () => this.open('population'));
     document.getElementById('btn-clock').addEventListener('click', () => this.open('log'));
 
     on('alert', (a) => this.pushAlert(a));
+    on('action:DECISION_ADD', (a) => a.urgent && this.slowDown());
+    on('battle', () => this.slowDown());
 
     // Never rebuild a panel out from under a finger or a focused control.
     this.pointerDown = false;
@@ -191,6 +196,20 @@ export class Shell {
 
   get state() {
     return this.store.state;
+  }
+
+  /** Forget the last silo: its shift reports, alerts, unlocks and open panel. */
+  reset() {
+    if (this.activePanel) this.close();
+    for (const text of [...(this._alertNodes?.keys() || [])]) this.dropAlert(text);
+    this.changes = [];
+    this.unreadChanges = 0;
+    this._snap = null;
+    this._unlockIds = null;
+    this._directiveKey = null;
+    for (const m of [this._flash, this._shownRes, this._rollUntil, this._flipAt, this._announced, this._freshPanels]) m?.clear();
+    if (this.changeLine) this.changeLine.hidden = true;
+    this.renderChrome();
   }
 
   // ------------------------------------------------------------ panels ---
@@ -253,11 +272,11 @@ export class Shell {
 
   open(id) {
     const panel = this.panels.get(id);
-    if (!panel) return;
+    if (!panel) {
+      console.error(`[shell] no panel called "${id}"`);
+      return;
+    }
     if (panel.locked?.(this.state)) return;
-    // Opening anything at all ends a half-placed building. Leaving the lit bays
-    // up behind another panel would be a mode the player cannot see they're in.
-    if (this.placement) this.endPlacement(false);
     this._freshPanels.delete(id);
     this.activePanel = id;
     this.store.dispatch({ type: 'UI_SET', ui: { view: id } });
@@ -388,152 +407,16 @@ export class Shell {
       'div.panel',
       el(
         'div.panel-head',
-        el('div.panel-title', panel.title),
-        panel.subtitle ? el('div.panel-sub.mono', panel.subtitle(this.state)) : null,
+        frameCanvas(`ui_nav_${panel.id}0`, 2),
+        el(
+          'div.panel-names',
+          el('div.panel-title', panel.title),
+          panel.subtitle ? el('div.panel-sub', panel.subtitle(this.state)) : null
+        ),
         el('button.panel-close', { type: 'button', onclick: () => this.close(), 'aria-label': 'Close' }, '✕')
       ),
       body
     );
-  }
-
-  // ---------------------------------------------------------- placement ---
-  //
-  // Construction is pick-then-place. The player chooses a building from the
-  // catalogue; the panel gets out of the way; every bay in the cross-section
-  // that could take it lights up; one tap builds it there. The alternative —
-  // choose a floor, then see what fits on it — made the player guess which
-  // floor was the interesting one before the game would tell them anything.
-
-  /** Enter placement mode for a room type. No-op if it can't go anywhere. */
-  startPlacement(typeId) {
-    const def = getRoom(typeId);
-    if (!def) return;
-    const spots = allPlacements(this.state, typeId);
-    if (!spots.length) {
-      toast(`There is no free bay for a ${def.name}.`, 'bad');
-      return;
-    }
-
-    // floor -> slot -> which wall it would merge through (-1 left, 1 right, 0 new)
-    const bays = new Map();
-    for (const spot of spots) {
-      if (!bays.has(spot.floor)) bays.set(spot.floor, new Map());
-      const side = spot.merge ? (spot.merge.newSlot < spot.slot ? -1 : 1) : 0;
-      bays.get(spot.floor).set(spot.slot, side);
-    }
-
-    const from = this.activePanel;
-    if (this.activePanel) this.close();
-    this.placement = { typeId, def, spots, bays, from };
-    setPlacement({
-      typeId,
-      bays,
-      onPick: (floor, slot) => this.placeAt(floor, slot),
-      onCancel: () => this.cancelPlacement(),
-      // The bar's shortcut list is drawn from wherever the camera is, and it
-      // was only ever drawn once, at the moment placement started. Its whole
-      // purpose is to save the player hunting for a bay by dragging — so
-      // dragging was the one action that made it lie: start on floor 2, drag
-      // to floor 13, and it still offered Floor 2 Bay 1-6.
-      onCameraFloor: () => this.renderPlacementBar(),
-    });
-
-    // Take the camera to the nearest lit floor, so the mode is never invisible.
-    const focus = this.state.ui.cameraFloor ?? spots[0].floor;
-    this.onFocusFloor?.(nearestFloor(spots, focus));
-    this.renderPlacementBar();
-  }
-
-  /** Build the pending room in this bay, if the silo still allows it. */
-  placeAt(floor, slot) {
-    const pending = this.placement;
-    if (!pending) return;
-    const check = canBuild(this.state, floor, slot, pending.typeId);
-    if (!check.ok) {
-      toast(check.reason, 'bad');
-      return;
-    }
-    this.store.dispatchAll(build(this.state, floor, slot, pending.typeId));
-    toast(`${pending.def.name}: construction started on floor ${floor}.`);
-    this.endPlacement();
-  }
-
-  cancelPlacement() {
-    if (this.placement) this.endPlacement();
-  }
-
-  /** Leave placement mode. `reopen` puts the player back in the catalogue. */
-  endPlacement(reopen = true) {
-    const pending = this.placement;
-    this.placement = null; // cleared first: open() below must not re-enter here
-    setPlacement(null);
-    this.placementBar?.remove();
-    this.placementBar = null;
-    if (reopen && pending?.from) this.open(pending.from);
-  }
-
-  /**
-   * The banner that says what is being placed. It sits in #modal-root, which
-   * is pointer-events:none, so the silo behind it stays draggable — reaching a
-   * bay eleven floors down is a normal part of placing something.
-   */
-  renderPlacementBar() {
-    this.placementBar?.remove();
-    this.placementBar = null;
-    const pending = this.placement;
-    if (!pending) return;
-
-    const { def, spots } = pending;
-    const focus = this.state.ui.cameraFloor ?? spots[0].floor;
-    // Shortcuts to the bays nearest what the player is already looking at.
-    // Hunting for the one lit bay on floor 12 by dragging is not a decision.
-    const nearest = [...spots]
-      .sort(
-        (a, b) =>
-          Math.abs(a.floor - focus) - Math.abs(b.floor - focus) ||
-          a.floor - b.floor ||
-          a.slot - b.slot
-      )
-      .slice(0, BAL.render.placement.nearestBays);
-
-    const bar = el(
-      'div.modal.placing',
-      { role: 'dialog', 'aria-label': `Placing a ${def.name}` },
-      el(
-        'div.placing-head',
-        el(
-          'div.placing-main',
-          el('div.placing-eyebrow', 'Placing'),
-          el('div.placing-name', def.name),
-          el(
-            'div.placing-meta',
-            chip(describeCost(def.buildCost)),
-            // "24 bays lit" was true of the old drawing, which lit every
-            // empty bay in the silo and made the choice a coin flip across
-            // two dozen identical boxes. The renderer now ranks them — merges, then one
-            // suggestion per floor, then the rest as hairlines — so the count
-            // that matters is how many are worth looking at, and a merge is
-            // worth saying out loud because it widens a room instead of
-            // adding one.
-            chip(placingSummary(spots), 'warn')
-          )
-        ),
-        button('Cancel', { class: 'sm', onclick: () => this.cancelPlacement() })
-      ),
-      el('div.placing-hint', 'Tap a lit bay in the cross-section, or pick one here.'),
-      el(
-        'div.placing-list',
-        nearest.map((spot) =>
-          row({
-            title: `Floor ${spot.floor} · Bay ${spot.slot + 1}`,
-            sub: spot.label,
-            onclick: () => this.placeAt(spot.floor, spot.slot),
-          })
-        )
-      )
-    );
-    document.getElementById('modal-root').appendChild(bar);
-    this.placementBar = bar;
   }
 
   // ------------------------------------------------------------- chrome ---
@@ -557,9 +440,8 @@ export class Shell {
     this.renderDirective(state);
     this.checkUnlocks(state);
     this.renderChangeLine(state);
-    this.clockDate.textContent = fmtClock(state.clock);
+    this.renderClock(state);
     if (this._rolling) this.markDirty();
-    this.clockShift.textContent = `SHIFT ${state.clock.shift + 1}/${BAL.time.CYCLES_PER_DAY}`;
     this.syncNav();
     if (this.activePanel) this.renderPanel();
   }
@@ -577,86 +459,82 @@ export class Shell {
   // "not enough scrap" is a worse answer than the number.
 
   /**
-   * Split the bar into a text column and an action column. Done in script
-   * rather than markup because the three spans are already in the document
-   * and keep their ids — anything else that reads #directive-text still can.
-   */
-  buildDirective() {
-    this.directiveEyebrow = this.directive.querySelector('.directive-eyebrow');
-    this.directiveMeta = el('span.directive-meta');
-    this.directiveAct = el('span.directive-act');
-    const main = el('span.directive-main');
-    main.append(this.directiveEyebrow, this.directiveText, this.directiveWhy, this.directiveMeta);
-    this.directive.append(main, this.directiveAct);
-  }
-
-  /**
    * The one thing worth doing next. Recomputed from state, so it stays true
    * whether the player follows it, ignores it, or comes back after a week.
-   * Text only changes when the underlying directive does — a line that
-   * rewrites itself every cycle is a line nobody can read. Affordability is
-   * part of the key: an order can become payable without a word of it
-   * changing, and the button has to appear when it does.
+   * The key is everything the card shows or does, the target included: an
+   * order that moves on to the next room must not keep the last one's button.
    */
-  renderDirective(state) {
-    const d = topDirective(state);
+  renderDirective(state, d = lessonOrder(state) || orders.topDirective(state)) {
+    this._directive = d || null;
+    this.directive.hidden = !d;
     if (!d) {
-      this.directive.hidden = true;
-      this._directive = null;
       this._directiveKey = null;
       return;
     }
-    this.directive.hidden = false;
-    this._directive = d;
-    this._directivePanel = d.panel;
-    const key = `${d.id}|${d.why}|${d.blocked || ''}|${d.wait ? 'wait' : ''}`;
+    const act = this.directiveAction(d);
+    const room = d.roomId ? state.silo.rooms[d.roomId] : null;
+    const floor = room?.floor ?? act?.floor ?? d.floor ?? null;
+    const key = [d.id, d.text, d.why, d.roomId, floor, d.research, d.panel, d.blocked, !!d.wait, act?.label].join('|');
     if (this._directiveKey === key) return;
+    const moved = this._directiveKey != null && this._directiveText !== d.text;
     this._directiveKey = key;
-    this.directiveText.textContent = d.text;
+    this._directiveText = d.text;
+
+    this.directiveText.textContent = shortOrder(d.text, floor);
     this.directiveWhy.textContent = d.why;
+    this.directiveFloor.textContent = floor == null ? '' : `Fl ${floor}`;
+    // Not twice: an order called "Open floor 4" is its own chip.
+    this.directiveFloor.hidden = floor == null || new RegExp(`floor ${floor}\\b`, 'i').test(this.directiveText.textContent);
     this.directive.classList.toggle('urgent', d.weight >= 85);
     this.directive.classList.toggle('holding', !!d.wait);
-    this.directiveEyebrow.textContent = d.wait ? 'Standing order · hold' : 'Standing order';
+    if (moved) this.expandDirective(false);
 
-    // ---- where, and what it is short of ----------------------------------
+    // ---- opened: what it costs, and the way to the panel behind it --------
     clear(this.directiveMeta);
-    const room = d.roomId ? state.silo.rooms[d.roomId] : null;
-    if (room) this.directiveMeta.appendChild(chip(`Floor ${room.floor}`));
-    if (d.blocked) this.directiveMeta.appendChild(chip(`Short ${d.blocked}`, 'bad'));
-    else if (d.room) {
-      const cost = getRoom(d.room)?.buildCost;
-      if (cost) this.directiveMeta.appendChild(chip(describeCost(cost)));
+    const cost = !d.blocked && d.room ? getRoom(d.room)?.buildCost : null;
+    if (cost) this.directiveMeta.append(chip(describeCost(cost)));
+    const panel = this.panels.get(d.panel);
+    if (panel && !panel.locked?.(state)) {
+      this.directiveMeta.append(button(`See ${panel.nav || panel.title}`, { class: 'sm', onclick: () => this.openDirective() }));
     }
-    this.directiveMeta.hidden = !this.directiveMeta.childNodes.length;
 
     // ---- the action itself ------------------------------------------------
     clear(this.directiveAct);
-    const act = this.directiveAction(d);
-    this.directiveAct.hidden = !act;
-    if (!act) return;
-    // Not a <button>: this sits inside #directive, which is itself a button,
-    // and nesting one inside the other is not something the HTML parser will
-    // keep. A role and a keyboard handler get the same behaviour honestly.
-    const node = el(
-      'span.act-btn',
-      {
-        role: 'button',
-        tabIndex: 0,
-        'aria-label': `${act.label}: ${d.text}`,
-        onclick: (e) => {
-          e.stopPropagation();
-          act.run();
-        },
-        onkeydown: (e) => {
-          if (e.key !== 'Enter' && e.key !== ' ') return;
-          e.preventDefault();
-          e.stopPropagation();
-          act.run();
-        },
-      },
-      act.label
-    );
-    this.directiveAct.appendChild(node);
+    if (act) {
+      this.directiveAct.append(el('button.act-btn', {
+        type: 'button', 'aria-label': `${act.label}: ${d.text}`, onclick: () => act.run(),
+      }, act.label));
+    } else if (d.blocked) {
+      this.directiveAct.append(el('span.act-short', el('b', 'Short'), d.blocked));
+    } else if (d.wait) {
+      this.directiveAct.append(el('span.act-short.wait', 'No action'));
+    }
+  }
+
+  /** Tap the text to read all of it. Tap again to fold it away. */
+  expandDirective(open = !this.directive.classList.contains('expanded')) {
+    this.directive.classList.toggle('expanded', open);
+    this.directiveMain.setAttribute('aria-expanded', String(open));
+    this.directiveMeta.hidden = !open || !this.directiveMeta.childNodes.length;
+  }
+
+  /** What each verb in sim/directives.js does when its button is pressed. */
+  verbAction(v, d) {
+    const run = {
+      excavate: () => this.doExcavate(),
+      restore: () => this.doRepair(v.roomId),
+      repair: () => this.doRepair(v.roomId),
+      upgrade: () => this.doUpgrade(v.roomId),
+      refit: () => this.doRefit(v),
+      demolish: () => this.doDemolish(v.roomId),
+      call: () => this.doCall(),
+      clear: () => emit('open-level', v.floor),
+      shore: () => this.doShore(v.floor),
+      assign: () => this.doAutoAssign(),
+      research: () => this.doResearch(v.research ?? d.research),
+      open: () => this.openDirective(),
+    }[v.verb];
+    return run ? { label: v.label, floor: v.floor, run } : null;
   }
 
   /**
@@ -666,55 +544,11 @@ export class Shell {
    */
   directiveAction(d) {
     if (d.wait || d.blocked) return null;
-    const state = this.state;
-    // `d.room` is gone: directives.js turns every order that wants a room into
-    // a restore on a level that is open or an order to open the next one, since
-    // the silo has no construction. Both verbs already exist below.
-    if (d.floor && d.id?.endsWith('_open')) {
-      return { label: 'Open', run: () => this.doExcavate() };
-    }
-    // Any order pointing at a seized room is a restore, whatever it is called.
-    // The orders that want a room keep their own id — `laboratory`,
-    // `scrap_income` — and only their verb changed, so matching on the id
-    // would have left every one of them with no button at all.
-    if (d.roomId && state.silo.rooms[d.roomId]?.found) {
-      return { label: 'Restore', run: () => this.doRepair(d.roomId) };
-    }
-    if (d.id === 'repair' && d.roomId) return { label: 'Repair', run: () => this.doRepair(d.roomId) };
-    // Same button, different word. Restoring a room a dig turned up runs the
-    // repair path — it is the same bill — but "Repair" reads as fixing damage
-    // the silo did, and this is the opposite: a room the silo never had.
-    if (d.id === 'restore' && d.roomId) return { label: 'Restore', run: () => this.doRepair(d.roomId) };
-    if ((d.id === 'upgrade' || d.id === 'power_rank') && d.roomId) {
-      return { label: 'Upgrade', run: () => this.doUpgrade(d.roomId) };
-    }
-    if (d.id === 'shore' && d.floor) return { label: 'Shore', run: () => this.doShore(d.floor) };
-    if (d.id === 'staff') return { label: 'Crew', run: () => this.doAutoAssign() };
-    if (d.id === 'excavate') return { label: 'Open', run: () => this.doExcavate() };
-    // Both orders that name a node put it on the bench. "Open" left the player
-    // in front of the whole tree holding the name of one of them.
-    if (d.research) return { label: 'Start', run: () => this.doResearch(d.research) };
-    const panel = this.panels.get(d.panel);
-    if (panel && !panel.locked?.(state)) return { label: 'Open', run: () => this.openDirective() };
-    // A locked panel says why it is locked, rather than nothing at all.
-    //
-    // sim/unlocks.js states the invariant that no standing order ever points
-    // at a shut panel, and the day-25 raider probe breaks it: the raid
-    // directive outranks everything at weight 97 and sends the player to
-    // `military`, which needs an Armory or Barracks that a day-25 silo has
-    // not built. This returned null, so no button drew, and `open()` returns
-    // early on a locked panel, so tapping the bar did nothing either. The
-    // highest-priority order in the game was displayed with no way to obey it
-    // and no explanation — on four of five seeds, as the player's very first
-    // contact with the raid system.
-    //
-    // The lock is the real answer here and it is actionable: "Build an Armory
-    // or Barracks first" is exactly what the player needs to hear.
-    if (panel) {
-      const why = lockReason(state, d.panel);
-      if (why) return { label: 'Why?', run: () => toast(why, 'bad') };
-    }
-    return null;
+    const v = orders.directiveVerb(this.state, d);
+    if (v?.verb !== 'open' || !this.panels.get(d.panel)?.locked?.(this.state)) return v && this.verbAction(v, d);
+    // The panel is shut. What opens it is the answer, so say that.
+    const why = lockReason(this.state, d.panel);
+    return why ? { label: 'Why?', run: () => toast(why, 'bad') } : null;
   }
 
   /** Tapping the bar itself: the panel that acts on the order, and the place. */
@@ -732,17 +566,29 @@ export class Shell {
   doRepair(roomId) {
     const state = this.state;
     const room = state.silo.rooms[roomId];
+    if (room?.found) {
+      const can = canRestore(state, roomId);
+      if (!can.ok) {
+        toast(can.reason, 'bad');
+        return;
+      }
+      this.store.dispatchAll(restore(state, roomId));
+      toast(`The ${getRoom(room.type)?.name} on floor ${room.floor} is back on.`);
+      this.focusFloor(room.floor);
+      return;
+    }
     const check = canRepair(state, roomId);
     if (!check.ok) {
       toast(check.reason, 'bad');
       return;
     }
+    const wasDark = room?.found;
     this.store.dispatchAll(repair(state, roomId));
     const name = getRoom(room?.type)?.name || 'The room';
     toast(
       check.partial
         ? `${name}: patched as far as the stores allow.`
-        : `${name} on floor ${room.floor} repaired.`
+        : wasDark ? `${name}: lights on next shift.` : `${name} on floor ${room.floor} repaired.`
     );
     if (room) this.focusFloor(room.floor);
   }
@@ -767,6 +613,35 @@ export class Shell {
     const name = getRoom(room?.type)?.name || 'The room';
     toast(`${name} on floor ${room.floor} is going to rank ${room.level + 1}.`);
     if (room) this.focusFloor(room.floor);
+  }
+
+  doCall() {
+    const check = canCall(this.state);
+    if (!check.ok) {
+      toast(check.reason, 'bad');
+      return;
+    }
+    this.store.dispatchAll(call(this.state));
+    toast('The call is out. Expect somebody at the door tomorrow.');
+    this.renderPanel(true);
+  }
+
+  doDemolish(roomId) {
+    const room = this.state.silo.rooms[roomId];
+    const check = canDemolish(this.state, roomId);
+    if (!check.ok) {
+      toast(check.reason, 'bad');
+      return;
+    }
+    this.store.dispatchAll(demolish(this.state, roomId));
+    toast(`${getRoom(room.type)?.name || 'The room'} on floor ${room.floor} stripped out.`);
+    this.focusFloor(room.floor);
+  }
+
+  /** The sheet for that room or bay, with the kind the order is about picked out. */
+  doRefit({ roomId, floor, slot, room }) {
+    if (floor) this.focusFloor(floor);
+    openRefit(this.store, roomId != null ? { roomId } : { floor, slot }, this, null, room);
   }
 
   doAutoAssign() {
@@ -836,80 +711,50 @@ export class Shell {
 
   // -------------------------------------------------------------- strip ---
 
-  /**
-   * How many people are inside, and how many of them are at a post.
-   *
-   * The question this answers is "is the silo working", and before this the
-   * only way to ask it was to open the People panel and count rows. It sits on
-   * the cross-section rather than in the resource strip because the strip is
-   * full — test/mobile.mjs pins the first morning's four counters at 238 of
-   * 238px on a 390px phone, and a fifth tile pushes it into a scroll.
-   *
-   * The swatches are doing the real work. The numbers alone would be a
-   * statistic; the swatches say *which figures on the screen* those numbers
-   * are, which is what turns the cross-section from decoration into a readout.
-   * They are the sprite tones themselves — `resident` steel and the `base`
-   * working denim — so the chip and the people it describes cannot drift
-   * apart without somebody noticing.
-   *
-   * Hidden until somebody is off shift as well as on it. On the first morning
-   * every adult is working and the split says nothing, and the opening screen
-   * is deliberately the smallest thing in the game.
-   */
+  /** How many grown people are inside, and how many of them have work. */
   renderCrew(state) {
     if (!this.crewReadout) return;
-
-    let inside = 0;
+    let grown = 0;
     let atPosts = 0;
     let outside = 0;
     let children = 0;
     for (const id of state.citizenIds) {
       const c = state.citizens[id];
       if (!c || c.status === 'dead') continue;
-      if (c.status === 'expedition') { outside++; continue; }
-      inside++;
-      if (c.status === 'working') atPosts++;
+      if (c.status === 'expedition') outside++;
+      else if (c.status === 'working' || c.status === 'training') { atPosts++; grown++; }
       else if (c.age < BAL.citizens.workingAgeMin) children++;
+      else grown++;
     }
-    const off = inside - atPosts;
-
-    if (!atPosts || !off) {
-      this.crewReadout.hidden = true;
-      return;
-    }
-    this.crewReadout.hidden = false;
-
+    this.crewReadout.hidden = !grown;
     if (!this._crewNodes) {
-      const mk = (cls) => {
-        const dot = el('span.crew-dot', { style: { background: cls } });
-        const n = el('span.crew-n.mono', '0');
-        const label = el('span', '');
-        return { part: el('span.crew-part', dot, n, label), n, label };
-      };
-      // The sprite tones, not approximations of them: `base` suitLit and
-      // `resident` suitLit as tools/art/citizens.mjs bakes them.
-      const work = mk('#6c81a4');
-      const rest = mk('#787f82');
+      const n = el('span.crew-n.mono');
+      const label = el('span.crew-label');
       clear(this.crewReadout);
-      this.crewReadout.appendChild(work.part);
-      this.crewReadout.appendChild(rest.part);
-      this.crewReadout.onclick = () => this.open('people');
-      this._crewNodes = { work, rest };
+      const art = frameCanvas('citizen_resident_idle0', 2);
+      if (art) this.crewReadout.append(el('span.crew-face', art));
+      this.crewReadout.append(el('span.crew-text', n, label));
+      this._crewNodes = { n, label };
     }
+    const idle = grown - atPosts;
+    const { n, label } = this._crewNodes;
+    setText(n, `${atPosts}/${grown}`);
+    setText(label, idle ? `${idle} idle` : 'at work');
+    this.crewReadout.setAttribute('aria-label',
+      `${atPosts} of ${grown} adults at work, ${idle} idle, ${children} children` +
+      (outside ? `, ${outside} outside` : '') + '. Opens the people list');
+  }
 
-    const { work, rest } = this._crewNodes;
-    work.n.textContent = String(atPosts);
-    work.label.textContent = 'at posts';
-    rest.n.textContent = String(off);
-    // "off shift" was wrong, and wrong in a way that mattered: measured on a
-    // day-220 silo, 53 of the 93 people inside were children, so a number
-    // labelled "off shift" was mostly people who have never had a shift.
-    rest.label.textContent = 'not working';
-    const adultsOff = off - children;
-    this.crewReadout.title =
-      `${inside} inside. ${atPosts} at a post, ${adultsOff} idle, ${children} too young to work` +
-      (outside ? `, and ${outside} outside the silo` : '') +
-      ". Crew wear their unit's colour; everyone else wears grey.";
+  /** The day, the shift, and a line for how much of the day is gone. */
+  renderClock(state) {
+    const { clock } = state;
+    const perDay = BAL.time.CYCLES_PER_DAY;
+    const paused = (state.settings.speed ?? 1) === 0;
+    setText(this.clockDate, `Day ${clock.day}`);
+    setText(this.clockShift, paused ? 'Paused' : `Shift ${clock.shift + 1}/${perDay}`);
+    this.clockDate.parentElement.classList.toggle('paused', paused);
+    this.clockBar ??= document.getElementById('clock-bar');
+    if (this.clockBar) this.clockBar.style.width = `${Math.round(((clock.shift + shiftFraction(state)) / perDay) * 100)}%`;
   }
 
   /**
@@ -989,6 +834,7 @@ export class Shell {
       for (const def of STRIP) {
         const val = el('span.res-val.mono', '0');
         const delta = el('span.res-delta.mono', '');
+        const bar = el('i');
         const node = el(
           'button.res',
           {
@@ -1000,15 +846,18 @@ export class Shell {
             onclick: () => this.openResource(def.key),
             dataset: { res: def.key },
           },
-          el('span.res-label', def.label),
-          el('span.res-row', val, delta)
+          el('span.res-head', el('span.res-label', def.label), delta),
+          val,
+          el('span.res-bar', bar)
         );
         this.strip.appendChild(node);
-        this._stripNodes.set(def.key, { node, val, delta, flash: '' });
+        this._stripNodes.set(def.key, { node, val, delta, bar, flash: '' });
       }
     }
 
     const live = liveResourceKeys(state);
+    // The ledger is empty until the first shift has run, so work it out until then.
+    const power = state.power || powerOnPaper(state);
     for (const def of STRIP) {
       const ref = this._stripNodes.get(def.key);
       const amount = state.resources[def.key] || 0;
@@ -1016,27 +865,27 @@ export class Shell {
       const flow = state.flows?.[def.key];
       const net = flow ? flow.in - flow.out : 0;
 
-      ref.val.textContent = fmt(this.tickToward(def.key, amount));
-      ref.delta.textContent = fmtDelta(net);
-      ref.delta.className =
-        'res-delta mono ' + (net > 0.05 ? 'up' : net < -0.05 ? 'down' : 'flat');
+      const isPower = def.key === 'power';
+      const made = Math.floor(power.generation || 0);
+      const wanted = Math.ceil(power.demand || 0);
+      // Power is a rate, not a pile: what is left over, or how far short it is.
+      setText(ref.val, isPower ? fmtDelta(made - wanted, 0) : fmt(this.tickToward(def.key, amount)));
+      const full = Number.isFinite(cap) && cap > 0 && amount >= cap - 0.5;
+      // Rounded to nothing is nothing: no "±0" on a store that is holding still.
+      const deltaText = isPower ? '' : full && net >= 0 ? 'full' : Math.abs(net) < 0.05 ? '' : fmtDelta(net, Math.abs(net) < 9.95 ? 1 : 0);
+      setText(ref.delta, deltaText);
+      ref.bar.style.width = `${Number.isFinite(cap) && cap > 0 ? Math.round(Math.min(1, amount / cap) * 100) : 0}%`;
 
-      // Critical: either empty, or draining with under a day of stock left.
-      //
-      // `!!flow` guards the first frame. Power is a stock that starts at zero
-      // and fills on the first cycle, so before the economy has run once this
-      // read `amount <= 0` and painted PWR as a red zero — the very first
-      // thing a new player sees, meaning nothing. An empty store is only a
-      // crisis once there is a flow to judge it against.
-      const perDay = -net * BAL.time.CYCLES_PER_DAY;
-      const critical =
-        !!flow && (amount <= 0 || (net < 0 && perDay > 0 && amount / perDay < 1));
-      ref.node.classList.toggle('critical', !!critical);
-      ref.node.title =
-        `${def.name} ${amount.toFixed(1)}${cap === Infinity ? '' : ' / ' + cap}` +
-        `\n${fmtDelta(net)} per shift` +
-        (flow ? `\n${flow.in.toFixed(1)} in, ${flow.out.toFixed(1)} out` : '') +
-        '\nTap for what moves it.';
+      // Colour only when something is wrong: out, or a day from it, is red;
+      // inside three days is amber. Nothing is wrong before a shift has run.
+      const daysLeft = net < 0 ? amount / (-net * BAL.time.CYCLES_PER_DAY) : Infinity;
+      const critical = !!flow && (isPower ? wanted > made : amount <= 0 || daysLeft < 1);
+      const low = !!flow && !critical && (isPower ? wanted > made * 0.9 : daysLeft < BAL.legibility.lowStockDays);
+      ref.node.classList.toggle('critical', critical);
+      ref.node.classList.toggle('low', low);
+      ref.node.setAttribute('aria-label', isPower
+        ? `Power: ${Math.abs(made - wanted)} ${made < wanted ? 'short' : 'spare'}, ${made} made and ${wanted} wanted`
+        : `${def.name}: ${Math.round(amount)}${Number.isFinite(cap) ? ` of ${Math.round(cap)}` : ''}, ${fmtDelta(net)} a shift`);
 
       // The counter that moved wears the mark, so "a number dropped" has an
       // answer without reading anything. Toggled only on change: re-adding
@@ -1086,19 +935,25 @@ export class Shell {
     this.open('resources');
   }
 
-  cycleSpeed() {
-    const cur = this.state.settings.speed ?? 1;
-    const i = SPEEDS.indexOf(cur);
-    const next = SPEEDS[(i + 1) % SPEEDS.length];
-    this.game.setSpeed(next);
-    this.speedBtn.textContent = next === 0 ? '❙❙' : `${next}×`;
-    this.speedBtn.classList.toggle('paused', next === 0);
-  }
-
   setSpeed(mult) {
     this.game.setSpeed(mult);
-    this.speedBtn.textContent = mult === 0 ? '❙❙' : `${mult}×`;
+    for (const b of this.speedBtn.querySelectorAll('[data-speed]')) {
+      const on = Number(b.dataset.speed) === mult;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
     this.speedBtn.classList.toggle('paused', mult === 0);
+    this.markDirty();
+  }
+
+  /** Something needs reading: never faster than 1x while it lands. */
+  slowDown() {
+    if ((this.state.settings.speed ?? 1) > 1) this.setSpeed(1);
+  }
+
+  /** Is a panel or a full screen over the silo? Nothing is drawn under one. */
+  stageCovered() {
+    return !!this.activePanel || !!this.game.battling;
   }
 
   /**
@@ -1114,6 +969,7 @@ export class Shell {
    */
   pushAlert({ kind = 'alert', glyph = '!', text, why, floor, roomId, resource, panel }) {
     const L = BAL.legibility;
+    if (kind === 'bad' || /^(Raiders|Brownout)/.test(text)) this.slowDown();
     const detail = { kind, glyph, text, floor, roomId, resource, panel };
     detail.why = why || this.explainAlert(detail, this.state);
 
@@ -1131,6 +987,7 @@ export class Shell {
       existing.timer = setTimeout(() => this.dropAlert(text), L.alertDwellMs);
       // Move it back to the bottom so the newest thing is where the eye is.
       this.alertRail.appendChild(existing.node);
+      this.layoutAlerts();
       if (floor != null) this.onAlertFloor?.(floor, kind);
       return;
     }
@@ -1157,95 +1014,67 @@ export class Shell {
   }
 
   /**
-   * Show the newest card and fold the rest behind a count.
-   *
-   * The rail used to stand three cards tall. On an ordinary day eleven — a
-   * brownout, a water warning and a worn room — that covered floors one to
-   * seven of the cross-section, which was every room the silo had: the player
-   * was told three things and shown none of them. One card is a notice; three
-   * are a curtain.
-   *
-   * The fold is not a dismissal. The older cards are still there, still hold
-   * their reason and their destination, and one tap brings them back.
+   * One small chip in the top corner, newest first, with a count for the rest.
+   * Tapping it opens the list with the reasons; tapping one there goes to it.
    */
   layoutAlerts() {
     const L = BAL.legibility;
     const cards = [...this.alertRail.querySelectorAll('.alert')];
     this._alertStackNode?.remove();
     this._alertStackNode = null;
-    if (!cards.length) {
-      this._alertsOpen = false;
-      return;
-    }
-
-    const show = this._alertsOpen ? cards.length : Math.min(L.alertMaxCards, cards.length);
+    if (!cards.length) this._alertsOpen = false;
+    const open = !!this._alertsOpen;
+    this.alertRail.classList.toggle('open', open);
     // Newest last, so the visible ones are the tail.
+    const show = open ? cards.length : Math.min(L.alertMaxCards, cards.length);
     cards.forEach((c, i) => {
       c.hidden = i < cards.length - show;
+      const last = i === cards.length - 1;
+      const n = last && !open ? cards.length : 0;
+      c.querySelector('.alert-count').textContent = n > 1 ? String(n) : '';
+      const why = c.querySelector('.alert-why');
+      if (why) why.hidden = !open;
     });
-
-    // The control stays put whether or not anything is currently folded —
-    // it was only rendered when `folded > 0`, so expanding the stack removed
-    // the only way to collapse it again and the rail was stuck open.
-    const folded = cards.length - show;
-    if (!folded && !this._alertsOpen) return;
-    const pill = el(
-      'button.alert-stack',
-      {
-        type: 'button',
-        'aria-label': this._alertsOpen
-          ? 'Show fewer alerts'
-          : `${folded} earlier alert${folded === 1 ? '' : 's'}`,
-        onclick: () => {
-          this._alertsOpen = !this._alertsOpen;
-          this.layoutAlerts();
-        },
-      },
-      this._alertsOpen ? 'Fewer' : `+${folded} earlier`
-    );
-    this._alertStackNode = pill;
-    this.alertRail.insertBefore(pill, this.alertRail.firstChild);
+    if (!open) return;
+    this._alertStackNode = el('button.alert-stack', {
+      type: 'button',
+      onclick: () => this.openAlerts(false),
+    }, 'Close');
+    this.alertRail.prepend(this._alertStackNode);
   }
 
-  /**
-   * One card. The first tap answers "why", the second answers "where" — in
-   * that order deliberately, because navigating away on the first tap means
-   * the sentence explaining the alert is never read by anybody who wanted to
-   * go and look at the thing.
-   */
+  openAlerts(open) {
+    this._alertsOpen = open;
+    this.layoutAlerts();
+    // Reading takes longer than glancing, so an opened list stands longer.
+    const L = BAL.legibility;
+    for (const [text, entry] of this._alertNodes || []) {
+      clearTimeout(entry.timer);
+      entry.timer = setTimeout(() => this.dropAlert(text), open ? L.alertOpenedDwellMs : L.alertDwellMs);
+    }
+  }
+
   alertCard(a) {
-    const why = a.why ? el('span.alert-why', a.why) : null;
-    if (why) why.hidden = true;
-    // Somewhere to go, as well as something to say. A card with neither — a
-    // scripted crisis, which has already taken the whole screen once — gets no
-    // affordance, because a chevron that leads nowhere is a broken control.
     const goes = !!(a.roomId || a.floor != null || a.resource || a.panel);
-    const more = why || goes ? el('span.alert-more.mono', why ? '?' : '›') : null;
     const card = el(
       'button.alert' + (a.kind ? '.' + a.kind : ''),
       { type: 'button', 'aria-label': a.text },
+      el('span.glyph', { 'aria-hidden': 'true' }, a.glyph),
       el(
-        'span.alert-head',
-        el('span.glyph', a.glyph),
+        'span.alert-body',
         el('span.alert-text', a.text),
-        a.floor != null ? el('span.alert-where.mono', `FL ${a.floor}`) : null,
-        more
+        a.why ? el('span.alert-why', a.why) : null
       ),
-      why
+      goes ? el('span.alert-go', { 'aria-hidden': 'true' }, '›') : null,
+      el('span.alert-count')
     );
     card.addEventListener('click', () => {
-      if (why && why.hidden) {
-        why.hidden = false;
-        if (more) more.textContent = goes ? '›' : '';
-        card.classList.add('open');
-        // Reading takes longer than glancing, so an opened card stands longer.
-        const entry = this._alertNodes?.get(a.text);
-        if (entry) {
-          clearTimeout(entry.timer);
-          entry.timer = setTimeout(() => this.dropAlert(a.text), BAL.legibility.alertOpenedDwellMs);
-        }
+      if (!this._alertsOpen && (a.why || this._alertNodes?.size > 1)) {
+        this.openAlerts(true);
         return;
       }
+      if (!goes) return;
+      this.openAlerts(false);
       if (a.roomId && this.state.silo.rooms[a.roomId]) this.onOpenRoom?.(a.roomId);
       else if (a.floor != null) this.focusFloor(a.floor);
       else if (a.resource) this.openResource(a.resource);
@@ -1269,15 +1098,15 @@ export class Shell {
     if (/^Brownout/i.test(a.text)) {
       const gen = Math.round(state.power?.generation || 0);
       const demand = Math.round(state.power?.demand || 0);
-      const dark = Object.values(state.silo.rooms).filter((r) => !r.powered).length;
+      const dark = runningRooms(state).filter((r) => !r.powered).length;
       return (
         `Demand is ${demand} against ${gen} generated, so ${dark || 'some'} room` +
         `${dark === 1 ? '' : 's'} at the bottom of the power priority are dark. ` +
         'Fix it with another Generator Hall, or by reordering the list.'
       );
     }
-    if (/excavated$/i.test(a.text)) {
-      return `Six more bays, empty. Nothing is built down there until you build it.`;
+    if (/^Floor \d+ is open$/i.test(a.text)) {
+      return 'Every room on it is dark. Restore the ones you can crew.';
     }
     if (/^Investigation/i.test(a.text)) {
       const inv = (state.order.investigations || [])[0];
@@ -1338,24 +1167,15 @@ export class Shell {
 
   buildChangeLine() {
     this._flipAt = new Map();
-    this.changeEyebrow = el('span.changeline-eyebrow', 'Last shift');
     this.changeText = el('span.changeline-text');
-    this.changeMore = el('span.changeline-more.mono');
-    this.changeMore.hidden = true;
+    this.changeMore = el('span.changeline-more');
     this.changeLine = el(
       'button.changeline',
-      {
-        type: 'button',
-        id: 'change-line',
-        hidden: true,
-        'aria-label': 'The shift report — what changed, and the rest of it',
-        onclick: () => this.openChanges(),
-      },
-      this.changeEyebrow,
+      { type: 'button', id: 'change-line', hidden: true, onclick: () => this.openChanges() },
       this.changeText,
       this.changeMore
     );
-    this.directive.insertAdjacentElement('afterend', this.changeLine);
+    document.getElementById('stage').append(this.changeLine);
   }
 
   /** The shift boundary: diff, then repaint. */
@@ -1373,6 +1193,7 @@ export class Shell {
         floor: r.floor,
         width: r.width,
         building: r.buildingUntilCycle > 0,
+        found: !!r.found,
       };
     }
     const dir = {};
@@ -1387,7 +1208,7 @@ export class Shell {
       dir,
       live: liveResourceKeys(state),
       rooms,
-      logLen: state.log.length,
+      logSeq: state.stats.logSeq || 0,
       // The brownout flag lives on flags, not on power — `state.power` is
       // rewritten wholesale every cycle with only generation and demand on it.
       brownout: !!state.flags.brownout,
@@ -1418,8 +1239,8 @@ export class Shell {
           kind: 'counter',
           res: key,
           text:
-            `${def.name} is on the strip now — the silo has started ` +
-            `${flow.in > 0 ? 'producing' : 'drawing on'} it.`,
+            `The silo has started ${flow.in > 0 ? 'making' : 'using'} ${def.name.toLowerCase()}. ` +
+            'It is at the top of the screen now.',
         });
         continue;
       }
@@ -1434,7 +1255,7 @@ export class Shell {
             kind: 'turned_down',
             res: key,
             text:
-              `${def.name} has turned negative — ${flow.in.toFixed(1)} in against ` +
+              `${def.name} is going down: ${flow.in.toFixed(1)} in against ` +
               `${flow.out.toFixed(1)} out a shift.${runwayClause(state, key)}`,
           });
           continue;
@@ -1446,7 +1267,7 @@ export class Shell {
             kind: 'turned_up',
             res: key,
             text:
-              `${def.name} is back in surplus — ${flow.in.toFixed(1)} in against ` +
+              `${def.name} is going up again: ${flow.in.toFixed(1)} in against ` +
               `${flow.out.toFixed(1)} out a shift.`,
           });
           continue;
@@ -1468,7 +1289,15 @@ export class Shell {
     for (const [id, r] of Object.entries(now.rooms)) {
       const before = prev.rooms[id];
       const name = getRoom(r.type)?.name || r.type;
-      if (!before) {
+      if (r.found) continue; // still dark: nothing was started and nothing came on
+      if (before?.found) {
+        this.recordChange({
+          kind: 'online',
+          floor: r.floor,
+          roomId: id,
+          text: `${name} on floor ${r.floor} is lit and running again.`,
+        });
+      } else if (!before) {
         this.recordChange({
           kind: 'started',
           floor: r.floor,
@@ -1521,7 +1350,7 @@ export class Shell {
     // Read off the log rather than off the headcount: the log entries were
     // written with a name and a cause on them, and a name is the difference
     // between "population fell by one" and knowing what happened.
-    const fresh = state.log.slice(prev.logLen);
+    const fresh = state.log.filter((e) => (e.seq || 0) > prev.logSeq);
     const deaths = fresh.filter((e) => e.kind === 'death');
     if (deaths.length === 1) {
       this.recordChange({ kind: 'death', text: deaths[0].text, floor: floorOfEntry(deaths[0]) });
@@ -1567,67 +1396,28 @@ export class Shell {
   }
 
   /**
-   * The loudest thing that has happened *lately*.
-   *
-   * Two rules, and the second one exists because the first one on its own is a
-   * trap. Loudest, so a bay coming online cannot push a death off the bar —
-   * and only from the last few shifts, because "loudest" alone meant the first
-   * death a silo ever had sat here permanently. Death outweighs everything,
-   * the pool was every unread line, and unread only cleared when the bar was
-   * tapped — so a player who never tapped it read the same sentence every
-   * ninety seconds for an hour while twenty-seven newer changes queued up
-   * behind a label that said "Since you looked".
-   *
-   * The window is the same `changeLineShifts` the staleness rule always used;
-   * it just applies to everybody now instead of only to people who had already
-   * read the bar. Everything that ages out of it is still on the Changes tab,
-   * which is the document that keeps things.
+   * The loudest thing the last shift did, over the dock for a few seconds.
+   * It never sits there: the Log keeps the list, and the silo is what the
+   * player is looking at.
    */
-  renderChangeLine(state) {
+  renderChangeLine() {
     const L = BAL.legibility;
-    if (!this.changes.length) {
-      this.changeLine.hidden = true;
-      return;
+    const now = performance.now();
+    const fresh = this.changes.filter((c) => !c.shown && !SAID_ALREADY.has(c.kind) && c.res !== 'power');
+    if (fresh.length && !this.activePanel) {
+      const line = fresh.reduce((best, c) => (weightOfChange(c) >= weightOfChange(best) ? c : best));
+      for (const c of fresh) c.shown = true;
+      this._lineUntil = now + L.changeShowMs;
+      setText(this.changeText, line.text);
+      setText(this.changeMore, fresh.length > 1 ? `+${fresh.length - 1}` : '');
+      const tone = toneOfChange(line);
+      this.changeLine.className = 'changeline' + (tone ? ' ' + tone : '');
+      clearTimeout(this._lineTimer);
+      this._lineTimer = setTimeout(() => this.markDirty(), L.changeShowMs + 30);
     }
-    const cutoff = state.clock.cycle - L.changeLineShifts;
-    const unread = Math.min(this.unreadChanges, this.changes.length);
-    const firstUnread = this.changes.length - unread;
-
-    // One pass: the loudest unread line still inside the window, and the
-    // newest line inside it at all. Unread wins when there is one — and there
-    // always is one when anything is unread, because the newest change is by
-    // definition both the newest and unread.
-    let best = null;
-    let newest = null;
-    for (let i = 0; i < this.changes.length; i++) {
-      const c = this.changes[i];
-      if (c.cycle < cutoff) continue;
-      newest = c;
-      if (i < firstUnread) continue;
-      if (!best || weightOfChange(c) >= weightOfChange(best)) best = c;
-    }
-    const line = best || newest;
-    if (!line) {
-      // Nothing has happened for most of a day. The bar has nothing to say and
-      // says nothing, rather than repeating the last thing it said.
-      this.changeLine.hidden = true;
-      return;
-    }
-
-    this.changeLine.hidden = false;
-    const age = state.clock.cycle - line.cycle;
-    // The eyebrow is a claim about time, so it has to survive being read. Two
-    // or more unread is "since you looked"; one is either this shift or an
-    // honest count of how many ago.
-    const eyebrow =
-      unread > 1 ? 'Since you looked' : age <= 1 ? 'Last shift' : `${age} shifts ago`;
-    const more = unread > 1 ? `+${unread - 1}` : '';
-    if (this.changeEyebrow.textContent !== eyebrow) this.changeEyebrow.textContent = eyebrow;
-    if (this.changeText.textContent !== line.text) this.changeText.textContent = line.text;
-    if (this.changeMore.textContent !== more) this.changeMore.textContent = more;
-    this.changeMore.hidden = !more;
-    const tone = toneOfChange(line);
-    this.changeLine.className = 'changeline' + (tone ? ' ' + tone : '');
+    // A guide that is pointing at the line keeps it there until it is done.
+    const pointed = !!document.querySelector('#tutorial-root > *');
+    this.changeLine.hidden = !this._lineUntil || (now > this._lineUntil && !(pointed && !this.changeLine.hidden));
   }
 
   /** Read the account. Opens the Log panel on the Changes tab. */
@@ -1688,13 +1478,6 @@ export class Shell {
         e.preventDefault();
         return;
       }
-      // A half-placed building is the next thing in. It has no panel of its
-      // own to close, so it has to be named here or Escape would skip it.
-      if (this.placement) {
-        e.preventDefault();
-        this.cancelPlacement();
-        return;
-      }
       if (this.activePanel) {
         e.preventDefault();
         this.close();
@@ -1716,6 +1499,21 @@ export class Shell {
       }
     }
   }
+}
+
+/** Write text only when it changed, so a repaint is not a mutation. */
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function powerOnPaper(state) {
+  const { capacity, demand } = powerPicture(state);
+  return { generation: capacity, demand };
+}
+
+/** The floor is on its own chip, so the title does not say it twice. */
+function shortOrder(text, floor) {
+  return floor == null ? text : text.replace(new RegExp(` on floor ${floor}\\b`, 'i'), '');
 }
 
 /** up / down / flat, with a deadband so rounding noise is not a direction. */
@@ -1752,38 +1550,8 @@ function toneOfChange(c) {
 /** Where a log entry happened: what it was written with, or what it says. */
 export function floorOfEntry(entry) {
   if (entry?.data?.floor != null) return entry.data.floor;
-  const m = /\bfloor (\d{1,2})\b/i.exec(entry?.text || '');
+  const m = /\bfloor (\d{1,3})\b/i.exec(entry?.text || '');
   return m ? Number(m[1]) : null;
-}
-
-/**
- * How many places are worth looking at, said in the terms the drawing uses.
- * A merge is called out separately because it does something different from
- * the other seventy: it widens the room already standing there rather than
- * adding another one, and that is the only choice on the screen with a
- * consequence attached.
- */
-function placingSummary(spots) {
-  const merges = spots.filter((s) => s.merge).length;
-  const free = spots.length - merges;
-  const parts = [];
-  if (merges) parts.push(`${merges} merge${merges === 1 ? '' : 's'}`);
-  if (free) parts.push(`${free} free bay${free === 1 ? '' : 's'}`);
-  return parts.join(' · ') || 'nowhere to put it';
-}
-
-/** The lit floor closest to the one the player is already looking at. */
-function nearestFloor(spots, focus) {
-  let best = spots[0].floor;
-  let bestGap = Infinity;
-  for (const spot of spots) {
-    const gap = Math.abs(spot.floor - focus);
-    if (gap < bestGap) {
-      bestGap = gap;
-      best = spot.floor;
-    }
-  }
-  return best;
 }
 
 export default Shell;

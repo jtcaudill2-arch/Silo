@@ -2,9 +2,8 @@
  * population.js — birth, aging, health, morale, vitality, death.
  *
  * Pure: `simulateDay(state, ctx)` returns actions, touches nothing. All
- * randomness comes from streams keyed on (seed, purpose, citizenId, day) so
- * a day replayed during offline catch-up produces exactly the day the player
- * would have watched.
+ * randomness comes from streams keyed on (seed, purpose, citizenId, day), so
+ * the same save always produces the same day.
  *
  * The design point that matters here (spec §6): vitality and health are
  * separate. Health is what the clinic fixes. Vitality is what age takes, and
@@ -17,6 +16,8 @@ import { makeName, pickGender } from '../data/names.js';
 import { BIRTH_TRAITS, traitMod, traitFlag, TRAITS } from '../data/traits.js';
 import { SKILLS } from '../data/rooms.js';
 import { doctrineMod } from './doctrine.js';
+import { staffSlots, underWork } from './economy.js';
+import { layoutFactor } from './layout.js';
 
 const C = BAL.citizens;
 
@@ -177,7 +178,11 @@ export function simulateDay(state, ctx) {
   const ids = state.citizenIds;
   if (ids.length === 0) return actions;
 
-  const env = readEnvironment(state);
+  const home = readEnvironment(state);
+  // Nothing that is wrong with the silo reaches somebody who is not in it. A
+  // squad outside is living on what it carried, so a dry tank at home does not
+  // kill it and the cafeteria does not cheer it up.
+  const away = awayFrom(home);
   const patches = [];
   const deaths = [];
   const logs = [];
@@ -185,6 +190,7 @@ export function simulateDay(state, ctx) {
   for (const id of ids) {
     const c = state.citizens[id];
     if (!c || c.status === 'dead') continue;
+    const env = c.status === 'expedition' ? away : home;
     const rng = streamFor(seed, 'citizen-day', id, day);
     const p = { id };
 
@@ -252,17 +258,10 @@ export function simulateDay(state, ctx) {
     // ---- morale ----------------------------------------------------------
     let morale = c.morale;
     let mDelta = (C.morale.driftToward - morale) * C.morale.driftRate;
-    if (env.starving) mDelta += BAL.resources.shortage.starvation.moralePerDay;
-    if (env.dehydrated) mDelta += BAL.resources.shortage.dehydration.moralePerDay;
-    if (env.brownout) mDelta += BAL.resources.shortage.brownoutMoralePerDay;
-    if (env.overcrowdedBy > 0) mDelta -= env.overcrowdedBy * C.morale.overcrowdPenaltyPerOver;
-    if (c.status === 'idle' && c.age >= C.workingAgeMin) mDelta += C.morale.idlePenaltyPerDay;
-    if (env.cafeteriaMorale > 0) mDelta += env.cafeteriaMorale;
+    for (const { amount } of moralePressures(c, env)) mDelta += amount;
     if (c.shiftsWorked > C.morale.overworkShiftThreshold) {
-      mDelta += C.morale.overworkPenaltyPerDay;
       p.health = clamp(p.health + C.morale.overworkHealthPerDay, 0, C.health.max);
     }
-    mDelta += env.moraleAura;
     mDelta *= traitMod(c.traits, 'moraleSwing');
     morale = clamp(morale + mDelta, C.morale.min, C.morale.max);
     p.morale = morale;
@@ -344,10 +343,40 @@ export function simulateDay(state, ctx) {
   for (const l of logs) actions.push({ type: 'LOG', entry: { ...l, day } });
 
   // ---- relationships, births -------------------------------------------
-  actions.push(...simulateRelationships(state, env));
-  actions.push(...simulateBirths(state, env));
+  actions.push(...simulateRelationships(state, home));
+  actions.push(...simulateBirths(state, home));
 
   return actions;
+}
+
+/**
+ * What is pushing somebody's morale today, and by how much. The day loop adds
+ * these up and the citizen card names the biggest one, so the reason on the
+ * card is always the real reason.
+ */
+export function moralePressures(c, env) {
+  const S = BAL.resources.shortage;
+  const M = C.morale;
+  const out = [];
+  if (env.starving) out.push({ id: 'hunger', amount: S.starvation.moralePerDay });
+  if (env.dehydrated) out.push({ id: 'thirst', amount: S.dehydration.moralePerDay });
+  if (env.brownout) out.push({ id: 'dark', amount: S.brownoutMoralePerDay });
+  if (env.overcrowdedBy > 0) out.push({ id: 'beds', amount: -env.overcrowdedBy * M.overcrowdPenaltyPerOver });
+  if (c.status === 'idle' && c.age >= C.workingAgeMin) out.push({ id: 'idle', amount: M.idlePenaltyPerDay });
+  if (env.cafeteriaMorale > 0) out.push({ id: 'cafeteria', amount: env.cafeteriaMorale });
+  if (c.shiftsWorked > M.overworkShiftThreshold) out.push({ id: 'tired', amount: M.overworkPenaltyPerDay });
+  if (env.moraleAura) out.push({ id: 'smell', amount: env.moraleAura });
+  return out;
+}
+
+/** The conditions somebody outside is living in: whatever they carried. */
+export function awayFrom(home) {
+  return {
+    ...home,
+    starving: false, dehydrated: false, brownout: false, airQuality: 100,
+    clinicLevel: 0, clinicCapacityShare: 0, cafeteriaMorale: 0,
+    overcrowdedBy: 0, moraleAura: 0,
+  };
 }
 
 function rollDeath(rng, c, p, env) {
@@ -459,6 +488,7 @@ function simulateBirths(state, env) {
     const c = state.citizens[id];
     if (!c || c.status === 'dead' || c.pregnantUntilDay == null) continue;
     if (day < c.pregnantUntilDay) continue;
+    if (c.status === 'expedition') continue; // it waits until they are home
     const rng = streamFor(state.meta.seed, 'birth', id, day);
     const partner = c.partnerId != null ? state.citizens[c.partnerId] : null;
     const child = makeCitizen(rng, {
@@ -472,6 +502,7 @@ function simulateBirths(state, env) {
       },
       statBonus: rng.chance(0.12) ? 1 : 0,
     });
+    child.parents = partner ? [id, partner.id] : [id];
     child.history.push({ day, text: `Born in Silo 12 to ${fullName(c)}.` });
     actions.push({ type: 'CITIZEN_ADD', citizen: child });
     actions.push({ type: 'CITIZENS_PATCH', patches: [{ id, pregnantUntilDay: null }] });
@@ -480,7 +511,8 @@ function simulateBirths(state, env) {
       entry: {
         kind: 'birth',
         day,
-        text: `${fullName(child)} was born. ${fullName(c)} is recovering in the clinic.`,
+        text: `${fullName(child)} was born to ${fullName(c)}.`,
+        data: { citizenId: child.id },
       },
     });
     actions.push({ type: 'ORDER_DELTA', amount: BAL.order.birthBonus, reason: 'a birth' });
@@ -509,6 +541,8 @@ function simulateBirths(state, env) {
       (c) =>
         c &&
         c.status !== 'dead' &&
+        c.status !== 'expedition' &&
+        c.status !== 'imprisoned' &&
         c.pregnantUntilDay == null &&
         c.age >= B.minAge &&
         c.age <= B.maxAge &&
@@ -529,6 +563,10 @@ function simulateBirths(state, env) {
       if (
         !other ||
         other.status === 'dead' ||
+        other.status === 'expedition' ||
+        other.status === 'imprisoned' ||
+        areKin(c, other) ||
+        spokenFor(state, c, other) ||
         used.has(other.id) ||
         other.age < B.minAge ||
         other.age > B.maxAge ||
@@ -546,11 +584,30 @@ function simulateBirths(state, env) {
     slots--;
     actions.push({
       type: 'CITIZENS_PATCH',
-      patches: [{ id: c.id, pregnantUntilDay: day + B.gestationDays, partnerId: best.id }],
+      patches: [
+        { id: c.id, pregnantUntilDay: day + B.gestationDays, partnerId: best.id },
+        { id: best.id, partnerId: c.id },
+      ],
     });
   }
 
   return actions;
+}
+
+/** Is either of these two with somebody else who is still alive? */
+function spokenFor(state, a, b) {
+  const taken = (x, y) => {
+    const p = x.partnerId != null && x.partnerId !== y.id ? state.citizens[x.partnerId] : null;
+    return !!p && p.status !== 'dead' && p.partnerId === x.id;
+  };
+  return taken(a, b) || taken(b, a);
+}
+
+/** Parent and child, or children of the same parent. */
+export function areKin(a, b) {
+  const pa = a.parents || [];
+  const pb = b.parents || [];
+  return pa.includes(b.id) || pb.includes(a.id) || pa.some((id) => pb.includes(id));
 }
 
 // ------------------------------------------------------------ environment --
@@ -577,18 +634,21 @@ export function readEnvironment(state) {
     // opening it used to hand the silo 126 bunks for no scrap and silence the
     // housing order, which is the same "capacity it had never paid for" this
     // pass removed from the economy.
-    if (room.found) continue;
+    if (room.found || underWork(state, room)) continue;
+    // What stands beside it, and for the rooms people work in, how many turned up.
+    const beside = layoutFactor(state, room);
+    const crew = def.staff ? Math.min(1, room.staff.length / Math.max(1, staffSlots(def, room))) : 1;
     // Bunks are bunks. A browned-out residence is dark, not demolished — so
     // housing is counted regardless of power, unlike everything else here.
-    if (def.provides.housing) housing += def.provides.housing * room.level * room.width;
+    if (def.provides.housing) housing += def.provides.housing * room.level * room.width * beside;
     if (!room.powered) continue;
     if (def.provides.healing) {
-      clinicLevel += room.level;
-      clinicSlots += room.level * 8;
+      clinicLevel += room.level * beside * crew;
+      clinicSlots += room.level * room.width * 4;
     }
     if (def.provides.moraleBonusPerCycle) {
       hasCafeteria = true;
-      cafeteriaMorale += BAL.citizens.morale.cafeteriaBonusPerLevel * room.level;
+      cafeteriaMorale += BAL.citizens.morale.cafeteriaBonusPerLevel * room.level * (room.width / 2) * beside * crew;
     }
     if (def.provides.moralePenaltyPerCycle) moraleAura -= def.provides.moralePenaltyPerCycle;
   }

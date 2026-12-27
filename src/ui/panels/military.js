@@ -11,16 +11,21 @@ import { getItem, itemsOfKind, allOfKind } from '../../data/items.js';
 import { fullName, topSkill } from '../../sim/population.js';
 import {
   readiness, squadMembers, formSquad, craft, canCraft, craftableItems,
-  equipBest, militarySummary, unassignedGear, gearStorageCap, squadCap,
+  equipBest, equipGroup, militarySummary, unassignedGear, gearStorageCap, squadCap,
 } from '../../sim/military.js';
 import { employableCitizens } from '../../sim/jobs.js';
 import { lockReason } from '../../sim/unlocks.js';
+import { doorReport, forecast } from '../../sim/raid.js';
+import { forecast as oddsInWords } from '../../sim/battle.js';
+import { attackOn, enemies, forceOf, partyOf, raiseWatch } from '../../sim/rivals.js';
+import { open as openQuestions } from '../../sim/decisions.js';
+import { openDecision } from '../decisionView.js';
 import { DOCTRINES, NODE_LIST as DOCTRINE_NODES } from '../../data/doctrine.js';
 import { ledger, spent as doctrineSpent, has as doctrineHas } from '../../sim/doctrine.js';
 import { facePortrait } from '../../render/portraits.js';
 import { frameCanvas } from '../../render/sprites.js';
 import { openCitizen } from '../citizenCard.js';
-import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise, fmtDelta } from '../dom.js';
+import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
 
 const ASSIGNMENTS = [
   // What this button actually does, which it did not say. `world.js` decides
@@ -37,7 +42,7 @@ let tab = 'squads';
 
 export const militaryPanel = {
   id: 'military',
-  title: 'Military',
+  title: 'Squads',
   nav: 'Squads',
   glyph: '⚔',
   subtitle: (s) => `${militarySummary(s).soldiers}`,
@@ -109,9 +114,59 @@ function tabBtn(id, label, shell) {
 
 // ---------------------------------------------------------------- squads ---
 
+/**
+ * The door: who is coming, how it is likely to go, and every line that made
+ * that number, so the player can see which room or which people to add.
+ */
+function doorSection(state, shell) {
+  const attack = attackOn(state);
+  // With nobody announced, the strongest of those who might come.
+  const threat = attack ? null : enemies(state)
+    .map((e) => ({ silo: e.silo, party: partyOf(forceOf(state, e.silo)) }))
+    .sort((a, b) => b.party.count * (b.party.band + 1) - a.party.count * (a.party.band + 1))[0];
+  const party = attack || threat?.party;
+  const f = party ? forecast(state, party) : null;
+  const say = f && f.defenders ? oddsInWords(f.ratio, f.defenders, null, { human: true })
+    : { verdict: 'Nobody is at the door yet.', tone: 'bad' };
+  const question = openQuestions(state).find((d) => d.kind === 'raid_warning');
+
+  return el(
+    'div.rv-door' + (attack ? '.coming' : ''),
+    el('div.rv-door-title', attack ? attack.text : threat ? `${threat.silo.name} could send about ${threat.party.count}` : 'Nobody is likely to attack'),
+    party
+      ? el('div.rv-door-say',
+          el('span.rv-t-odds.' + say.tone, say.verdict),
+          f.defenders ? el('span', ` ${f.defenders} of yours at the door${say.losses[1] ? `, up to ${say.losses[1]} lost` : ''}.`) : null)
+      : null,
+    el('div.rv-lines', doorReport(state).map((r) =>
+      el('div.rv-line' + (r.on ? '.on' : ''), el('span', r.label), el('span.mono', r.value)))),
+    question
+      ? button('Decide what to do', { class: 'primary wide', onclick: () => { shell.close(); openDecision(shell.store, shell.game, question.id); } })
+      : null
+  );
+}
+
 function renderSquads(state, body, shell) {
+  body.appendChild(sectionLabel('The door'));
+  body.appendChild(doorSection(state, shell));
+  body.appendChild(sectionLabel('Squads'));
   if (!state.military.squadIds.length) {
-    body.appendChild(emptyState('No squads. Nothing leaves the silo without one.'));
+    body.appendChild(
+      el(
+        'div.rv-going',
+        el('span', 'No squads yet. A watch of four can stand at the door and go on sorties.'),
+        button('Form a watch', {
+          class: 'primary',
+          onclick: () => {
+            const acts = raiseWatch(shell.store.state);
+            if (!acts.length) { toast('Nobody free to stand a watch.'); return; }
+            shell.store.dispatchAll(acts);
+            toast('Four people taken off their jobs. They are your watch.');
+            shell.renderPanel(true);
+          },
+        })
+      )
+    );
   }
 
   for (const id of state.military.squadIds) {
@@ -184,12 +239,11 @@ function renderSquads(state, body, shell) {
               button('Equip all', {
                 class: 'sm',
                 onclick: () => {
-                  let n = 0;
-                  for (const c of members) {
-                    const acts = equipBest(shell.store.state, c.id);
-                    n += acts.length;
-                    shell.store.dispatchAll(acts);
-                  }
+                  // One pass for the whole squad, so nobody is handed a piece
+                  // the next person then takes off them.
+                  const acts = equipGroup(shell.store.state, squadMembers(shell.store.state, id).map((c) => c.id));
+                  shell.store.dispatchAll(acts);
+                  const n = acts.length;
                   toast(n ? `${n} pieces issued.` : 'Nothing spare in the armoury.');
                   shell.renderPanel(true);
                 },
@@ -211,8 +265,8 @@ function renderSquads(state, body, shell) {
     body.appendChild(
       el(
         'div.pad',
-        button('Form a squad', {
-          class: 'primary wide',
+        button(state.military.squadIds.length ? 'Form another squad' : 'Form an empty squad', {
+          class: 'wide',
           onclick: () => {
             shell.store.dispatchAll(formSquad(shell.store.state));
             shell.renderPanel(true);
@@ -444,7 +498,7 @@ function renderDoctrine(state, body, shell) {
   const d = state.doctrine || { points: 0, earned: 0, taken: [], frontier: 0 };
   const rows = ledger(state);
   const at = (id) => rows.find((r) => r.node.id === id);
-  const bandName = ['nowhere yet', 'the near ruins', 'the mid waste', 'the deep', 'the Scar'][d.frontier] || '—';
+  const bandName = ['nowhere yet', 'the near ruins', 'the mid waste', 'the deep', 'the Scar'][d.frontier] || 'nowhere yet';
 
   body.appendChild(
     el(
@@ -520,7 +574,7 @@ function renderDoctrine(state, body, shell) {
  */
 function confirmDoctrine(node, shell) {
   const other = node.excludes ? DOCTRINE_NODES.find((n) => n.id === node.excludes) : null;
-  const close = modal({
+  const h = modal({
     title: node.name,
     body: el(
       'div',
@@ -531,12 +585,12 @@ function confirmDoctrine(node, shell) {
       el('p.quiet', `Costs ${node.cost} commendations.`)
     ),
     actions: [
-      button('Cancel', { onclick: () => close() }),
+      button('Cancel', { onclick: () => h.close() }),
       button(`Adopt ${node.name}`, {
         class: 'primary',
         onclick: () => {
           shell.store.dispatch({ type: 'DOCTRINE_TAKE', id: node.id });
-          close();
+          h.close();
           shell.renderPanel(true);
         },
       }),
@@ -573,7 +627,7 @@ function openLoadout(shell, citizenId) {
 
   const body = el('div');
   body.appendChild(
-    el('div.note', `${fullName(c)} — combat ${Math.round(c.skills.combat || 0)}, ` +
+    el('div.note', `${fullName(c)}: combat ${Math.round(c.skills.combat || 0)}, ` +
       `health ${Math.round(c.health)}. Anything issued here comes off whoever had it.`)
   );
 
@@ -647,8 +701,18 @@ function openLoadout(shell, citizenId) {
           openLoadout(shell, citizenId);
         },
       }),
+      c.squadId != null && c.status !== 'expedition'
+        ? button('Stand down', {
+            onclick: () => {
+              shell.store.dispatch({ type: 'SQUAD_MEMBER', squadId: c.squadId, citizenId, remove: true });
+              h.close();
+              toast(`${c.firstName} is out of the squad. The kit is back on the rack.`);
+              shell.renderPanel(true);
+            },
+          })
+        : null,
       button('Done', { class: 'primary', onclick: () => h.close() }),
-    ],
+    ].filter(Boolean),
   });
 }
 

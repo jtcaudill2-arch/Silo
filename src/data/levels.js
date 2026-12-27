@@ -125,7 +125,7 @@ export const NAMED_LEVELS = {
   81: {
     name: 'The Foundry Floor',
     room: 'foundry', width: 2, level: 2, condition: 12,
-    text: 'Crucibles, cold. Alloy without waiting on the research — if the linings can be brought back.',
+    text: 'Crucibles, cold. Alloy without waiting on the research, if the linings can be brought back.',
   },
   89: {
     name: 'Muster',

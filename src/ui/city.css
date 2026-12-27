@@ -1,0 +1,172 @@
+/* city.css — the room card, the refit sheet and the Levels panel. */
+
+.city-card, .city-sheet, .city-levels {
+  --yes: var(--good, #7fc2ab);
+  --no: var(--danger, #e08a63);
+  font-family: var(--font-body); font-weight: 400;
+}
+.modal.city-card, .modal.city-sheet { width: min(480px, calc(100vw - 16px)); max-height: calc(100dvh - 40px); }
+.modal.city-sheet { height: calc(100dvh - 40px); }
+.city-card .modal-body, .city-sheet .modal-body { padding: 0 0 12px; }
+.city-body { display: flex; flex-direction: column; }
+.city-sheet .modal-body { flex: 1; overflow-x: hidden; }
+
+/* ---- one floor, six bays ---- */
+.city-strip {
+  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); width: 100%;
+  background: var(--ink); padding: 6px 0; line-height: 0;
+}
+.city-bay { position: relative; display: block; aspect-ratio: 64 / 36; background: #2c3133; }
+.city-bay::before {
+  content: ''; position: absolute; z-index: 1; left: 0; top: 0; bottom: 0; width: 2px; background: var(--ink);
+}
+.city-bay.seam::before { display: none; }
+.city-bay .city-art { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+.city-bay.bare { background: repeating-linear-gradient(135deg, #191c1e 0 4px, #1f2325 4px 8px); }
+.city-bay.dark .city-art { filter: brightness(.38) saturate(.4); }
+.city-bay.dark { background: #15181a; }
+.city-bay.ghost { background: #3d3a2e; }
+.city-bay.mark::after {
+  content: ''; position: absolute; z-index: 2; inset: -3px 0;
+  border: solid var(--sodium); border-width: 2px 0;
+}
+.city-bay.mark-l::after { border-left-width: 2px; }
+.city-bay.mark-r::after { border-right-width: 2px; }
+
+/* Two rooms helping each other: a coupling across the wall. */
+.city-link {
+  display: inline-block; width: 12px; height: 8px; flex: 0 0 auto;
+  background:
+    linear-gradient(var(--yes), var(--yes)) center / 4px 2px no-repeat,
+    linear-gradient(90deg, var(--yes) 0 5px, transparent 5px 7px, var(--yes) 7px);
+}
+.city-link.bad {
+  background:
+    linear-gradient(90deg, var(--no) 0 5px, transparent 5px 7px, var(--no) 7px);
+}
+.city-bay > .city-link {
+  position: absolute; z-index: 3; left: -6px; top: 50%; margin-top: -5px;
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+/* ---- the big button: what it does, then what it costs ---- */
+.city-go, .city-refit {
+  flex-direction: column; gap: 1px; min-height: 54px; padding: 4px 8px; text-transform: none;
+}
+.city-go-main { font-family: var(--font-display); font-size: 16px; line-height: 20px; }
+.city-go-sub { font-family: var(--font-body); font-size: 13px; line-height: 17px; font-weight: 500; }
+.city-refit .city-go-main { font-size: 12px; line-height: 16px; }
+.city-refit .city-go-sub { color: var(--bone-dim); }
+.city-go[disabled] .city-go-main { color: var(--bone-faint); }
+
+.city-foot { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; }
+.city-foot .city-go { flex: 1; min-width: 0; }
+.city-where { flex: 1; font-size: 13px; color: var(--bone-dim); }
+
+/* ---- room card ---- */
+.city-picture {
+  height: 148px; overflow: hidden; background: var(--ink); line-height: 0; display: flex; align-items: center;
+}
+.city-picture .city-art, .city-picture img { width: 100%; height: auto; image-rendering: pixelated; flex: 0 0 auto; }
+.city-picture.dark .city-art, .city-picture.dark img { filter: brightness(.4) saturate(.5); }
+.city-picture.busy .city-art { filter: grayscale(1) brightness(.6); }
+.city-state {
+  padding: 10px 14px 0; font-size: 15px; line-height: 20px; color: var(--bone);
+}
+.city-state::before {
+  content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 8px; background: var(--yes);
+}
+.city-state.bad::before { background: var(--no); }
+.city-state.warn::before, .city-state.busy::before { background: var(--sodium); }
+.city-state.dark::before { background: var(--concrete-lit); }
+.city-makes { padding: 8px 14px 0; }
+.city-make-row { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.city-make { display: flex; align-items: baseline; gap: 6px; }
+.city-make b { font-family: var(--font-mono); font-size: 32px; line-height: 30px; font-weight: 400; color: var(--sodium); }
+.city-make span { font-size: 14px; color: var(--bone-dim); }
+.city-make .icon { width: 24px; height: 24px; align-self: center; image-rendering: pixelated; }
+.city-make.none b { color: var(--no); }
+.city-eats { font-size: 13px; line-height: 18px; color: var(--bone-dim); }
+.city-say { padding: 8px 14px 0; font-size: 14px; }
+.city-say-head { color: var(--bone-dim); margin-bottom: 2px; }
+.city-say .meter { margin-top: 8px; height: 8px; }
+.city-card .room-acts { flex-direction: column; gap: 8px; padding: 12px 14px 0; }
+.city-next { padding: 12px 14px 0; display: flex; flex-direction: column; gap: 4px; }
+.city-beside { display: flex; align-items: center; gap: 8px; font-size: 13px; line-height: 18px; color: var(--yes); }
+.city-beside.bad { color: var(--no); }
+.city-beside.hint { color: var(--bone-dim); }
+
+.city-details { margin: 12px 0 0; border-top: 1px solid var(--hairline); padding: 0 14px; }
+.city-details summary {
+  min-height: var(--tap); display: flex; align-items: center; justify-content: space-between;
+  font-size: 14px; color: var(--bone-dim); cursor: pointer; list-style: none;
+}
+.city-details summary::-webkit-details-marker { display: none; }
+.city-details summary::after { content: '+'; font-family: var(--font-mono); font-size: 24px; }
+.city-details[open] summary::after { content: '−'; }
+.city-details .btn { margin-top: 10px; }
+.city-crew { margin: 0 0 12px; }
+.city-crew .row { padding: 6px 0; }
+.city-crew .row .btn { margin: 0; min-height: var(--tap); }
+.city-line { display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; }
+.city-line b { font-family: var(--font-mono); font-size: 20px; font-weight: 400; }
+.city-fine { margin: 8px 0 0; font-weight: 400; font-size: 13px; line-height: 18px; color: var(--bone-dim); }
+
+/* ---- refit sheet ---- */
+.city-sheet .city-strip { position: sticky; top: 0; z-index: 5; box-shadow: 0 6px 10px rgba(0, 0, 0, .4); }
+.city-lead { padding: 10px 14px 0; font-size: 14px; line-height: 19px; color: var(--bone-dim); }
+.city-warn { margin: 10px 14px 0; padding: 8px 10px; font-size: 14px; color: var(--bone); background: var(--rust-dim); }
+.city-width { display: flex; gap: 6px; padding: 10px 14px 0; }
+.city-width-n {
+  flex: 1; min-height: var(--tap); font-family: var(--font-body); font-size: 14px; font-weight: 600;
+  color: var(--bone-dim); background: var(--concrete-deeper); border: 1px solid var(--concrete-lit);
+}
+.city-width-n.on { color: var(--concrete-deeper); background: var(--sodium); border-color: var(--sodium); }
+.city-list { padding: 10px 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.city-option {
+  display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 8px;
+  background: var(--concrete-deeper); border: 2px solid transparent; font-family: var(--font-body); font-weight: 400;
+}
+.city-option.on { border-color: var(--sodium); background: #2a2820; }
+.city-option.locked .city-thumb { filter: grayscale(1) brightness(.5); }
+.city-thumb { flex: 0 0 72px; height: 50px; overflow: hidden; background: var(--ink); line-height: 0; }
+.city-thumb .city-art { width: 72px; height: 50px; image-rendering: pixelated; }
+.city-thumb.dark .city-art { filter: brightness(.45) saturate(.4); }
+.city-option-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.city-option-name { font-size: 15px; line-height: 19px; font-weight: 600; color: var(--bone); }
+.city-option-name small { font-size: 13px; font-weight: 400; color: var(--bone-dim); }
+.city-change { display: flex; gap: 6px; font-size: 13px; line-height: 18px; color: var(--bone-dim); }
+.city-change-v { color: var(--yes); font-weight: 600; white-space: nowrap; }
+.city-change.bad .city-change-v { color: var(--no); }
+.city-use { font-size: 13px; line-height: 18px; color: var(--bone-dim); }
+.city-why { font-size: 13px; line-height: 18px; color: var(--sodium); }
+.city-price {
+  flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end;
+  font-family: var(--font-mono); font-size: 18px; line-height: 19px; color: var(--bone);
+}
+.city-price.short { color: var(--no); }
+.city-sheet .city-all { margin: 10px 8px 0; width: auto; }
+
+/* ---- Levels panel ---- */
+.city-level { padding: 12px 12px 14px; background: var(--concrete-deeper); border-bottom: 1px solid var(--hairline); }
+.city-level .city-strip { margin: 8px 0; }
+.city-level-name { font-family: var(--font-display); font-size: 16px; line-height: 20px; color: var(--bone); }
+.city-dark .city-option-name small { display: block; }
+.city-level-name small { font-family: var(--font-body); font-size: 14px; color: var(--bone-dim); }
+.city-level-rooms { font-size: 13px; line-height: 18px; color: var(--bone-dim); margin-bottom: 10px; }
+.city-level .city-go { width: 100%; }
+.city-dig { font-size: 14px; color: var(--sodium); }
+.city-dig .meter { margin-top: 8px; height: 8px; }
+.city-standing { display: flex; gap: 20px; padding: 10px 12px 0; font-size: 14px; color: var(--bone-dim); }
+.city-standing b { font-family: var(--font-mono); font-size: 22px; line-height: 18px; font-weight: 400; color: var(--bone); }
+.city-standing .bad, .city-standing .bad b { color: var(--no); }
+.city-dark { display: flex; align-items: stretch; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--hairline); }
+.city-dark-open { flex: 1; min-width: 0; min-height: var(--tap); display: flex; gap: 10px; text-align: left; font-family: var(--font-body); font-weight: 400; }
+.city-buy {
+  flex: 0 0 104px; align-self: center; flex-direction: column; gap: 2px; min-height: 48px; padding: 4px 4px; text-transform: none;
+}
+.city-buy small { font-family: var(--font-body); font-size: 12px; line-height: 15px; }
+.city-site { display: block; width: 100%; text-align: left; padding: 8px 12px 10px; border-bottom: 1px solid var(--hairline); font-family: var(--font-body); font-weight: 400; }
+.city-site-main { display: flex; align-items: center; gap: 10px; padding-top: 6px; }
+.city-site-verb { font-family: var(--font-display); font-size: 12px; color: var(--sodium); padding: 0 6px; }
+.city-site:active, .city-dark-open:active { background: var(--sodium-dim); }

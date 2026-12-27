@@ -16,13 +16,13 @@
 import { chromium } from 'playwright';
 import { browserPath } from '../tools/chromium.mjs';
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BAL } from '../src/config/balance.js';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const PORT = 8137;
+const PORT = Number(process.env.PORT || 8137);
 const BASE = `http://localhost:${PORT}/`;
 const EXEC = browserPath();
 const SHOTS = process.argv.includes('--shots');
@@ -146,6 +146,11 @@ try {
   else if (afterBrief.speed !== 1) fail(`the silo did not resume after the handover (speed ${afterBrief.speed})`);
   else ok('handover dismisses, marks itself seen, and resumes at 1×');
 
+  // The guide has the standing order until it is done or skipped. Driving it is
+  // test/goals.mjs; here it is skipped.
+  await page.click('.tut-skip');
+  await page.waitForSelector('.tut-skip', { state: 'hidden', timeout: 4000 });
+
   // ---- 1c. the first morning is small -------------------------------------
   // The game has 13 resources, 9 panels, 29 rooms and 48 research nodes, and
   // showing all of it at once was the single loudest complaint from playing
@@ -168,12 +173,20 @@ try {
   if (!firstLook.order) fail('no standing order on the first morning');
   else ok(`standing order reads: "${firstLook.order}"`);
 
-  // Tapping the order opens the panel that acts on it.
-  await page.click('#directive');
-  await page.waitForSelector('#panel-host:not([hidden]) .panel-title', { timeout: 4000 });
-  const opened = await page.$eval('.panel-title', (n) => n.textContent);
-  ok(`tapping the order opens ${opened}`);
-  await page.click('.panel-close');
+  // Tapping the order unfolds the whole reason; the way into a panel is a
+  // button inside it. Folded, the row stays small.
+  const folded = await page.$eval('#directive', (n) => n.getBoundingClientRect().height);
+  if (folded > 76) fail(`the standing order is ${Math.round(folded)}px tall, over 76`);
+  await page.click('#directive-main');
+  await page.waitForTimeout(150);
+  const unfolded = await page.evaluate(() => {
+    const why = document.getElementById('directive-why');
+    return { tall: document.getElementById('directive').getBoundingClientRect().height, cut: why.scrollWidth > why.clientWidth + 1 };
+  });
+  if (unfolded.tall <= folded) fail(`tapping the order did not unfold it (${unfolded.tall}px)`);
+  else if (unfolded.cut) fail('the reason is still cut off with the order unfolded');
+  else ok(`the order is ${Math.round(folded)}px folded, and tapping it shows the whole reason`);
+  await page.click('#directive-main');
 
   // ---- 2. state is live ----------------------------------------------------
   const snap = await page.evaluate(() => {
@@ -310,7 +323,7 @@ try {
     return new Promise((res) =>
       setTimeout(() => {
         const subs = [...document.querySelectorAll('.roster-sub')].map((n) => n.textContent);
-        res({ count: subs.length, allUnassigned: subs.every((s) => s === 'Unassigned') });
+        res({ count: subs.length, allUnassigned: subs.every((s) => s === 'No post') });
       }, 120)
     );
   });
@@ -320,55 +333,57 @@ try {
   if (SHOTS) await page.screenshot({ path: join(SHOT_DIR, 'roster.png') });
   await page.click('.panel-close');
 
-  // ---- 6c. build panel: catalogue, placement, and a real construction ----
+  // ---- 6c. levels panel, and a refit from start to finish -----------------
   await page.click('.nav-btn[data-panel="build"]');
-  await page.waitForSelector('.build-row', { timeout: 4000 });
-  const catalogue = await page.evaluate(() => {
-    const rows = [...document.querySelectorAll('.build-row')];
-    return {
-      total: rows.length,
-      buildable: rows.filter((r) => !r.classList.contains('locked')).length,
-      locked: rows.filter((r) => r.classList.contains('locked')).length,
-      // Locked rows must explain themselves, not just grey out.
-      withReasons: rows.filter((r) => r.classList.contains('locked') && r.querySelector('.build-why')).length,
-      bays: document.querySelectorAll('.bay').length,
-      floors: document.querySelectorAll('.floor-pip').length,
-    };
-  });
-  // THE SILO HAS NO CONSTRUCTION. Every level of Silo 12 was fitted out and is
-  // standing behind its seal; the game is opening levels and restoring what is
-  // on them, so there is nothing to build and nowhere to put it. This section
-  // used to click the first buildable room in the catalogue and assert a room
-  // appeared — with nothing buildable it read `null.querySelector` and took the
-  // whole suite down, which is the right kind of failure for a test whose
-  // subject was removed from the game.
-  //
-  // What it checks now is that the replacement is actually reachable: the panel
-  // opens on the level you would unseal next, says what is behind the seal, and
-  // offers the one verb that exists.
-  if (catalogue.bays !== BAL.silo.slotsPerFloor) {
-    fail(`floor shows ${catalogue.bays} bays, expected ${BAL.silo.slotsPerFloor}`);
-  }
-  if (catalogue.floors !== BAL.silo.startExcavatedFloors) {
-    fail(`floor strip shows ${catalogue.floors} floors, expected ${BAL.silo.startExcavatedFloors}`);
-  }
-
-  const sealed = await page.evaluate(() => ({
-    title: document.querySelector('.excavate-title')?.textContent || '',
-    sub: document.querySelector('.excavate-sub')?.textContent || '',
-    note: document.querySelector('.excavate-note')?.textContent || '',
-    button: document.querySelector('.excavate .btn')?.textContent || '',
+  await page.waitForSelector('.city-level', { timeout: 4000 });
+  const next = await page.evaluate(() => ({
+    title: document.querySelector('.city-level-name')?.textContent || '',
+    rooms: document.querySelector('.city-level-rooms')?.textContent || '',
+    bays: document.querySelectorAll('.city-level .city-bay').length,
+    buttons: [...document.querySelectorAll('.city-level button')].map((b) => b.textContent),
   }));
-  if (!/^Open floor \d+/.test(sealed.title)) {
-    fail(`the Build panel leads with "${sealed.title}", not an offer to open the next level`);
-  } else if (!sealed.note || !sealed.sub) {
-    fail(`opening floor is offered with no description of what is behind it ` +
-      `(sub "${sealed.sub}", note "${sealed.note}")`);
-  } else {
-    ok(`the panel offers the next seal and says what is behind it: "${sealed.title}" — ${sealed.sub}`);
-  }
-  if (SHOTS) await page.screenshot({ path: join(SHOT_DIR, 'build.png') });
+  if (next.bays !== BAL.silo.slotsPerFloor || !next.rooms) fail(`the next level shows ${next.bays} bays and "${next.rooms}"`);
+  else if (next.buttons.length !== 1 || !/Open floor \d+.*scrap/.test(next.buttons[0])) fail(`the next level offers ${JSON.stringify(next.buttons)}, not one button with a price`);
+  else ok(`Levels leads with the next seal: ${next.title}, ${next.rooms}, "${next.buttons[0]}"`);
+  if (SHOTS) await page.screenshot({ path: join(SHOT_DIR, 'levels.png') });
   await page.click('.panel-close');
+
+  const refit = await page.evaluate(async () => {
+    const { store, shell } = window.DEEPWATER;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const depot = Object.values(store.state.silo.rooms).find((r) => r.type === 'storage_depot' && r.floor === 1);
+    shell.onOpenRoom(depot.id);
+    await wait(80);
+    document.querySelector('.modal .city-refit').click();
+    await wait(80);
+    // One bay, so it does not put every idle hand to work: the roster is read next.
+    document.querySelector('.city-width-n').click();
+    await wait(80);
+    const rows = () => [...document.querySelectorAll('.city-option')];
+    const short = rows().length;
+    const priced = rows().filter((r) => /\d/.test(r.querySelector('.city-price')?.textContent || '')).length;
+    document.querySelector('.city-all').click();
+    await wait(80);
+    const locked = rows().filter((r) => r.classList.contains('locked'));
+    const mute = locked.filter((r) => !r.querySelector('.city-why')?.textContent).length;
+    const pick = rows()[1];
+    pick.click();
+    await wait(80);
+    const go = document.querySelector('.city-sheet .city-go');
+    const label = go.textContent;
+    const had = store.state.resources.scrap;
+    go.click();
+    await wait(80);
+    const built = Object.values(store.state.silo.rooms).find((r) => r.floor === 1 && r.buildingUntilCycle);
+    return { short, priced, all: rows().length, locked: locked.length, mute, label, name: pick.querySelector('.city-option-name')?.firstChild.textContent, paid: had - store.state.resources.scrap, built: built?.type, sheet: !!document.querySelector('.city-sheet') };
+  });
+  const price = Number(/(\d+) scrap/.exec(refit.label)?.[1]);
+  if (refit.short < 5 || refit.short > 6 || refit.priced !== refit.short) fail(`the refit sheet opens on ${refit.short} rooms, ${refit.priced} of them priced`);
+  else if (!refit.locked || refit.mute) fail(`${refit.locked} rooms are locked and ${refit.mute} do not say why`);
+  else if (!refit.built || refit.sheet || refit.paid !== price) fail(`"${refit.label}" built ${refit.built} for ${refit.paid} scrap`);
+  else ok(`a depot on floor 1 refitted from its card: "${refit.label}", ${refit.paid} scrap paid`);
+  await page.keyboard.press('Escape').catch(() => {});
+  await page.waitForTimeout(120);
 
   // ---- 6d. research panel -------------------------------------------------
   // The panel is locked until a Laboratory exists — nothing else in the silo
@@ -524,20 +539,27 @@ try {
   }
 
   // ---- 6b. a scripted crisis stops the clock and puts its prose up --------
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const { store } = window.DEEPWATER;
-    store.dispatch({ type: 'CRISIS_ALERT', id: 'first_blight', name: 'Blight' });
+    const { raise } = await import('/src/sim/decisions.js');
+    store.dispatch({ type: 'SETTING_SET', settings: { speed: 1 } });
+    store.dispatchAll(raise(store.state, 'crisis_first_blight', { food: 40 }));
   });
-  await page.waitForSelector('.crisis-text', { timeout: 4000 });
-  const crisis = await page.evaluate(() => ({
-    headline: document.querySelector('.crisis-headline')?.textContent || '',
-    advice: document.querySelector('.crisis-advice')?.textContent || '',
-    speed: window.DEEPWATER.store.state.settings.speed,
-  }));
-  if (!crisis.headline || !crisis.advice) fail('the crisis dialog is missing its prose');
-  else if (crisis.speed !== 0) fail(`a crisis did not pause the silo (speed ${crisis.speed})`);
-  else ok(`crisis takes the screen and pauses: "${crisis.headline}"`);
-  await page.click('.modal-foot .btn');
+  await page.waitForSelector('.decision-title', { timeout: 4000 });
+  const crisis = await page.evaluate(async () => {
+    const { store } = window.DEEPWATER;
+    const before = store.state.clock.tick;
+    await new Promise((r) => setTimeout(r, 1200));
+    return {
+      headline: document.querySelector('.decision-title')?.textContent || '',
+      options: document.querySelectorAll('.decision-option').length,
+      ran: store.state.clock.tick - before,
+    };
+  });
+  if (!crisis.headline || crisis.options < 2) fail('the crisis has no words or no choices');
+  else if (crisis.ran !== 0) fail('a crisis did not stop the clock');
+  else ok(`crisis takes the screen and pauses: "${crisis.headline}", ${crisis.options} ways out`);
+  await page.click('.decision-option');
 
   // ---- 7. tapping a room opens the room panel -----------------------------
   const roomPoint = await page.evaluate(() => {
@@ -547,11 +569,11 @@ try {
     renderer.render(16);
     const rect = renderer.canvas.getBoundingClientRect();
     // Convert the room's world position back to client coords.
-    const SLOT_W = 64, FLOOR_H = 40, WORLD_W = 384;
+    const SLOT_W = 64, FLOOR_H = 40;
     const wx = (room.slot + room.width / 2) * SLOT_W;
     const wy = (room.floor - 1) * FLOOR_H + FLOOR_H / 2;
     return {
-      x: rect.left + rect.width / 2 + (wx - WORLD_W / 2) * renderer.scale,
+      x: rect.left + rect.width / 2 + (wx - renderer.camX) * renderer.scale,
       y: rect.top + (wy - renderer.camY) * renderer.scale,
       type: room.type,
     };
@@ -559,10 +581,10 @@ try {
   await page.mouse.click(roomPoint.x, roomPoint.y);
   await page.waitForSelector('.modal', { timeout: 4000 });
   const modalTitle = await page.locator('.modal .panel-title').textContent();
-  // A room's panel is titled "<name> · Floor <n>"; a citizen card is a person's
-  // name. They were told apart by neither until the living became tappable and
+  // A room's card says which floor it is on along the bottom; a citizen card is
+  // a person. They were told apart by neither until the living became tappable and
   // this check started opening somebody's card and calling it a room.
-  if (!/Floor \d/.test(modalTitle)) {
+  if (!(await page.locator('.modal .city-where').count())) {
     fail(`tapping a room opened "${modalTitle}", which is not a room — a citizen standing in the ` +
       'bay took the tap meant for it');
   } else {
@@ -615,7 +637,7 @@ try {
       missed,
       free: free && {
         name: `${free.c.firstName} ${free.c.lastName}`,
-        x: rect.left + rect.width / 2 + (free.x - 384 / 2) * r.scale,
+        x: rect.left + rect.width / 2 + (free.x - r.camX) * r.scale,
         y: rect.top + (free.y - 7 - r.camY) * r.scale,
       },
     };
@@ -662,7 +684,7 @@ try {
   const acts = await page.evaluate(() => {
     const row = document.querySelector('.modal .room-acts');
     if (!row) return { row: false };
-    const scroller = document.querySelector('.modal .panel-body');
+    const scroller = document.querySelector('.modal .modal-body');
     const r = row.getBoundingClientRect();
     const s2 = scroller ? scroller.getBoundingClientRect() : r;
     return {
@@ -704,21 +726,31 @@ try {
   {
     // The panel rebuilt itself wholesale every 500ms whether anything had
     // changed or not, which is the flicker; and it restored exactly one scroll
-    // position, `.panel-body`'s, so the horizontal strip of building
-    // categories was yanked back to the left twice a second. That reads as the
+    // position, `.panel-body`'s, so a horizontal strip of filters
+    // was yanked back to the left twice a second. That reads as the
     // list refusing to scroll, and it is what "it keeps getting stuck" was.
     // Whatever the section above left open, closed — a room panel sits over
-    // the navbar and swallows the tap that opens Build.
+    // the navbar and swallows the tap that opens People.
     for (let i = 0; i < 3; i++) {
       await page.keyboard.press('Escape').catch(() => {});
       await page.waitForTimeout(120);
     }
-    await page.click('.nav-btn:has-text("Build")').catch(() => {});
+    await page.click('.nav-btn[data-panel="build"]').catch(() => {});
+    await page.waitForSelector('.city-level', { timeout: 5000 });
+    const idle = await page.evaluate(async () => {
+      let swaps = 0;
+      const obs = new MutationObserver((ms) => { for (const m of ms) if (m.removedNodes.length) swaps++; });
+      obs.observe(document.getElementById('panel-host'), { childList: true });
+      await new Promise((r) => setTimeout(r, 2400));
+      obs.disconnect();
+      return swaps;
+    });
+    await page.click('.nav-btn[data-panel="population"]').catch(() => {});
     const catUp = await page
       .waitForSelector('.chip-row', { timeout: 5000 })
       .then(() => true)
       .catch(() => false);
-    if (!catUp) fail('the Build panel would not open, so none of the handling checks below ran');
+    if (!catUp) fail('the People panel would not open, so none of the handling checks below ran');
     else {
     const churn = await page.evaluate(async () => {
       const host = document.querySelector('.chip-row').closest('#panel, .panel, div');
@@ -726,9 +758,11 @@ try {
       let swaps = 0;
       const obs = new MutationObserver((ms) => { for (const m of ms) if (m.removedNodes.length) swaps++; });
       obs.observe(root, { childList: true });
-      const row = document.querySelector('.chip-row');
-      row.scrollLeft = 40;
-      await new Promise((r) => setTimeout(r, 2400));
+      // Whichever strip of chips is too wide for the phone, pushed as far as it goes.
+      const strips = () => [...document.querySelectorAll('.chip-row')];
+      const at = strips().findIndex((n) => n.scrollWidth > n.clientWidth);
+      if (at >= 0) strips()[at].scrollLeft = 999;
+      const want = strips()[at]?.scrollLeft || 0;
       const idleSwaps = swaps;
       // Now cause a real one. An idle panel that never rebuilds proves nothing
       // about whether a rebuild keeps the player's place — and a forced render
@@ -741,52 +775,25 @@ try {
       await new Promise((r) => setTimeout(r, 120));
       obs.disconnect();
       return {
-        swaps: idleSwaps,
         forced: swaps > idleSwaps,
-        kept: document.querySelector('.chip-row')?.scrollLeft ?? -1,
+        want,
+        kept: strips()[at]?.scrollLeft ?? -1,
       };
     });
-    if (churn.swaps > 2) {
-      fail(`the panel replaced its own DOM ${churn.swaps} times in 2.4 idle seconds — that is the flicker`);
+    if (idle > 2) {
+      fail(`the panel replaced its own DOM ${idle} times in 2.4 idle seconds — that is the flicker`);
     } else if (!churn.forced) {
       fail('forcing a render did not rebuild the panel, so nothing here tests whether a rebuild ' +
         'keeps the player\'s place');
-    } else if (churn.kept !== 40) {
-      fail(`the building-category strip was scrolled to 40 and a rebuild put it back at ` +
+    } else if (!churn.want || churn.kept !== churn.want) {
+      fail(`the filter strip was scrolled to ${churn.want} and a rebuild put it back at ` +
         `${churn.kept} — the player's place is thrown away, which reads as the list refusing ` +
         'to scroll');
     } else {
-      ok(`an idle panel rebuilds ${churn.swaps} times in 2.4s, and a forced rebuild keeps the ` +
+      ok(`an idle panel rebuilds ${idle} times in 2.4s, and a forced rebuild keeps the ` +
         'sideways scroll');
     }
 
-    // Back to All — the check above ends on whichever category it tapped, and
-    // one category is not the catalogue.
-    await page.evaluate(async () => {
-      document.querySelector('.chip-row .chip')?.click();
-      await new Promise((r) => setTimeout(r, 120));
-    });
-
-    // Every room the silo knows about is on the list, and the ones it cannot
-    // build carry the reason. Asked for in as many words: "I still want to see
-    // what we can build, just have something at the bottom that shows why it
-    // can't be built."
-    const cat = await page.evaluate(() => ({
-      rows: document.querySelectorAll('.build-row').length,
-      locked: document.querySelectorAll('.build-row.locked').length,
-      reasons: document.querySelectorAll('.build-row.locked .build-why').length,
-      folded: document.querySelectorAll('.build-row.folded').length,
-    }));
-    if (cat.folded) {
-      fail(`${cat.folded} row(s) of the catalogue are folded away behind a summary`);
-    } else if (!cat.locked) {
-      fail('no locked rooms are listed at all, so nothing says what is coming');
-    } else if (cat.reasons !== cat.locked) {
-      fail(`${cat.locked} rooms cannot be built and only ${cat.reasons} say why`);
-    } else {
-      ok(`the catalogue shows all ${cat.rows} rooms, ${cat.locked} of them locked and every one ` +
-        'carrying its reason');
-    }
     await page.keyboard.press('Escape').catch(() => {});
 
     // The people walk at the silo's speed, not the wall clock's. The renderer
@@ -926,29 +933,25 @@ try {
     ok('IndexedDB round-trip is lossless (Infinity caps survive, transients stripped)');
   }
 
-  // ---- 11. THE Phase 2 gate: an hour away produces a readable report -------
+  // ---- 11. nothing happens while the game is shut ---------------------------
   //
-  // Backdate the save by an hour, then reload the page exactly the way a
-  // player returning to a closed tab would.
-  await page.evaluate(async () => {
-    const { store, autosave } = window.DEEPWATER;
-    store.state.meta.lastSaveTs = Date.now() - 60 * 60 * 1000;
+  // Backdate the save by an hour, then come back the way a player does. The
+  // silo has to be on the shift it was left on, with nothing in the way.
+  const left = await page.evaluate(async () => {
+    const { store, autosave, shell } = window.DEEPWATER;
+    shell.setSpeed(1);
     await autosave.saveNow('backdate');
-    // saveNow stamps lastSaveTs to now, so rewrite the record underneath it.
-    const { saveGame } = await import('./src/core/save.js');
-    store.state.meta.lastSaveTs = Date.now() - 60 * 60 * 1000;
     const db = await new Promise((res) => {
       const r = indexedDB.open('deepwater', 1);
       r.onsuccess = () => res(r.result);
     });
-    await new Promise((res) => {
-      const t = db.transaction('saves', 'readwrite').objectStore('saves');
-      const get = t.get('slot:0');
+    return new Promise((res) => {
+      const saves = db.transaction('saves', 'readwrite').objectStore('saves');
+      const get = saves.get('slot:0');
       get.onsuccess = () => {
         const rec = get.result;
         rec.state.meta.lastSaveTs = Date.now() - 60 * 60 * 1000;
-        const put = db.transaction('saves', 'readwrite').objectStore('saves').put(rec);
-        put.onsuccess = () => res();
+        saves.put(rec).onsuccess = () => res({ cycle: rec.state.clock.cycle, people: rec.state.citizenIds.length });
       };
     });
   });
@@ -972,55 +975,17 @@ try {
     fail(`Continue does not say what it is continuing: "${cont.sub}"`);
   } else ok(`title offers the save back: "${cont.label} — ${cont.sub}"`);
   await enterSilo(returning);
-  await returning.waitForSelector('.report', { timeout: 20000 });
-
-  const reportText = await returning.evaluate(() => {
-    const r = document.querySelector('.report');
-    return {
-      eyebrow: r.querySelector('.report-eyebrow')?.textContent,
-      title: r.querySelector('.report-title')?.textContent,
-      headline: r.querySelector('.report-headline')?.textContent,
-      stats: [...r.querySelectorAll('.report-stat')].map((n) => ({
-        k: n.querySelector('.k').textContent,
-        v: n.querySelector('.v').textContent,
-        d: n.querySelector('.d').textContent,
-      })),
-      sections: [...r.querySelectorAll('.report-section')].map((n) => n.textContent),
-      lines: r.querySelectorAll('.report-line').length,
-      resourceCells: r.querySelectorAll('.report-res-cell').length,
-      hasContinue: !!r.querySelector('.report-foot .btn'),
-      // The silo must be paused while the report is up.
-      speed: window.DEEPWATER.store.state.settings.speed,
-    };
-  });
-
-  if (returnErrors.length) fail(`errors while showing the report: ${returnErrors.join(', ')}`);
-  if (!reportText.hasContinue) fail('the return report has no Continue button');
-  if (!/away/i.test(reportText.eyebrow || '')) fail(`report eyebrow reads "${reportText.eyebrow}"`);
-  if (!reportText.headline || reportText.headline.length < 20) {
-    fail(`report headline is not a sentence: "${reportText.headline}"`);
-  }
-  if (reportText.stats.length !== 4) fail(`expected 4 stat tiles, got ${reportText.stats.length}`);
-  if (reportText.resourceCells === 0 && reportText.lines === 0) {
-    fail('the report is empty — an hour away recorded nothing');
-  }
-  if (reportText.speed !== 0) fail(`the silo kept running behind the report (speed ${reportText.speed})`);
-
-  ok(`an hour away produces a report: "${reportText.headline}"`);
-  console.log(
-    `      sections: ${reportText.sections.join(' / ') || '(none)'}` +
-      `  ·  ${reportText.lines} log lines  ·  ${reportText.resourceCells} stores moved`
-  );
-  for (const s of reportText.stats) console.log(`      ${s.k}: ${s.v} (${s.d})`);
-
-  if (SHOTS) await returning.screenshot({ path: join(SHOT_DIR, 'return-report.png') });
-
-  // Continue dismisses it and the silo resumes.
-  await returning.click('.report-foot .btn');
-  await returning.waitForSelector('.report', { state: 'detached', timeout: 4000 });
-  const resumed = await returning.evaluate(() => window.DEEPWATER.store.state.settings.speed);
-  if (resumed === 0) fail('the silo did not resume after Continue');
-  else ok(`Continue dismisses the report and resumes at ${resumed}×`);
+  await returning.waitForTimeout(600);
+  const back = await returning.evaluate(() => ({
+    cycle: window.DEEPWATER.store.state.clock.cycle,
+    people: window.DEEPWATER.store.state.citizenIds.length,
+    report: !!document.querySelector('.report'),
+  }));
+  if (returnErrors.length) fail(`errors on coming back: ${returnErrors.join(', ')}`);
+  else if (back.cycle - left.cycle > 1 || back.people !== left.people) {
+    fail(`an hour away moved the silo: shift ${left.cycle} to ${back.cycle}, ${left.people} to ${back.people} people`);
+  } else if (back.report) fail('coming back put a report in the way');
+  else ok(`an hour away changes nothing: still shift ${back.cycle}, ${back.people} people`);
   await returning.close();
 
   // ---- 7c. six hundred people are not eleven faces -------------------------

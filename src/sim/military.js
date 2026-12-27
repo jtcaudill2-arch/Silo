@@ -15,6 +15,7 @@ import { effects as researchEffects } from './research.js';
 import { ammoAppetite } from './combat.js';
 import { SQUAD_NAMES } from '../data/names.js';
 import { doctrineMod } from './doctrine.js';
+import { layoutFactor } from './layout.js';
 
 // ------------------------------------------------------------------ gear ---
 
@@ -125,7 +126,7 @@ export function gearStorageCap(state) {
     const def = getRoom(room.type);
     // Not until it has been restored — a seized Armoury has no shelves in use.
     if (room.found) continue;
-    if (def?.provides?.gearStorage) cap += def.provides.gearStorage * room.level * room.width;
+    if (def?.provides?.gearStorage) cap += Math.floor(def.provides.gearStorage * room.level * room.width * layoutFactor(state, room));
   }
   return cap;
 }
@@ -400,7 +401,7 @@ export function simulateDay(state) {
     const def = getRoom(r.type);
     return def?.provides?.training && r.powered && r.buildingUntilCycle === 0;
   });
-  const trainingCapacity = trainingRooms.reduce((n, r) => n + r.level * r.width * 2, 0);
+  const trainingCapacity = Math.floor(trainingRooms.reduce((n, r) => n + r.level * r.width * 2 * layoutFactor(state, r), 0));
   let trained = 0;
 
   for (const squadId of state.military.squadIds) {

@@ -43,6 +43,7 @@ import { PALETTE, FLOOR_H, SLOTS, WORLD_W, syncPaletteFromCSS } from '../render/
 import { drawShaft, drawFloor, drawRoom, drawFloorLabel } from '../render/floors.js';
 import { drawCitizens } from '../render/citizens.js';
 import { isLoaded as spritesLoaded } from '../render/sprites.js';
+import { DIFFICULTIES } from '../data/briefing.js';
 import { el } from './dom.js';
 
 const TOTAL = BAL.silo.totalFloors;
@@ -80,6 +81,7 @@ const STILL_TOP_FLOOR = 5;
  *   handle.setReducedMotion(b)
  *   handle.ready(opts)     the game is built; wire Settings up
  *   handle.choice()        resolves 'continue' | 'new' when the player picks
+ *   handle.difficulty()    what was picked for a new silo
  *   handle.close()         fades out and removes; resolves when it is gone
  */
 export function openTitle({ onFirstPaint } = {}) {
@@ -95,7 +97,7 @@ export function openTitle({ onFirstPaint } = {}) {
     el('div.title-eyebrow', "Mayor's office · Silo 12"),
     el('h1.title-word', 'DEEPWATER'),
     el('div.title-rule'),
-    el('div.title-sub', `${TOTAL} levels. The clock does not stop.`)
+    el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startExcavatedFloors} with the lights on.`)
   );
 
   const menu = el('div.title-menu');
@@ -130,12 +132,28 @@ export function openTitle({ onFirstPaint } = {}) {
   const settingsBtn = el('button.title-btn.ghost', { id: 'title-settings', type: 'button', disabled: true });
   settingsBtn.append(el('span.title-btn-label', 'Settings'));
 
+  // How hard, asked wherever a new silo is about to be started.
+  let difficulty = 'standard';
+  const hardness = el('div.title-diff', { role: 'radiogroup', 'aria-label': 'Difficulty' },
+    el('div.title-diff-q', 'Difficulty'),
+    DIFFICULTIES.map((d) => el('button.title-diff-row',
+      { type: 'button', role: 'radio', dataset: { difficulty: d.id }, onclick: () => choose(d.id) },
+      el('span.title-diff-name', d.name), el('span.title-diff-line', d.line))));
+  const choose = (id) => {
+    difficulty = id;
+    for (const b of hardness.querySelectorAll('button')) {
+      b.classList.toggle('on', b.dataset.difficulty === id);
+      b.setAttribute('aria-checked', String(b.dataset.difficulty === id));
+    }
+  };
+  choose(difficulty);
+
   menu.append(primary, fresh, settingsBtn);
 
   const pick = (what) => {
     if (settled) return;
     settled = true;
-    for (const b of [primary, fresh, settingsBtn]) b.disabled = true;
+    for (const b of menu.querySelectorAll('button')) b.disabled = true;
     resolveChoice(what);
   };
 
@@ -159,7 +177,8 @@ export function openTitle({ onFirstPaint } = {}) {
           `Day ${save.day}, ${save.population} resident${save.population === 1 ? '' : 's'}. ` +
             'There is no way back to it afterwards.'
         )
-      )
+      ),
+      hardness
     );
     const keep = el('button.title-btn', { type: 'button' });
     keep.append(el('span.title-btn-label', 'Keep it'));
@@ -172,22 +191,25 @@ export function openTitle({ onFirstPaint } = {}) {
   }
 
   function restoreMenu() {
-    menu.replaceChildren(primary, fresh, settingsBtn);
+    if (save) menu.replaceChildren(primary, fresh, settingsBtn);
+    else menu.replaceChildren(hardness, primary, settingsBtn);
   }
 
-  // A tap anywhere that is not a control does what the primary button does.
-  // A player coming back to a silo should never have to aim at anything.
+  // A tap anywhere that is not a control carries on with the silo there is. A
+  // player coming back should never have to aim at anything; one starting out
+  // has a question to answer first.
   root.addEventListener('pointerdown', (e) => {
-    if (settled || save === undefined) return;
+    if (settled || !save) return;
     if (e.target.closest('button')) return;
     if (menu.querySelector('.title-confirm')) return; // a question is on screen
-    pick(save ? 'continue' : 'new');
+    pick('continue');
   });
   root.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' || e.key === ' ') {
       if (e.target.closest('button')) return;
       e.preventDefault();
-      if (!settled && save !== undefined) pick(save ? 'continue' : 'new');
+      if (settled || save === undefined || menu.querySelector('.title-confirm')) return;
+      pick(save ? 'continue' : 'new');
     }
   });
 
@@ -411,6 +433,7 @@ export function openTitle({ onFirstPaint } = {}) {
     firstPaint,
     state,
     choice: () => chosen,
+    difficulty: () => difficulty,
 
     setSave(summary) {
       save = summary || null;
@@ -429,6 +452,7 @@ export function openTitle({ onFirstPaint } = {}) {
         primarySub.hidden = false;
         fresh.hidden = true;
       }
+      restoreMenu();
       primary.disabled = false;
       primary.focus?.();
     },

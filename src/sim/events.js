@@ -1,50 +1,103 @@
 /**
- * events.js — scripted crises, flavour, and the endings.
+ * events.js — what happens today: a crisis, an incident, or nothing much.
  *
- * Crises fire on elapsed *real* time, not on game days and not on dice
- * (spec §16). That's the point: pacing that depends on chance isn't pacing.
- * A player two hours in gets the blight whether or not the RNG felt like it;
- * what varies is how ready they were for it.
+ * Crises come round on a fixed day of the campaign, not on dice (spec §16):
+ * pacing that depends on chance is not pacing. Between them, most days bring
+ * one small question from the deck in data/incidents.js. All of it is asked
+ * through sim/decisions.js and lapses if nobody answers.
  */
 
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
-import { CRISIS_LIST, CRISES, FLAVOUR, ENDINGS } from '../data/events.js';
+import { CRISIS_LIST, CRISES, FLAVOUR, ENDINGS, LATER } from '../data/events.js';
+import { INCIDENT_LIST } from '../data/incidents.js';
+import { raise, open } from './decisions.js';
+import { questionsDue } from './expedition.js';
+
+const I = BAL.incidents;
 
 /** Crises whose time has come and which haven't fired yet. */
 export function dueCrises(state) {
-  const minutes = state.meta.playedMs / 60000;
   return CRISIS_LIST.filter((c) => {
     if (state.flags.crises[c.id]) return false;
-    if (minutes < c.atMinutes) return false;
+    if (state.clock.day < c.atDay) return false;
     if (c.requires && !c.requires(state)) return false;
     return true;
   });
 }
 
-/** Fire any due crisis. At most one a day, so two never land together. */
 export function simulateDay(state) {
-  const actions = [];
+  const actions = [...askTheRoad(state), ...deliverLater(state)];
 
-  const due = dueCrises(state);
-  if (due.length) {
-    const crisis = due[0];
-    actions.push({ type: 'FLAG_SET', flags: { crises: { ...state.flags.crises, [crisis.id]: state.clock.day } } });
-    actions.push({
-      type: 'LOG',
-      entry: { kind: 'alert', text: `${crisis.headline}. ${crisis.text}` },
-    });
-    actions.push(...(crisis.resolve ? crisis.resolve(state) : []));
-    if (crisis.advice) {
-      actions.push({ type: 'LOG', entry: { kind: 'plain', text: crisis.advice } });
-    }
-    actions.push({ type: 'CRISIS_ALERT', id: crisis.id, name: crisis.name });
-    return actions; // a crisis day gets the day to itself
-  }
+  // At most one a day, so two never land together, and it gets the day to itself.
+  const crisis = dueCrises(state)[0];
+  if (crisis) return [...actions, ...fireCrisis(state, crisis)];
 
-  actions.push(...rollFlavour(state));
+  const incident = rollIncident(state);
+  actions.push(...(incident.length ? incident : rollFlavour(state)));
   actions.push(...checkEndings(state));
   return actions;
+}
+
+function fireCrisis(state, crisis) {
+  const data = crisis.data ? crisis.data(state) : {};
+  const text = typeof crisis.text === 'function' ? crisis.text(state, data) : crisis.text;
+  return [
+    { type: 'FLAG_SET', flags: { crises: { ...state.flags.crises, [crisis.id]: state.clock.day } } },
+    { type: 'LOG', entry: { kind: 'alert', text: `${crisis.name}. ${text}` } },
+    ...(crisis.onRaise ? crisis.onRaise(state) : []),
+    ...raise(state, `crisis_${crisis.id}`, data),
+  ];
+}
+
+/** A squad outside has come to something it wants an answer about. */
+function askTheRoad(state) {
+  return questionsDue(state).flatMap((q) => raise(state, 'road', q));
+}
+
+/** What earlier answers set going, on the day it arrives. */
+function deliverLater(state) {
+  const actions = [];
+  const keep = [];
+  let changed = false;
+  for (const item of state.incidents?.later || []) {
+    const out = item.day <= state.clock.day
+      ? LATER[item.what]?.(state, item.data, streamFor(state.meta.seed, 'later', item.what, item.day)) ?? null
+      : null;
+    if (item.day <= state.clock.day && (out || !LATER[item.what])) {
+      actions.push(...(out || []));
+      changed = true;
+    } else keep.push(item);
+  }
+  if (changed) actions.push({ type: 'LATER_SET', later: keep });
+  return actions;
+}
+
+// -------------------------------------------------------------- incidents ---
+
+/** Incidents that would fit today: [{ incident, data }]. Never one that was lately here. */
+export function incidentPool(state) {
+  const day = state.clock.day;
+  const last = state.incidents?.last || {};
+  const out = [];
+  for (const incident of INCIDENT_LIST) {
+    if (last[incident.id] !== undefined && day - last[incident.id] < I.repeatAfter) continue;
+    const data = incident.setup(state, streamFor(state.meta.seed, 'incident-setup', incident.id, day));
+    if (data) out.push({ incident, data });
+  }
+  return out;
+}
+
+function rollIncident(state) {
+  const day = state.clock.day;
+  // Anything whose time is up today is about to lapse and does not take a place.
+  if (day < I.firstDay || open(state).filter((d) => d.until > day).length >= I.maxOpen) return [];
+  const rng = streamFor(state.meta.seed, 'incident', day);
+  if (!rng.chance(I.chancePerDay)) return [];
+  const pick = rng.weighted(incidentPool(state), (x) => x.incident.weight);
+  if (!pick) return [];
+  const asked = raise(state, `incident_${pick.incident.id}`, pick.data);
+  return asked.length ? [{ type: 'INCIDENT_SEEN', id: pick.incident.id }, ...asked] : [];
 }
 
 function rollFlavour(state) {

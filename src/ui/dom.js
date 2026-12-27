@@ -182,14 +182,32 @@ export function closeTopModal() {
   return true;
 }
 
+const TOAST_MS = 3200;
+const TOAST_HURRIED_MS = 1500; // while another is waiting behind it
+let toastQueue = [];
 let toastTimer = null;
-export function toast(text, kind = '') {
+let toastFrom = 0;
+
+/** One line, briefly. One at a time: a second waits its turn, a repeat is dropped. */
+export function toast(text, kind = '', ms = TOAST_MS) {
   const root = document.getElementById('toast-root');
-  const node = el('div.toast' + (kind ? '.' + kind : ''), text);
-  root.appendChild(node);
-  clearTimeout(toastTimer);
-  setTimeout(() => node.remove(), 3200);
-  while (root.children.length > 3) root.firstChild.remove();
+  if (root.firstChild?.textContent === text || toastQueue.some((t) => t.text === text)) return;
+  toastQueue.push({ text, kind, ms });
+  if (toastQueue.length > 3) toastQueue.shift();
+  if (!root.firstChild) nextToast(root);
+  else {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => nextToast(root), Math.max(0, toastFrom + TOAST_HURRIED_MS - performance.now()));
+  }
+}
+
+function nextToast(root) {
+  clear(root);
+  const t = toastQueue.shift();
+  if (!t) return;
+  root.append(el('div.toast' + (t.kind ? '.' + t.kind : ''), t.text));
+  toastFrom = performance.now();
+  toastTimer = setTimeout(() => nextToast(root), toastQueue.length ? TOAST_HURRIED_MS : t.ms);
 }
 
 /** Long-press / drag reorder for the power priority list. */
@@ -210,6 +228,7 @@ export function makeReorderable(listNode, onReorder) {
     item.classList.add('dragging');
     window.addEventListener('pointermove', handleMove);
     window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
   };
 
   const handleMove = (e) => {
@@ -240,6 +259,7 @@ export function makeReorderable(listNode, onReorder) {
     dragging = null;
     window.removeEventListener('pointermove', handleMove);
     window.removeEventListener('pointerup', handleUp);
+    window.removeEventListener('pointercancel', handleUp);
     if (newIndex !== originIndex) {
       onReorder([...listNode.children].map((n) => n.dataset.reorderItem));
     }

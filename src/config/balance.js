@@ -13,30 +13,25 @@ export const BAL = {
     // NOTE: schema version lives in core/migrations.js, not here.
     defaultSeed: 0x5110c12,
     saveSlots: 3,
-    autosaveEveryTicks: 30,
+    autosaveEveryTicks: 15,
     logMaxEntries: 600,
   },
 
   // ---------------------------------------------------------------- time ---
   time: {
     TICK_MS: 1000, // 1 real second
-    // Every production and consumption rate in this file is per *day*, divided
-    // down by CYCLES_PER_DAY — so this number sets how much real time you get
-    // to react in, and changes no balance at all. It was 60 (an 8-minute day),
-    // which meant a shift resolved while you were still reading the last one.
-    TICKS_PER_CYCLE: 90, // 1 cycle  = 1 shift  = 90 seconds real
-    CYCLES_PER_DAY: 8, // 1 day    = 12 minutes real
-    DAYS_PER_YEAR: 12, // 1 year   = ~2.4 hours real
-    maxCyclesPerFrame: 300, // accumulator drain cap before spilling to catch-up
+    // Every rate in this file is per cycle or per day, so this number sets how
+    // much real time a day takes and changes no balance at all. Fifteen makes a
+    // day two minutes: time only passes while somebody is playing, so a day has
+    // to be short enough to be something you play rather than wait for.
+    TICKS_PER_CYCLE: 15, // 1 cycle  = 1 shift  = 15 seconds real
+    CYCLES_PER_DAY: 8, // 1 day    = 2 minutes real
+    DAYS_PER_YEAR: 12, // 1 year   = 24 minutes real
+    // The longest a single frame may be. A backgrounded tab hands back one
+    // enormous frame when it returns, and none of that time was played.
+    maxFrameMs: 250,
     worldTickEveryDays: 1,
     diplomacyTickEveryDays: 3,
-  },
-
-  // ------------------------------------------------------------- catchup ---
-  catchup: {
-    fullFidelityMs: 5 * 60 * 1000, // <= 5 min: replay cycle by cycle
-    capMs: 12 * 60 * 60 * 1000, // > 12 h: simulate 12 h only
-    maxFullFidelityCycles: 400, // hard safety on the fine path
   },
 
   // ----------------------------------------------------------------- silo ---
@@ -82,8 +77,14 @@ export const BAL = {
       { key: 'foundations', name: 'Foundations', from: 105, to: 124, gate: 'deep_excavation_4' },
       { key: 'shaft', name: 'Shaft Floor', from: 125, to: 144, gate: 'shaft_seals' },
     ],
+    // Nobody opens a level the silo has not the people to hold. This many live
+    // here before level n opens: base + each x n, and `deepEach` for every one
+    // past `deepFrom`. Level 12 wants 30, 20 wants 70, 40 wants 170, 144 wants 480.
+    crowd: { base: -30, each: 5, deepFrom: 40, deepEach: 3, roundTo: 5 },
     excavation: {
-      baseScrap: 40,
+      // About the price of the first room behind it. At 40 a silo that followed
+      // its orders stood on floor 30 by day 22 with half of it dark.
+      baseScrap: 60,
       // Labour is dig time and nothing else — `shortfall` skips it and the
       // cost line never prints it, so this constant sets how many shifts a
       // floor takes and touches no other price in the game.
@@ -106,14 +107,15 @@ export const BAL = {
       // Per floor of absolute depth, so the cost only ever rises — see
       // excavationCost() for what resetting it per tier did.
       //
-      // Scrap deliberately is NOT what gates the bottom of the silo. At 1.03
-      // over 144 levels the last floor costs 12,287 scrap against a store that
-      // caps at 900, or 1,400 with depots: the player would spend the last
-      // third of the game unable to hold the price of a single level, which is
-      // not difficulty, it is a wait. At 1.012 the bottom floor is about a
-      // thousand — one full store, bankable in a few days at a decent salvage
-      // rate — and the depth is paid for in the two currencies below instead.
+      // This one is time and alloy. Scrap has its own curve below.
       growth: 1.012,
+      // Scrap a level: 130 at ten, 330 at twenty, 700 at thirty, 1,800 at
+      // fifty, 4,600 at eighty. A silo's salvage grows on much the same curve,
+      // so a level is about a day and a half of saving all the way down. When
+      // it was a few hundred at any depth the stores held 100,000 by day 100.
+      scrapByDepth: 1.3,
+      scrapDepthPower: 1.8,
+      scrapTierStep: 1.1,
       // The step on crossing into a new tier, on top of the depth growth. Each
       // boundary is also a research gate, so this is what makes the first
       // floor of the Mids feel like arriving somewhere rather than like the
@@ -254,9 +256,10 @@ export const BAL = {
       conditionDeep: 10,
       conditionSpread: 12,
       conditionFloor: 6,
-      // Bays at the end of a level given over to the things every floor of a
-      // lived-in building has — a store, or bunks — whatever the level was for.
-      lodgerBays: 2,
+      // Bays at the end of a level that are not its own kind of work, and how
+      // often the last of them is bare rock with room to build in.
+      sideBays: 2,
+      bareBayPercent: 50,
       // A level was left at some rank between one and this. The deep levels
       // being better-built is deliberate: it is what makes a Foundations
       // restoration worth the alloy it costs to reach.
@@ -299,22 +302,13 @@ export const BAL = {
       // Fraction of the room's build cost charged to restore it fully. Always
       // cheaper than rebuilding, and scales with the room's value.
       //
-      // 0.55 until the pricing helper was corrected. That correction was right
-      // — repair is a share of `buildCost x width`, which is what building
-      // really costs — but it raised every merged room's bill by 1.5x to 3x,
-      // and the four tuning passes before it had all been measured on top of
-      // the broken cheap version. A reviewer isolated the change over eight
-      // seeds of 900 days: campaigns reaching an ending fell from seven in
-      // eight to five, banked scrap at day 900 fell 37%, dig-days blocked on
-      // resources roughly doubled, and days unable to afford a restore went
-      // from 171 to 707.
       //
-      // So the ratio stays honest and the constant comes down to meet it. At
-      // 0.40 a full restore is 40% of a real rebuild — still the clearly better
-      // deal it is meant to be, with the bills about a quarter under where the
-      // correction put them. It also restores the margin the suite lost: the
-      // deepest found level was sitting at 49.52% against a 50% ceiling.
-      fractionOfBuildCost: 0.40,
+      // At 0.30 a two-bay room comes back for 60 to 110 scrap, which is one or
+      // two days of a small silo's salvage: something to buy most days rather
+      // than something to save for. Only scrap is charged on a room already in
+      // service (see repairCost).
+      fractionOfBuildCost: 0.30,
+      scrapOnly: ['generator_hall', 'water_reclaimer', 'air_filtration', 'hydroponics', 'recycling', 'workshop'],
       // Nothing behind a seal may arrive above this, or a level would open
       // with something on it that looks like it already works. `derelict`
       // above keeps every manifest under it; this is the line that says so.
@@ -322,13 +316,13 @@ export const BAL = {
     },
     upgrade: {
       maxLevel: 5,
-      scrapBase: 60,
-      scrapGrowth: 1.7,
-      chitsBase: 25,
-      chitsGrowth: 1.6,
-      downtimeCycles: 6,
-      outputPerLevel: 0.35, // +35% of base output per level above 1
-      staffSlotsPerLevel: [1, 1, 2, 2, 3], // index = level-1
+      scrapBase: 70,
+      scrapGrowth: 2.3,
+      // Parts, not chits: nothing at home earns a chit.
+      partsBase: 5,
+      partsGrowth: 2,
+      downtimeCycles: 6, // shifts the work takes; the room runs throughout
+      outputPerLevel: 0.35, // +35% of base output per level above 1, same crew
     },
   },
 
@@ -377,18 +371,20 @@ export const BAL = {
       ore: 400,
       coolant: 200,
     },
+    // For each bay, for each rank. A third of the levels have a depot on them,
+    // so at twice this the store was never full and never a decision.
     depotCapBonus: {
-      water: 400,
-      food: 500,
-      scrap: 500,
-      alloy: 200,
-      ammo: 300,
-      meds: 120,
-      filters: 150,
-      parts: 200,
-      fuel: 350,
-      ore: 250,
-      coolant: 120,
+      water: 200,
+      food: 250,
+      scrap: 250,
+      alloy: 60,
+      ammo: 150,
+      meds: 50,
+      filters: 60,
+      parts: 80,
+      fuel: 150,
+      ore: 120,
+      coolant: 60,
     },
     perCitizen: {
       foodPerDay: 1.0,
@@ -670,12 +666,9 @@ export const BAL = {
     // buys back the slack the press cost and forty per cent more research than
     // twenty, and it is still the "about twenty people" the opening is for.
     startPopulation: 22,
-    // The harness's control silo has slack in every direction and about thirty
-    // staff posts to fill. Crewing that from a 28-person opening is what a
-    // *failing* silo looks like, not a sufficient one — every room runs part-
-    // staffed, output scales by the staffed fraction, and generation falls
-    // under the draw. The control keeps a workforce that can actually run it.
-    sufficientPopulation: 120,
+    // The tests' control silo: as many people as nine levels' worth of rooms
+    // feeds with something over. At 120 it starved in a month.
+    sufficientPopulation: 60,
     statMin: 1,
     statMax: 10,
     birthStatRoll: { min: 2, max: 6 },
@@ -721,8 +714,10 @@ export const BAL = {
     health: {
       start: 100,
       max: 100,
-      regenPerDayFed: 1.6,
-      regenClinicPerLevel: 1.1,
+      // A bad wound is about ten days in bed, or half that with a clinic. A
+      // squad has to be fit again before the next raid.
+      regenPerDayFed: 6,
+      regenClinicPerLevel: 5,
       injuryFloor: 5,
       deathAtZero: true,
     },
@@ -841,6 +836,13 @@ export const BAL = {
     idleDissentPerCitizenPerDay: 0.012,
     shiftsPerDay: 8,
     restShiftsRequired: 2,
+    // What everybody at a post pays in. The only steady source of chits, and
+    // a silo of thirty earns about seven a day.
+    chitsPerWorkerPerCycle: 0.03,
+    // Under `handSalvageBelow` scrap people strip dark rooms by hand, so a silo
+    // that has spent everything still has a way back.
+    handSalvageBelow: 60,
+    handSalvagePerCycle: 3,
 
     // ---- crewing order ---------------------------------------------------
     // Who gets posted where, when there is somebody spare to post. This was
@@ -931,60 +933,36 @@ export const BAL = {
     // assumes. At 0 this is the old behaviour: saturate each room in list
     // order before starting the next.
     //
-    // Swept 0 / 2 / 3 / 4 / 5 / 6 / 8 / 12 over twelve seeds at 300 days.
-    // Deaths ran 1 / 2 / 0 / 0 / 1 / 0 / 0 / 3 and research nodes across the
-    // twelve silos 154 / 153 / 157 / 164 / 155 / 160 / 168 / 147, so anything
-    // from 3 to 8 is a plateau and the two ends are not. Three rather than
-    // the middle of that plateau, because the fragile silo in this suite is
-    // not the average one: the obedient player keeps no reserve, and when its
-    // standing order becomes a repair it cannot pay for it stops doing
-    // anything else at all until it can. That silo lives or dies on whether
-    // it happens to have twenty parts banked on the wrong morning. Of four
-    // candidate crewing orders it survives 200 days at 3 under every one of
-    // them, and is a coin toss at every other value tried.
-    staffingDepthPenalty: 3,
+    // Six puts one person in the Laboratory, the Armory and the Radio Room
+    // before a fourth in the greenhouse. With people arriving every other day a
+    // silo is always short of hands, and a new room nobody ever stands in is
+    // the same as no new room.
+    staffingDepthPenalty: 6,
     // How far past demand generation has to be before a hall stops attracting
     // crew. Not zero: the plant has to lead the load, because a restored room
     // draws the moment it lights and a hall crewed to exactly today's demand
     // browns out tomorrow's. A fifth is about one restoration of headroom.
     powerSlack: 0.2,
-    // And how far down the crewing order a hall with that surplus goes. Six
-    // steps takes generation from third to below salvage, air, the workshop and
-    // the benches — everything the silo is actually short of when it has more
-    // power than it draws — without moving it below the security and surface
-    // rooms, which it should still outrank the moment the surplus is spent.
-    surplusRankPenalty: 6,
+    // And how far down the crewing order a hall with that surplus goes: two
+    // people's worth of depth, below salvage, air, the workshop and the benches.
+    surplusRankPenalty: 12,
+    // The same for food and water: this many days in store, and still filling.
+    surplusDays: 7,
+    surplusScrap: 0.5, // the same for salvage, as a share of what the stores hold
+    // How much further down the list a post has to be before its holder is
+    // moved to a room with nobody in it.
+    moveGap: 5,
+    // Water or food this close to gone pulls people off other work, as a
+    // brownout does for the halls.
+    shortDays: 8,
   },
 
   // ---------------------------------------------------------- research ---
   research: {
-    // Research throughput is per *lab*, and the number of labs a silo can
-    // staff is a function of its population — so cutting the opening from 180
-    // people to 44 cut research by roughly the same factor, against a 48-node
-    // tree whose costs were set against the large silo. A broadly-played silo
-    // reached 6 nodes in 300 days, which makes most of the tree scenery. This
-    // buys that back per bench rather than by re-pricing 48 hand-tuned nodes;
-    // the expensive nodes at the bottom of the tree (2100–3200) are what
-    // absorb the throughput of a silo that has grown back to full strength.
-    //
-    // 1.5 was not enough, and the reason is that a *bench* is not a lab. A
-    // laboratory only ever runs at the fraction of its two posts that are
-    // crewed, and at the time this was measured auto-assign filled posts in
-    // power-priority order, where the laboratory was twenty-second — so the
-    // small silo ran its one lab at a capability of 0.25–0.5 for most of the
-    // first two hundred days, not 1. (Crewing has its own list now,
-    // `jobs.staffingPriority`, and the laboratory is eighth on it, so the
-    // premise behind this figure is gone even though the figure is not: a lab
-    // still only runs at the fraction of its posts a small silo can spare, and
-    // 2.4 is what makes the tree move at that. It has not been re-swept
-    // against the new crewing order.) Measured at 1.5: nine nodes by day 300 and a whole hundred
-    // days, day 175 to day 275, in which the tree did not move at all. At 2.4
-    // the same run reaches fourteen by day 300 and thirty-eight by day 700,
-    // which is a tree the player can see the shape of. It is deliberately not
-    // enough to outrun the artifact gates: eleven of the forty-eight nodes
-    // still need something carried in from the surface, and
-    // no amount of bench time substitutes for opening the airlock.
-    pointsPerLabPerCycleBase: 2.4,
+    // Per fully crewed bay per shift. At two minutes a day and two or three
+    // scientists, 6 finishes the first node about three days after the first
+    // Laboratory is lit and one more every three to six days after that.
+    pointsPerLabPerCycleBase: 6,
     scientistSkillWeight: 0.9,
     archiveBonus: 0.25,
     openArchivesBonus: 0.2,
@@ -1075,187 +1053,102 @@ export const BAL = {
     },
   },
 
-  // -------------------------------------------------------- directives ---
-  // The standing order — one line, derived from state every shift, in
-  // `sim/directives.js`. That module ranks every applicable order by weight
-  // and shows the highest. The bands are:
-  //
-  //   97    somebody is at the airlock and there is one day to answer
-  //   88-95 a hard stop already reached, or a floor about to come down
-  //   50-95 something is trending to zero, sooner is higher
-  //   85-   a room about to fail, 85 minus its condition
-  //   76-79 no income at all of a resource every room is built from, with the
-  //         first Laboratory at the bottom of the band
-  //   74-75 income of one that exists but is running short
-  //   72    rooms standing empty, which is free output being thrown away
-  //   62    a Laboratory with nothing on the bench
-  //   51-55 the surface chain
-  //   40    a seized room waiting to be restored
-  //   <40   growth
-  //
-  // Each individual order's rank is written where the order is, because the
-  // ranking *is* that module's design and reads better beside the sentence it
-  // decides. What lives here are the shared numbers — the ones that shape more
-  // than one order, or that decide whether an order is issued at all.
+  // --------------------------------------------------- standing orders ---
+  // `sim/directives.js` ranks every order that applies by weight and shows the
+  // top one. Bands: 85+ people die of it, 70-84 the silo stops growing without
+  // it, 41-69 the next new thing, under 41 ordinary growth.
   directives: {
-    // Above everything, including a resource that runs out today.
-    //
-    // A shortage is a curve — it has been getting worse for days and it will
-    // keep getting worse for days — and the player can act on it tomorrow.
-    // A raid is a cliff with a date on it: one day to answer, no partial
-    // credit, and the answer is a different panel from anything else in this
-    // list. It is also the only order that expires whether or not it is
-    // obeyed, which is exactly the kind of thing a single-line thread has to
-    // put first or not bother showing at all.
-    raidTop: 97,
-    // A holding sliding toward revolt. Below life support on purpose: losing
-    // one is expensive and survivable, and an order about a silo six days'
-    // walk away must not outrank the scrubbers. Above the income band,
-    // because a month of a garrison's output is worth more than a Workshop.
-    satelliteTop: 80,
-    // How far down the slide the warning starts. `conqueredStartOrder` is 62
-    // and `revoltOrderThreshold` is 20, so 45 gives about eighteen days'
-    // notice at `satelliteDecayPerDay` — long enough to form and post a
-    // squad, short enough that a warmed, contented holding never nags.
-    satelliteWarnOrder: 45,
-    // The top of the life-support band: a resource that runs out today.
-    lifeSupportTop: 95,
-    // How a falling resource's urgency decays with its runway.
-    //
-    // It used to be `95 - min(days, 15)`, which clamped: a silo 424 days from
-    // running out of food ranked exactly as urgent as one 15 days from it, at
-    // 80, and 80 outranks the Laboratory at 76 for ever. Measured directly —
-    // the return report read "Food +73" and the standing order simultaneously
-    // read "Build a Hydroponics Bay — Food is falling — it runs out in about
-    // 424 days at the current rate." A silo can carry a slow leak for a year
-    // and never once be told to build the one room that makes research points,
-    // which stalls the whole unlock spine (see sim/unlocks.js — Research is
-    // gated on a Laboratory existing).
-    //
-    // So the near end of the curve is left exactly as it was — 0 days is 95,
-    // 15 days is 80, the tuned part nothing was wrong with — and beyond the
-    // horizon it keeps falling, linearly, to a floor. At 120 days it is 50:
-    // still ahead of digging (30) and of a third Laboratory (15), behind the
-    // surface chain (53-55), and behind the first Laboratory (76) from about
-    // 29 days of runway on. Which is the crossover being asked for: under a
-    // month of food left, fix the food; a season of it, build the lab.
-    runwayHorizonDays: 15,
-    runwayTailDays: 120,
-    runwayFloor: 50,
-    // A life-support surplus thinner than this fraction of current draw is
-    // treated as a problem you can still build your way out of, rather than
-    // one you can't.
-    thinMargin: 0.35,
-    // The top of the margin band. Above "no income" (76-79) — running out of
-    // food outranks being poor — and below a line that is already falling.
-    marginTop: 79,
-    // How far an income order climbs above its own rank as income approaches
-    // nothing. The income orders sat flat at 75 and 74 whatever the figure was,
-    // which is fine at nine tenths of target and wrong at a sixteenth of it: a
-    // silo earning 0.4 scrap a shift against a target of 6.5 is not slightly
-    // poor, it is unable to act on any order it will ever be given, and every
-    // other order it takes instead makes that worse.
-    //
-    // Measured on the knife-edge it decides. Two obedient silos, same seed,
-    // differing only in how often the player acted: at three actions a day the
-    // treasury crossed 130 while "Build another Recycling plant" (75) sat one
-    // place above "Build another Hydroponics Bay" (76 at that margin), income
-    // went 0.5 -> 2.9 -> 4.0 -> 6.9 over the next twenty days and the silo was
-    // solvent for good. At eight actions a day the food margin was a hair
-    // tighter, the bay ranked 77, the silo bought the bay instead — and spent
-    // the following hundred and sixty days at 0.1 scrap a shift, never able to
-    // afford anything again, and suffocated on day 181. Scaling the income
-    // order by how far under target it is settles that the same way both times.
-    incomeUrgencyRange: 4,
-    // How far an order sinks when the silo cannot currently pay for it.
-    //
-    // A standing order you cannot carry out is worse than no order at all: it
-    // is the game asking for something it will not let you do, and a player who
-    // trusts it simply waits. Measured, that is fatal — the order read "Build a
-    // Hydroponics Bay" for twenty consecutive days at forty scrap short while
-    // eighty people died of thirst, because the water reclaimer never got a
-    // turn to be suggested. An unaffordable order still appears when nothing
-    // else is possible, and then its reason says what the silo is short of.
-    //
-    // Large enough to sink the most urgent blocked order below the cheapest
-    // affordable one.
+    weight: {
+      raid: 97,
+      raid_held: 43, // one the squad should turn away
+      power: 92,
+      air: 90,
+      decon: 89,
+      housing: 88,
+      shore: 88, // minus the floor's integrity
+      repair: 85, // minus the room's condition
+      satellite_order: 80,
+      staff: 78,
+      staff_more: 41, // second and third pairs of hands
+      research: 62,
+      margin: 61,
+      power_soon: 70, // a brownout too small to hurt yet
+      scrap_income: 75,
+      parts_income: 74,
+      alloy_income: 45, // the next level is waiting for it
+      squad: 60,
+      squad_fill: 59,
+      breach_kit: 56,
+      arm: 55,
+      suits: 54,
+      train: 46,
+      doctrine: 45,
+      issue_loot: 44,
+      restore: 40,
+      launch: 39,
+      sortie: 26, // under the next seal: something for a squad to do on a quiet day
+      call: 35,
+      kit: 43, // the next rung of guns, plate and suits
+      trade: 38,
+      pact: 37,
+      talk: 36,
+      upgrade: 34,
+      hideouts: 32,
+      excavate: 30,
+      policy: 28,
+      conquest: 26,
+      refit: 22,
+      excavate_later: 20, // with this many dark rooms the next seal can wait
+    },
+    // The first of each kind a silo should light, best first.
+    first: {
+      recycling: 79, workshop: 77, laboratory: 76, armory: 65, airlock: 64, suit_bay: 63,
+      radio_room: 57, clinic: 53, training_yard: 52, maintenance_bay: 51, sheriffs_office: 48,
+      schoolhouse: 47, chem_lab: 46, cafeteria: 43, barracks: 42, foundry: 41, munitions: 41,
+    },
+    lifeSupportTop: 95, // minus the days left, down to runwayFloor
+    runwayFloor: 60,
+    // A shortage further off than this is not an order yet.
+    horizonDays: { water: 20, food: 20, fuel: 10, filters: 8 },
+    thinMargin: 0.12, // food or water made, over what is used
+    enoughMargin: 0.2, // past this another room of it is waste
+    airMargin: 0.08,
+    brownoutBad: 1.1, // wanted over made, past which it outranks everything
+    // What salvage and parts should bring in a shift before growth comes first.
+    scrapWanted: { base: 8, perHead: 0.12 },
+    partsWanted: { base: 0.8, perHead: 0.02, stock: 80 },
+    bedsSpare: 3, // fewer than this and the next arrivals sleep on the floor
+    bedsPlenty: 12,
+    wornBelow: 50, // where a running room is worth patching before a new one
+    lookahead: 4, // levels down the plan an order may point at
+    darkEnough: 8, // dark rooms past which the next seal can wait
+    postsOpen: { least: 6, share: 0.12 }, // empty posts, with nobody free, past which no more are wanted
+    talkEveryDays: 5,
+    launchOdds: 1.1, // the worst of the forecast, for a band to be suggested
+    shelves: { digs: 1.6, days: 6 }, // room for this many levels' price, and this many days of food and water
+    most: 12, // of one kind of room, past which another is not suggested
+    launchEveryDays: 4, // a squad wants a few nights in its own bed
+    // A sortie is a day trip, so it is asked for more often, and only of people
+    // who are nearly whole, against somebody they should beat.
+    sortie: { everyDays: 2, odds: 1.4, health: 75 },
+
+    healthyEnough: 50, // squad health to be sent outside
+    doseLimit: 30,
+    // Parts left alone by guns, suits and ranks, so there are always some to
+    // light the next room with. More of them before a Workshop is running.
+    partsKept: { without: 35, with: 12 },
+    gateAhead: 8, // levels before a tier gate to start on the research for it
+    filtersKept: 12, // left in the store after washing a squad down
+    // A big order somebody is close to affording holds back what would spend
+    // the same stores.
+    holdAbove: 50,
+    holdDays: 3,
     unaffordablePenalty: 40,
-    // Saving up is only advice while it is a plan that finishes. Past this many
-    // days from affording the thing the silo most needs, at the income it
-    // actually has, the honest order is to go and fix the income instead —
-    // that is what the promoted salvage order is for.
-    //
-    // Ten days rather than five: the alternative to holding is spending, and
-    // spending is what the treadmill was made of. A silo four or five days from
-    // a Generator Hall that is told to buy a salvage plant instead is a silo
-    // that is never *not* four or five days from a Generator Hall.
-    holdHorizonDays: 10,
-    // What a savings plan is not allowed to defer. While the silo is saving
-    // for something it cannot yet afford, no *less* urgent building order may
-    // spend the reserve — that alternation was the treadmill. But an order in
-    // the life-support band that the silo can pay for today is never worth
-    // deferring for one it cannot, so this is the line the lockout stops at.
-    holdYieldsAbove: 80,
-    // Restoring a room a dig turned up. Above digging (30), because a level
-    // you have already opened and not used is worth more than the next one
-    // down; below every order about something the silo needs today, because a
-    // seized room that stays seized costs nothing. Ranking it by condition
-    // like an ordinary repair put it in the eighties and had obedient silos
-    // buying schoolhouses instead of laboratories.
-    restoreFound: 40,
-    // Clearing a room the silo opened and never switched on, because somebody
-    // is living in it. Above digging (30) and above upgrading (34) — the point
-    // of the order is that opening another level is the wrong move while the
-    // last four stand dark — and below `restoreFound` (40), because restoring
-    // a room is always the better answer to the same problem and has to keep
-    // its place ahead of demolishing one.
-    hideoutOrder: 36,
-    // Digging *towards* a room the silo needs but no open level has. The dig
-    // itself does not deliver the room — the plan says it is several levels
-    // down — so the order is a growth project wearing an emergency's clothes,
-    // and it takes the digging band rather than the need's own rank. See the
-    // `_open` conversion in sim/directives.js for the seven consecutive days of
-    // "Open floor N" at weight 92 that this exists to stop. Just above
-    // `excavate` at 30, because digging with a reason beats digging without one.
-    openTowards: 31,
-    // How full a store has to be before its shelf space stops being surplus —
-    // the question asked before offering to close up a Storage Depot.
+    waitPenalty: 45, // an order with no button never hides one that has one
     capPressure: 0.8,
-    // And how many beds have to be standing empty before a Residences counts as
-    // spare. Twelve is roughly a level's worth of bunks, so the silo keeps a
-    // whole spare level of housing before it is ever told to close one: births
-    // stop dead the moment housing goes negative, and housing is the one
-    // ceiling that cannot be rebuilt.
-    hideoutHousingSpare: 12,
-    // How far down the builders' plan is consulted when the silo is looking for
-    // a room no open level has. Bounded because `directives` is read on a rAF:
-    // unbounded, this is 140 manifests per order per frame.
-    manifestLookahead: 20,
-    // How much of the building has to be dark before the order is worth the
-    // bar — about two levels' worth, a level arriving with four or five rooms
-    // on it. Swept at 200 days on the default seed, at five actions a day:
-    //
-    //   no order   died d62,  8 floors, 31 rooms, 20 dark
-    //   at 20      died d62,  8 floors, 30 rooms, 19 dark   (fires once)
-    //   at 14      died d175, 20 floors, 25 rooms, 12 dark
-    //   at 10      died d182, 20 floors, 21 rooms, 9 dark
-    //   at 6       died d183, 20 floors, 17 rooms, 5 dark
-    //
-    // Ten is the knee: six buys one more day for four more rooms demolished,
-    // fourteen keeps four more rooms standing for seven fewer days.
-    //
-    // The survival figure is NOT the crime mechanic working, and reading it
-    // that way would be wrong. It is the same fault as #78: without this order
-    // the silo's top line on most days was one it could not carry out, the
-    // player's day dead-ended on it, and 236 of an allowed 310 actions were
-    // never taken. With it, 268 of 910. An order that can be followed is worth
-    // more than the thing it asks for.
+    satelliteWarnOrder: 45,
     hideoutWarnAt: 10,
-    // The top of the shoring band, minus the floor's remaining integrity. A
-    // fresh warning at 55 lands on 33 — just above digging, which is exactly
-    // the trade being offered: hold what you have before you open more. A
-    // floor at 5 lands on 83, above everything but life support.
-    shoreTop: 88,
+    hideoutFromFloor: 20, // stripping rooms out is not advice for a young silo
   },
 
   // ---------------------------------------------------------- military ---
@@ -1495,18 +1388,312 @@ export const BAL = {
     casualtyWeightExponent: 1.6, // weak members die first, inversely to unitPower
   },
 
+  // ------------------------------------------------------------ battle ---
+  // The player's half of a fight: sim/battle.js. None of it applies to a fight
+  // nobody planned.
+  battle: {
+    frontShare: 0.5, // how much of a squad may stand in front
+    frontPower: 1.12, // in front you are closer and you hit harder...
+    frontRisk: 1.9, // ...and you are far likelier to be the one who falls
+    backRisk: 0.55,
+    goodPower: 1.3, // the tactic suits this enemy
+    goodLosses: 0.75,
+    badPower: 0.78, // the tactic plays into their hands
+    badLosses: 1.25,
+    maxCarry: 3, // of each kind of kit, per fight
+    grenadePower: 0.05,
+    grenadePowerCrowd: 0.1,
+    medkitSaveChance: 0.4,
+    withdrawSaveChance: 0.75,
+    withdrawWound: [18, 45],
+    // ---- the forecast ----
+    forecastSpread: 0.2,
+    verdicts: [
+      { min: 1.9, tone: 'good', text: 'They should walk it.' },
+      { min: 1.35, tone: 'good', text: 'In your favour.' },
+      { min: 1.08, tone: 'warn', text: 'Close. You should just about do it.' },
+      { min: 0.88, tone: 'warn', text: 'Even. It could go either way.' },
+      { min: 0.6, tone: 'bad', text: 'Against you.' },
+      { min: -1, tone: 'bad', text: 'They will be cut to pieces.' },
+    ],
+    // ---- the watching ----
+    maxFoesShown: 14,
+    baseSeconds: 14,
+    secondsPerFoe: 0.7,
+    maxSeconds: 24,
+    shotEvery: [0.1, 0.34],
+    fleeShare: 0.4, // of the last people standing on a losing human side
+    hurtShownAt: 14,
+  },
+
+  // ---------------------------------------------------------- arrivals ---
+  // People at the airlock: the way a silo gets a workforce.
+  arrivals: {
+    firstDay: 1,
+    everyDays: 1.5,
+    dirtyChance: 0.25,
+    cleanMeds: 6,
+    admitOrder: 1,
+    refuseOrder: -2,
+    lowOrder: 35,
+    lowOrderSlower: 2,
+    crowdAt: 80, // past this many people, word stops travelling so far
+    crowdSlowsEvery: 60,
+    // Spare beds are what people ask about first.
+    bedsWanted: 8,
+    bedsFaster: 0.75, // the wait, with that many free
+    noBedsSlower: 1.6, // and with none
+    // Calling for settlers over the radio: the price at a hundred people, how
+    // fast it rises with more, and how long before anybody listens again.
+    call: { food: 150, scrap: 450, grows: 1.5, everyDays: 6, foodDaysKept: 4, parties: ['crew', 'caravan'] },
+  },
+
+  // --------------------------------------------------------- city: refit rooms and neighbours ---
+  city: {
+    goodNeighbour: 0.2, // a good partner next door: this much more, each side
+    badNeighbour: -0.2,
+    // How long a refit takes: a bay's price over this, plus a shift per extra bay.
+    pricePerShift: 70,
+    minShifts: 2,
+    maxShifts: 6,
+    shortlist: 6, // rooms on the refit sheet before "All rooms"
+    // How the refit sheet ranks rooms. Points for one more of a thing a shift.
+    worth: {
+      food: 1.2, water: 0.7, scrap: 1.1, parts: 3, fuel: 1.6, meds: 3, filters: 3,
+      alloy: 5, ammo: 0.8, ore: 0.4, coolant: 2,
+      power: 0.5, // each unit of spare power, up to sparePower of it
+      research: 9,
+      wear: 2.5, // each point of condition put back
+    },
+    sparePower: 12,
+    worryDays: 12, // a store that runs out sooner than this counts for more
+    shortMult: 2.5, // ...this much more
+    plentyMult: 0.35, // a store that is growing already counts for this much
+    peopleRoom: 8, // spare beds and spare air worth having
+    perBed: 1.2,
+    perBreath: 0.8,
+    brownout: 1.2, // points lost for each unit of power the plant cannot make
+    // The first working room of its kind, for rooms with no number to show.
+    firstOf: {
+      laboratory: 12, clinic: 9, cafeteria: 7, sheriffs_office: 6, airlock: 6, workshop: 6,
+      recycling: 6, radio_room: 5, maintenance_bay: 4, schoolhouse: 4, armory: 4, suit_bay: 3,
+      barracks: 3, training_yard: 2, holding_cells: 1,
+    },
+    perScrap: 0.012, // points lost for each scrap it costs
+    noCrew: 0.25, // a room with no crew or no power is worth this much of itself
+    shelvesNeeded: 0.6, // stores fuller than this and no depot is called spare
+  },
+
+  // --------------------------------------------------------- goals, incidents, difficulty ---
+  goals: {
+    leftBehind: 1, // goals of a chapter that may be open when the next one starts
+    // People who try the door while a goal is asking for a fight, a squad is
+    // there to meet them, and nobody else has started one for this many days.
+    doorstep: { everyDays: 9, strength: 0.1, strengthPerChapter: 0.06, strengthMax: 0.45 },
+    guestDays: 4, // how long people sent by a reward wait at the door
+    // Jobs asked for by residents and, later, by other silos.
+    jobs: {
+      firstDay: 1,
+      slots: 2,
+      slotsLater: 3, // once the other silos have started asking
+      gapDays: 1, // between one job ending and the next being asked
+      days: [5, 8],
+      bankOver: [1.15, 1.45], // of what is in the store
+      bankCap: 0.85, // and never more than this share of what fits
+      sendCap: 0.7, // never ask for more than this share of the store
+      payPerDay: 0.02, // jobs pay more as the silo gets older
+      payMax: 3,
+      reputation: 7,
+      order: 1,
+      friendly: 0.65, // silos more aggressive than this do not ask
+    },
+  },
+  // Questions between the scripted crises. The deck is data/incidents.js.
+  incidents: {
+    firstDay: 2,
+    chancePerDay: 0.9,
+    repeatAfter: 14, // days before the same one can come round again
+    maxOpen: 3, // with this many questions waiting, nothing new is asked
+    days: 2, // how long one waits for an answer
+    crisisDays: 2,
+    sizePer: 35, // amounts are written for this many people...
+    sizeMax: 5, // ...and grow with the silo up to this many times
+    healthFloor: 12, // an incident can put somebody in bed, never in the ground
+    roomFloor: 12,
+    intelResearch: 30, // what a squad learns on the road is worth to the Laboratory
+  },
+  // Multipliers read through sim/difficulty.js. 1 is Standard.
+  //   raid      how strong the people who come for you are
+  //   drain     what the silo eats and drinks
+  //   decay     how fast rooms wear
+  //   arrivals  days between people at the door
+  //   income    what rooms make
+  difficulty: {
+    calm: { raid: 0.7, drain: 0.85, decay: 0.7, arrivals: 0.8, income: 1.15 },
+    standard: { raid: 1, drain: 1, decay: 1, arrivals: 1, income: 1 },
+    hard: { raid: 1.35, drain: 1.1, decay: 1.25, arrivals: 1.35, income: 0.92 },
+  },
+
+  // --------------------------------------------------------- rivals: the other silos as opponents ---
+  rivals: {
+    // They start below the figures in data/silos.js and grow into them.
+    startShare: [0.52, 0.68], // rolled per silo, so no two worlds open alike
+    growShare: 1.15, // of the table figure: the ceiling they grow towards
+    ceilingPerDay: 0.05, // and the ceiling itself creeps up
+    // Points a day: [base, extra at full aggression or greed].
+    military: [0.12, 0.34],
+    economy: [0.1, 0.16],
+    population: [0.12, 0.1],
+    // One number for the league table. Same weights for them and for you.
+    strength: { military: 0.45, economy: 0.3, population: 0.15, science: 0.1 },
+    newsEveryDays: 8, // the same silo passing you back and forth is news once
+    // Wars between other silos.
+    minLiving: 12,
+    warDays: [18, 34],
+    warClashEveryDays: 7,
+    warSpoils: 0.14, // of the loser's arms and stores
+    holdingEconomy: 4,
+    economyPerHolding: 40, // outposts at the start: one for every so many points
+    // Wars with you stop when nothing has happened for this long.
+    warFizzlesAfterDays: 26,
+    declareWarReputation: -55,
+    declareWarChance: 0.04,
+
+    // ---- raids on you ----
+    firstRaidDay: [5, 6],
+    firstRaidCount: [2, 3],
+    leadDays: [2, 4],
+    gapDays: [10, 14],
+    gapAfterLoss: 2.2, // they got what they came for
+    gapAfterPaying: 1.4,
+    gapAfterCostly: 1.3, // you turned them back and buried somebody for it
+    gapAtWar: 0.65,
+    gapEase: 1, // the more often they have hurt you, the longer they stay away
+    gapPerEnemy: 0.08,
+    reach: 6, // silos away on the first day
+    reachPerDay: 0.12,
+    warlike: 0.4, // aggression at which a silo comes without a reason
+    grudgeReputation: -20,
+    // Points of force: base + perDay x day, times who is coming, times how
+    // much you have worth taking, times the difficulty.
+    // Nobody sends an army for twenty people: under `people` of yours the
+    // party shrinks with you, down to `smallest`.
+    force: { base: 12, perDay: 1.7, military: [0.7, 0.6], wealth: [0.5, 1], people: 50, bySize: 1.5, smallest: 0.2, max: 4000 },
+    // How far above their own strength you may stand before they bring more:
+    // `early` on the first day, falling to `ratio`. `answer` is how much of the
+    // gap they make up; at 1 nothing you built would matter.
+    scouted: { early: 9, falls: 0.965, ratio: 1.25, answer: 0.87 },
+    leaveAloneUnder: 14, // people: a silo this empty has nothing left to rob
+    // They bring as many as they think they need. Fewer after an easy win, fewer
+    // after a fight that hurt you both, and more only once you have turned
+    // them away without losing anybody.
+    nerve: { afterWin: 0.65, afterCostly: 0.88, afterLoss: 0.1, min: 0.12, max: 2.2 },
+    bandForce: [55, 190, 420], // which of the four raider bands that force is made of
+    maxCount: 32,
+    payPerForce: 6,
+    paySplit: { scrap: 0.6, food: 0.4 },
+    paidAgain: 1.35, // each time you pay, the next price is higher
+    volunteers: [4, 8], // at least, at most; in between, two more than are coming
+    volunteerAge: [16, 60],
+    hurtUnder: 75, // people still mending are called after everybody who is not
+    hurtPenalty: 60,
+    postPenalty: 20, // how much better a hand at work must be to be called; double for power, air and water
+    bracedDoor: 0.1,
+    restDays: 14, // a silo that has just fought is much less likely to come next
+    heatPerSortie: 0.5, // how much likelier they are to come after you hit them
+    heatDecay: 0.96,
+    lossOnRepelled: 5, // arms they do not get back
+
+    // The Anvil's tithe, after its ultimatum.
+    titheEveryDays: 20,
+    titheRefusedDays: 40,
+    titheForce: 4,
+    titheRefusedSize: 1.25,
+
+    callDays: 3,
+    callReputation: 22,
+  },
+
+  // --------------------------------------------------------- people: the law, and what the card says ---
+  people: {
+    sentenceDays: 20, // in holding, for a charge
+    holdLongerDays: 10,
+    holdLongerOrder: -2,
+    caseDays: 4, // how long a finished case waits for a verdict
+    coldCaseOrder: -3,
+    // Morale at and above which each word is used, best first.
+    moods: [[75, 'in good spirits'], [55, 'content'], [40, 'getting by'], [25, 'unhappy'], [0, 'close to breaking']],
+    unhappyBelow: 40,
+    postsShown: 5, // on the card, before "show all"
+  },
+
+  // --------------------------------------------------------- sorties and occupied levels ---
+  sorties: {
+    targets: [3, 5],
+    refreshDays: 5,
+    lastDays: [4, 7],
+    // Against the raid force for the same day: a convoy has guards, an outpost
+    // has a garrison.
+    force: { convoy: 0.7, outpost: 1.15, ambush: 0.85, aid: 1 },
+    ambush: { convoy: 0.4, outpost: 0, ambush: 0.6, aid: 0.2 },
+    // Loot, in stores worth about one scrap each.
+    loot: { base: 45, perForce: 2.4, convoy: 1, outpost: 1.7, ambush: 0.8, aid: 0.5 },
+    lootMax: 1400,
+    reputation: { convoy: -12, outpost: -20, ambush: -6, aid: 0 },
+    enemyOfMyEnemy: 4,
+    dose: { convoy: [3, 6], outpost: [4, 9], ambush: [2, 4], aid: [4, 8] },
+    noSuitDose: 1.5,
+    order: 2,
+  },
+
+  // ------------------------------------------------- levels somebody lives on ---
+  occupied: {
+    firstFloor: 5, // nothing lives above this
+    firstChance: 0.5, // until one has been met...
+    sureBy: 6, // ...and by this level one has been
+    chance: 0.26,
+    first: { enemy: 'squatters', count: [2, 3] },
+    // Who, by depth. Weights; counts are the enemy's own range times `size`.
+    depths: [
+      { from: 5, size: 0.7, who: { squatters: 6, scrappers: 3, husks: 4 } },
+      { from: 12, size: 0.8, who: { squatters: 4, scrappers: 5, husks: 3, shamblers: 3 } },
+      { from: 21, size: 0.8, who: { squatters: 2, scrappers: 3, dust_runners: 4, shamblers: 4, rippers: 3 } },
+      { from: 49, size: 0.9, who: { dust_runners: 3, slag_crews: 4, rippers: 4, bloats: 4 } },
+      { from: 77, size: 1, who: { slag_crews: 4, bloats: 4, hulks: 3 } },
+      { from: 105, size: 1, who: { warband: 2, hulks: 4, bloats: 3, broodmother: 1 } },
+    ],
+    scratchSize: 4,
+    scratchHealth: 45, // nobody below this is asked
+    terrain: 0, // they know the rooms, you know the stairs
+    orderAtRatio: 2.5, // only told to go when it should cost nobody
+    orderWeight: 60,
+    crimePerFloor: 0.05, // added to the daily chance of a crime
+    crimeCap: 0.2,
+    theftEvery: 3, // days between raids on your stores, per level
+    theftFraction: 0.03,
+    theftMax: 30,
+    // Salvage for a level cleared: base plus a bit for every floor of depth.
+    salvage: { scrap: [40, 4], parts: [5, 0.5], meds: [2, 0.2], ammo: [6, 0.6] },
+    hiderChance: 0.3, // somebody was hiding from them and comes out
+    // Squatters can be talked to.
+    joinOrder: -2,
+    joinThief: 0.25, // one of them carries on stealing
+    evictBase: 0.35, // chance that being told to go is enough
+    evictPerRatio: 0.08, // better odds in a fight are more persuasive
+    evictMax: 0.8,
+    evictOrder: -1,
+  },
+
   // ------------------------------------------------------------- world ---
   world: {
     daysPerTick: 1,
-    populationDriftDivisor: 100, // (economy - military*0.3) / 100
-    militaryDriftWeight: 0.3,
     stabilityDrift: 0.06,
     collapseAtStability: 0,
     collapseRefugeeChance: 0.45,
     collapseRaiderHostChance: 0.3,
-    warChancePerDayPerPair: 0.0016,
-    warStabilityDrain: 1.2,
-    warMilitaryDrain: 0.8,
+    warChancePerDayPerPair: 0.016,
+    warStabilityDrain: 0.5,
+    warMilitaryDrain: 0.45,
     radioIntelChancePerDay: 0.3,
   },
 
@@ -1523,69 +1710,6 @@ export const BAL = {
     paranoiaWeight: 40,
     memoryDecayPer10Days: 1,
 
-    // ---- who comes for you, and why ----
-    //
-    // See the note in sim/diplomacy.js. Only two silos of twenty have the
-    // aggression to raid at all — The Anvil (0.95) and Gallow Deep (0.7) —
-    // which is deliberate: being raided should mean something specific about
-    // your neighbours, not be weather.
-    raidAggression: 0.6,
-    // The grudge path. Was -40, which measured unreachable: a 400-day
-    // campaign left the worst reputation in the world at -15, and 300 days of
-    // deliberately antagonising The Anvil reached -23. -20 is inside what a
-    // player who declares war (-50 at once) or keeps getting caught scouting
-    // (-12 a time) can actually reach.
-    raidGrudgeReputation: -20,
-    // The opportunity path, against `playerPower`. Economy is rooms x 2.2
-    // capped at 100, so 40 is a silo of about eighteen rooms — established,
-    // visibly worth the walk.
-    //
-    // Military is `soldiers x 4 + weaponTier x 8`. The threshold was 20
-    // first, and measured that never fired: an autopilot silo forms one squad
-    // early and sits at 24 for the rest of the campaign, so it read as
-    // "defended" for ever on the strength of four people with pipe guns.
-    // Against a Warband that is not a garrison, it is a rounding error. 40 is
-    // roughly two crewed squads, or one with researched weapons — the point
-    // at which a raider would genuinely go and look at somebody else.
-    //
-    // Both halves have to hold. A poor silo is not worth robbing and a
-    // defended one is somebody else's problem, and that conjunction is what
-    // makes standing a squad down a decision rather than a default.
-    raidTemptEconomy: 40,
-    raidTemptMilitary: 40,
-    // Per aggressive silo per diplomacy tick, once the condition holds. Note
-    // *per tick*, not per day: `simulateTick` returns early unless
-    // `evaluateEveryDays` have passed, so a per-day reading of these numbers
-    // overstates them threefold.
-    //
-    // Set from measured campaigns, and the measurement had to be a *whole*
-    // campaign. Tuned on a 400-day window these read 0.10 / 0.06 and looked
-    // right — 4 and 8 raids, a standing squad worth keeping. Run to an ending
-    // at 900 days the same numbers compounded to 26 raids on one seed, a raid
-    // every 35 days, and cost the campaign its depth: raids take scrap, parts
-    // and alloy, which are exactly what the descent is bought with, and the
-    // silo that dug all 144 floors without them stopped at 124 with them.
-    //
-    //   opportunity   raids (two seeds)   floors reached
-    //   0.06           4 and 26           124 and 124
-    //   0.03           1 and 17           136 and 144
-    //   0.02           1 and 11           136 and 144
-    //
-    // Those four rows were measured while the trigger still sat inside the
-    // contact-gated loop in diplomacy.js, which suppressed 84% of it. With
-    // the raid pass lifted out of that gate the same 0.02 reads 4 and 11
-    // raids and 144 floors on both seeds — more raids and *more* depth, which
-    // is the gate having been the thing distorting it rather than the rate.
-    // The rate was left at 0.02: it is the one that was chosen against the
-    // depth measurement, and the depth is now comfortably intact.
-    //
-    // 0.02 is the rate that leaves the bottom of the silo reachable. The gap
-    // between the two seeds is the world, not the dice: a silo whose
-    // aggressive neighbours collapse early is genuinely safer than one next
-    // to a living Anvil, and flattening that would make the world table say
-    // less than it does now.
-    raidChanceGrudge: 0.035,
-    raidChanceOpportunity: 0.02,
     memoryFloorFraction: 0.15, // never fully forgets
     thresholds: {
       merchant: 12,
@@ -1605,6 +1729,15 @@ export const BAL = {
       industrial: 24,
       unknown: 95,
     },
+    // A silo answers one message of a kind at a time.
+    cooldownDays: {
+      hail: 1, gift: 3, trade: 1, share_intel: 3, trade_agreement: 6, nap: 6,
+      defense_pact: 6, alliance: 8, tribute: 8, threaten: 5, war: 0, peace: 3,
+    },
+    intelReputation: 6,
+    maxAskRatio: 1.5, // nobody sends more than this many times what you offer
+    maxReputationPerDay: 12,
+    callToArmsChance: 0.05, // per ally, every time the diplomacy day comes round
     allyCallToArmsRefusalRep: -40,
     allyCallToArmsBroadcastRep: -10,
     treatyBreakRep: -35,
@@ -1673,10 +1806,9 @@ export const BAL = {
     // of that scale, and a silo corridor against people who have never seen
     // the inside of it is as one-sided as terrain gets in this game.
     homeTerrain: 1,
-    // Raiders come as one of the four human bands in data/encounters.js,
-    // picked by the strength the world event carried. `strength` is the
-    // attacker's `power.military / 100`, so Silo 5 — The Anvil, at military
-    // 95 — sends a warband and a scavenger silo sends scrappers.
+    // Raiders come as one of the four human bands in data/encounters.js. An
+    // announced raid says which band and how many; one with only a strength
+    // is read off this ladder and sized by `sizeScale`.
     bandByStrength: [0.25, 0.45, 0.7],
     // A raiding party is a detachment, not an army. This started at 1.4 — on
     // the reasoning that a raid is everything a silo can spare — and that was
@@ -1699,20 +1831,24 @@ export const BAL = {
     //
     // Every band has an answer and none of them has the same answer. Pipe
     // guns turn back scrappers and nothing else; the Slag Crews are what
-    // makes the Armory's tier-3 kit worth building; a Warband off The Anvil
-    // is survivable only by a silo that kept a full, well-armed squad at home
-    // on purpose. Two of the twenty silos can send one, which is what the
-    // `raidAggression` note above this block says and what the code does:
-    // `aggression > 0.6` admits only The Anvil (0.95) and Gallow Deep (0.7).
-    // This used to read "three — The Anvil (95), Pell (82) and Gallow Deep
-    // (74)", which listed military ratings while claiming to gate on
-    // aggression. Pell's aggression is 0.4 and it can never raid at all.
+    // makes the Armory's tier-3 kit worth building; a Warband is survivable only
+    // by a silo that kept a full, well-armed squad at home on purpose.
     sizeScale: 0.5,
+    // What the silo itself adds to whoever is standing there, per level of each
+    // room in service. A share of their strength, and the forecast lists it.
+    defence: {
+      airlock: 0.06, armory: 0.1, training_yard: 0.07, sheriffs_office: 0.06, holding_cells: 0.03,
+      maxLevels: 5, // of one kind, all its rooms together
+      reservesPerBarracksLevel: 2,
+      maxReserves: 8,
+    },
     // What they carry off. Portable things only — nobody walks out with a
     // reclaimer, and power and water are not in barrels. Ammunition is on the
     // list on purpose: losing a raid makes the *next* one harder to fight,
     // which is what stops a sacked silo from shrugging it off.
     theftKeys: ['scrap', 'parts', 'food', 'meds', 'ammo', 'alloy', 'fuel'],
+    // What they never find: enough to mend the scrubbers and eat for a week.
+    theftKeeps: { scrap: 60, parts: 15, food: 120, meds: 8, fuel: 30 },
     // With nobody standing in the way they take a third of the stores. Enough
     // to hurt a silo that ignored the warning, not enough to end it — this is
     // a setback, and a game that deletes a campaign for one missed alert
@@ -1720,8 +1856,9 @@ export const BAL = {
     undefendedTheft: 0.34,
     // Beaten defenders slow them down even when they lose.
     defendedTheftOnLoss: 0.18,
-    // A repelled raid still costs the stores that burned in the corridor.
-    theftOnWin: 0.04,
+    // A raid turned back costs no stores and leaves some behind: this much for
+    // each of them who does not go home.
+    leftBehind: { scrap: 6, ammo: 3, parts: 1 },
     // Nobody armed, nobody trained, and a door that opens. Deaths are drawn
     // from whoever was nearest, which is not a squad and not a choice.
     undefendedDeathChance: 0.55,
@@ -2231,28 +2368,30 @@ export const BAL = {
     flickerAmplitude: 0.06,
     flickerSpeed: 0.9,
 
-    // ---- placement mode (pick a building, then tap a lit bay) ----
-    // Everything the cross-section does while the player is choosing where a
-    // building goes. Sodium amber, never toxin: the green in this game means
-    // radiation and nothing else.
-    placement: {
-      pulseMs: 1500, // one full breath of a lit bay; dead under reduced motion
-      washAlpha: 0.58, // how far the rest of the silo dims behind the targets
-      // The bay glows; the outline and the corner ticks are what actually
-      // carry it at 390px wide. Fill it any harder and forty lit bays read as
-      // a wall of amber slabs rather than as forty empty bays.
-      fillAlpha: 0.09, // amber inside a legal bay at the bottom of the breath
-      fillPulse: 0.11, // added at the top of it
-      edgeAlpha: 0.9, // the outline
-      bracket: 6, // corner tick length, world px
-      nearestBays: 8, // how many bays the placing bar lists as shortcuts
+    // ---- light, particles and the numbers that rise off a room ----
+    fx: {
+      maxParticles: 160,
+      maxFloats: 24,
+      floatMs: 1900, // how long a "+14" stays up
+      floatRise: 9, // world px it climbs, from head height to the ceiling
+      lightUpMs: 1100, // a lamp catching after a power cut
+      restoredMs: 2600, // and the longer moment for a room just restored
+      lampStepMs: 140, // one flicker of a lamp catching; three a second at most
+      burst: 26, // sparks when a room comes back
+      standbyLamp: 0.35, // powered, nobody at the post
+      brownoutLamp: 0.6,
+      brownoutDipSpeed: 7, // radians a second: about one dip a second
+      darkFound: 0.62, // how black a room nobody has restored is
+      darkOff: 0.5, // and one that has only lost its power
+      barWidth: 42, // progress bar, world px
+      barTop: 6,
     },
   },
 
   // -------------------------------------------------------- pacing ---
   pacing: {
     flavourChancePerDay: 0.3,
-    // When each scripted crisis fires is *not* here. It is `atMinutes` on the
+    // When each scripted crisis fires is *not* here. It is `atDay` on the
     // crisis itself in src/data/events.js, which is what sim/events.js reads
     // and what test/pacing.mjs checks against. There was a second copy of the
     // schedule in this block — same five keys, same five times — that nothing
@@ -2304,6 +2443,9 @@ export const BAL = {
     // cannot be acted on teaches the player to stop reading the strip it sits
     // on.
     resourceDrawPerCycle: 0.5,
+    // A trickle is not worth a counter: the opening salvage press makes 0.4
+    // parts a shift, and the strip fits four numbers on the first morning.
+    resourceMakePerCycle: 0.5,
     // ...and regardless of that, when the stock will be gone inside this many
     // days at the current rate. This is the safety net under the rule above:
     // it is what puts fuel and filters up before they stop the generators and
@@ -2312,8 +2454,6 @@ export const BAL = {
     // vanish again next cycle — closing a thirty-day gap means building a
     // producer, and building one puts the counter up permanently anyway.
     resourceRunwayDays: 30,
-    // Order at which the silo has politics and the Order panel opens.
-    //
   },
 
   // ---------------------------------------------------- legibility ---
@@ -2327,10 +2467,11 @@ export const BAL = {
     // Changes tab. Deliberately small: this is "what just happened", and the
     // permanent record is the log itself.
     changeLogMax: 40,
-    // Shifts a change line stays under the standing order once it has been
-    // read. Unread lines stay until they are. Six is most of a day, which is
-    // long enough to come back to and short enough not to go stale.
-    changeLineShifts: 6,
+    // How long the line over the dock stands before it gets out of the way.
+    // Everything it says is also in the Log, under Changes.
+    changeShowMs: 6000,
+    // A store this many days from empty turns amber on the strip.
+    lowStockDays: 3,
     // A resource whose net flow crosses zero is the single most useful thing
     // to say out loud — it is the moment a full tank starts emptying — but
     // during a brownout rooms shed and pick back up cycle by cycle and the
@@ -2404,39 +2545,6 @@ export const BAL = {
     // funerals is well past what a stable silo of forty-four buries in the
     // first two months, and `stats.deaths` never travels backwards.
     orderDeathsBefore: 6,
-
-    // ---- placement: which bays are worth looking at ----
-    // Pick-then-place lit every legal bay equally: twenty-four identical
-    // amber boxes across six floors on the first morning, of which exactly
-    // one — the merge — was a different decision from the other
-    // twenty-three. That is not a choice, it is a coin flip with extra
-    // steps. Bays are now ranked, and only the ranked few are drawn as
-    // targets; the rest stay legible as free space and stay tappable.
-    placement: {
-      // A bay that would join an identical neighbour into a wider unit.
-      // Wider units make more per slot and draw less power per slot, so this
-      // is the only bay on the floor that is genuinely better than its
-      // neighbours — and it used to be a 2px bar in the same colour as the
-      // corner ticks either side of it.
-      mergeEdge: 1, // stroke alpha for a merge target
-      mergeFill: 0.3, // and how hard the arrow into the neighbour is drawn
-      // How many plain bays get the full treatment. One per floor, nearest
-      // the middle of the screen, so every floor with room on it offers a
-      // target without offering six.
-      suggestedPerFloor: 1,
-      // Floors either side of the camera that get a suggestion on bare rock —
-      // a floor with nothing built on it has no bay that is better than any
-      // other, so the only reason to mark one at all is to give the player
-      // something to tap where they are already looking. The whole excavated
-      // silo fits on an 844px screen at the six floors it opens on, so this
-      // has to be small or "one per floor" is five more amber boxes on a
-      // screen that already has one.
-      suggestFloorRadius: 1,
-      // Everything else: still legal, still tappable, drawn as an empty bay
-      // with a hairline rather than as a target competing for the eye.
-      quietEdge: 0.28,
-      quietFill: 0.04,
-    },
 
     // ---- the catalogue ----
     // Twenty-nine rows, thirteen of them greyed, is three thousand pixels of

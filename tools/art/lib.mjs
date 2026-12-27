@@ -54,6 +54,9 @@ export const PAL = {
   denimLit: [0x74, 0x8b, 0xb0],
   denimDark: [0x3f, 0x51, 0x6e],
   boot: [0x25, 0x2b, 0x3a],
+  // Rust and verdigris as words on concrete, where the plain ones are too dark.
+  rustLit: [0xe0, 0x8a, 0x63],
+  verdigrisLit: [0x7f, 0xc2, 0xab],
 };
 
 /** Mix a colour toward black (t<0) or bone (t>0). t in [-1, 1]. */

@@ -135,7 +135,7 @@ export const ARMOR = [
 export const SUITS = [
   {
     id: 'suit_1', name: 'Env-Suit I', kind: 'suit', tier: 1,
-    craft: { alloy: 6, parts: 8 }, unlock: 'env_suit_1',
+    craft: { alloy: 6, parts: 4 },
     stats: { band: 1, shielding: 0.55, wear: 0.55 },
     desc: 'Sealed canvas and a scrubber. Near ruins only, and not for long.',
   },

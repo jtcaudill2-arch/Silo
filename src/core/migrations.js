@@ -14,8 +14,66 @@
  */
 
 import { BAL, TIME } from '../config/balance.js';
+import { CRISES } from '../data/events.js';
+import { getRoom } from '../data/rooms.js';
 
-export const SCHEMA_VERSION = 21;
+export const SCHEMA_VERSION = 22;
+
+/**
+ * Undo what the bugs of schema 21 wrote into saves: people posted to dark
+ * rooms, rooms stuck at 99 and never in service, kit and squad seats held by
+ * people who are gone, prisoners with no release day, and a pile of murder
+ * cases nobody could close.
+ */
+function mendPeople(state) {
+  const day = state.clock?.day || 0;
+  const people = state.citizens || {};
+  const gone = (id) => !people[id] || people[id].status === 'dead';
+
+  for (const room of Object.values(state.silo?.rooms || {})) {
+    if (!room?.found) continue;
+    if (room.condition > 99) {
+      room.condition = 100;
+      room.found = false;
+      continue;
+    }
+    for (const id of room.staff || []) {
+      const c = people[id];
+      if (!c || c.status === 'dead') continue;
+      c.job = null;
+      if (c.status === 'working') c.status = c.squadId != null ? 'training' : 'idle';
+    }
+    room.staff = [];
+  }
+
+  for (const g of Object.values(state.military?.gear || {})) {
+    if (g?.assignedTo != null && gone(g.assignedTo)) g.assignedTo = null;
+  }
+  for (const c of Object.values(people)) {
+    if (c?.status === 'dead') {
+      if (c.gear) c.gear = { weapon: null, armor: null, suit: null };
+      c.squadId = null;
+    } else if (c?.status === 'imprisoned') {
+      c.releaseDay ??= day + BAL.people.sentenceDays;
+    }
+  }
+  for (const sq of Object.values(state.military?.squads || {})) {
+    if (!sq?.members) continue;
+    sq.members = sq.members.filter((id) => !gone(id));
+    if (sq.leaderId != null && !sq.members.includes(sq.leaderId)) sq.leaderId = sq.members[0] ?? null;
+  }
+
+  let open = 0;
+  for (const inv of state.order?.investigations || []) {
+    if (!inv || inv.verdict) continue;
+    if (++open > 2) inv.verdict = { accusedId: null, sentence: 'unsolved', right: false };
+  }
+
+  if (state.stats && state.stats.logSeq == null) {
+    state.stats.logSeq = 0;
+    for (const e of state.log || []) e.seq = ++state.stats.logSeq;
+  }
+}
 
 export const MIGRATIONS = {
   // 10 -> 11: Phase 2. Persistence added the catch-up bookkeeping, the audio
@@ -28,7 +86,6 @@ export const MIGRATIONS = {
     state.settings.volume ??= 0.6;
     state.settings.reducedMotion ??= false;
     state.settings.speed ??= 1;
-    state.lastReport ??= null;
     state.flows ??= {};
     state.caps ??= {};
     return state;
@@ -354,6 +411,45 @@ export const MIGRATIONS = {
       const room = state.silo?.rooms?.[c.job.roomId];
       if (!room || !(room.staff || []).includes(c.id)) c.job = null;
     }
+    return state;
+  },
+
+  // 21 -> 22: a day is two minutes, and the silo no longer runs while the app
+  // is closed. The clock is saved in ticks and every deadline in cycles, so the
+  // tick is rebuilt from the cycle or an old save would open weeks later than
+  // it was left. Scripted events moved from minutes played to game days: any
+  // whose day is already gone is marked as had, so they do not all land at once.
+  21: (state) => {
+    delete state.lastReport;
+    state.decisions ??= { open: [], nextId: 1 };
+    state.incidents ??= { last: {}, later: [] };
+    state.rivals ??= { attack: null, count: 1, nextRaidDay: null, paid: 0, nerve: 1, ahead: null, news: {}, titheDay: null };
+    state.sorties ??= { targets: [], order: null, nextId: 1, refreshDay: 0, sent: {} };
+    for (const silo of Object.values(state.world?.silos || {})) silo.holdings ??= 2;
+    state.goals = { done: {}, claimed: {}, jobs: [], nextJob: 1, nextJobDay: 0, jobsDone: 0, guests: [], lastFight: null, ...state.goals };
+    if (state.stats) state.stats.fightsWon ??= state.stats.raidsRepelled || 0;
+    if (state.meta) state.meta.difficulty ??= 'standard';
+    // Posts come from bays now, not ranks, so a ranked-up room can be holding
+    // more people than it has posts. The extra ones go back in the pool.
+    for (const room of Object.values(state.silo?.rooms || {})) {
+      const per = getRoom(room?.type)?.staff?.slotsPerLevel?.[0];
+      if (!per || !Array.isArray(room.staff)) continue;
+      for (const cid of room.staff.splice(per * (room.width || 1))) {
+        const c = state.citizens?.[cid];
+        if (!c) continue;
+        c.job = null;
+        if (c.status === 'working' || c.status === 'training') c.status = 'idle';
+      }
+    }
+    const clock = state.clock || {};
+    clock.tick = (clock.cycle || 0) * TIME.ticksPerCycle;
+    clock.tickOfCycle = 0;
+    state.flags = state.flags || {};
+    state.flags.crises = { ...(state.flags.crises || {}) };
+    for (const [id, c] of Object.entries(CRISES)) {
+      if (c.atDay <= (clock.day || 0) && !state.flags.crises[id]) state.flags.crises[id] = true;
+    }
+    mendPeople(state);
     return state;
   },
 };

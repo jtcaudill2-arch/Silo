@@ -17,8 +17,8 @@ import { registerCoreReducers } from '../src/core/reducers.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
 import { autoAssign } from '../src/sim/jobs.js';
-import { evaluate, perform, memoryScore, hasTreaty, bundleValue } from '../src/sim/diplomacy.js';
-import { simulateDay as worldDay, playerPower, inRange } from '../src/sim/world.js';
+import { evaluate, perform, memoryScore, hasTreaty } from '../src/sim/diplomacy.js';
+import { playerPower, inRange } from '../src/sim/world.js';
 import { BAL } from '../src/config/balance.js';
 
 const failures = [];

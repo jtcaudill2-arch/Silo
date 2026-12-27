@@ -1,364 +1,238 @@
 /**
- * build.js — the construction panel.
+ * build.js — the Levels panel: the building, and what to do about it next.
  *
- * Construction is pick-then-place. The panel opens on the whole catalogue —
- * every room the silo knows about, not the subset that happens to fit on some
- * floor you had to choose first — and tapping one hands the screen over to the
- * cross-section, where every bay it could occupy lights up. That inversion is
- * the point: the player picks *what* they want and the silo answers *where*,
- * rather than being made to guess which floor is the interesting one before
- * the game will tell them anything.
- *
- * Two things it still has to do well. The cost preview must be honest — not
- * just the build price but the ongoing upkeep, because a room you cannot power
- * is worse than no room. And when something can't be built the panel says why
- * in a sentence and points at the fix (spec §15).
+ * One sealed level to open, then the dark rooms worth switching on, then the
+ * empty bays, then rooms the silo could do without. Choosing what a bay should
+ * be is the refit sheet's job (ui/refitView.js).
  */
 
 import { BAL } from '../../config/balance.js';
-import { getRoom, CATEGORIES } from '../../data/rooms.js';
+import { getRoom } from '../../data/rooms.js';
+import { sectionFor, manifestFor } from '../../data/sections.js';
 import {
-  catalogue,
-  excavationCost,
-  canExcavate,
-  startExcavation,
-  nextFloorToExcavate,
-  describeCost,
-  buildCycles,
+  excavationCost, canExcavate, startExcavation, nextFloorToExcavate, canRestore, restore, siteAt,
 } from '../../sim/build.js';
-import { tierForFloor } from '../../sim/research.js';
-import { sectionFor, SECTION_NAMES } from '../../data/sections.js';
-import { el, button, sectionLabel, toast, fmtDuration, humanise, chip } from '../dom.js';
+import { forecastRestore, reading, worthOf, worthRefitting } from '../../sim/forecast.js';
+import { powerPicture } from '../../sim/economy.js';
+import { employableCitizens } from '../../sim/jobs.js';
+import { occupantsOf } from '../../sim/occupied.js';
+import { el, button, sectionLabel, toast, meter } from '../dom.js';
+import { art, bays, changeLines, costText, floorStrip, name, neighbourLines, powerLine, shifts, useOf } from '../cityParts.js';
+import { openRefit } from '../refitView.js';
 
-let category = 'all';
-/** Are the rooms the silo cannot build yet folded away? They start folded. */
-let lockedOpen = false;
+const SHOWN = 6; // dark rooms listed before "Show all"
+let showAll = false;
 
 export const buildPanel = {
   id: 'build',
-  title: 'Construction',
-  nav: 'Build',
+  title: 'Levels',
+  nav: 'Levels',
   glyph: '⌗',
-  subtitle: (s) => {
-    const dug = s.silo.floors.filter((f) => f.excavated).length;
-    return `${dug}/${BAL.silo.totalFloors} floors`;
-  },
+  subtitle: (s) => `${s.silo.floors.filter((f) => f.excavated).length} of ${BAL.silo.totalFloors} open`,
 
   render(state, shell) {
-    const body = el('div.panel-body');
-    body.appendChild(excavationSection(state, shell));
-
-    // ---- the catalogue, floor-independent --------------------------------
-    const options = catalogue(state);
-    const cats = ['all', ...new Set(options.map((o) => o.def.category))];
-    body.appendChild(
-      el(
-        'div.chip-row',
-        ...cats.map((c) =>
-          el(
-            'button.chip' + (category === c ? '.warn' : ''),
-            {
-              type: 'button',
-              onclick: () => {
-                category = c;
-                shell.renderPanel(true);
-              },
-            },
-            c === 'all' ? 'All' : CATEGORIES[c] || humanise(c)
-          )
-        )
-      )
+    const dark = darkRooms(state);
+    const short = sparePower(state) < 0;
+    return el(
+      'div.panel-body.city-levels',
+      nextLevel(state, shell),
+      standing(state),
+      // Short of power, a dark room only makes it worse: the way out goes first.
+      short ? spareSection(state, shell) : null,
+      darkSection(state, shell, dark),
+      emptySection(state, shell),
+      short ? null : spareSection(state, shell)
     );
-
-    const shown = options.filter((o) => category === 'all' || o.def.category === category);
-    // Buildable first, then locked — a wall of greyed-out rooms is not a menu.
-    shown.sort((a, b) => Number(b.ok) - Number(a.ok) || a.def.name.localeCompare(b.def.name));
-
-    const open = shown.filter((o) => o.ok);
-    const shut = shown.filter((o) => !o.ok);
-
-    body.appendChild(sectionLabel('Pick a building, then a bay'));
-    if (!open.length) body.appendChild(el('div.note', 'Nothing in this category can be built yet.'));
-    for (const opt of open) body.appendChild(catalogueRow(shell, opt));
-
-    // ---- the ones that are still shut ------------------------------------
-    // Twenty-nine rows with thirteen greyed out is three thousand pixels of
-    // scrolling on a phone to reach the sixteen that can actually be built,
-    // and the thirteen are not a menu — they are the shape of the game
-    // ahead. Worth knowing about, not worth scrolling past. So they fold
-    // behind one line that says how many there are and what they are waiting
-    // on, and the fold is remembered while the panel is open.
-    if (shut.length) body.appendChild(lockedSection(shell, shut));
-
-    // ---- where there is room ---------------------------------------------
-    // Secondary now, and deliberately below the catalogue: it is orientation,
-    // not a gate. Tapping a floor takes the camera there; tapping a built bay
-    // opens that room.
-    body.appendChild(floorSection(state, shell));
-    return body;
   },
 };
 
-/**
- * The next sealed level, and what is behind the door.
- *
- * The words changed here and they are not decoration. sim/dig.js has always
- * said the silo was built rather than carved — "it was built, all hundred and
- * forty-four floors of it, and the ones below the lit part were sealed by
- * somebody who had a reason" — and this panel said "Excavate floor 46" and
- * "Dig", which is the one place a player would have formed the opposite
- * impression. A silo you are digging out and a silo you are relighting are
- * different games. This one is the second.
- *
- * The designation is the other half. A sealed level is no longer an unknown:
- * the silo's own plan says what floor 46 was fitted for, so opening one is a
- * decision with information in it rather than a purchase.
- */
-function excavationSection(state, shell) {
+/** The next seal: what is behind it, what it costs, one button. */
+function nextLevel(state, shell) {
   const dig = state.silo.excavating;
-  const next = nextFloorToExcavate(state);
-  const wrap = el('div');
-
-  if (dig) {
-    const left = Math.max(0, dig.untilCycle - state.clock.cycle);
-    wrap.appendChild(
-      el(
-        'div.excavate',
-        el(
-          'div.excavate-main',
-          el('div.excavate-title', `Opening floor ${dig.floor}`),
-          el('div.excavate-sub', `${fmtDuration(left)} remaining. The crew is at the seal now.`)
-        )
-      )
-    );
-    return wrap;
+  const n = dig ? dig.floor : nextFloorToExcavate(state);
+  if (n == null) {
+    const why = canExcavate(state).reason;
+    return el('section.city-level', el('div.city-level-name', 'No more levels to open'), el('div.city-fine', why));
   }
-
-  if (next == null) {
-    wrap.appendChild(
-      el(
-        'div.excavate',
-        el(
-          'div.excavate-main',
-          el('div.excavate-title', 'Every floor is open'),
-          el('div.excavate-sub', `All ${BAL.silo.totalFloors}, down to the shaft floor.`)
-        )
-      )
-    );
-    return wrap;
-  }
-
-  const cost = excavationCost(state);
+  const rooms = manifestFor(n).map((r, i) => ({ ...r, id: `next${i}`, floor: n, found: true }));
+  const cost = { ...excavationCost(state) };
+  delete cost.labor;
   const check = canExcavate(state);
-  const tier = tierForFloor(next);
-  const section = sectionFor(next);
-
-  wrap.appendChild(
-    el(
-      'div.excavate',
-      el(
-        'div.excavate-main',
-        el('div.excavate-title', `Open floor ${next}`),
-        el(
-          'div.excavate-sub',
-          section ? `${section.name} · ${tier.name} · ${describeCost(cost)}`
-            : `${tier.name} · ${describeCost(cost)}`
-        ),
-        section ? el('div.excavate-note', section.blurb) : null,
-        !check.ok ? el('div.excavate-warn', check.reason) : null
-      ),
-      button('Break the seal', {
-        class: 'primary',
-        disabled: !check.ok,
-        onclick: () => {
-          shell.store.dispatchAll(startExcavation(state));
-          toast(`The crew is opening floor ${next}.`);
-          shell.renderPanel(true);
-        },
-      })
-    )
-  );
-  return wrap;
-}
-
-/**
- * Everything the silo cannot build yet, behind one line.
- *
- * The summary names what is actually in the way rather than just counting —
- * "eight need research, four need scrap" is a different instruction from
- * "twelve locked", and the two of them point at different panels.
- */
-function lockedSection(shell, shut) {
-  if (!BAL.wayfinding.lockedRowsCollapsed) {
-    const wrap = el('div', sectionLabel('Not yet'));
-    for (const opt of shut) wrap.appendChild(catalogueRow(shell, opt));
-    return wrap;
-  }
-
-  const needsResearch = shut.filter((o) => /needs research|needs the/i.test(o.reason)).length;
-  const cantAfford = shut.filter((o) => /not enough/i.test(o.reason)).length;
-  const noRoom = shut.length - needsResearch - cantAfford;
-  const parts = [];
-  if (needsResearch) parts.push(`${needsResearch} waiting on research`);
-  if (cantAfford) parts.push(`${cantAfford} the silo cannot pay for`);
-  if (noRoom) parts.push(`${noRoom} with nowhere to go`);
-
-  const wrap = el('div');
-  wrap.appendChild(
-    el(
-      'button.build-row.folded',
-      {
-        type: 'button',
-        'aria-expanded': lockedOpen ? 'true' : 'false',
-        onclick: () => {
-          lockedOpen = !lockedOpen;
-          shell.renderPanel(true);
-        },
-      },
-      el(
-        'div.build-main',
-        el('div.build-name', `${shut.length} more room${shut.length === 1 ? '' : 's'} the silo knows about`),
-        el('div.build-desc', 'Nothing here can be built yet. Tap to read what they are waiting on.'),
-        // Same sentence a locked row carries, aggregated: a fold that does not
-        // say what is behind it is just a thing to tap twice.
-        el('div.build-why', parts.join(', ') + '.')
-      ),
-      el('div.row-chevron', lockedOpen ? '⌃' : '⌄')
-    )
-  );
-  if (lockedOpen) for (const opt of shut) wrap.appendChild(catalogueRow(shell, opt));
-  return wrap;
-}
-
-/**
- * One row per room type. Cost, what it makes, what it costs to run, how long
- * it takes — and, when it can't be built anywhere at all, the one sentence
- * saying why. Tapping it enters placement mode.
- */
-function catalogueRow(shell, opt) {
-  const { def, ok, reason, bays } = opt;
-
-  const upkeep = Object.entries(def.consumes || {})
-    .map(([k, v]) => `${v} ${k}`)
-    .join(', ');
-  const output = Object.entries(def.produces || {})
-    .map(([k, v]) => `${v} ${k}`)
-    .join(', ');
-
+  const left = dig ? Math.max(0, dig.untilCycle - state.clock.cycle) : 0;
   return el(
-    'button.build-row' + (ok ? '' : '.locked'),
-    {
-      type: 'button',
-      disabled: !ok,
-      onclick: () => shell.startPlacement(def.id),
-    },
-    el(
-      'div.build-main',
-      el('div.build-name', def.name),
-      el('div.build-desc', def.desc),
-      el(
-        'div.build-meta',
-        chip(describeCost(def.buildCost)),
-        output ? chip(`+${output}/cycle`, 'good') : null,
-        upkeep ? chip(`−${upkeep}/cycle`, 'bad') : null,
-        chip(fmtDuration(buildCycles(def))),
-        // The kind of level this belongs on. It is the same for every room in
-        // a category, which would make it furniture on a list sorted any other
-        // way — but the catalogue is the screen where the player is deciding
-        // WHAT, and where a thing goes is half of that decision. The floors
-        // themselves light up once they pick.
-        ok && SECTION_NAMES[def.category]
-          ? chip(SECTION_NAMES[def.category], 'good')
-          : null,
-        // Room left, but only when running out of it is news.
-        //
-        // This used to print on every row, and on the first morning every row
-        // printed the same number — "24 bays free", on every row of the
-        // catalogue, on a silo with six floors dug and five rooms on them. A figure identical across every
-        // option cannot inform a choice between them; it is furniture. Below a
-        // couple of floors' worth it becomes a real warning that the silo needs
-        // digging, and that is the only time it is worth the width.
-        ok && bays <= BAL.wayfinding.baysChipBelow
-          ? chip(`${bays} bay${bays === 1 ? '' : 's'} left`, bays <= BAL.silo.slotsPerFloor ? 'warn' : '')
-          : null
-      ),
-      !ok ? el('div.build-why', reason) : null
-    ),
-    ok ? el('div.row-chevron', '›') : null
-  );
-}
-
-/**
- * The floors, as a strip of free-bay counts, and the bays of whichever one is
- * selected. Not a filter on anything any more — just the answer to "where is
- * there still room", and a way to move the camera without closing the panel.
- */
-function floorSection(state, shell) {
-  const dug = state.silo.floors.filter((f) => f.excavated);
-  if (!dug.length) return el('div');
-
-  const wanted = shell.buildFloor ?? state.ui.cameraFloor ?? dug[0].n;
-  const floor = dug.find((f) => f.n === wanted) || dug[0];
-
-  const strip = el('div.floor-strip');
-  for (const f of dug) {
-    const free = f.slots.filter((s) => s == null).length;
-    // What the builders fitted this level for. Abbreviated to three letters
-    // because a pip is 46px and already carries a number and a bay count; the
-    // full name is in the title and on the room panel.
-    const sec = sectionFor(f.n);
-    strip.appendChild(
-      el(
-        'button.floor-pip' + (f.n === floor.n ? '.active' : '') + (free === 0 ? '.full' : ''),
-        {
+    'section.city-level',
+    el('div.city-level-name', `Floor ${n}`, el('small', ` ${sectionFor(n)?.name || ''}`)),
+    floorStrip(state, n, { rooms }),
+    el('div.city-level-rooms', countRooms(rooms)),
+    dig
+      ? el('div.city-dig', el('div', `Opening it now. ${shifts(Math.max(1, left))} left.`), meter(digDone(state, dig, left), 100))
+      : el(
+        'button.btn.primary.city-go', {
           type: 'button',
+          disabled: !check.ok,
           onclick: () => {
-            shell.buildFloor = f.n;
-            shell.onFocusFloor?.(f.n);
+            const actions = startExcavation(shell.store.state);
+            if (!actions.length) return;
+            shell.store.dispatchAll(actions);
+            toast(`The crew is opening floor ${n}.`);
             shell.renderPanel(true);
           },
-          title: sec
-            ? `Floor ${f.n}, ${sec.name} — ${free} free bay${free === 1 ? '' : 's'}`
-            : `Floor ${f.n} — ${free} free bay${free === 1 ? '' : 's'}`,
         },
-        el('span.floor-n.mono', String(f.n)),
-        el('span.floor-sec', sec ? sec.name.slice(0, 3).toUpperCase() : ''),
-        el('span.floor-free', free ? `${free}` : '·')
+        el('span.city-go-main', `Open floor ${n}`),
+        ' ', el('span.city-go-sub', check.ok ? costText(cost) : check.reason)
       )
-    );
-  }
+  );
+}
 
-  const bays = el('div.bay-row');
-  const seen = new Set();
-  for (let i = 0; i < BAL.silo.slotsPerFloor; i++) {
-    const id = floor.slots[i];
-    if (id == null) {
-      bays.appendChild(el('div.bay.empty', el('span', '—')));
-      continue;
-    }
-    const room = state.silo.rooms[id];
-    const def = getRoom(room?.type);
-    const first = !seen.has(id);
-    seen.add(id);
-    bays.appendChild(
-      el(
-        'button.bay' + (room?.powered ? '' : '.dark'),
-        {
-          type: 'button',
-          onclick: () => shell.onOpenRoom?.(id),
-          title: def?.name,
-        },
-        el('span.bay-name', first ? def?.name || '?' : '·'),
-        first ? el('span.bay-lvl.mono', `L${room.level}`) : null
-      )
-    );
+/** Share of the dig done. Kept in memory: the save only knows when it ends. */
+const digs = new Map();
+function digDone(state, dig, left) {
+  if (!digs.has(dig.untilCycle)) {
+    digs.clear();
+    digs.set(dig.untilCycle, Math.max(1, left));
   }
+  return 100 * (1 - left / Math.max(left, digs.get(dig.untilCycle)));
+}
 
+/** "Air Filtration, 2 Water Reclaimers" read off the plan. */
+function countRooms(rooms) {
+  const width = new Map();
+  for (const r of rooms) width.set(r.type, (width.get(r.type) || 0) + r.width);
+  return [...width].map(([type, w]) => `${getRoom(type)?.name || type} ×${w}`).join(', ');
+}
+
+function sparePower(state) {
+  const plant = powerPicture(state);
+  return Math.round(plant.capacity - plant.demand);
+}
+
+/** The two things that decide whether anything below is worth doing. */
+function standing(state) {
+  const free = employableCitizens(state).filter((c) => !c.job).length;
+  const power = sparePower(state);
   return el(
-    'div',
-    sectionLabel('Where there is room'),
-    el('div.floor-strip-wrap', strip),
-    bays
+    'div.city-standing',
+    el('span', el('b', String(free)), free === 1 ? ' person free' : ' people free'),
+    el('span' + (power < 0 ? '.bad' : ''), el('b', String(Math.abs(power))), power < 0 ? ' power short' : ' power spare')
+  );
+}
+
+// ----------------------------------------------------------- dark rooms ---
+
+// Ranking runs a shift of the economy per room, so it is kept until something
+// that could change the answer does.
+const kept = new Map();
+function keep(what, state, work) {
+  const rooms = Object.values(state.silo.rooms);
+  const key = [state.meta?.seed, state.clock.cycle, state.silo.nextRoomId, state.citizenIds.length,
+    ...rooms.map((r) => `${r.id}${r.type}${r.width}${r.level}${r.found ? 'd' : ''}${r.staff.length}`)].join('|');
+  if (kept.get(what)?.key !== key) kept.set(what, { key, value: work() });
+  return kept.get(what).value;
+}
+
+const darkRooms = (state) => keep('dark', state, () => {
+  const before = reading(state);
+  return Object.values(state.silo.rooms)
+    .filter((r) => r.found && !occupantsOf(state, r.floor))
+    .map((r) => {
+      const f = forecastRestore(state, r.id, { before });
+      const price = Object.entries(f.check.cost || {}).reduce((n, [k, v]) => n + v * (k === 'scrap' ? 1 : 4), 0);
+      return { id: r.id, f, price, worth: worthOf(state, f) - price * BAL.city.perScrap };
+    })
+    // Useful first and, among those, the cheapest. The rest by how little use they are.
+    .sort((a, b) => (b.worth > 0) - (a.worth > 0) || (a.worth > 0 ? a.price - b.price : b.worth - a.worth));
+});
+
+function darkSection(state, shell, list) {
+  if (!list.length) return null;
+  const shown = showAll ? list : list.slice(0, SHOWN);
+  return el(
+    'section',
+    sectionLabel(`Dark rooms · ${list.length}`),
+    shown.map(({ id, f }) => {
+      const room = state.silo.rooms[id];
+      const check = canRestore(state, id);
+      const use = useOf(room.type);
+      return el(
+        'div.city-dark',
+        el('button.city-dark-open', { type: 'button', onclick: () => shell.onOpenRoom?.(id) },
+          el('span.city-thumb.dark', art(`cutaway_${room.type}`)),
+          el('span.city-option-main',
+            el('span.city-option-name', name(room), el('small', ` Floor ${room.floor}, ${bays(room.width)}`)),
+            use ? el('div.city-use', use) : null,
+            changeLines(f.changes.filter((c) => !use || c.weight > 2), use ? 1 : 2),
+            neighbourLines(f, true),
+            powerLine(f, getRoom(room.type)),
+            f.posts && !f.check.crew.length ? el('div.city-why', 'Nobody is free to work it.') : null)),
+        el('button.btn.city-buy', {
+          type: 'button',
+          disabled: !check.ok,
+          title: check.ok ? `Restore the ${name(room)}` : check.reason,
+          onclick: () => {
+            const actions = restore(shell.store.state, id);
+            if (!actions.length) return;
+            shell.store.dispatchAll(actions);
+            toast(`The ${name(room)} is back on.`);
+            shell.renderPanel(true);
+          },
+        }, el('span', 'Restore'), ' ', el('small', check.ok || !check.short ? costText(check.cost) : `Needs ${costText(check.cost)}`))
+      );
+    }),
+    list.length > SHOWN
+      ? el('div.pad', button(showAll ? 'Show fewer' : `Show all ${list.length}`, {
+        class: 'wide', onclick: () => { showAll = !showAll; shell.renderPanel(true); },
+      }))
+      : null
+  );
+}
+
+// ----------------------------------------------------------- empty bays ---
+
+function emptySection(state, shell) {
+  const runs = [];
+  for (const floor of state.silo.floors) {
+    if (!floor.excavated || occupantsOf(state, floor.n)) continue;
+    for (let slot = 0; slot < floor.slots.length; slot++) {
+      if (floor.slots[slot] != null) continue;
+      const site = siteAt(state, { floor: floor.n, slot });
+      runs.push(site);
+      slot = site.slot + site.width - 1;
+    }
+  }
+  if (!runs.length) return null;
+  return el(
+    'section',
+    sectionLabel('Empty bays'),
+    runs.map((site) => siteRow(state, shell, site, { floor: site.floor, slot: site.slot }, `Floor ${site.floor}`,
+      el('div.city-use', `${bays(site.width)} standing empty.`), 'Build'))
+  );
+}
+
+// ---------------------------------------------------- rooms to spare ---
+
+const spareRooms = (state) => keep('spare', state, () => worthRefitting(state));
+
+function spareSection(state, shell) {
+  const spare = spareRooms(state);
+  if (!spare.length) return null;
+  return el(
+    'section',
+    sectionLabel('Worth refitting'),
+    spare.map(({ room, best, full }) => siteRow(state, shell, room, { roomId: room.id }, name(room), [
+      el('div.city-use', `Floor ${room.floor}, ${bays(room.width)}. Your stores are only ${full}% full.`),
+      el('div.city-use', `${best.def.name} instead:`),
+      changeLines(best.changes, 1),
+    ], 'Refit'))
+  );
+}
+
+function siteRow(state, shell, site, target, title, sub, verb) {
+  return el(
+    'button.city-site', { type: 'button', onclick: () => openRefit(shell.store, target, shell, () => shell.renderPanel(true)) },
+    floorStrip(state, site.floor, { mark: site }),
+    el('span.city-site-main',
+      el('span.city-option-main', el('span.city-option-name', title), sub),
+      el('span.city-site-verb', verb))
   );
 }
 
