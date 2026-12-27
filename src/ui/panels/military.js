@@ -23,9 +23,9 @@ import { openDecision } from '../decisionView.js';
 import { DOCTRINES, NODE_LIST as DOCTRINE_NODES } from '../../data/doctrine.js';
 import { ledger, spent as doctrineSpent, has as doctrineHas } from '../../sim/doctrine.js';
 import { face } from '../face.js';
-import { frameCanvas } from '../../render/sprites.js';
+import { gearIcon } from '../cityParts.js';
 import { openCitizen } from '../citizenCard.js';
-import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
+import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise, emblem } from '../dom.js';
 
 const ASSIGNMENTS = [
   // What this button actually does, which it did not say. `world.js` decides
@@ -44,7 +44,6 @@ export const militaryPanel = {
   id: 'military',
   title: 'Squads',
   nav: 'Squads',
-  glyph: '⚔',
   subtitle: (s) => `${militarySummary(s).soldiers}`,
 
   // Fourth of the gated systems. It lands after the surface because that is
@@ -214,14 +213,14 @@ function renderSquads(state, body, shell) {
               { type: 'button', onclick: () => openLoadout(shell, c.id) },
               face(c, state, 'tiny'),
               el('span.squad-member-name', c.firstName),
-              el('span.squad-member-gear.mono', gearGlyphs(state, c))
+              el('span.squad-member-gear', heldGear(state, c))
             );
           }),
           members.length < squadCap(state) && !sq.deployed
             ? el(
                 'button.squad-add',
                 { type: 'button', onclick: () => pickSoldier(state, shell, id) },
-                '+'
+                emblem('plus', 20)
               )
             : null
         ),
@@ -280,10 +279,11 @@ function renderSquads(state, body, shell) {
   }
 }
 
-function gearGlyphs(state, c) {
+/** What they carry and wear, small. */
+function heldGear(state, c) {
   const g = c.gear || {};
-  const t = (id) => (id ? getItem(state.military.gear[id]?.item)?.tier ?? '?' : '·');
-  return `${t(g.weapon)}${t(g.armor)}${t(g.suit)}`;
+  const held = [g.weapon, g.armor, g.suit].map((id) => state.military.gear[id]?.item).filter(Boolean);
+  return held.length ? held.map((item) => emblem(`gear_${item}`, 18)) : 'No kit';
 }
 
 function pickSoldier(state, shell, squadId) {
@@ -355,7 +355,7 @@ function renderArmory(state, body, shell) {
               shell.renderPanel(true);
             },
           },
-          gearIcon(item),
+          gearIcon(item.id, 52),
           el(
             'div.gear-main',
             el('div.gear-name', `${item.name} `, chip(`T${item.tier}`)),
@@ -368,7 +368,7 @@ function renderArmory(state, body, shell) {
             ),
             !check.ok ? el('div.gear-why', check.reason) : null
           ),
-          check.ok ? el('div.row-chevron', '+') : null
+          check.ok ? el('div.row-chevron', emblem('plus', 20)) : null
         )
       );
     }
@@ -436,7 +436,7 @@ function lootRows(state, body, kind) {
     body.appendChild(
       el(
         'div.gear-row.gear-found',
-        gearIcon(item),
+        gearIcon(item.id, 52),
         el(
           'div.gear-main',
           el('div.gear-name', `${item.name} `, chip(`T${item.tier}`), chip('found', 'warn')),
@@ -451,31 +451,6 @@ function lootRows(state, body, kind) {
       )
     );
   }
-}
-
-/**
- * The icon for a piece of gear, cut out of the sprite atlas.
- *
- * The Armory is a list of eighteen rows of prose, and prose is the slowest
- * possible way to answer "which of these is better" — which is the only
- * question the screen is asked. tools/art/gear.mjs draws each item at 24x24
- * with its tier as a five-slot pip strip and its provenance as the pips'
- * colour, so the ranking and the "this came off a body in the Scar" both land
- * before a single word is read. See that file's header for the whole scheme.
- *
- * 2x, because the art is authored at 24 and the row is 72px tall: any
- * non-integer scale would resample a 1px keyline and turn every icon to mush.
- *
- * `frameCanvas` returns null when the atlas has not loaded or the frame does
- * not exist — a brand-new item somebody added to items.js without drawing it,
- * for instance — so this always returns SOMETHING of the same size. A missing
- * icon must not shift every row in the list.
- */
-function gearIcon(item) {
-  const c = frameCanvas(`gear_${item.id}`, 2);
-  if (!c) return el('div.gear-icon.gear-icon-missing');
-  c.className = 'gear-icon';
-  return c;
 }
 
 function tile(k, v, cls = '') {
@@ -539,7 +514,7 @@ function renderDoctrine(state, body, shell) {
         el('div.gear-desc', node.desc),
         !taken && r.reason ? el('div.gear-why', r.reason) : null
       ),
-      affordable ? el('div.row-chevron', '+') : null
+      affordable ? el('div.row-chevron', emblem('plus', 20)) : null
     );
   };
 
@@ -672,7 +647,7 @@ function openLoadout(shell, citizenId) {
       el(
         'button.gear-row',
         { type: 'button', onclick: () => { h.close(); pickGear(shell, citizenId, slot); } },
-        item ? gearIcon(item) : null,
+        item ? gearIcon(item.id, 52) : null,
         el(
           'div.gear-main',
           el('div.gear-name', item ? item.name : 'Nothing', item ? chip(`T${item.tier}`) : null),
@@ -682,7 +657,7 @@ function openLoadout(shell, citizenId) {
                   (slot.key === 'suit' ? held.integrity : held.durability) < 50 ? 'warn' : ''))
             : el('div.gear-desc', 'Empty. A citizen with no suit cannot leave the airlock.')
         ),
-        el('div.row-chevron', '›')
+        el('div.row-chevron', emblem('chevron', 16))
       )
     );
   }
@@ -758,7 +733,7 @@ function pickGear(shell, citizenId, slot) {
             openLoadout(shell, citizenId);
           },
         },
-        gearIcon(item),
+        gearIcon(item.id, 52),
         el(
           'div.gear-main',
           el('div.gear-name', item.name, chip(`T${item.tier}`),

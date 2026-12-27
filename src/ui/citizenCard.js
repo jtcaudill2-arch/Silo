@@ -11,9 +11,8 @@ import { getRoom, SKILLS } from '../data/rooms.js';
 import { TRAITS } from '../data/traits.js';
 import { fullName, topSkill, workFactor } from '../sim/population.js';
 import { storyOf, openPostsFor, canPost, partnerOf, childrenOf } from '../sim/people.js';
-import { citizenArt, artImage } from './artwork.js';
 import { face } from './face.js';
-import { el, clear, modal, button, meter, chip, sectionLabel, humanise, emptyState, row } from './dom.js';
+import { el, clear, modal, button, meter, chip, sectionLabel, humanise, emptyState, emblem, row } from './dom.js';
 
 const STAT_LABEL = { str: 'Strength', agi: 'Agility', int: 'Intellect', end: 'Endurance', cha: 'Charisma' };
 
@@ -67,7 +66,7 @@ export function openCitizen(store, citizenId, opts = {}) {
           refresh();
         },
       },
-      c.pinned ? '★' : '☆'
+      emblem('star', 26)
     );
   }
 
@@ -274,20 +273,10 @@ export function openCitizen(store, citizenId, opts = {}) {
 const pct = (x) => `${Math.round(x * 100)}%`;
 
 function header(state, c, pin) {
-  // Imported art if somebody has drawn this citizen, otherwise the same face
-  // the roster shows.
-  const drawn = citizenArt(c, state);
-  let figure;
-  if (drawn) {
-    figure = artImage(drawn, fullName(c));
-    figure.className = 'portrait-lg portrait-art';
-  } else {
-    figure = face(c, state);
-  }
   const dead = c.status === 'dead';
   return el(
     'div.card-head',
-    figure,
+    face(c, state, 'portrait-lg'),
     el(
       'div.card-head-main',
       el('div.card-name', fullName(c)),

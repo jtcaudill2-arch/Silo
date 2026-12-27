@@ -11,7 +11,7 @@
     "test": "node test/all.mjs",
     "playthrough": "node tools/playthrough.mjs",
     "precache": "node tools/gen-precache.mjs",
-    "assets": "node tools/gen-atlas.mjs && node tools/gen-icons.mjs && node tools/gen-precache.mjs",
+    "assets": "node tools/gen-icons.mjs && node tools/gen-precache.mjs",
     "test:sim": "node test/all.mjs --group=sim",
     "test:browser": "node test/all.mjs --group=browser"
   },

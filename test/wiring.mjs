@@ -82,9 +82,8 @@ import { CRISIS_LIST, CRISES } from '../src/data/events.js';
 import { drawCitizens, citizensInView, deathMarks, deathMarkAt } from '../src/render/citizens.js';
 import { isLit } from '../src/render/lit.js';
 import { stairLeft } from '../src/render/floors.js';
-import { drawCitizen as drawCitizenArt, W as CW, H as CH } from '../tools/art/citizens.mjs';
-import { PAL } from '../tools/art/lib.mjs';
-import { citizenRole } from '../src/render/sprites.js';
+import { citizenRole } from '../src/render/roles.js';
+import { adopt as adoptArt } from '../src/render/art.js';
 import { FLOOR_H, SLOT_W } from '../src/render/canvas.js';
 import { BAL, TIME } from '../src/config/balance.js';
 
@@ -93,6 +92,7 @@ const fail = (m) => failures.push(m);
 const ok = (m) => console.log(`  ✓ ${m}`);
 
 registerCoreReducers();
+adoptArt(JSON.parse(readSource('../assets/art.json'))); // so people stand where the rooms have places for them
 
 /** What the game really charges for `type` at `width` slots, by doing it. */
 function measuredBuild(type, width) {
@@ -1252,36 +1252,6 @@ function attacksFrom(s, silo, days = 60) {
   else ok(`occupation costs Order and scales: ${said}`);
 }
 
-// ---- 17. every room the game has, the art tool knows about ------------------
-//
-// `heat_exchange` was added to the game and never to `tools/art/rooms.mjs`,
-// so the atlas carried 28 frames for 29 room types and the Heat Exchange fell
-// through to the procedural tile everywhere it appeared. Nothing failed —
-// that fallback is deliberate and works — which is exactly why it went
-// unnoticed for as long as it did.
-//
-// Checked against the source rather than against a copy of the list, so
-// adding a room to data/rooms.js and forgetting the art is a red suite rather
-// than a quiet downgrade.
-{
-  const art = readSource('../tools/art/rooms.mjs');
-  const ids = art.match(/export const ROOM_IDS = \[([\s\S]*?)\];/);
-  if (!ids) {
-    fail('could not find ROOM_IDS in tools/art/rooms.mjs — this check has gone stale');
-  } else {
-    const drawn = new Set([...ids[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]));
-    const missing = ROOM_LIST.map((r) => r.id).filter((id) => !drawn.has(id));
-    const extra = [...drawn].filter((id) => !ROOM_LIST.some((r) => r.id === id));
-    if (missing.length) {
-      fail(`the art tool has no drawing for ${missing.join(', ')} — those rooms fall back to the procedural tile`);
-    } else if (extra.length) {
-      fail(`the art tool draws ${extra.join(', ')}, which are not room types any more`);
-    } else {
-      ok(`all ${ROOM_LIST.length} room types have art in the atlas`);
-    }
-  }
-}
-
 // ---- 7. migrations write what they promise ----------------------------------
 {
   const s = createNewGame({ seed: 9, now: 1 });
@@ -2001,17 +1971,12 @@ function attacksFrom(s, silo, days = 60) {
   }
 
   // A viewport the shape of a phone: 21 floors tall, parked at the top.
-  const drawnAt = new Set();
-  const ctx = {
-    set fillStyle(_v) {}, get fillStyle() { return ''; },
-    fillRect(x, y) { drawnAt.add(Math.floor(y / FLOOR_H) + 1); },
-  };
   const cam = {
-    camY: -20, time: 1000, drawn: 0, spriteBudget: 400,
-    viewWorldH: () => 838,
+    camY: -20, time: 1000, drawn: 0,
+    viewWorldH: () => 21 * FLOOR_H,
     visibleFloorRange: () => ({ from: 1, to: 22 }),
   };
-  drawCitizens(ctx, s, cam);
+  const drawnAt = new Set(citizensInView(s, cam).map((p) => Math.floor(p.y / FLOOR_H) + 1));
 
   const missed = [...staffed].filter((f) => f <= 22 && !drawnAt.has(f));
   if (!staffed.size) {
@@ -2037,22 +2002,8 @@ function attacksFrom(s, silo, days = 60) {
     }
     return hi > lo ? { lo, hi } : null;
   };
-  // Off `citizensInView` rather than off `fillRect`, for two reasons that the
-  // first version got wrong in both directions.
-  //
-  // It counted rectangles and reported them as people: `drawOne` draws a body
-  // and a head at the same x, so one citizen in the rock read as two, and a
-  // skull marker would have read as three. And excluding somebody on the stair
-  // — which it has to, since the shaft is not rock and a floor whose rooms all
-  // sit to one side has a built span that does not contain it — meant guessing
-  // from geometry, which citizens.js documents as unreliable in as many words:
-  // "a test that guessed from geometry read one room citizen a frame as being
-  // on the steps". The sprite carries `stair` for exactly this.
-  //
-  // Positions come from the same call `drawCitizens` draws from, and it draws a
-  // body at `Math.round(x)` — the six-pixel offset is in the atlas path, which
-  // never runs here because wiring.mjs loads no atlas — so the x is the same
-  // number either way, and the drawing step is checked separately below.
+  // Off the list drawCitizens draws from; test/art.mjs checks that it draws
+  // them where the list says. Somebody on the stair is not on a floor.
   const strays = new Map();
   cam.drawn = 0;
   for (const p of citizensInView(s, cam)) {
@@ -2063,89 +2014,6 @@ function attacksFrom(s, silo, days = 60) {
       strays.set(p.c.id, { floorN, x: p.x });
     }
   }
-  // And that the drawing step puts each person where the list says *they* are.
-  //
-  // Reading `citizensInView` is what lets the check above tell a traveller from
-  // somebody in the rock, and on its own it stops covering the step that
-  // actually paints: moving `drawOne`'s rectangles 200px sideways passed the
-  // entire suite. So both — the list decides who is where, and this decides
-  // that what was painted matches it.
-  //
-  // Paired by index rather than by nearness, because "near *somebody*" is not
-  // the claim: rotating every sprite onto a neighbour's mark on the same floor
-  // satisfies it and is exactly as broken. `drawCitizens` walks the same list
-  // in order, two rectangles a person from `drawOne` and three a skull from
-  // `drawSkullFallback`, so the pairing is exact and the count is an assertion
-  // in its own right.
-  const range = cam.visibleFloorRange();
-
-  // A death on a floor in view, so the skull half of the pairing is live.
-  // Without one this fixture has no marks at all and the three rectangles
-  // `drawSkullFallback` paints are asserted about nothing — the count reads
-  // "0 marks" and every claim about them is vacuously true. Against the
-  // camera's own range rather than a literal, or a narrower viewport buries the
-  // victim off screen and puts the vacuity straight back.
-  let noVictim = false;
-  {
-    const onScreen = s.citizenIds
-      .map((id) => s.citizens[id])
-      .find((c) => {
-        const f = c && c.status !== 'dead' && c.job ? s.silo.rooms[c.job.roomId]?.floor : null;
-        return f != null && f >= range.from && f <= range.to;
-      });
-    if (!onScreen) noVictim = true;
-    else store.dispatch({ type: 'CITIZEN_DIE', id: onScreen.id, cause: 'a test', text: 'a test death' });
-  }
-
-  cam.drawn = 0;
-  const people = citizensInView(s, cam);
-  const marks = deathMarks(s, range.from, range.to);
-  const painted = [];
-  const ctx2 = {
-    set fillStyle(_v) {}, get fillStyle() { return ''; },
-    fillRect(x, y) { painted.push({ x, y }); },
-  };
-  cam.drawn = 0;
-  drawCitizens(ctx2, s, cam);
-
-  // x *and* y. Pinning only x let every rectangle slide fifteen pixels up the
-  // screen with the suite still green, which is a silo of people standing in
-  // the ceiling.
-  //
-  // `drawOne` paints a body three to five tall from a rounded x, and the head
-  // exactly two above it; `drawSkullFallback` paints three rectangles at fixed
-  // offsets. Checking one of the skull's three was enough to let the two eyes
-  // be painted two hundred pixels away.
-  const misplaced = [];
-  const wanted = people.length * 2 + marks.length * 3;
-  const miscounted = painted.length !== wanted
-    ? `${painted.length} rectangles for ${people.length} people and ${marks.length} marks, ` +
-      `which should be ${wanted}`
-    : null;
-  if (!miscounted) {
-    people.forEach((p, i) => {
-      const body = painted[2 * i];
-      const head = painted[2 * i + 1];
-      const wx = Math.round(p.x);
-      if (body.x !== wx || head.x !== wx) {
-        const wrong = body.x !== wx ? `body at x${body.x}` : `head at x${head.x}`;
-        misplaced.push(`${p.c.id} has its ${wrong}, listed at x${wx}`);
-      } else if (body.y < p.y - 5 || body.y > p.y - 3 || head.y !== body.y - 2) {
-        misplaced.push(`${p.c.id} painted at y${body.y} with a head at ${head.y}, standing at ${p.y}`);
-      }
-    });
-    marks.forEach((m, i) => {
-      const mx = Math.round(m.x);
-      const want = [{ x: mx - 3, y: m.y - 12 }, { x: mx - 2, y: m.y - 11 }, { x: mx, y: m.y - 11 }];
-      want.forEach((w, k) => {
-        const r = painted[people.length * 2 + i * 3 + k];
-        if (r.x !== w.x || r.y !== w.y) {
-          misplaced.push(`a death mark rectangle at ${r.x},${r.y} where ${w.x},${w.y} belongs`);
-        }
-      });
-    });
-  }
-
   if (strays.size) {
     const first = [...strays.values()][0];
     fail(
@@ -2153,37 +2021,7 @@ function attacksFrom(s, silo, days = 60) {
       `(e.g. floor ${first.floorN} at x ${Math.round(first.x)}) — standing in unexcavated rock`
     );
   }
-  if (miscounted) {
-    fail(`${miscounted} — the draw step and the list it draws from disagree about who is on screen`);
-  } else if (misplaced.length) {
-    fail(`${misplaced.length} of ${painted.length} rectangles were painted somewhere other than ` +
-      `where the list puts that person (${misplaced.slice(0, 2).join('; ')}) — the draw step and ` +
-      'the list it draws from disagree');
-  }
-  // The outcome, not the candidate. Finding somebody to bury is not the same as
-  // a mark being drawn, and neither is the silo having people in it: without
-  // this the section can print "all 0 rectangles land on the 0 people and 0
-  // marks they belong to" and call it a pass.
-  //
-  // Worded as what is missing rather than as "fixture problem", because these
-  // are the section's own subject and not its scaffolding: an empty
-  // `citizensInView` is the silo-drawn-empty bug this section's header is
-  // about, and calling that a fixture fault points the next reader at the wrong
-  // file. Only the burial is scaffolding, and it is consulted last — a mark
-  // from an earlier death can be in range with no living jobbed citizen left on
-  // screen, and that is a paired, asserted skull rather than a broken fixture.
-  const vacuous = !people.length
-    ? 'no people were drawn at all, so nothing about where they are drawn means anything'
-    : !marks.length
-      ? (noVictim
-        ? 'the fixture found nobody on a visible floor to bury, so the skull is unchecked'
-        : 'somebody died on a visible floor and no death mark was drawn')
-      : null;
-  if (vacuous) fail(vacuous);
-  if (!strays.size && !misplaced.length && !miscounted && !vacuous) {
-    ok(`nobody is drawn outside the built part of their floor, and all ${painted.length} ` +
-      `rectangles land on the ${people.length} people and ${marks.length} marks they belong to`);
-  }
+  if (!strays.size) ok('nobody is drawn outside the built part of their floor');
 }
 
 // ---- 29. the shirt says whether somebody is working -------------------------
@@ -2199,12 +2037,10 @@ function attacksFrom(s, silo, days = 60) {
   const adult = s.citizenIds.map((i) => s.citizens[i]).find((c) => c.age >= 25 && c.age < 60);
   if (!adult) fail('no working-age adult in the fixture');
   else {
-    adult._jobSkill = 'farming';
-
     adult.status = 'working';
-    const onShift = citizenRole(adult);
+    const onShift = citizenRole(adult, 'farming');
     adult.status = 'idle';
-    const offShift = citizenRole(adult);
+    const offShift = citizenRole(adult, 'farming');
 
     if (onShift === offShift) {
       fail(`the same person reads as "${onShift}" both at a post and off shift — the shirt says nothing`);
@@ -2218,8 +2054,7 @@ function attacksFrom(s, silo, days = 60) {
 
     // Off shift is one colour for everybody, whatever job they hold — that is
     // what makes "coloured means working" a rule rather than a tendency.
-    adult._jobSkill = 'mechanics';
-    if (citizenRole(adult) !== 'resident') {
+    if (citizenRole(adult, 'mechanics') !== 'resident') {
       fail('a mechanic off shift drew as something other than the shared off-shift role');
     }
 
@@ -2232,116 +2067,6 @@ function attacksFrom(s, silo, days = 60) {
     adult.status = 'expedition';
     if (citizenRole(adult) !== 'hazmat') fail('a citizen on an expedition did not draw in a suit');
     else ok('and condition still outranks it: sickness and the surface both win');
-  }
-}
-
-// ---- 30. every figure the renderer asks for exists in the atlas -------------
-//
-// `citizenRole` returning a name the art does not bake is a 404 and a citizen
-// who renders as nothing. This is the same guard §17 gives rooms, for people —
-// and it is checked against the art source rather than a copy of the list, so
-// adding a role to one side and not the other is a red suite.
-{
-  const src = readSource('../tools/art/citizens.mjs');
-  const m = src.match(/export const ROLES = \[([\s\S]*?)\];/);
-  if (!m) {
-    fail('could not find ROLES in tools/art/citizens.mjs — this check has gone stale');
-  } else {
-    const drawn = new Set([...m[1].matchAll(/'([a-z_]+)'/g)].map((x) => x[1]));
-    // Every branch citizenRole can take, driven through it rather than copied.
-    const asked = new Set();
-    const probe = (patch) => {
-      const c = {
-        id: 1, age: 30, status: 'idle', radiation: 0, squadId: null,
-        skills: {}, traits: [], ...patch,
-      };
-      asked.add(citizenRole(c));
-    };
-    probe({ radiation: BAL.citizens.radiation.sicknessThreshold + 1 });
-    probe({ status: 'expedition' });
-    probe({ age: 5 });
-    probe({ age: 90 });
-    probe({ status: 'working', squadId: 3 });
-    for (const skill of ['farming', 'mechanics', 'engineering', 'medicine', 'admin', 'combat']) {
-      probe({ status: 'working', _jobSkill: skill });
-    }
-    probe({ status: 'working' });
-    probe({});
-
-    const missing = [...asked].filter((r) => !drawn.has(r));
-    if (missing.length) {
-      fail(`citizenRole() can return ${missing.join(', ')}, which the art tool does not draw — those citizens render as nothing`);
-    } else {
-      ok(`every one of the ${asked.size} figures the renderer asks for is drawn by the art tool`);
-    }
-  }
-}
-
-// ---- 31. everyone off shift wears the same colour --------------------------
-//
-// The rule the cross-section is read by: coloured means at a post, grey means
-// not. `citizenRole` only reaches 'child' and 'elder' after the shift check,
-// so they are off-shift roles by construction — and they were painted in the
-// working denim. That was the largest share of the error, not a corner of it:
-// measured on a day-220 silo, 53 of the 93 people inside were children, so
-// most of the "not working" population wore the colour that means working.
-//
-// Checked against the pixels the art tool actually bakes, because this is a
-// claim about colour and nothing else can confirm it.
-{
-  const px = (role) => {
-    const cap = { w: CW, h: CH, px: new Array(CW * CH).fill(null),
-      set(x, y, c) { if (c && x >= 0 && y >= 0 && x < CW && y < CH) this.px[y * CW + x] = c; } };
-    drawCitizenArt(cap, { action: 'idle', frame: 0, role, seed: 'same' });
-    const seen = new Map();
-    for (const c of cap.px) if (c) { const k = c.join(','); seen.set(k, (seen.get(k) || 0) + 1); }
-    return seen;
-  };
-  // Every coloured pixel on the figure, not just the commonest one.
-  //
-  // The first version of this took the single most-common non-ink colour as
-  // "the suit". That reads the *lit* tone, and a suit is three tones — so a
-  // mutation that put `c.suit` back to denim and left `suitLit`/`suitDark`
-  // alone changed nothing it looked at and passed. A partial revert is
-  // exactly the shape this is meant to catch.
-  //
-  // Dark pixels are skipped because boots and the keyline are near-black and
-  // slightly blue whatever the coveralls are. Skin cannot be filtered by hue:
-  // `skinShade` is (196,161,129) and the mechanic's coverall is (160,112,42),
-  // which are the same warm family, so a filter wide enough to drop the face
-  // drops the one working colour closest to it. The face contributes one or
-  // two pixels at this size, so the comparison below is a ratio rather than a
-  // threshold of zero — a suit is three tones over about thirty pixels, and
-  // reverting even one of them clears it by a wide margin.
-  const saturatedPixels = (role) => {
-    let n = 0;
-    for (const [k, count] of px(role)) {
-      const [r, g, b] = k.split(',').map(Number);
-      if (r > 200) continue;                       // skin
-      if (Math.max(r, g, b) < 60) continue;        // boots, hair, keyline
-      if (Math.max(r, g, b) - Math.min(r, g, b) >= 18) n += count;
-    }
-    return n;
-  };
-
-  const offShift = ['resident', 'child', 'elder'];
-  const FACE = 3; // what a head contributes, and the most cloth may not exceed
-  const worst = Math.max(...offShift.map(saturatedPixels));
-  const wrong = offShift.filter((r) => saturatedPixels(r) > FACE);
-  const crew = saturatedPixels('base');
-
-  if (wrong.length) {
-    fail(
-      `${wrong.map((r) => `${r} (${saturatedPixels(r)}px)`).join(', ')} carry coloured cloth — ` +
-      'they can only be reached off shift, so they read as crew when they are not'
-    );
-  } else if (!(crew >= worst * 4)) {
-    fail(
-      `a working figure carries ${crew} coloured pixels against ${worst} on an off-shift one — ` +
-      'that is not a difference anybody can see across a floor'
-    );
-  } else {
-    ok(`the crew wear colour and nobody else does: ${crew} coloured pixels working against ${worst} off shift`);
   }
 }
 
@@ -2400,51 +2125,7 @@ function attacksFrom(s, silo, days = 60) {
   resting.status = wasStatus;
 }
 
-// ---- 33. no two jobs on screen are the same colour --------------------------
-//
-// The point of colouring the crew is telling them apart, and militia failed
-// it: as dark denim a soldier sat 23 from `base` and 18 from `resident` on the
-// mean of their torso, which is to say a fighter was harder to distinguish
-// from somebody off shift than an ordinary worker was.
-//
-// Measured on the cloth rather than the whole figure. Sampling the torso block
-// alone is not enough either — the militia's plates and the mechanic's belt
-// cover most of it, so a mean over that region compares *cues* and reported
-// those two as 22 apart while the eye reads maroon against gold. The suit
-// tones are read from the source instead, which is the thing being chosen.
-{
-  const src = readSource('../tools/art/citizens.mjs');
-  // `case 'role':` ... `c.suit = tone('name', ...)` — the family each role
-  // dresses in, which is the decision this section is about.
-  const family = {};
-  for (const m of src.matchAll(/case '(\w+)':[\s\S]{0,900}?c\.suit = tone\('(\w+)'/g)) {
-    family[m[1]] = m[2];
-  }
-  family.base = (src.match(/\n    suit: tone\('(\w+)'/) || [])[1];
-
-  const crew = ['base', 'farmer', 'mechanic', 'medic', 'deputy', 'militia'];
-  const known = crew.filter((r) => family[r]);
-  if (known.length < 4) {
-    fail(`could not read the suit family for ${crew.filter((r) => !family[r]).join(', ')} — this check has gone stale`);
-  } else {
-    // medic is the exception and says so in its own comment: the coat is bone
-    // and the jumpsuit under it stays denim, because the coat is what is seen.
-    const wearing = known.filter((r) => r !== 'medic').map((r) => `${r}:${family[r]}`);
-    const families = wearing.map((w) => w.split(':')[1]);
-    const dupes = families.filter((f, i) => families.indexOf(f) !== i);
-    if (dupes.length) {
-      fail(`${wearing.join(', ')} — ${[...new Set(dupes)].join(', ')} is worn by more than one job on screen`);
-    } else {
-      ok(`every job on screen wears its own colour: ${wearing.join(', ')}`);
-    }
-    // And none of them wears the off-shift grey, which would make that job
-    // invisible against the population it is supposed to stand out from.
-    const greyed = known.filter((r) => family[r] === 'steel');
-    if (greyed.length) fail(`${greyed.join(', ')} wear the off-shift grey, so they read as nobody working`);
-  }
-}
-
-// ---- 34. every animation the atlas bakes is one the game can reach ---------
+// ---- 34. everything people have been drawn doing is something they do ------
 //
 // Before this section, three of five were not. Measured over a 200-day
 // campaign the renderer only ever asked for `work` and `walk`: `idle` was
@@ -2469,7 +2150,7 @@ function attacksFrom(s, silo, days = 60) {
   }
 
   const cam = {
-    camY: -20, time: 0, drawn: 0, spriteBudget: 400,
+    camY: -20, time: 0, drawn: 0,
     viewWorldH: () => 838, visibleFloorRange: () => ({ from: 1, to: 22 }),
   };
   const seen = new Set();
@@ -2496,8 +2177,7 @@ function attacksFrom(s, silo, days = 60) {
   const unreachable = baked.filter((a) => !seen.has(a));
   if (unreachable.length) {
     fail(
-      `the atlas bakes ${unreachable.join(', ')} and no state of the game asks for ${unreachable.length === 1 ? 'it' : 'them'} — ` +
-      `${unreachable.length * 11 * 4} frames of art nobody can see`
+      `people are drawn doing ${unreachable.join(', ')} and no state of the game asks for ${unreachable.length === 1 ? 'it' : 'them'}`
     );
   } else {
     ok(`all ${baked.length} animations are reachable in play: ${[...seen].sort().join(', ')}`);
@@ -4617,78 +4297,6 @@ function attacksFrom(s, silo, days = 60) {
   }
 }
 
-// ---- 58. the interface and the world use one palette ------------------------
-//
-// The sprites are generated against a strict palette in `tools/art/lib.mjs`
-// and every art self-test checks each pixel against it. The stylesheet had its
-// own copy of the same colours, hand-maintained, with nothing anywhere
-// checking that the two still agreed — so a sodium button being the same amber
-// as a lit window in the silo was true by care rather than by construction,
-// and would have stopped being true the first time either side was edited.
-//
-// Two claims: every colour in *every* stylesheet is a palette colour, and the
-// tokens that name palette entries carry that entry's exact value.
-//
-// (a) runs over each stylesheet the page loads, not just the big one. A second
-// stylesheet is exactly where an off-palette colour gets in: it is written in
-// one sitting, by somebody looking at a screen rather than at the palette, and
-// nothing about it is obviously covered by a check named after styles.css.
-{
-  const SHEETS = ['../src/ui/styles.css', '../src/ui/title.css', '../src/ui/tutorial.css'];
-  const hexOf = (c) => '#' + c.map((x) => x.toString(16).padStart(2, '0')).join('');
-  const allowed = new Set(Object.values(PAL).map(hexOf));
-  const problems = [];
-
-  // (a) No off-palette colour literals anywhere in any of them.
-  for (const sheet of SHEETS) {
-    let css;
-    try {
-      css = readSource(sheet);
-    } catch {
-      problems.push(`${sheet.replace('../', '')} is missing`);
-      continue;
-    }
-    const where = sheet.split('/').pop();
-    for (const m of css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
-      const h = m[0].toLowerCase();
-      const full = h.length === 4 ? `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}` : h.slice(0, 7);
-      if (!allowed.has(full)) problems.push(`${where}: ${m[0]} is not in the art palette`);
-    }
-    // rgb()/rgba() triples too, except pure black — scrims, drop shadows and
-    // the stencils behind `mask-image` are an absence of light rather than a
-    // colour, and the art has no entry for "transparent dark". The mask case
-    // is the clearest of the three: nothing there is ever painted, the black
-    // IS the alpha channel, and a palette entry in its place would mean the
-    // same thing while looking like a decision.
-    for (const m of css.matchAll(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/g)) {
-      const rgb = [+m[1], +m[2], +m[3]];
-      if (rgb[0] === 0 && rgb[1] === 0 && rgb[2] === 0) continue;
-      if (!allowed.has(hexOf(rgb))) problems.push(`${where}: ${m[0]}) is not in the art palette`);
-    }
-  }
-
-  const css = readSource('../src/ui/styles.css');
-
-  // (b) The named tokens still carry the palette's own values.
-  const TOKENS = {
-    '--concrete-deeper': 'deeper', '--concrete-deep': 'deep', '--concrete': 'concrete',
-    '--concrete-lit': 'lit', '--sodium': 'sodium', '--verdigris': 'verdigris',
-    '--rust': 'rust', '--toxin': 'toxin', '--bone': 'bone',
-    '--ink': 'ink', '--steel-dark': 'steelDark', '--steel': 'steel', '--steel-lit': 'steelLit',
-  };
-  for (const [token, key] of Object.entries(TOKENS)) {
-    const m = css.match(new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`));
-    if (!m) { problems.push(`${token} is not defined in the stylesheet`); continue; }
-    const want = hexOf(PAL[key]);
-    if (m[1].toLowerCase() !== want) {
-      problems.push(`${token} is ${m[1]} but PAL.${key} is ${want} — the UI and the art have drifted`);
-    }
-  }
-
-  if (problems.length) fail(problems.slice(0, 6).join('; ') + (problems.length > 6 ? ` (+${problems.length - 6} more)` : ''));
-  else ok(`the interface draws from the art's own palette: ${Object.keys(TOKENS).length} tokens matched to PAL, no off-palette colour in any of the ${SHEETS.length} stylesheets`);
-}
-
 // ---- 59. the game says how big it is, correctly -----------------------------
 //
 // The silo became 144 floors and six user-facing strings went on saying
@@ -4742,10 +4350,8 @@ function attacksFrom(s, silo, days = 60) {
 
 // ---- 60. the interface moves like a machine --------------------------------
 //
-// Three things move now: the nav and resource glyphs idle, panels slide in,
-// and a counter rolls to its new value rather than cutting to it. The first
-// is covered by `tools/art/ui.mjs`'s own loop-distinctness gate. These are the
-// other two, and the counter is the one worth testing because it is the only
+// Two things move: panels slide in, and a counter rolls to its new value
+// rather than cutting to it. The counter is the one worth testing because it is the only
 // one with arithmetic in it — a roll that does not converge is a number that
 // never tells the truth, which is worse than one that snaps.
 {
@@ -5250,8 +4856,8 @@ function attacksFrom(s, silo, days = 60) {
 // ---- 65. the silo is a place where people work, not stand -------------------
 //
 // `citizens.js` read `still = onDuty(c) ? !!room : …`, so anybody with a post
-// was pinned to a mark and never moved a pixel. Six frames of walk cycle sit in
-// the atlas and they were drawn for off-duty people and for nobody else — a
+// was pinned to a mark and never moved a pixel. A walk was drawn for them,
+// and it was used for off-duty people and for nobody else — a
 // silo at full employment rendered as rows of figures standing to attention,
 // which is the one thing a working silo is not.
 //
@@ -5312,7 +4918,7 @@ function attacksFrom(s, silo, days = 60) {
   }
 
   const cam = {
-    camY: -20, time: 0, drawn: 0, spriteBudget: 400,
+    camY: -20, time: 0, drawn: 0,
     viewWorldH: () => 838, visibleFloorRange: () => ({ from: 1, to: 22 }),
   };
   // `cam.time` is milliseconds; sampling it in seconds looks like a frozen
@@ -5404,7 +5010,7 @@ function attacksFrom(s, silo, days = 60) {
     fail('no working citizens were drawn at all, so this measures nothing');
   } else if (stuck > live.n * 0.2) {
     fail(`${stuck} of ${live.n} people at posts never moved over a simulated minute — the walk ` +
-      'cycle in the atlas is drawn for off-duty people and nobody else');
+      'cycle is drawn for off-duty people and nobody else');
   } else if (median < 10) {
     fail(`people at posts shift a median of ${median.toFixed(1)}px, which is a twitch rather ` +
       'than a shift being worked');
@@ -5499,7 +5105,7 @@ const ERRAND_ROOM = {
       .filter((c) => c && !c.job && c.status !== 'dead' && c.status !== 'expedition');
 
     const cam = {
-      camY: -20, time: 0, drawn: 0, spriteBudget: 400,
+      camY: -20, time: 0, drawn: 0,
       viewWorldH: () => 838, visibleFloorRange: () => ({ from: 1, to: 22 }),
     };
     // Reduced motion returns the lane's home position with no drift and no
@@ -5543,7 +5149,7 @@ const ERRAND_ROOM = {
       // somebody else has to share the floor with them.
       const y = whileIn.get(who.id)?.y;
       const near = [...whileIn].filter(
-        ([id, p]) => id !== who.id && whileOut.has(id) && p.y === y
+        ([id, p]) => id !== who.id && whileOut.has(id) && Math.abs(p.y - y) < 12 // seats differ a little in depth
       );
       if (!whileIn.has(who.id)) broken.push(`${what}: ${who.id} is never drawn even when present`);
       else if (!near.length) broken.push(`${what}: ${who.id} has no neighbour to be moved`);
@@ -5678,7 +5284,7 @@ const ERRAND_ROOM = {
     for (let i = 0; i < 3; i++) store.dispatchAll(autopilot(s));
   }
   const cam = {
-    camY: -20, time: 0, drawn: 0, spriteBudget: 400,
+    camY: -20, time: 0, drawn: 0,
     viewWorldH: () => 838, visibleFloorRange: () => ({ from: 1, to: 22 }),
   };
   const L = stairLeft();
@@ -6334,7 +5940,7 @@ const ERRAND_ROOM = {
     // A survivor with no post is back on watch, not standing about. The squad
     // is set back to 'garrison' four lines above this in the same reducer, and
     // watch is `training` — the status enlisting gives them and the one
-    // `sprites.js:onDuty` reads to draw the silo's guard as guards.
+    // `roles.js:onDuty` reads to draw the silo's guard as guards.
     const spare = s.citizenIds
       .map((id) => s.citizens[id])
       .find((c) => c && !c.job && c.status !== 'dead' && c.id !== worker.id);
@@ -7148,7 +6754,7 @@ const ERRAND_ROOM = {
   game.runDays(3);
 
   const cam = {
-    camY: -20, time: 0, drawn: 0, spriteBudget: 600,
+    camY: -20, time: 0, drawn: 0,
     viewWorldH: () => 900, visibleFloorRange: () => ({ from: 1, to: BAL.silo.startExcavatedFloors + 4 }),
   };
   let dark = 0;
@@ -7550,7 +7156,7 @@ function lightThePlant(store) {
   return false;
 }
 
-/** Working or standing watch — the same line economy.js and sprites.js draw. */
+/** Working or standing watch — the same line economy.js and roles.js draw. */
 function onDutyStatus(c) {
   return c.status === 'working' || c.status === 'training';
 }

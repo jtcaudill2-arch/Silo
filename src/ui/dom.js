@@ -6,6 +6,9 @@
  * write, and it removes an entire category of stale-view bug.
  */
 
+import { BAL } from '../config/balance.js';
+import { icon } from './icons.js';
+
 /** el('div.row.tappable', {onclick}, children...) */
 export function el(spec, props, ...children) {
   const [tagPart, ...classes] = String(spec).split('.');
@@ -44,6 +47,94 @@ export function append(node, children) {
 export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
   return node;
+}
+
+// -------------------------------------------------------------- pictures --
+
+const inked = new Set(); // names that already have a rule
+let ink = null;
+
+/**
+ * One of the set in icons.js, for a menu. Each is written into the page once,
+ * as the background of a class, so a copy is a single empty node: a panel full
+ * of them is cheap to build twice a second. `shows` is what `same` reads.
+ */
+export function emblem(name, size = 24, cls = '') {
+  const s = el(`i.icon.i-${name}`);
+  if (!document.createElementNS) return s; // no page to draw on
+  if (!inked.has(name)) {
+    inked.add(name);
+    ink ||= document.head.appendChild(document.createElement('style'));
+    const art = icon(name, { size: 144 });
+    art.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    // One rule at a time: adding text would make the browser read every icon again.
+    ink.sheet.insertRule(`.i-${name}{background-image:url("data:image/svg+xml,${encodeURIComponent(art.outerHTML)}")}`, ink.sheet.cssRules.length);
+  }
+  if (cls) s.className += ` ${cls}`;
+  s.style.width = `${size}px`;
+  s.style.height = `${size}px`;
+  s.setAttribute('aria-hidden', 'true');
+  s.dataset.shows = `${name} ${size} ${cls}`;
+  return s;
+}
+
+const drawn = new Map(); // key -> pictures already painted, to be hung again; most recently used last
+let sweeping = false;
+const canvases = (a) => (a.width ? [a] : [...a.querySelectorAll('canvas')]);
+const bytes = (a) => canvases(a).reduce((n, c) => n + c.width * c.height * 4, 0);
+
+/** Let go of the oldest pictures nobody is looking at, once there are more than a phone wants to hold. */
+function sweep() {
+  sweeping = false;
+  let held = 0;
+  for (const had of drawn.values()) for (const a of had) held += bytes(a);
+  for (const [key, had] of drawn) {
+    if (held <= BAL.render.menuPictureBytes) return;
+    if (had.some((a) => a.isConnected)) continue;
+    for (const a of had) { held -= bytes(a); for (const c of canvases(a)) c.width = c.height = 0; }
+    drawn.delete(key);
+  }
+}
+
+/**
+ * A place for a picture that is dear to draw. Panels are built twice a second
+ * and mostly thrown away, so nothing is painted until the place is on the page,
+ * and a picture that has come off the page is used again. The key must name
+ * everything the picture shows; `make()` returns the node.
+ */
+export function framed(key, cls, make) {
+  const node = el('span' + (cls ? '.' + cls : ''));
+  node.dataset.shows = key;
+  queueMicrotask(() => {
+    if (!node.isConnected) return;
+    const had = drawn.get(key) || [];
+    let art = had.find((a) => !a.isConnected && !canvases(a).some((c) => c.dataset.part));
+    if (!art) {
+      art = make();
+      if (!art) return;
+      had.push(art);
+    }
+    drawn.delete(key);
+    drawn.set(key, had);
+    if (!sweeping) { sweeping = true; setTimeout(sweep, 0); } // after everything on this panel is hung
+    node.replaceChildren(art);
+  });
+  return node;
+}
+
+/**
+ * Do two trees show the same thing? As isEqualNode, but a picture is compared
+ * by what it is of, because a framed one is not there until it is hung.
+ */
+export function same(a, b) {
+  if (a.nodeName !== b.nodeName) return false;
+  if (a.nodeType === 3) return a.data === b.data;
+  const shows = a.dataset?.shows;
+  if (shows !== undefined && shows === b.dataset.shows) return a.getAttribute('class') === b.getAttribute('class');
+  if (a.attributes.length !== b.attributes.length || a.childNodes.length !== b.childNodes.length) return false;
+  for (const { name, value } of a.attributes) if (b.getAttribute(name) !== value) return false;
+  for (let x = a.firstChild, y = b.firstChild; x; x = x.nextSibling, y = y.nextSibling) if (!same(x, y)) return false;
+  return true;
 }
 
 export function $(sel, root = document) {
@@ -125,7 +216,7 @@ export function row(opts) {
     { onclick: opts.onclick, type: opts.onclick ? 'button' : undefined, class: opts.class },
     el('div.row-main', el('div.row-title', opts.title), opts.sub ? el('div.row-sub', opts.sub) : null),
     opts.value !== undefined ? el('div.row-value', opts.value) : null,
-    opts.onclick ? el('div.row-chevron', '›') : null
+    opts.onclick ? el('div.row-chevron', emblem('chevron', 16)) : null
   );
   return node;
 }

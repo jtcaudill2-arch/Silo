@@ -20,7 +20,7 @@ import { inRange, sweepBand, playerPower, league } from '../../sim/world.js';
 import { attackOn, enemies, placeOf } from '../../sim/rivals.js';
 import { open as openQuestions } from '../../sim/decisions.js';
 import { lockReason } from '../../sim/unlocks.js';
-import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
+import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise, emblem } from '../dom.js';
 
 let tab = 'league';
 
@@ -38,7 +38,6 @@ export const radioPanel = {
   id: 'radio',
   title: 'World',
   nav: 'World',
-  glyph: '((•))',
   subtitle: (s) => {
     const known = Object.values(s.world.silos).filter((x) => x.known).length;
     return `${known}/19 known`;
@@ -304,7 +303,7 @@ function openSilo(state, shell, silo, at = null) {
       body.appendChild(
         el(
           'div.conquest-stage' + (done ? '.done' : current ? '.current' : ''),
-          el('div.conquest-name', `${stage.name}${done ? ' ✓' : ''}`),
+          el('div.conquest-name', stage.name, done ? emblem('check', 16) : null),
           el('div.conquest-desc', stage.desc),
           current && !check.ok ? el('div.conquest-why', check.reason) : null
         )

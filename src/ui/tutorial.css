@@ -1,40 +1,18 @@
-/* ============================================================================
-   tutorial.css — the guided first session.
+/* tutorial.css: the guided first session. A ring round the control being
+   pointed at, and a paper note with one sentence about it.
 
-   Two objects: a cut-out that rings the control being pointed at, and a card
-   carrying one sentence about it. Both are sodium amber, like every other
-   piece of emphasis in this game — toxin green means the thing on screen is
-   irradiated, and a tutorial that borrowed it would be lying.
-
-   Nothing in here takes a pointer event except the Skip button. The whole
-   point of the guide is that the player completes each step on the real
-   control, so the overlay must not sit between them and it.
-   ========================================================================= */
+   Nothing here takes a tap except Skip: each step is done on the real control. */
 
 #tutorial-root {
-  position: fixed;
-  inset: 0;
-  /* Above the panel host (20), the placing bar and dialogs (60), and below the
-     toast rail (70) and the full-screen reports (80) — both of which are
-     things the player has to read past the guide, not through it. */
+  position: fixed; inset: 0; pointer-events: none;
+  /* Above panels (20) and dialogs (60), below reports (80) and toasts (90). */
   z-index: 65;
-  pointer-events: none;
 }
 
-/* ------------------------------------------------------------- spotlight --- */
-/* One element does the dimming: an enormous shadow spread paints everything
-   outside the box and nothing inside it, which is a cheaper cut-out than a
-   clip-path and needs no second layer to keep in sync. */
+/* One shadow spread does the dimming: everything outside the box, nothing in it. */
 .tut-spot {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 0;
-  height: 0;
-  border: 2px solid var(--sodium);
-  border-radius: 4px;
-  box-shadow: 0 0 0 9999px rgba(26, 29, 31, 0.56);
-  pointer-events: none;
+  position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none;
+  border: 3px solid var(--sodium); border-radius: 12px; box-shadow: 0 0 0 9999px rgba(24, 13, 19, 0.58);
 }
 .tut-spot.off { display: none; }
 /* Through a wait the ring is only showing something. A tap on it would open a
@@ -42,104 +20,37 @@
 .tut-spot.waiting { pointer-events: auto; }
 .tut-spot.waiting .tut-pulse { display: none; }
 
-/* A second ring, breathing, so the eye finds it without the box itself
-   moving — the box is anchored to a live rect every frame, and animating its
-   geometry would fight that. */
-.tut-pulse {
-  position: absolute;
-  inset: -5px;
-  display: block;
-  border: 2px solid var(--sodium);
-  border-radius: 6px;
-  opacity: 0.5;
-  animation: tut-breathe 1.9s ease-in-out infinite;
-}
-@keyframes tut-breathe {
-  0%, 100% { opacity: 0.5; }
-  50% { opacity: 0.06; }
-}
+/* A second ring breathes, so the eye finds it without the box itself moving. */
+.tut-pulse { position: absolute; inset: -8px; display: block; border: 3px solid var(--sodium); border-radius: 17px; opacity: 0.5; animation: tut-breathe 1.9s ease-in-out infinite; }
+@keyframes tut-breathe { 0%, 100% { opacity: 0.55; } 50% { opacity: 0.06; } }
 body.reduced-motion .tut-pulse { animation: none; opacity: 0.34; }
 
-/* ------------------------------------------------------------------ card --- */
 .tut-card {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: min(340px, calc(100vw - 16px));
-  padding: 9px 11px 8px;
-  background: var(--concrete-deeper);
-  border: 1px solid var(--concrete-lit);
-  border-left: 3px solid var(--sodium);
-  border-radius: var(--radius);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.62);
-  pointer-events: none;
+  position: absolute; left: 0; top: 0; width: min(344px, calc(100vw - 16px)); padding: 11px 14px 10px; pointer-events: none;
+  background: linear-gradient(180deg, var(--paper), var(--paper-low)); border: 2px solid var(--edge); border-radius: 17px; box-shadow: 0 10px 26px rgba(14, 5, 10, 0.55);
 }
-
 /* Which control the card is about, when there is room to say so. */
-.tut-caret {
-  position: absolute;
-  width: 0;
-  height: 0;
-  border: 7px solid transparent;
-}
+.tut-caret { position: absolute; width: 0; height: 0; border: 10px solid transparent; }
 .tut-caret.off { display: none; }
-.tut-caret.up { top: -14px; border-bottom-color: var(--concrete-lit); }
-.tut-caret.down { bottom: -14px; border-top-color: var(--concrete-lit); }
+.tut-caret.up { top: -19px; border-bottom-color: var(--paper); }
+.tut-caret.down { bottom: -19px; border-top-color: var(--paper-low); }
 
-.tut-eyebrow {
-  font-family: var(--font-display);
-  font-size: 12px;
-  line-height: 14px;
-  letter-spacing: 0;
-  text-transform: uppercase;
-  color: var(--sodium);
-}
-.tut-copy {
-  margin-top: 3px;
-  font-size: 15px;
-  line-height: 21px;
-  color: var(--bone);
-}
+.tut-eyebrow { font: 800 14px/18px var(--font-text); color: var(--sodium); }
+.tut-copy { margin-top: 2px; font-size: 16px; line-height: 22px; color: var(--bone); }
+.tut-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.tut-dots { display: flex; gap: 5px; flex-wrap: wrap; }
+.tut-dots i { display: block; width: 8px; height: 8px; border-radius: 50%; background: rgba(58, 34, 48, 0.24); }
+.tut-dots i.on { background: #d9822b; }
 
-.tut-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-top: 8px;
-}
-.tut-dots { display: flex; gap: 4px; }
-.tut-dots i {
-  display: block;
-  width: 5px;
-  height: 5px;
-  border-radius: 1px;
-  background: var(--bone-faint);
-  opacity: 0.55;
-}
-.tut-dots i.on { background: var(--sodium); opacity: 1; }
-
-/* The one thing on this layer that takes a tap. Thumb-sized, and reachable at
-   every step — a guide you cannot leave is a guide that has taken the game
-   off you. */
+/* The one thing on this layer that takes a tap. */
 .tut-skip {
-  pointer-events: auto;
-  flex: 0 0 auto;
-  min-height: 44px;
-  min-width: 72px;
-  padding: 0 12px;
-  background: var(--concrete);
-  border: 1px solid var(--concrete-lit);
-  border-radius: var(--radius);
-  color: var(--bone-dim);
-  font-family: var(--font-body);
-  font-size: 14px;
+  pointer-events: auto; flex: 0 0 auto; min-height: 44px; min-width: 76px; padding: 0 14px 2px; border-radius: 13px;
+  background: rgba(58, 34, 48, 0.1); border: 2px solid var(--paper-line); color: var(--bone-dim); font: 400 16px/20px var(--font-display);
 }
-.tut-skip:active { background: var(--concrete-lit); color: var(--bone); }
+.tut-skip:active { background: rgba(58, 34, 48, 0.2); }
 
-.large-text .tut-copy { font-size: 16px; }
+.large-text .tut-copy { font-size: 18px; line-height: 24px; }
 
-/* Until the geometry has run. See tutorial.js — the card is absolutely
-   positioned at 0,0 by default, which is the top bar, and its Skip button is
-   the one thing on this layer that takes a tap. */
+/* Out of sight until it knows where it goes: until then it would sit on the
+   top bar with a live Skip button on it. */
 .tut-card.unplaced { visibility: hidden; }

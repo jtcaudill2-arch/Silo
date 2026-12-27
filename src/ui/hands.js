@@ -22,7 +22,7 @@ import { toast } from './dom.js';
 import * as audio from '../audio/audio.js';
 
 /** Where a room's figures rise from. */
-const above = (room) => [(room.slot + room.width / 2) * SLOT_W, (room.floor - 1) * FLOOR_H + 20];
+const above = (room) => [(room.slot + room.width / 2) * SLOT_W, (room.floor - 0.5) * FLOOR_H];
 const no = (text) => { if (text) toast(text, 'bad'); audio.play('cancel'); };
 
 export function mountHands({ store, shell, renderer }) {
@@ -45,7 +45,7 @@ export function mountHands({ store, shell, renderer }) {
     },
     door: ({ floor }) => openLevelSheet(store, shell, floor),
     wake: ({ floor }) => openWakeSheet(store, floor, (n) => {
-      fx.float(WORLD_W - 40, (floor - 1) * FLOOR_H + 22, n, 'people');
+      fx.float(WORLD_W - 40, (floor - 0.5) * FLOOR_H, n, 'people');
       audio.play('restore');
     }),
     clear: ({ floor }) => openOccupied(floor),

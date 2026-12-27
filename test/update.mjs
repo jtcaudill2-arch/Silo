@@ -22,7 +22,7 @@ const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const PORT = Number(process.env.PORT || await freePort());
 const TYPES = {
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.woff2': 'font/woff2',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.webp': 'image/webp', '.pack': 'application/octet-stream', '.woff2': 'font/woff2',
 };
 
 let failed = 0;
@@ -59,10 +59,11 @@ const builds = [one, two, three];
 
 // ---- a host that can fail --------------------------------------------------
 
-const host = { build: one, refuse: () => false, asked: 0 };
+const host = { build: one, refuse: () => false, asked: 0, paths: [] };
 const server = createServer((req, res) => {
   const path = decodeURIComponent(req.url.split('?')[0]).slice(1) || 'index.html';
-  if (path !== 'sw.js') host.asked++;
+  if (path !== 'sw.js') { host.asked++; host.paths.push(path); }
+  if (host.hang?.(path)) return; // no answer at all, as on a line that has gone quiet
   if (host.refuse(path)) return req.socket.destroy();
   try {
     const from = host.stale?.(path) || host.build;
@@ -125,6 +126,17 @@ const settled = (page) => until(() => page.evaluate(async () => {
 }));
 
 try {
+  // ---- a first visit on a bad line: no copy kept yet, and one picture never comes ----
+  const poor = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+  const visit = await poor.newPage();
+  host.hang = (path) => path === 'assets/pics/hatch.webp';
+  await visit.goto(`http://localhost:${PORT}/`, { waitUntil: 'domcontentloaded' });
+  await visit.waitForSelector('#title-primary:not([disabled])');
+  await visit.tap('#title-primary');
+  ok(await visit.waitForSelector('#title', { state: 'detached', timeout: 8000 }).then(() => true, () => false), 'a picture that never arrives does not hold the door shut');
+  host.hang = null;
+  await poor.close();
+
   // ---- the first launch, and never past the title ---------------------------
   // One file is lost on the way, as happens on a phone.
   let asks = 0; // the page asks for it first, then the worker
@@ -140,7 +152,8 @@ try {
 
   // ---- a new version, and the signal goes part way --------------------------
   host.build = two;
-  for (const n of [0, 25, 90]) {
+  // Four files differ, and only those are asked for.
+  for (const n of [0, 1, 2]) { // what did arrive is kept, so this is three of the four
     host.asked = 0;
     host.refuse = () => host.asked > n;
     at = await launch();
@@ -155,13 +168,13 @@ try {
   }
 
   // ---- the signal is back ---------------------------------------------------
-  host.asked = 0;
+  host.asked = 0; host.paths = [];
   host.refuse = () => false;
   at = await launch();
   ok(await until(async () => await running(at.page) === 'two'), 'with the signal back the title moves to the new version by itself');
   await at.page.waitForSelector('#title-primary:not([disabled])');
   ok(await served(at.page) === 'two', '  all of it', await served(at.page));
-  ok(host.asked < two.files.length, '  without fetching again what had already arrived', `${host.asked} asked for`);
+  ok(host.asked <= 4 && !host.paths.some((f) => f.startsWith('assets/')), '  asking only for what changed, and no pictures', `${host.asked} asked for: ${host.paths.slice(0, 8)}`);
   ok(String(await kept(at.page)) === String(two.files.length), '  and the old copy is gone', String(await kept(at.page)));
   await at.page.close();
   host.refuse = () => true;

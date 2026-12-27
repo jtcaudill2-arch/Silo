@@ -9,7 +9,7 @@
  * Run: node test/look.mjs
  */
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 import { FakeNode, byId, canvas, resized } from './fakepage.mjs';
 
@@ -117,13 +117,12 @@ const rooms = (s) => Object.values(s.silo.rooms);
   const range = r.visibleFloorRange();
   check(r.camY < -20 && r.isClose && range.from === 1 && range.to >= 6, 'opens close, on the lit levels, with sky above them', `opened at ${r.camY}, close ${r.isClose}, floors ${range.from}-${range.to}`);
 
-  let blurred = 0, steps = 0;
-  for (let z = 1; z <= BAL.render.maxZoom; z += 0.2, steps++) {
+  let caught = 0, steps = 0;
+  for (let z = 1; z <= BAL.render.maxZoom; z += 0.07, steps++) {
     r.setZoom(z);
-    const k = r.scale * r.dpr;
-    if (Math.abs(k - Math.round(k)) > 1e-6) blurred++;
+    if (Math.abs(r.scale - r.fitScale * z) > 1e-6) caught++;
   }
-  check(steps >= 5 && !blurred, 'every zoom is a whole number of pixels', `${blurred} of ${steps} zooms blur the art`);
+  check(steps >= 10 && !caught, 'a pinch follows the fingers, with no steps in it', `${caught} of ${steps} zooms landed somewhere else`);
   const glide = () => { r.toggleView(); for (let i = 0; i < 40 && r.glide; i++) r.stepGlide(16); return r.scale; };
   r.setZoom(1);
   r.focusFloor(100, true);
@@ -262,15 +261,13 @@ const rooms = (s) => Object.values(s.silo.rooms);
   const dir = new URL('../src/ui/', import.meta.url);
   const strip = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
   const css = strip(readFileSync(new URL('styles.css', dir), 'utf8'));
-  const small = [], offGrid = [];
-  const all = ['styles.css', 'decision.css', 'battle.css'].map((f) => strip(readFileSync(new URL(f, dir), 'utf8'))).join('\n');
+  const small = [];
+  const all = readdirSync(dir).filter((f) => f.endsWith('.css')).map((f) => strip(readFileSync(new URL(f, dir), 'utf8'))).join('\n');
   for (const m of all.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const size = /font(?:-size)?:[^;]*?([\d.]+)px/.exec(m[2])?.[1];
     if (size && +size < 12) small.push(`${m[1].trim()} ${size}px`);
-    if (size && /--font-display/.test(m[2]) && ![12, 16, 20, 40].includes(+size)) offGrid.push(`${m[1].trim()} ${size}px`);
   }
   check(!small.length, 'no text under 12px', `text under 12px: ${small.join(', ')}`);
-  check(!offGrid.length, 'the pixel face only at sizes it is drawn for', `off the pixel grid: ${offGrid.join(', ')}`);
 
   const token = (n) => new RegExp(`--${n}:\\s*([^;]+);`).exec(css)?.[1].trim();
   const rgba = (v) => {

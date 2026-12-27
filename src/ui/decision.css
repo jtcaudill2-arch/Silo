@@ -1,52 +1,55 @@
-/* decision.css — questions and the inbox. See ui/decisionView.js. */
+/* decision.css: questions and the inbox. See ui/decisionView.js. */
 
-.inbox {
-  position: absolute; left: 8px; top: 8px; z-index: 4;
-  display: flex; flex-direction: column; gap: 6px; max-width: min(240px, 62%);
-}
+.inbox { position: absolute; left: 8px; top: 8px; z-index: 4; display: flex; flex-direction: column; gap: 7px; max-width: min(240px, 62%); }
 .inbox-card {
-  display: flex; flex-direction: column; gap: 2px; min-height: 44px; padding: 7px 12px;
-  text-align: left; color: var(--bone);
-  background: rgba(26, 29, 31, 0.94); border: 2px solid var(--sodium);
-  animation: inbox-in .25s ease-out;
+  display: flex; flex-direction: column; gap: 1px; min-height: 46px; padding: 7px 14px 8px; text-align: left; color: var(--paper-ink);
+  background: linear-gradient(180deg, var(--paper), var(--paper-low)); border: 2px solid var(--edge); border-radius: var(--round);
+  box-shadow: inset 0 0 0 2px rgba(240, 165, 58, 0.75), 0 5px 12px rgba(18, 8, 14, 0.4); animation: inbox-in .25s ease-out;
 }
-.inbox-title { font: 500 14px/1.25 var(--font-prose); }
-.inbox-left { font: 400 12px/1.2 var(--font-prose); color: var(--sodium); }
+.inbox-card:active { filter: brightness(.94); }
+.inbox-title { font: 800 15px/19px var(--font-text); }
+.inbox-left { font: 600 13px/17px var(--font-text); color: #94420c; }
 @keyframes inbox-in { from { transform: translateX(-16px); opacity: 0; } }
 .reduced-motion .inbox-card { animation: none; }
 
+/* A question is a sheet of paper with a picture at the top. Its inks are set
+   beside the reports' in styles.css. */
 .decision { position: fixed; inset: 0; z-index: 82; display: flex; align-items: flex-end; justify-content: center; }
-.decision-scrim { position: absolute; inset: 0; background: rgba(10, 11, 12, 0.72); }
+.decision-scrim { position: absolute; inset: 0; background: rgba(24, 13, 19, 0.72); }
 .decision-card {
-  position: relative; width: 100%; max-width: 560px; max-height: 92%;
-  display: flex; flex-direction: column; overflow: hidden;
-  background: var(--concrete-deep); border-top: 3px solid var(--sodium);
-  padding-bottom: env(safe-area-inset-bottom);
+  position: relative; width: 100%; max-width: 560px; max-height: 94%; display: flex; flex-direction: column; overflow: hidden;
+  background: linear-gradient(180deg, var(--paper) 40%, var(--paper-low)); border-radius: 22px 22px 0 0;
+  box-shadow: 0 0 0 2px var(--edge), 0 -10px 40px rgba(14, 5, 10, 0.5); padding-bottom: env(safe-area-inset-bottom);
 }
-.decision-art { height: 132px; overflow: hidden; background: var(--ink); display: flex; justify-content: center; align-items: flex-end; }
-.decision-art canvas { image-rendering: pixelated; min-width: 100%; }
-.decision-body { padding: 16px 18px 6px; overflow-y: auto; }
-.decision-eyebrow {
-  font-family: var(--font-display); font-size: 12px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--sodium);
+@media (min-width: 600px) { .decision { align-items: center; } .decision-card { border-radius: 22px; } }
+.decision-art {
+  flex: 0 0 auto; height: 152px; margin: 10px 10px 0; overflow: hidden; border-radius: 15px; background: var(--steel-dark); line-height: 0;
+  box-shadow: 0 0 0 2px var(--paper-ink), 0 3px 8px rgba(58, 34, 48, 0.35);
 }
-.decision-title { font: 500 21px/1.25 var(--font-prose); margin: 6px 0 8px; }
-.decision-text { font: 400 15px/1.5 var(--font-prose); color: var(--bone); }
+.decision-art > canvas, .scene > canvas { display: block; width: 100% !important; height: 100% !important; object-fit: cover; }
+.scene { position: relative; width: 100%; height: 100%; }
+.scene-crowd { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; align-items: flex-end; }
+.scene-crowd canvas { flex: 0 0 auto; margin: 0 -9px; }
+
+.decision-body { padding: 14px 18px 4px; overflow-y: auto; min-height: 0; }
+.decision-eyebrow { font: 800 14px/18px var(--font-text); color: var(--sodium); }
+.decision-title { font: 400 25px/29px var(--font-display); margin: 2px 0 7px; text-wrap: balance; }
+.decision-text { font: 600 16px/23px var(--font-text); color: var(--bone); }
 .decision-people { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; }
-.decision-person { display: flex; gap: 8px; align-items: center; font: 400 13px/1.35 var(--font-prose); color: var(--bone-dim); }
-.decision-person b { font-weight: 500; color: var(--bone); }
-.decision-face { width: 32px; height: 32px; image-rendering: pixelated; }
-.decision-options { display: flex; flex-direction: column; gap: 8px; padding: 12px 18px 14px; }
-.decision-option {
-  display: flex; flex-direction: column; gap: 2px; min-height: 52px; padding: 9px 14px;
-  text-align: left; color: var(--bone); background: var(--concrete);
-  border: 2px solid var(--concrete-lit);
-}
-.decision-option.good { border-color: var(--verdigris); }
-.decision-option.bad { border-color: var(--rust); }
-.decision-option[disabled] { opacity: .55; }
-.decision-option:active { background: var(--ink); }
-.decision-options { transition: opacity .15s; }
+.decision-person { display: flex; gap: 11px; align-items: center; font: 600 14px/19px var(--font-text); color: var(--bone-dim); }
+.decision-person b { font-size: 16px; color: var(--bone); }
+.decision-face, .face.decision-face { width: 52px; height: 52px; border-radius: 13px; }
+.decision-options { display: flex; flex-direction: column; gap: 9px; padding: 13px 16px 16px; transition: opacity .15s; flex: 0 0 auto; }
 .settling .decision-options { opacity: .45; }
-.decision-label { font: 500 16px/1.25 var(--font-prose); }
-.decision-detail { font: 400 13px/1.35 var(--font-prose); color: var(--bone-dim); }
+.decision-option {
+  display: flex; flex-direction: column; justify-content: center; gap: 1px; min-height: 56px; padding: 8px 15px 11px; text-align: left; color: #fff3da;
+  background: linear-gradient(180deg, #75596a, #553f4d); border: 2px solid var(--paper-ink); border-radius: 15px;
+  box-shadow: inset 0 1px 0 rgba(255, 240, 214, 0.45), inset 0 -4px 0 rgba(28, 12, 20, 0.3), 0 2px 4px rgba(58, 34, 48, 0.35);
+}
+.decision-option.good { background: linear-gradient(180deg, #2b857a, #1c6259); }
+.decision-option.bad { background: linear-gradient(180deg, #b13f2c, #8a2b1f); }
+.decision-option:active { transform: translateY(2px); box-shadow: inset 0 3px 6px rgba(28, 12, 20, 0.5); }
+.decision-option[disabled] { background: rgba(58, 34, 48, 0.12); border-color: rgba(58, 34, 48, 0.25); color: var(--bone-dim); box-shadow: none; transform: none; }
+.decision-label { font: 400 18px/22px var(--font-display); }
+.decision-detail { font: 600 14px/18px var(--font-text); color: inherit; opacity: .92; }
+.decision-option[disabled] .decision-detail { opacity: 1; }

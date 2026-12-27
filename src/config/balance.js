@@ -2208,7 +2208,7 @@ export const BAL = {
   // ---------------------------------------------- feel: how the silo sits in the hand ---
   feel: {
     bayWidth: 138, // css pixels across one bay when standing close
-    signScale: 1.35, // css pixels per art pixel above which rooms get words on them
+    signScale: 1.35, // css pixels per world unit above which rooms get words on them
     tapBox: 44,
     zoomMs: 300, // stepping back or in
     holdMs: 280, // a finger held on somebody this long picks them up
@@ -2225,16 +2225,10 @@ export const BAL = {
     // a rendering threshold, not a simulation one, but it decides what the
     // player sees and so it lives here like everything else that does.
     injuredBelowHealth: 45,
-    // How many people are drawn at one post, and loose on one floor. A silo of
-    // two hundred and fifty has forty residents on a residential floor, and
-    // drawing all forty produces a wall of overlapping heads that reads as a
-    // rendering fault rather than as a crowd. A handful, well spaced, says
-    // "busy" far better — the roster is where the real headcount lives.
-    maxCitizensPerRoom: 5,
-    // Off-shift people per floor. Raised from 8 once `idleFloor` stopped
-    // stacking the entire off-shift population onto two floors: with everyone
-    // dealt across the residential floors instead, 12 is a busy corridor
-    // rather than a smear, and the lanes in `citizenX` keep them apart.
+    // How many people are drawn at one post, and off shift on one floor. All
+    // forty residents of a floor would be a wall of overlapping heads; a
+    // handful, well spaced, says busy better. The roster has the real count.
+    maxCitizensPerRoom: 8,
     maxIdleCitizensPerFloor: 12,
     // ---- the great stair --------------------------------------------------
     //
@@ -2244,16 +2238,13 @@ export const BAL = {
     // forty-four floors into a single place, and nothing used it: no citizen
     // has ever been drawn anywhere but on a floor.
     //
-    // 22 wide, at the boundary between slot 2 and slot 3 (WORLD_W / 2), so it
-    // lands between bays rather than through the middle of one. It draws over
-    // the rooms rather than behind them, because a stairwell in a cutaway is a
-    // shaft the floors open onto — hiding it behind the nearest bay is what
-    // made it read as a scratch on the glass.
-    stairWidth: 22,
-    // Switchback flights: one leg per floor, alternating direction, which is
-    // what reads as a staircase at this size. A true spiral needs more pixels
-    // across than the shaft has.
-    stairStepsPerFlight: 5,
+    // At the boundary between slot 2 and slot 3, so it lands between bays. It is
+    // drawn over the rooms: a stairwell in a cutaway is a shaft the floors open
+    // onto. A spiral, one turn to a floor (tools/art3d/stair.py).
+    stairWidth: 26,
+    stairRadius: 6.6, // how far from the pole people walk
+    stairStridesPerFloor: 4,
+    stairSecondsPerFloor: 4.2,
     // ---- who is on it -----------------------------------------------------
     //
     // Off-shift people go places. Each one is given a slow deterministic
@@ -2281,10 +2272,8 @@ export const BAL = {
     // leaves the bays at ninety-seven per cent of what they were. The rooms
     // are the point; the stair is the seasoning.
     postedTravellerFraction: 0.03,
-    // How long one journey takes, end to end, in seconds. Long enough to see
-    // somebody arrive, short enough that the shaft is never the same two
-    // people for a minute.
-    stairJourneySeconds: 26,
+    // The longest a trip takes, in seconds, however far it is.
+    stairJourneySeconds: 45,
     // Morale at or below which somebody off shift heads for the mess rather
     // than a bunk. Not a simulation threshold — nothing in population.js reads
     // it — but the difference between a silo whose traffic is random and one
@@ -2300,8 +2289,18 @@ export const BAL = {
     // because every adult with a partner or a trade has a post and people at
     // posts do not travel. The clause is right and its turn has not come.
     messBelowMorale: 55,
-    tileSize: 32,
-    floorHeight: 40,
+    floorHeight: 48,
+    roomTop: 2, // the slab above a room's picture
+    roomHeight: 44, // the picture itself; two more units of slab below it
+    personHeight: 24, // a grown adult standing at the glass
+    roomPictureBytes: 72e6, // decoded room pictures held in memory
+    menuPictureBytes: 16e6, // and pictures the menus have drawn and may want again
+    // A phone that cannot keep up draws at two dots to the point and not three,
+    // unless that turns out not to help (a phone saving power runs at half speed).
+    slowFrameMs: 25,
+    slowFrameWindow: 150, // frames watched before deciding
+    artWaitMs: 1500, // longest the title waits for pictures and fonts
+    artRetryMs: 4000, // before a picture that did not arrive is asked for again
     floorWidth: 384, // 6 slots * 64
     slotWidth: 64,
     maxSpritesPerFrame: 400,
@@ -2312,54 +2311,22 @@ export const BAL = {
      *
      * There was no zoom at all. On a phone the cross-section is six slots in
      * about 380 pixels, so a citizen is twelve pixels tall and a room fixture
-     * forty — every one of the 522 baked frames drawn too small to look at.
+     * forty: too small to make anything out.
      * Three is the point where a single floor fills the view and a citizen is
      * a person rather than a mark, which is what makes the art worth having
      * and the silo worth leaning into.
      */
     maxZoom: 3,
-    citizenFloorsRendered: 3,
-    // ---- what people are doing when they are not at a post ----------------
-    //
-    // Before these, every off-duty citizen in the silo was drawn walking, for
-    // ever, because the only question the renderer asked was "do they have a
-    // post". Measured over a 200-day campaign the game used two of its five
-    // animations; idle and sleep were unreachable and 110 baked frames were
-    // never displayed.
-    //
-    // An off-duty citizen alternates between wandering and standing still on a
-    // cycle seeded from their id, so a corridor has people moving through it
-    // and people loitering in it rather than a procession.
-    idleWanderSeconds: 11,
-    idleStandFraction: 0.45,
-    // ---- what people are doing *at* a post --------------------------------
-    //
-    // Somebody at a post used to be pinned to a mark. `citizens.js` read
-    // `still = onDuty(c) ? !!room : …`, so a citizen with a room never moved a
-    // pixel — the walk cycle in the atlas, six frames of it, was drawn for
-    // off-duty people and for nobody else. A working silo rendered as rows of
-    // figures standing to attention, which is the one thing a working silo is
-    // not.
-    //
-    // So a post is two places now, not one: the lane the crewing code deals
-    // them, and a second station somewhere else in the same room. They work at
-    // one, cross to the other, work there, cross back. The lanes still decide
-    // where people *stop*, which is what stops a crowded post reading as a
-    // pile of overlapping heads; what changed is that stopping is no longer
-    // the whole of the job.
-    //
-    // The period is per-citizen (see `shiftPhase`), spread across this range,
-    // so eight people at one post are on eight different rhythms rather than
-    // marching. Under six seconds a post reads as agitated rather than busy.
-    postCycleSeconds: [9, 21],
-    // The share of a cycle spent standing at a station rather than crossing
-    // between them. Split across the two stations, so at 0.72 a citizen is
-    // working about a third of the time at each end and walking the rest.
-    postDwellFraction: 0.72,
-    // How far the second station sits from the first, as a share of the room's
-    // usable width. Kept off 0.5 so two people who happen to share a rhythm
-    // do not converge on the same middle.
-    postStationSpread: [0.28, 0.62],
+    // ---- moving about in a room -------------------------------------------
+    // A while at one bench, across the room, a while at another, and back.
+    // Everybody's is a different length within these. Under six seconds a post
+    // reads as agitated rather than busy.
+    postDwellSeconds: [7, 17],
+    idleDwellSeconds: [9, 26],
+    walkSpeed: 15, // world units a second
+    strideLength: 13, // ground covered by two steps
+    elbowRoom: 12.5, // world px between two people standing in a room
+    idlePerBay: 5, // people off shift drawn to a bay before it is a crush
     // Two people standing near each other talk. The pairing is by adjacent
     // lane and costs nothing to compute, but pairing *every* neighbour made a
     // floor look like a staged crowd scene, so only some pairs strike up.
@@ -2379,26 +2346,12 @@ export const BAL = {
     // cross-section never fills.
     maxDeathMarks: 6,
     // How close a tap has to land to clear a death mark, in world units. A
-    // skull is 16 world units and test/mobile.mjs holds every control to 30
-    // screen px, so the box is deliberately larger than the sprite.
+    // grave comes up to about somebody's waist and test/mobile.mjs holds every
+    // control to 30 screen px, so the box is larger than the drawing.
     deathMarkTapRadius: 14,
 
-    /**
-     * How much bigger than a citizen the box that catches a tap on them is.
-     *
-     * The dead could be tapped and the living could not: the cross-section
-     * answered to a room and to a grave, and everybody walking about on it was
-     * scenery. A sprite is 12x16, which is under four millimetres on a phone
-     * and moving, so the box it is caught by wants to be generous.
-     *
-     * But not this generous. At 5 the box is 22x26 in a 64x40 bay — a third of
-     * the room — and a person standing anywhere near the middle of one took
-     * every tap meant for it. The browser suite caught it immediately: the
-     * check that taps a room to open its panel opened somebody's citizen card
-     * instead. 2 keeps the box close to the figure, so a person wins when the
-     * finger is on them and the room wins when it is not, which is the only
-     * division a player will read as fair.
-     */
+    // How much bigger than a citizen the box that catches a tap on them is. Too
+    // generous and a person in the middle of a bay takes every tap meant for the room.
     citizenTapMargin: 2,
     depthGaugeBarHeight: 3,
     cameraLerp: 0.18,
@@ -2434,8 +2387,6 @@ export const BAL = {
       standbyLamp: 0.35, // powered, nobody at the post
       brownoutLamp: 0.6,
       brownoutDipSpeed: 7, // radians a second: about one dip a second
-      darkFound: 0.62, // how black a room nobody has restored is
-      darkOff: 0.5, // and one that has only lost its power
       barWidth: 42, // progress bar, world px
       barTop: 6,
     },

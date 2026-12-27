@@ -353,7 +353,7 @@ function wars(state) {
       { type: 'SILO_TREATY', siloId: silo.id, removeAll: true, with: PLAYER_SILO_ID },
       { type: 'SILO_TREATY', siloId: silo.id, add: true, treaty: { kind: 'war', with: PLAYER_SILO_ID, since: day } },
       { type: 'SILO_PATCH', siloId: silo.id, patch: { contact: 'war', known: true } },
-      { type: 'RIVALS_PATCH', patch: {}, alert: { kind: 'bad', glyph: '⚑', text: `${silo.name} has declared war on you`, panel: 'radio' } },
+      { type: 'RIVALS_PATCH', patch: {}, alert: { kind: 'bad', text: `${silo.name} has declared war on you`, panel: 'radio' } },
       { type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} has declared war on Silo 12.` } }
     );
   }
@@ -383,14 +383,14 @@ function standings(state) {
       news[r.id] = day;
       actions.push(
         { type: 'LOG', entry: { kind: 'diplomacy', text } },
-        { type: 'RIVALS_PATCH', patch: {}, alert: { kind: passed ? 'good' : 'warn', glyph: '⚑', text, panel: 'radio' } }
+        { type: 'RIVALS_PATCH', patch: {}, alert: { kind: passed ? 'good' : 'warn', text, panel: 'radio' } }
       );
     }
     for (const id of R.ahead) {
       if (standing.has(id) || !state.world.silos[id]) continue;
       actions.push({
         type: 'RIVALS_PATCH', patch: {},
-        alert: { kind: 'warn', glyph: '⚑', text: `${state.world.silos[id].name} has fallen. ${place}`, panel: 'radio' },
+        alert: { kind: 'warn', text: `${state.world.silos[id].name} has fallen. ${place}`, panel: 'radio' },
       });
     }
   }

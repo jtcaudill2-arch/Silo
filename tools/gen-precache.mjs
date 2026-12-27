@@ -16,7 +16,7 @@ const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
 const INCLUDE_DIRS = ['src', 'assets'];
 const ROOT_FILES = ['index.html', 'manifest.webmanifest'];
-const EXT = new Set(['.js', '.css', '.png', '.webp', '.svg', '.woff2', '.json', '.ogg', '.mp3', '.wav']);
+const EXT = new Set(['.js', '.css', '.png', '.webp', '.pack', '.svg', '.woff2', '.json', '.ogg', '.mp3', '.wav']);
 const SKIP = new Set(['node_modules', '.git', 'tools', 'test', 'dist']);
 
 async function walk(dir, out) {

@@ -1,79 +1,66 @@
-/* people.css — the roster, the citizen card and the log. */
+/* people.css: the roster, the citizen card and the log. */
 
 /* ---- roster ---- */
-.roster-row { height: 64px; gap: 11px; }
-.face { flex: 0 0 auto; image-rendering: pixelated; border-radius: var(--radius); background: var(--concrete-deeper); }
-.face.portrait-sm { width: 48px; height: 48px; }
-.face.tiny { width: 32px; height: 32px; }
-.roster-row.pinned { box-shadow: inset 3px 0 0 var(--sodium); }
-.roster-name { font-size: 15px; }
-.roster-sub { font-size: 13px; color: var(--bone-dim); }
-.roster-sub.low { color: var(--rust-text, #d9805a); }
+.roster-row.pinned::before { border-color: var(--sodium); }
+.roster-sub { color: var(--bone-dim); }
+.roster-sub.low { color: var(--danger); }
 .roster-sub.idle { color: var(--sodium); }
 .roster-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.roster-line .chip { flex: 0 0 auto; font-size: 13px; padding: 0 7px; }
-.roster-skill { font-size: 12px; color: var(--bone-dim); }
-.roster-right { min-width: 64px; }
-.roster-star { color: var(--sodium); margin-right: 5px; }
-.roster-stat { padding: 5px 6px; }
-.labour { display: block; padding: 5px 12px 6px; font-size: 13px; color: var(--bone-dim); }
+.roster-line .chip { flex: 0 0 auto; padding: 0 8px; line-height: 18px; }
+.roster-skill { color: var(--bone-dim); }
+.roster-right { min-width: 60px; }
+.roster-star { display: inline-block; vertical-align: -2px; margin-right: 5px; }
+.labour { display: block; padding: 7px 14px 8px; font-size: 14px; line-height: 19px; color: var(--bone-dim); }
 .labour.tight { color: var(--sodium); }
-.labour-when { font-size: 13px; color: var(--bone-dim); }
+.labour-when { color: var(--bone-dim); }
 
 /* ---- citizen card ---- */
 /* The card opens with the person's face and name; the dialog's own title bar
    would say the name a second time. */
 .modal:has(.citizen-card) .modal-head { display: none; }
-.citizen-card .section-label, .citizen-card .row, .citizen-card .post-row, .citizen-card .note { padding-left: 0; padding-right: 0; }
-.card-head .face { width: 96px; height: 96px; }
-.card-story { font-size: 14px; line-height: 1.45; color: var(--bone); margin: 0 0 10px; }
-.card-tools { display: flex; gap: 8px; margin: 0 0 4px; }
+.citizen-card .section-label, .citizen-card .row, .citizen-card .note { padding-left: 0; padding-right: 0; }
+.card-story { font-size: 15px; line-height: 21px; color: var(--bone); margin: 0 0 12px; }
+.card-tools { display: flex; gap: 8px; margin: 10px 0 6px; }
 .card-tools .btn { flex: 1; }
-.pin { flex: 0 0 auto; width: 44px; height: 44px; margin: -6px -6px 0 0; font-size: 24px; color: var(--bone-dim); }
-.pin.on { color: var(--sodium); }
+.pin { flex: 0 0 auto; width: 46px; height: 46px; margin: -6px -8px 0 0; display: grid; place-items: center; border-radius: 13px; }
+.pin:active { background: var(--well); }
+.pin .icon { filter: grayscale(1) brightness(.72); opacity: .8; }
+.pin.on .icon { filter: none; opacity: 1; }
 .post-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
-  min-height: 52px; padding: 6px 10px; border-bottom: 1px solid var(--hairline); color: inherit;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 56px; margin-bottom: 8px; padding: 7px 13px; text-align: left; color: inherit;
+  background: var(--plate); border: 2px solid var(--edge); border-radius: var(--round); box-shadow: var(--lift);
 }
-.post-row:active { background: var(--sodium-dim); }
+.post-row:active { filter: brightness(1.14); }
 .post-main { flex: 1; min-width: 0; }
-.post-name { font-size: 14px; }
-.post-sub { font-size: 12px; color: var(--bone-dim); }
-.post-sub b { color: var(--sodium); font-weight: 600; }
-.post-fit { flex: 0 0 auto; text-align: right; font-family: var(--font-mono); font-size: 18px; }
-.post-fit.best { color: var(--verdigris-text, #7fc2ab); }
-.post-fit i { display: block; font-style: normal; font-family: var(--font-body); font-size: 11px; color: var(--bone-dim); }
+.post-name { font-size: 15px; line-height: 20px; font-weight: 800; }
+.post-sub { font-size: 14px; line-height: 18px; color: var(--bone-dim); }
+.post-sub b { color: var(--sodium); }
+.post-fit { flex: 0 0 auto; text-align: right; font-family: var(--font-num); font-size: 20px; line-height: 21px; }
+.post-fit.best { color: var(--good); }
+.post-fit i { display: block; font: 600 13px/15px var(--font-text); color: var(--bone-dim); }
+.citizen-card .vitals { margin-top: 12px; }
 
 /* ---- log ---- */
-.log-day {
-  position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 10px;
-  padding: 9px 12px 6px; background: var(--concrete-deep); border-bottom: 1px solid var(--hairline);
-}
-.log-day-name { font-family: var(--font-display); font-size: 12px; text-transform: uppercase; color: var(--bone); }
-.log-day-sum { font-size: 12px; color: var(--bone-dim); margin-left: auto; }
-.log-day-sum .bad { color: var(--rust-text, #d9805a); }
-.log-entry { font-size: 14px; line-height: 1.4; }
+.log-day { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 10px; padding: 9px 14px 8px; background: #3c2d36; box-shadow: 0 2px 0 var(--edge); }
+.log-day-name { font-family: var(--font-display); font-size: 17px; line-height: 20px; color: var(--bone); }
+.log-day-sum { font-size: 14px; color: var(--bone-dim); margin-left: auto; }
+.log-day-sum .bad { color: var(--danger); }
+.log-entry { line-height: 20px; }
 .log-entry.quiet .log-text { color: var(--bone-dim); }
-.log-entry.death { background: var(--rust-dim); border-left: 4px solid var(--rust); padding-top: 9px; padding-bottom: 9px; }
-.log-entry.fight { background: var(--sodium-dim); border-left: 4px solid var(--sodium); }
-.log-entry.crime { border-left: 2px solid var(--rust); }
-.log-entry.radio, .log-entry.diplomacy { border-left: 2px solid var(--steel-lit); }
-.log-entry.good, .log-entry.unlock { border-left: 2px solid var(--verdigris); }
-.log-tag {
-  display: block; font-family: var(--font-display); font-size: 8px; letter-spacing: 0.125em;
-  text-transform: uppercase; color: var(--bone-dim); margin-bottom: 2px;
-}
-.log-lines { padding: 8px 14px 6px; background: var(--sodium-dim); }
-.log-lines p { margin: 0 0 6px; font-size: 13px; line-height: 1.45; color: var(--bone-dim); }
-.log-new {
-  flex: 0 0 auto; min-height: 46px; width: 100%; text-align: center; font-size: 14px;
-  color: var(--sodium); background: var(--concrete); border-top: 1px solid var(--sodium-line);
-}
+.log-entry.death { background: var(--rust-dim); padding-top: 11px; padding-bottom: 11px; box-shadow: inset 5px 0 0 var(--red); }
+.log-entry.fight { background: var(--sodium-dim); box-shadow: inset 5px 0 0 var(--sodium); }
+.log-entry.crime { box-shadow: inset 4px 0 0 var(--rust); }
+.log-entry.radio, .log-entry.diplomacy { box-shadow: inset 4px 0 0 var(--blue); }
+.log-entry.good, .log-entry.unlock { box-shadow: inset 4px 0 0 var(--verdigris); }
+.log-tag { display: block; font: 400 14px/17px var(--font-display); color: var(--bone-dim); }
+.log-lines { padding: 9px 16px 5px 18px; background: var(--sodium-dim); }
+.log-lines p { margin: 0 0 6px; font-size: 14px; line-height: 20px; color: var(--bone-dim); }
+.log-new { flex: 0 0 auto; min-height: 48px; width: 100%; text-align: center; font-size: 15px; font-weight: 800; color: #3a1d10; background: var(--amber-face); box-shadow: 0 -2px 0 var(--edge); }
 
 /* ---- power priority: the row scrolls, the grip drags ---- */
-.priority-row { touch-action: pan-y; padding: 2px 12px 2px 2px; }
-.priority-row .grip { width: 44px; height: 44px; touch-action: none; color: var(--bone-dim); }
-.priority-move { flex: 0 0 auto; width: 44px; height: 44px; font-size: 16px; color: var(--bone-dim); }
+.priority-row { touch-action: pan-y; padding: 2px 4px 2px 2px; }
+.priority-row .grip { width: 44px; height: 44px; touch-action: none; }
+.priority-move { flex: 0 0 auto; width: 44px; height: 46px; display: grid; place-items: center; border-radius: 11px; }
+.priority-move:active { background: var(--well); }
 .priority-move:disabled { opacity: .25; }
-.citizen-card .vitals { margin-top: 12px; }
-.panel-body > .suspect { padding: 6px 12px; }
+.panel-body > .suspect { margin: 0 10px 9px; padding: 9px 12px; background: var(--plate); border: 2px solid var(--edge); border-radius: var(--round); box-shadow: var(--lift); }

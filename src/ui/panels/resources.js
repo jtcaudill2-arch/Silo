@@ -15,7 +15,7 @@
  */
 
 import { BAL } from '../../config/balance.js';
-import { el, fmt, fmtDelta, row, sectionLabel, meter, emptyState, makeReorderable } from '../dom.js';
+import { el, fmt, fmtDelta, row, sectionLabel, meter, emptyState, makeReorderable, emblem } from '../dom.js';
 import { getRoom } from '../../data/rooms.js';
 import { RES_KEYS, orderedRoomIds, roomCapability, roomDraw, powerPicture, runningRooms } from '../../sim/economy.js';
 import { effects as researchEffects } from '../../sim/research.js';
@@ -41,7 +41,6 @@ export const resourcesPanel = {
   id: 'resources',
   title: 'Stores',
   nav: 'Stores',
-  glyph: '▤',
   subtitle: (s) => {
     const { capacity, demand } = powerPicture(s);
     const spare = Math.floor(capacity) - Math.ceil(demand);
@@ -135,7 +134,7 @@ function renderLedger(state, body, shell) {
             'Nothing produces or spends these yet. They appear on the strip when something does.'
           )
         ),
-        el('div.row-chevron', restOpen ? '⌄' : '›')
+        el('div.row-chevron' + (restOpen ? '.open' : ''), emblem('chevron', 16))
       )
     );
     if (restOpen) for (const key of hidden) body.appendChild(ledgerRow(state, key, shell));
@@ -174,6 +173,7 @@ function ledgerRow(state, key, shell) {
           shell.renderPanel(true);
         },
       },
+      emblem(key, 30),
       el(
         'div.row-main',
         el('div.row-title', LABELS[key] || key),
@@ -196,13 +196,13 @@ function ledgerRow(state, key, shell) {
           fmtDelta(net)
         )
       ),
-    el('div.row-chevron', isOpen ? '⌄' : '›')
+    el('div.row-chevron' + (isOpen ? '.open' : ''), emblem('chevron', 16))
   );
   if (runway != null && runway < 2) node.classList.add('critical');
   if (!isOpen) return node;
   // The breakdown is a sibling rather than a child: the row is a <button> and
   // the breakdown is full of buttons of its own.
-  return el('div', { style: { display: 'contents' } }, node, explainResource(state, key, shell));
+  return el('div.ledger-open', node, explainResource(state, key, shell));
 }
 
 // ------------------------------------------------------ why a figure moves ---
@@ -443,7 +443,7 @@ function renderPower(state, body, shell) {
       list.appendChild(
         el(
           'li.cutline',
-          el('span.cutline-label', 'GENERATION RUNS OUT HERE'),
+          el('span.cutline-label', 'The power runs out here'),
           el('span.cutline-rule')
         )
       );
@@ -453,7 +453,7 @@ function renderPower(state, body, shell) {
       el(
         'li.priority-row' + (willRun ? '' : '.dark'),
         { dataset: { reorderItem: id } },
-        el('span.grip', { dataset: { reorderHandle: '' }, 'aria-hidden': 'true' }, '⠿'),
+        el('span.grip', { dataset: { reorderHandle: '' }, 'aria-hidden': 'true' }, el('i')),
         el(
           'span.priority-main',
           el('span.priority-name', def.name),
@@ -507,7 +507,7 @@ function mover(state, shell, ids, id, step, label) {
         setOrder(state, shell, order);
       },
     },
-    step < 0 ? '▲' : '▼'
+    emblem(step < 0 ? 'up' : 'down', 20)
   );
 }
 

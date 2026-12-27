@@ -11,8 +11,8 @@ import { occupantsOf, parties, sendParty, forceOf, salvageFor } from '../sim/occ
 import { raise, open as openDecisions } from '../sim/decisions.js';
 import { forecast, costInWords, howMany } from '../sim/battle.js';
 import { cardUp, openDecision, putUp, takeDown, whenFree } from './decisionView.js';
-import { threatFrame } from '../render/battleScene.js';
-import { frameCanvas } from '../render/sprites.js';
+import { lineUp } from './cityParts.js';
+import { roomPicture } from './pictures.js';
 import { face } from './face.js';
 import { fullName } from '../sim/population.js';
 import * as audio from '../audio/audio.js';
@@ -44,12 +44,11 @@ export function openOccupied(floor, byItself = false) {
   audio.play('alert');
   const close = () => takeDown(game);
 
-  const scene = el('div.lodgers', { 'aria-hidden': 'true' });
-  const shown = Math.min(7, occ.count);
-  for (let i = 0; i < shown; i++) {
-    const c = frameCanvas(threatFrame(occ.enemy, i), 3);
-    if (c) scene.append(c);
-  }
+  // The first room on the level, dark, with whoever lives there standing in it.
+  const here = store.state.silo.rooms[store.state.silo.floors[floor - 1]?.slots.find((id) => id != null)];
+  const scene = el('div.lodgers', { 'aria-hidden': 'true' },
+    here ? roomPicture(here.type, { w: 366, h: 150, width: Math.max(2, here.width), dark: true, cls: 'lodgers-room' }) : null,
+    el('div.scene-crowd', lineUp(occ.enemy, Math.min(5, occ.count), 92)));
 
   const crew = el('div.lodgers-crew');
   const send = button('Send them down', {

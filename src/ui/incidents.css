@@ -1,23 +1,22 @@
-/* incidents.css — levels somebody lives on. The card itself is decision.css. See ui/occupiedView.js. */
+/* incidents.css: levels somebody lives on. The card itself is decision.css.
+   See ui/occupiedView.js. */
 
 .lodgers {
-  height: 112px; flex: none; display: flex; justify-content: center; align-items: flex-end; gap: 4px;
-  padding: 0 12px 10px; overflow: hidden;
-  background:
-    radial-gradient(60% 70% at 50% 100%, rgba(163, 75, 42, 0.45), transparent),
-    linear-gradient(var(--ink) 0 calc(100% - 10px), var(--concrete) calc(100% - 10px));
+  position: relative; flex: none; height: 152px; margin: 10px 10px 0; overflow: hidden; border-radius: 15px; background: var(--steel-dark); line-height: 0;
+  box-shadow: 0 0 0 2px var(--paper-ink), 0 3px 8px rgba(58, 34, 48, 0.35);
 }
-.lodgers canvas { image-rendering: pixelated; flex: none; margin-inline: -4px; }
-.lodgers-cost { font: 400 14px/1.45 var(--font-prose); color: var(--bone-dim); margin-top: 8px; }
-.lodgers-crew { margin-top: 14px; }
-.lodgers-party, .lodgers-none { font: 500 14px/1.4 var(--font-prose); color: var(--bone); }
+.lodgers-room { position: absolute; inset: 0; width: 100% !important; height: 100% !important; object-fit: cover; }
+.lodgers .scene-crowd { bottom: 2px; }
+.lodgers-cost { font: 600 15px/21px var(--font-text); color: var(--bone-dim); margin-top: 8px; }
+.lodgers-crew { margin-top: 13px; }
+.lodgers-party, .lodgers-none { font: 800 15px/20px var(--font-text); color: var(--bone); }
 .lodgers-none { color: var(--sodium); }
-.lodgers-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.lodgers-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
 .lodgers-tab {
-  min-height: 44px; padding: 6px 14px; color: var(--bone); background: var(--concrete-deep);
-  border: 2px solid var(--concrete-lit); font: 500 14px/1.2 var(--font-prose);
+  min-height: 46px; padding: 4px 15px 6px; border-radius: 13px; font: 400 16px/20px var(--font-display); color: var(--bone-dim);
+  background: rgba(255, 252, 240, 0.55); border: 2px solid var(--paper-line);
 }
-.lodgers-tab.on { border-color: var(--sodium); background: var(--sodium-dim); }
-.lodgers-faces { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 12px; }
-.lodgers-face { display: flex; flex-direction: column; align-items: center; gap: 3px; font: 400 12px/1.2 var(--font-prose); color: var(--bone-dim); }
-.lodgers-card .decision-options .btn { min-height: 48px; width: 100%; }
+.lodgers-tab.on { color: #3a1d10; background: var(--amber-face); border-color: #3a1d12; box-shadow: inset 0 1px 0 rgba(255, 248, 224, 0.85), inset 0 -3px 0 rgba(160, 78, 20, 0.45); }
+.lodgers-faces { display: flex; flex-wrap: wrap; gap: 11px; margin: 11px 0 10px; }
+.lodgers-face { display: flex; flex-direction: column; align-items: center; gap: 5px; font: 600 13px/16px var(--font-text); color: var(--bone-dim); }
+.lodgers-card .decision-options .btn { min-height: 52px; width: 100%; }

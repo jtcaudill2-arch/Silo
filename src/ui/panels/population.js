@@ -15,7 +15,7 @@ import { canCall } from '../../sim/arrivals.js';
 import { describeCost } from '../../sim/build.js';
 import { face } from '../face.js';
 import { openCitizen } from '../citizenCard.js';
-import { el, clear, humanise, button, emptyState, toast, chip } from '../dom.js';
+import { el, clear, humanise, button, emptyState, emblem, toast, chip } from '../dom.js';
 
 const ROW_H = 64;
 const OVERSCAN = 4;
@@ -54,7 +54,6 @@ export const populationPanel = {
   id: 'population',
   title: 'People',
   nav: 'People',
-  glyph: '☖',
   subtitle: (s) => `${s.citizenIds.length}`,
 
   onOpen() {
@@ -120,7 +119,7 @@ export const populationPanel = {
     spacer.appendChild(viewport);
 
     const env = readEnvironment(state);
-    let list = [];
+    let list = [], shownFrom = -1, shownTo = -1;
     function rebuild() {
       const f = FILTERS.find((x) => x.id === filter) || FILTERS[0];
       const s = SORTS.find((x) => x.id === sort) || SORTS[0];
@@ -130,6 +129,7 @@ export const populationPanel = {
         .filter((c) => c && c.status !== 'dead' && f.fn(c) && (!q || fullName(c).toLowerCase().includes(q)))
         .sort((a, b) => !!b.pinned - !!a.pinned || s.fn(a, b) || byName(a, b));
       spacer.style.height = `${list.length * ROW_H}px`;
+      shownFrom = -1;
       draw();
     }
 
@@ -138,6 +138,8 @@ export const populationPanel = {
       const height = body.clientHeight || 700;
       const from = Math.max(0, Math.floor(top / ROW_H) - OVERSCAN);
       const to = Math.min(list.length, Math.ceil((top + height) / ROW_H) + OVERSCAN);
+      if (from === shownFrom && to === shownTo) return;
+      shownFrom = from; shownTo = to;
       clear(viewport);
       viewport.style.transform = `translateY(${from * ROW_H}px)`;
       for (let i = from; i < to; i++) {
@@ -210,7 +212,7 @@ function rosterRow(state, c, shell, env) {
       'div.roster-main',
       el(
         'div.roster-line',
-        el('div.roster-name', c.pinned ? el('span.roster-star', '★') : null, fullName(c)),
+        el('div.roster-name', c.pinned ? el('span.roster-star', emblem('star', 16)) : null, fullName(c)),
         ...flags
       ),
       el(

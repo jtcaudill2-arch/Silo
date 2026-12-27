@@ -4,7 +4,7 @@
  * A kind is:
  *   eyebrow, title, text      strings, or (state, data) => string
  *   people                    (state, data) => citizens to show the faces of
- *   art                       an atlas frame name for the head of the card
+ *   art                       the picture at the head of the card
  *   days                      how long it waits
  *   urgent                    true opens it at once and stops the clock;
  *                             otherwise it waits in the inbox

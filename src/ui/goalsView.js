@@ -6,12 +6,12 @@
  * sim/goals.js. Nothing here decides anything; it draws and dispatches.
  */
 
-import { el, button, clear, toast, fmt } from './dom.js';
+import { el, button, clear, toast, fmt, emblem } from './dom.js';
 import * as goals from '../sim/goals.js';
 import { CHAPTERS } from '../data/goals.js';
 import { fullName } from '../sim/population.js';
-import { facePortrait } from '../render/portraits.js';
-import { frameCanvas } from '../render/sprites.js';
+import { face } from './face.js';
+import { gearIcon, resIcon } from './cityParts.js';
 import * as audio from '../audio/audio.js';
 
 const CHECK_MS = 400;
@@ -51,14 +51,6 @@ export function resetGoals() {
   closeBoard();
 }
 
-/** A copy: the portrait cache hands out one canvas, and it can only hang in one place. */
-export function face(citizen, px = 32) {
-  const src = facePortrait(citizen, px);
-  const node = el('canvas.goal-face', { width: src.width, height: src.height, 'aria-hidden': 'true' });
-  node.getContext('2d').drawImage(src, 0, 0);
-  return node;
-}
-
 const bar = (part, cls = '') => el('div.goal-bar' + cls, el('i', { style: { width: `${Math.round(Math.min(1, part) * 100)}%` } }));
 const numbers = (g, unit = '') => `${fmt(g.have)}/${fmt(g.need)}${unit}`;
 
@@ -79,21 +71,21 @@ function paintChip(chip, last) {
   chip.classList.toggle('ready', ready.length > 0);
   if (ready.length) {
     chip.append(
-      el('span.goal-flag', '✓'),
+      el('span.goal-flag', emblem('gift', 26)),
       el('span.goal-name', ready.length > 1 ? `${ready.length} rewards to collect` : ready[0].title),
       el('span.goal-count', 'Claim')
     );
     chip.setAttribute('aria-label', `${ready.length} rewards to collect. Open the goals.`);
   } else if (now) {
     chip.append(
-      el('span.goal-flag', '⚑'),
+      el('span.goal-flag', emblem('goals', 26)),
       el('span.goal-name', now.goal.title),
       el('span.goal-count', numbers(now, now.goal.unit)),
       bar(now.part, '.goal-chip-bar')
     );
     chip.setAttribute('aria-label', `Goal: ${now.goal.title}, ${now.have} of ${now.need}. Open the goals.`);
   } else {
-    chip.append(el('span.goal-flag', '⚑'), el('span.goal-name', 'Every goal is done'));
+    chip.append(el('span.goal-flag', emblem('goals', 26)), el('span.goal-name', 'Every goal is done'));
   }
   return key;
 }
@@ -104,9 +96,7 @@ function rewardChips(reward) {
   const parts = goals.rewardParts(reward);
   if (!parts.length) return null;
   return el('div.goal-reward', parts.map((p) => {
-    const art = p.kind === 'resource' ? frameCanvas(`ui_res_${p.key}0`, 2)
-      : p.kind === 'gear' ? frameCanvas(`gear_${p.key}`, 1)
-        : frameCanvas('ui_nav_population0', 2);
+    const art = p.kind === 'resource' ? resIcon(p.key, 24) : p.kind === 'gear' ? gearIcon(p.key, 28) : emblem('people', 24);
     return el('span.goal-prize', art, el('span', p.kind === 'people' ? p.text : p.kind === 'gear' ? p.text : `${p.n} ${p.key}`));
   }));
 }
@@ -146,7 +136,7 @@ function showCard(item) {
     `div.goal-card.${item.kind}`,
     { role: 'status' },
     sparks(item.kind === 'chapter' ? 26 : 14),
-    el('button.goal-card-x', { type: 'button', 'aria-label': 'Later', onclick: () => { dismissed.add(item.key); closeCard(); } }, '✕'),
+    el('button.goal-card-x', { type: 'button', 'aria-label': 'Later', onclick: () => { dismissed.add(item.key); closeCard(); } }, emblem('close', 18)),
     el('div.goal-card-head', HEADS[item.kind]),
     el('div.goal-card-title', item.title),
     item.text ? el('div.goal-card-text', item.text) : null,
@@ -204,8 +194,9 @@ function paintBoard() {
   const waiting = { goals: ready.filter((r) => r.kind !== 'job').length, jobs: ready.filter((r) => r.kind === 'job').length };
   clear(board).append(
     el('div.goal-board-head',
+      emblem('goals', 34),
       el('div.goal-board-title', 'Goals'),
-      el('button.goal-close', { type: 'button', 'aria-label': 'Close', onclick: closeBoard }, '✕')),
+      el('button.goal-close', { type: 'button', 'aria-label': 'Close', onclick: closeBoard }, emblem('close', 22))),
     el('div.goal-tabs', { role: 'tablist' }, TABS.map(([id, label]) =>
       el('button.goal-tab' + (tab === id ? '.on' : ''), { type: 'button', role: 'tab', 'aria-selected': String(tab === id), onclick: () => { tab = id; paintBoard(); } },
         label, waiting[id] ? el('span.goal-dot', String(waiting[id])) : null))),
@@ -230,14 +221,14 @@ function goalsTab(state) {
       row.goals.map((g) => goalRow(g, ready.get(g.goal.id))),
       bonusRow(row, ready.get(row.bonus.key)))),
     next ? el('div.goal-locked', el('b', `Chapter ${rows.length + 1}: ${next.title}`), 'Opens when one goal is left in the chapter before it.') : null,
-    past.length ? el('div.goal-past', past.map((r) => el('div', `✓ Chapter ${r.number}: ${r.chapter.title}`))) : null,
+    past.length ? el('div.goal-past', past.map((r) => el('div', emblem('check', 18), `Chapter ${r.number}: ${r.chapter.title}`))) : null,
   ];
 }
 
 function goalRow(g, item) {
   const { goal } = g;
   return el('div.goal-row' + (g.done ? '.done' : ''),
-    el('div.goal-row-top', el('span.goal-row-title', goal.title), el('span.goal-row-n', g.claimed ? '✓' : numbers(g, goal.unit))),
+    el('div.goal-row-top', el('span.goal-row-title', goal.title), el('span.goal-row-n', g.claimed ? emblem('check', 22) : numbers(g, goal.unit))),
     g.claimed ? null : bar(g.part),
     g.done ? null : el('div.goal-row-hint', goal.hint),
     g.claimed ? null : rewardChips(goal.reward),
@@ -248,7 +239,7 @@ function goalRow(g, item) {
 function bonusRow(row, item) {
   const { bonus } = row.chapter;
   return el('div.goal-row.bonus' + (row.bonus.done ? '.done' : ''),
-    el('div.goal-row-top', el('span.goal-row-title', 'When the chapter is finished')),
+    el('div.goal-row-top', emblem('crate', 24), el('span.goal-row-title', 'When the chapter is finished')),
     el('div.goal-row-hint', bonus.text),
     rewardChips(bonus),
     item ? claimButton(item) : null);
@@ -273,12 +264,12 @@ function jobsTab(state) {
       : 'Small favours your people ask for. Leave any of them and nothing happens.'),
     ...list.map((job) => {
       const asker = state.citizens[job.citizenId];
-      const who = asker ? face(asker) : frameCanvas('ui_nav_radio0', 2);
+      const who = asker ? face(asker, state, 'goal-face') : el('span.goal-face.icon-tile', emblem('radio', 34));
       return el('section.goal-job' + (job.done ? '.done' : ''),
         el('div.goal-job-who', who, el('div',
           el('div.goal-job-name', job.siloId ? `${job.asker}, by radio` : job.asker),
           el('div.goal-job-says', job.text))),
-        el('div.goal-row-top', el('span.goal-row-title', job.title), el('span.goal-row-n', job.done ? '✓' : numbers(job))),
+        el('div.goal-row-top', el('span.goal-row-title', job.title), el('span.goal-row-n', job.done ? emblem('check', 22) : numbers(job))),
         job.done ? null : bar(job.part),
         rewardChips(job.pay),
         ready.has(job.id) ? claimButton(ready.get(job.id)) : el('div.goal-job-foot',
@@ -301,7 +292,7 @@ function recordsTab(state) {
       el('div.goal-record-main', el('div.goal-row-title', r.title), el('div.goal-row-hint', r.next ? `Next medal at ${r.next}` : 'Every medal earned')),
       el('div.goal-record-n', fmt(r.value)))),
     oldest ? el('div.goal-record',
-      face(oldest.citizen),
+      face(oldest.citizen, state, 'goal-face'),
       el('div.goal-record-main', el('div.goal-row-title', 'Longest serving'),
         el('div.goal-row-hint', `${fullName(oldest.citizen)}, ${Math.floor(oldest.citizen.age)}. ${oldest.since ? `Here since day ${oldest.since}.` : 'Here before you were.'}`)),
       el('div.goal-record-n', `${oldest.days}d`)) : null,

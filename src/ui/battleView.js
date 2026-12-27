@@ -129,7 +129,7 @@ export function openBattle(store, battle) {
         )
       );
 
-      scene = new BattleScene(canvas, battle, { plan, reducedMotion });
+      scene = new BattleScene(canvas, battle, { plan, reducedMotion, state, members });
       const tick = (now) => {
         if (!canvas.isConnected) return;
         scene.draw(0, now);
@@ -274,7 +274,7 @@ export function openBattle(store, battle) {
         )
       );
       cancelAnimationFrame(raf);
-      scene = new BattleScene(canvas, battle, { plan, reducedMotion });
+      scene = new BattleScene(canvas, battle, { plan, reducedMotion, state, members });
       scene.setScript(script);
 
       let t = 0;
@@ -285,6 +285,7 @@ export function openBattle(store, battle) {
       let over = false;
 
       function askPull() {
+        if (over) return;
         // Two taps, because one of them would be an accident.
         if (performance.now() - asked < 2600) {
           over = true;
@@ -330,6 +331,7 @@ export function openBattle(store, battle) {
           case 'foe': audio.play('hit'); break;
           case 'end':
             over = true;
+            pull.disabled = true;
             setTimeout(() => showReport(res, plan), reducedMotion ? 0 : 700);
             break;
         }

@@ -596,7 +596,7 @@ try {
     renderer.render(16);
     const rect = renderer.canvas.getBoundingClientRect();
     // Convert the room's world position back to client coords.
-    const SLOT_W = 64, FLOOR_H = 40;
+    const SLOT_W = 64, FLOOR_H = 48;
     const wx = (room.slot + room.width / 2) * SLOT_W;
     const wy = (room.floor - 1) * FLOOR_H + FLOOR_H / 2;
     return {
@@ -635,6 +635,7 @@ try {
   await page.waitForTimeout(200);
   const people = await page.evaluate(async () => {
     const m = await import('./src/render/citizens.js');
+    const { BAL } = await import('./src/config/balance.js');
     const r = window.DEEPWATER.renderer;
     const s2 = window.DEEPWATER.store.state;
     const list = m.citizensInView(s2, r);
@@ -653,12 +654,15 @@ try {
     // its room, so this is the stair, a corridor, an idle floor — where the
     // off-shift half of the silo is, and the half that had no way to be
     // reached at all before.
-    const free = list.find((q) => {
-      const floor = s2.silo.floors[Math.floor(q.y / 40)];
-      const slot = Math.floor(q.x / 64);
-      return !floor || !floor.slots[slot];
-    });
     const rect = document.getElementById('silo-canvas').getBoundingClientRect();
+    const free = list.find((q) => {
+      const floor = s2.silo.floors[Math.floor(q.y / BAL.render.floorHeight)];
+      const slot = Math.floor(q.x / 64);
+      const onStair = q.stair && Math.abs(q.x - 192) <= BAL.render.stairWidth / 2;
+      if (floor && floor.slots[slot] && !onStair) return false;
+      const at = document.elementFromPoint(rect.left + rect.width / 2 + (q.x - r.camX) * r.scale, rect.top + (q.y - 7 - r.camY) * r.scale);
+      return at?.id === 'silo-canvas'; // not under a message or a button
+    });
     return {
       drawn: list.length,
       missed,
@@ -906,6 +910,9 @@ try {
   await offlinePage.waitForSelector('#app:not([hidden])', { timeout: 15000 });
   await offlinePage.waitForFunction(() => !!window.DEEPWATER, { timeout: 15000 });
 
+  const pack = await offlinePage.evaluate(() => fetch('./assets/rooms/generator_hall.pack').then((r) => r.ok, () => false));
+  if (!pack) fail('no room pictures with the network disabled'); else ok('room pictures are there with the network disabled');
+
   const offlineSnap = await offlinePage.evaluate(() => {
     const { store, game } = window.DEEPWATER;
     game.runCycles(5);
@@ -924,7 +931,8 @@ try {
 
   // ---- 10. persistence: IndexedDB round-trip ------------------------------
   const saved = await page.evaluate(async () => {
-    const { store, autosave, game } = window.DEEPWATER;
+    const { store, autosave, game, shell } = window.DEEPWATER;
+    shell.setSpeed(0); // or a shift can go by between writing the number and saving it
     game.runDays(2);
     store.state.__marker = 'round-trip'; // stripped on save; must not persist
     store.state.resources.scrap = 777;
@@ -1015,109 +1023,71 @@ try {
   else ok(`an hour away changes nothing: still shift ${back.cycle}, ${back.people} people`);
   await returning.close();
 
-  // ---- 7c. six hundred people are not eleven faces -------------------------
-  //
-  // The sheet carries one portrait per role and the citizen card asked for it
-  // by role, so every farmer in the silo had the same face and the roster —
-  // which drew the per-citizen procedural portrait — disagreed with the card
-  // about what any of them looked like. `facePortrait` repaints the drawn
-  // portrait in each person's own colouring, so this checks the three things
-  // that has to be true of: the drawn art is what is on screen, two people of
-  // the SAME role differ, and the card and the list agree about one person.
-  //
-  // In a real browser because every part of it is: the atlas is fetched, the
-  // frame is read back through getImageData, and node has neither.
+  // Everybody has a face of their own, in the clothes of the job they hold,
+  // and it is the same face on the card as in the list.
   {
     const faces = await page.evaluate(async () => {
       const p = await import('./src/render/portraits.js');
-      const s = await import('./src/render/sprites.js');
-      if (!s.isLoaded()) return { atlas: false };
-
-      const bytes = (cv) => {
-        const c = document.createElement('canvas');
-        c.width = cv.width; c.height = cv.height;
-        const cx = c.getContext('2d');
-        cx.imageSmoothingEnabled = false;
-        cx.drawImage(cv, 0, 0);
-        return [...cx.getImageData(0, 0, c.width, c.height).data].join(',');
-      };
-      const person = (seed) => ({
-        portraitSeed: seed, age: 34, traits: [], radiation: 0,
-        health: 90, status: 'working', job: null,
-      });
-
-      // Everybody in the roster, at the size the People panel draws them.
-      //
-      // `_jobSkill` is cleared first, and that is the whole point of the role
-      // half of this check. The cross-section stamps it on every citizen it
-      // draws, every frame, and leaves it there — so asking a citizen their
-      // role right after a frame answers from the renderer's leftovers and
-      // says nothing about whether a PANEL can resolve one. Cleared, this
-      // measures the path a person off the visible floors actually takes.
-      const drawn = new Map();
-      const roles = new Set();
-      for (const c of Object.values(window.DEEPWATER.store.state.citizens)) {
-        if (c.status === 'dead') continue;
-        c._jobSkill = null;
-        drawn.set(c.id, bytes(p.facePortrait(c, 32, window.DEEPWATER.store.state)));
-        roles.add(s.citizenRole(c));
-      }
-
-      // Same role, same age, different people.
-      const spread = new Set([1, 2, 3, 4, 5, 6, 7, 8].map((n) => bytes(p.facePortrait(person(n * 977), 32))));
-
-      // One person, two screens. Different sizes, so compare the colours each
-      // one used rather than the pixels: the card must not be a different
-      // person from the row that opened it.
-      const one = Object.values(window.DEEPWATER.store.state.citizens).find((c) => c.status !== 'dead');
-      const palette = (cv) => {
-        const c = document.createElement('canvas');
-        c.width = cv.width; c.height = cv.height;
-        const cx = c.getContext('2d');
-        cx.drawImage(cv, 0, 0);
-        const d = cx.getImageData(0, 0, c.width, c.height).data;
-        const seen = new Set();
-        for (let i = 0; i < d.length; i += 4) seen.add(`${d[i]},${d[i + 1]},${d[i + 2]}`);
-        return seen;
-      };
       const st = window.DEEPWATER.store.state;
-      const inList = palette(p.facePortrait(one, 32, st));
-      const onCard = palette(p.facePortrait(one, 64, st));
-
-      return {
-        atlas: true,
-        people: drawn.size,
-        distinct: new Set(drawn.values()).size,
-        sameRole: spread.size,
-        roles: [...roles].sort(),
-        shared: [...inList].filter((k) => onCard.has(k)).length,
-        listOnly: [...inList].filter((k) => !onCard.has(k)).length,
+      const read = (c, px) => {
+        const cv = document.createElement('canvas'); cv.width = cv.height = 48;
+        const cx = cv.getContext('2d', { willReadFrequently: true }); cx.imageSmoothingQuality = 'high';
+        cx.drawImage(p.facePortrait(c, px, st), 0, 0, 48, 48);
+        return cx.getImageData(0, 0, 48, 48).data;
       };
+      const apart = (a, b) => { let n = 0; for (let i = 0; i < a.length; i++) n += Math.abs(a[i] - b[i]); return n / a.length; };
+      const people = Object.values(st.citizens).filter((c) => c.status !== 'dead');
+      const roles = new Set();
+      const list = people.map((c) => {
+        roles.add(p.roleOf(c, st));
+        return read(c, 32);
+      });
+      const twins = [];
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) if (apart(list[i], list[j]) < 2) twins.push(`${people[i].id} and ${people[j].id}`);
+      // Drawn at another size the lines fall differently, so ask whose it is most like.
+      const cards = people.map((c) => read(c, 104));
+      const strangers = people.filter((c, i) => cards.some((_, j) => j !== i && apart(list[i], cards[j]) <= apart(list[i], cards[i]))).map((c) => c.id);
+      return { people: people.length, twins, strangers, roles: [...roles].sort() };
     });
+    if (faces.twins.length) fail(`${faces.twins.length} pairs of people have the same face (${faces.twins[0]})`);
+    else if (faces.strangers.length) fail(`the face on the card is somebody else's in the list (${faces.strangers.join(', ')})`);
+    else if (!faces.roles.some((r) => ['farmer', 'mechanic', 'engineer', 'medic', 'deputy', 'militia', 'scientist'].includes(r))) fail(`everybody in the lists is dressed as ${faces.roles.join('/')}: no job has reached a portrait`);
+    else ok(`${faces.people} people, no two alike, across ${faces.roles.length} kinds of clothes (${faces.roles.join(', ')}); card and list agree`);
+  }
 
-    if (!faces.atlas) {
-      fail('the atlas did not load, so nothing here looked at the drawn portraits');
-    } else if (faces.sameRole < 8) {
-      fail(`eight citizens of the same role and age drew ${faces.sameRole} distinct faces — the ` +
-        'card is still showing everybody their job rather than themselves');
-    } else if (faces.distinct < faces.people * 0.9) {
-      fail(`${faces.people} people in the silo have ${faces.distinct} faces between them`);
-    } else if (faces.listOnly > 0) {
-      fail(`${faces.listOnly} colours are in a citizen's roster portrait and not on their card — ` +
-        'the two screens are drawing different people');
-    } else if (!faces.roles.some((r) => ['farmer', 'mechanic', 'medic', 'deputy', 'militia'].includes(r))) {
-      // A panel does not walk the rooms, so nothing there stamped the job's
-      // skill onto a citizen and `citizenRole` fell through to plain coveralls
-      // for everybody on shift. Eight of the eleven drawn portraits — the
-      // apron, the goggles, the medic's cross, the deputy's badge — could be
-      // reached from the cross-section and from nowhere a player looks at a
-      // person. `roleFor` is what resolves it.
-      fail(`the whole roster resolved to ${faces.roles.join('/')} — nobody's job reached their ` +
-        'portrait, so every drawn role but the plain one is unreachable from the panels');
-    } else {
-      ok(`${faces.people} people, ${faces.distinct} faces across ${faces.roles.length} roles ` +
-        `(${faces.roles.join(', ')}); card and roster agree on all ${faces.shared} colours`);
-    }
+  // Every picture a question, a warning or a menu can show, drawn for real.
+  {
+    const blank = await page.evaluate(async () => {
+      const [{ sceneFor, foe, thumb }, { ROOMS }, { ENEMIES }] = await Promise.all([import('./src/ui/cityParts.js'), import('./src/data/rooms.js'), import('./src/data/encounters.js')]);
+      const host = document.body.appendChild(document.createElement('div')), bad = [];
+      const things = [['skyline', () => sceneFor('skyline')]];
+      for (const id of Object.keys(ROOMS)) things.push([`room ${id}`, () => sceneFor(`cutaway_${id}`)]);
+      for (const id of Object.keys(ENEMIES)) things.push([`threat ${id}`, () => sceneFor(`threat_${id}`)], [`one ${id}`, () => foe(id)]);
+      const shown = [];
+      for (const [name, make] of things) {
+        try { shown.push([name, host.appendChild(make())]); } catch (e) { bad.push(`${name}: ${e.message}`); }
+      }
+      for (let i = 0; i < 60 && host.querySelector('[data-part]'); i++) await new Promise((ok) => setTimeout(ok, 100));
+      for (const [name, node] of shown) {
+        const all = node.matches('canvas') ? [node] : [...node.querySelectorAll('canvas')];
+        for (const c of all) {
+          if (c.dataset.part) { bad.push(`${name}: never finished`); break; }
+          const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, tones = new Set();
+          for (let i = 0; i < d.length; i += 44) if (d[i + 3] > 200) tones.add((d[i] >> 4) << 8 | (d[i + 1] >> 4) << 4 | d[i + 2] >> 4);
+          if (tones.size < 10) { bad.push(`${name}: ${tones.size} tones`); break; }
+        }
+        if (!all.length) bad.push(`${name}: nothing drawn`);
+      }
+      // Half a room refitted: the new one, and what is left of the old one either side of it.
+      const { floorStrip } = await import('./src/ui/cityParts.js');
+      const strip = floorStrip(window.DEEPWATER.store.state, 1, { rooms: [{ type: 'residences', slot: 0, width: 4, level: 1, powered: true }], ghost: { type: 'clinic', slot: 1, width: 1, level: 1 } });
+      const hung = [...strip.children].map((c) => c.querySelector('.city-room')?.style.width || '-').join(' ');
+      if (hung !== '100% 100% 200% - - -') bad.push(`a split room is drawn as ${hung}`);
+      host.remove();
+      return { bad, n: things.length };
+    });
+    if (blank.bad.length) fail(`${blank.bad.length} of ${blank.n} menu pictures are blank: ${blank.bad.slice(0, 5).join('; ')}`);
+    else ok(`all ${blank.n} pictures the menus can show are there`);
   }
 
   // ---- 12. manifest is installable ----------------------------------------
@@ -1155,6 +1125,48 @@ try {
   else if (!end.won) fail('a victory ending was styled as a loss');
   else ok(`ending screen: "${end.title}", ${end.prose} paragraphs, ${end.stats} figures`);
   if (SHOTS) await page.screenshot({ path: join(SHOT_DIR, 'ending.png') });
+
+  // Every menu and every tab, in a silo far enough along to have them all.
+  {
+    const own = await browser.newContext({ viewport: { width: 412, height: 892 } });
+    const grown = await own.newPage(), wrong = [];
+    grown.on('pageerror', (e) => wrong.push(e.message));
+    grown.on('console', (m) => { if (m.type() === 'error') wrong.push(m.text()); });
+    await grown.goto(BASE, { waitUntil: 'load' });
+    await enterSilo(grown);
+    await takeTheDesk(grown, (sel) => grown.click(sel));
+    const seen = await grown.evaluate(async () => {
+      const D = window.DEEPWATER, wait = (ms) => new Promise((ok) => setTimeout(ok, ms)), out = [], icons = new Set();
+      D.tutorial?.stop?.(); D.shell.setSpeed(0); D.game.battleHandler = null;
+      const { followOrder, answerAll } = await import('/test/autopilot.mjs');
+      const { topDirective } = await import('./src/sim/directives.js');
+      for (let i = 0; i < 16 * 8 && !D.store.state.meta.gameOver; i++) {
+        D.store.dispatchAll(answerAll(D.store.state));
+        for (let k = 0; k < 3; k++) { const a = followOrder(D.store.state, topDirective(D.store.state)); if (!a) break; D.store.dispatchAll(a); }
+        D.game.runCycles(1);
+      }
+      await wait(300);
+      for (const b of document.querySelectorAll('#navbar .nav-btn:not([disabled])')) {
+        const name = b.dataset.panel;
+        if (D.shell.current !== name) D.shell.open(name);
+        await wait(120);
+        const n = document.querySelectorAll('.panel .tabs .tab').length;
+        for (let t = 0; t < Math.max(1, n); t++) {
+          document.querySelectorAll('.panel .tabs .tab')[t]?.click();
+          await wait(120);
+          out.push(`${name} ${t}`);
+          for (const i of document.querySelectorAll('.panel .icon, .panel .emblem')) if (i.offsetParent && getComputedStyle(i).backgroundImage === 'none' && getComputedStyle(i).maskImage === 'none') icons.add(`${name}: ${i.className}`);
+        }
+        D.shell.close?.();
+      }
+      return { out, icons: [...icons] };
+    });
+    await own.close();
+    if (wrong.length) fail(`opening every menu went wrong: ${wrong.slice(0, 3).join('; ')}`);
+    else if (seen.out.length < 15) fail(`only ${seen.out.length} menu screens opened: ${seen.out.join(', ')}`);
+    else if (seen.icons.length) fail(`${seen.icons.length} icons have no picture: ${seen.icons.slice(0, 5).join('; ')}`);
+    else ok(`all ${seen.out.length} menu screens open cleanly in a grown silo, every icon drawn`);
+  }
 
   if (errors.length) {
     console.log('\n  console errors seen:');

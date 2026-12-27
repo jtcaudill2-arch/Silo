@@ -1,157 +1,106 @@
 /**
- * floors.js — the cutaway itself.
+ * floors.js - the cutaway: slabs, rooms, the stair, and what is written on them.
  *
- * Rooms are lit interiors in a dark shaft, and the unexcavated rock below the
- * last dug floor is drawn as solid darkness. That boundary is the visible
- * frontier of the game — it should always be obvious where the silo stops.
- *
- * Room interiors come out of the atlas, one fixture per bay, so a three-wide
- * room reads as three machines rather than one stretched one. The shapes,
- * lighting and category colouring underneath are what a room falls back to
- * when the atlas has not loaded or has no frame for that type — see
- * `missingRoomArt()` for which types those are.
+ * A room is a picture (tools/art3d) with a front layer for people to stand
+ * behind. This lays it down lit or dark, adds the light and the moving parts,
+ * and draws a plain painted wall if the picture has not arrived. Nothing here
+ * is ever a reason for a room not to be there.
  */
-
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { links } from '../sim/layout.js';
-import { PALETTE, SLOT_W, FLOOR_H, SLOTS, WORLD_W } from './canvas.js';
+import { FONTS, SLOT_W, FLOOR_H, SLOTS, WORLD_W } from './canvas.js';
 import { isLit, roomProgress, shiftFraction } from './lit.js';
-import * as sprites from './sprites.js';
+import { withAlpha, mix } from './colour.js';
+import { drawLife, shine } from './life.js';
+import { drawPets } from './pets.js';
+import * as art from './art.js';
 import * as scene from './scene.js';
-import * as fx from './fx.js';
 
-// Verdigris and rust, lifted until six pixels of them read against a lit room.
-const LINK_GOOD = '#7fc2ab';
-const LINK_BAD = '#e08a63';
+export { withAlpha, mix } from './colour.js';
 
-const GAP = 2; // gutter between a room and the floor shell
+const TOP = BAL.render.roomTop, ROOM_H = BAL.render.roomHeight, HALF_STAIR = BAL.render.stairWidth / 2;
+const INK = '#1d1218', SHADE = art.SHADE;
+const WASH = 0.78; // how much of SHADE goes over a room with its lamps right down
+const LINK_GOOD = '#8fd6a4', LINK_BAD = '#ef7a55';
+/** What colour a room is painted while its picture loads. */
+const WALL = { life: '#7fa394', production: '#a4825f', civic: '#c79c6c', security: '#76839a', science: '#b9cbc9', surface: '#8f9184', storage: '#a08a6a' };
 
-/** Category → interior tint. Sodium does the ordinary work; toxin is reserved. */
-const CATEGORY_TINT = {
-  life: 'verdigris',
-  production: 'sodium',
-  civic: 'sodium',
-  security: 'rust',
-  science: 'verdigris',
-  surface: 'sodium',
-  storage: 'concreteLit',
-};
+/** Detail drawn when a bay is big enough to see it. */
+const near = (cam) => cam.scale * (cam.dpr || 1) > 3.2;
+const box = (ctx, fill, x, y, w, h, r = 0) => { ctx.fillStyle = fill; if (r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); } else ctx.fillRect(x, y, w, h); };
 
+// ------------------------------------------------------------- the shaft ---
+
+/** The dug column: its ring wall either side, and the dark behind everything. */
 export function drawShaft(ctx, state, range, cam) {
-  // The dug column: slightly lighter than the void so the silo reads as a
-  // shape even where no rooms are built.
   const lastDug = lastExcavatedFloor(state);
-  const top = (range.from - 1) * FLOOR_H, bottom = (range.to + 1) * FLOOR_H;
-  ctx.fillStyle = PALETTE.concreteDeeper;
-  ctx.fillRect(-8, top, 2, bottom - top);
-  ctx.fillRect(WORLD_W + 6, top, 2, bottom - top);
-  const rockTop = Math.max(top, lastDug * FLOOR_H);
-  if (bottom > rockTop) ctx.fillRect(-8, rockTop, WORLD_W + 16, bottom - rockTop);
-
-  ctx.fillStyle = PALETTE.concreteDeep;
-  const dugTop = 0;
-  const dugBottom = lastDug * FLOOR_H;
-  const visTop = Math.max(dugTop, (range.from - 1) * FLOOR_H);
-  const visBottom = Math.min(dugBottom, range.to * FLOOR_H);
-  if (visBottom > visTop) ctx.fillRect(-6, visTop, WORLD_W + 12, visBottom - visTop);
-
-  // The void behind the stair, so the shaft has a back wall to be cut into
-  // rather than floating over whatever room is behind it. The stair itself is
-  // drawn after the rooms — see `drawStair`.
-  if (visBottom > visTop) {
-    ctx.fillStyle = PALETTE.concreteDeeper;
-    ctx.fillRect(stairLeft(), visTop, BAL.render.stairWidth, visBottom - visTop);
+  const top = Math.max(0, (range.from - 1) * FLOOR_H), bottom = Math.min(lastDug, range.to) * FLOOR_H;
+  if (bottom <= top) return;
+  box(ctx, '#1a1218', -1, top, WORLD_W + 2, bottom - top);
+  // Concrete lining, lit from the left, with a joint at every floor.
+  for (const [x, a, b] of [[-9, '#8a7a6c', '#4d413d'], [WORLD_W, '#6d5f56', '#372d2e']]) {
+    const g = ctx.createLinearGradient(x, 0, x + 9, 0);
+    g.addColorStop(0, a); g.addColorStop(0.35, mix(a, b, 0.35)); g.addColorStop(1, b);
+    box(ctx, g, x, top, 9, bottom - top);
+    for (let n = range.from; n <= Math.min(lastDug, range.to); n++) {
+      const y = (n - 1) * FLOOR_H;
+      box(ctx, 'rgba(23,15,28,.45)', x, y - 0.5, 9, 1);
+      box(ctx, 'rgba(255,232,196,.16)', x, y + 0.5, 9, 0.7);
+    }
   }
 }
 
-/** Where the shaft starts, in world units. Between slot 2 and slot 3. */
+/** Where the stair starts, in world units: over the wall between slots 2 and 3. */
 export function stairLeft() {
   return Math.round(WORLD_W / 2 - BAL.render.stairWidth / 2);
 }
+/** The pole people walk round. */
+export const stairX = () => stairLeft() + BAL.render.stairWidth / 2;
 
-/** The centre line people walk down. */
-export function stairX() {
-  return stairLeft() + BAL.render.stairWidth / 2;
+/** Is anything on this floor lit? The stair is lit where the floor is. */
+function floorLit(state, n, cam) {
+  if (cam?.blackout && !cam.blackout.has(n)) return false;
+  for (const id of state.silo.floors[n - 1]?.slots || []) if (id != null && isLit(state, state.silo.rooms[id])) return true;
+  return false;
 }
 
 /**
- * The great stair.
- *
- * Drawn *over* the rooms, and that is the whole of what makes it read as
- * architecture. It used to be six translucent pixels behind them, which meant
- * that on any floor with a room across the middle — most floors — it was not
- * there at all, and where it was visible it read as a scratch on the glass.
- * A stairwell in a cutaway is a shaft the floors open onto; it occludes what
- * it passes, the way the real thing would.
- *
- * Switchbacks rather than a spiral. A spiral seen side-on needs more pixels
- * across than a 22-unit shaft has, and what it degrades into at this size is
- * noise; alternating flights read as stairs immediately. Which way a flight
- * leans is decided by the floor number, so the zigzag is continuous down the
- * whole silo rather than random per floor.
- *
- * Only across dug floors: the stair does not exist in rock nobody has cut yet,
- * and drawing it there would say the silo is deeper than it is.
+ * The spiral stair, over the rooms: a stairwell in a cutaway is a shaft the
+ * floors open onto. One turn to a floor, so one picture repeats all the way
+ * down. Only as far as the silo has been dug.
  */
-export function drawStair(ctx, state, range) {
-  const R = BAL.render;
-  const left = stairLeft();
-  const w = R.stairWidth;
-  const lastDug = lastExcavatedFloor(state);
-  const from = Math.max(1, range.from);
-  const to = Math.min(lastDug, range.to);
-  if (to < from) return;
-
-  const top = (from - 1) * FLOOR_H;
-  const height = (to - from + 1) * FLOOR_H;
-
-  // Opaque, and that is the point. The first version of this drew two
-  // translucent walls over the rooms and the room art carried on between them,
-  // so the whole thing read as a pair of scratches on the glass — which is
-  // exactly what the six-pixel bar it replaced looked like. A shaft is a hole
-  // through the building. It has to be dark inside and it has to cover what it
-  // passes in front of.
-  ctx.fillStyle = PALETTE.concreteDeeper;
-  ctx.fillRect(left, top, w, height);
-  ctx.fillStyle = PALETTE.concrete;
-  ctx.fillRect(left, top, 1, height);
-  ctx.fillRect(left + w - 1, top, 1, height);
-
-  const steps = R.stairStepsPerFlight;
-  const rise = FLOOR_H / steps;
-  const run = (w - 6) / steps;
-  for (let n = from; n <= to; n++) {
-    const fTop = (n - 1) * FLOOR_H;
-    // The flight: `stairStepsPerFlight` treads crossing the shaft. Even floors
-    // lean one way and odd floors the other, so it switches back at every
-    // landing the way a real stairwell does, and the zigzag is continuous down
-    // the whole silo rather than random per floor.
-    const leftward = n % 2 === 0;
-    for (let i = 0; i < steps; i++) {
-      const y = Math.round(fTop + i * rise);
-      const x = leftward
-        ? Math.round(left + 3 + (steps - 1 - i) * run)
-        : Math.round(left + 3 + i * run);
-      const tread = Math.max(3, Math.round(run) + 1);
-      // The tread, then the riser under its leading edge — two tones, because
-      // a single line of one colour at this size reads as a dash rather than
-      // as a step.
-      ctx.fillStyle = PALETTE.concreteLit;
-      ctx.fillRect(x, y, tread, 1);
-      ctx.fillStyle = withAlpha(PALETTE.concrete, 0.9);
-      ctx.fillRect(leftward ? x : x + tread - 1, y, 1, Math.round(rise));
+export function drawStair(ctx, state, range, cam) {
+  const left = stairLeft(), w = BAL.render.stairWidth, to = Math.min(lastExcavatedFloor(state), range.to);
+  for (let n = Math.max(1, range.from); n <= to; n++) {
+    const y = (n - 1) * FLOOR_H, lit = floorLit(state, n, cam), p = art.pic(lit ? 'stair' : 'stair_dark');
+    if (p) ctx.drawImage(p, left, y, w, FLOOR_H + 0.25);
+    else {
+      box(ctx, lit ? '#4b403c' : '#1e1922', left, y, w, FLOOR_H + 0.25);
+      ctx.strokeStyle = lit ? '#c98a3a' : '#3a3542'; ctx.lineWidth = 1.6; ctx.beginPath();
+      for (let i = 0; i <= 24; i++) ctx.lineTo(stairX() + Math.sin((i / 24) * Math.PI * 2) * 10, y + FLOOR_H - (i / 24) * FLOOR_H);
+      ctx.stroke();
     }
-    // The landing, which is what the floor's corridor actually opens onto.
-    ctx.fillStyle = PALETTE.bone;
-    ctx.fillRect(left + 1, Math.round(fTop + FLOOR_H) - 2, w - 2, 1);
+  }
+}
+
+/** The pole again, in front of somebody going round the back of it. */
+export function drawPole(ctx, state, feetY) {
+  const p = art.pic('stair');
+  if (!p) return;
+  const half = 1.7, kx = p.width / BAL.render.stairWidth, ky = p.height / FLOOR_H;
+  for (let y = feetY - 27; y < feetY;) {
+    const n = Math.floor(y / FLOOR_H), end = Math.min(feetY, (n + 1) * FLOOR_H), at = y - n * FLOOR_H;
+    const q = floorLit(state, n + 1) ? p : art.pic('stair_dark') || p;
+    ctx.drawImage(q, (BAL.render.stairWidth / 2 - half) * kx, at * ky, half * 2 * kx, (end - y) * ky, stairX() - half, y, half * 2, end - y);
+    y = end;
   }
 }
 
 /**
- * A coupling across the wall between two rooms that change each other: green
- * where they help, rust where one gets in the other's way. And a plus in every
- * bare bay of an open floor, because a bare bay can be tapped and built in.
+ * A coupling across the wall between two rooms that change each other: joined
+ * and green where they help, apart and red where one gets in the other's way.
+ * And a plus in every bare bay, because a bare bay can be tapped and built in.
  */
 export function drawLinks(ctx, state, range) {
   for (let n = range.from; n <= range.to; n++) {
@@ -159,218 +108,179 @@ export function drawLinks(ctx, state, range) {
     if (!floor?.excavated) continue;
     floor.slots.forEach((id, slot) => {
       if (id != null) return;
-      const x = (slot + 0.5) * SLOT_W;
-      const y = (n - 0.5) * FLOOR_H;
-      ctx.fillStyle = PALETTE.concreteLit;
-      ctx.fillRect(x - 5, y - 1, 10, 2);
-      ctx.fillRect(x - 1, y - 5, 2, 10);
+      const x = (slot + 0.5) * SLOT_W, y = (n - 0.5) * FLOOR_H;
+      ctx.strokeStyle = 'rgba(240,226,196,.5)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(x - 5, y); ctx.lineTo(x + 5, y); ctx.moveTo(x, y - 5); ctx.lineTo(x, y + 5); ctx.stroke();
     });
     for (const { slot, good } of links(state, n)) {
-      const x = slot * SLOT_W;
-      const y = (n - 1) * FLOOR_H + Math.round(FLOOR_H * 0.42);
-      ctx.fillStyle = PALETTE.concreteDeeper;
-      ctx.fillRect(x - 8, y - 5, 16, 10);
-      ctx.fillStyle = good ? LINK_GOOD : LINK_BAD;
-      ctx.fillRect(x - 6, y - 3, 4, 6);
-      ctx.fillRect(x + 2, y - 3, 4, 6);
-      if (good) ctx.fillRect(x - 2, y - 1, 4, 2);
+      const x = slot * SLOT_W, y = (n - 1) * FLOOR_H + FLOOR_H * 0.4, gap = good ? 1.9 : 3.4;
+      box(ctx, INK, x - 8, y - 4.6, 16, 9.2, 4.6); box(ctx, '#3a2c33', x - 7.2, y - 3.8, 14.4, 7.6, 3.8);
+      ctx.strokeStyle = good ? LINK_GOOD : LINK_BAD; ctx.lineWidth = 1.7; ctx.lineCap = 'round';
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.roundRect(x + s * gap - 2.7, y - 1.7, 5.4, 3.4, 1.7); ctx.stroke(); }
+      if (!good) { ctx.beginPath(); ctx.moveTo(x - 0.9, y + 2.6); ctx.lineTo(x + 0.9, y - 2.6); ctx.stroke(); }
     }
   }
 }
 
 export function drawFloor(ctx, floor, n, cam) {
   const y = (n - 1) * FLOOR_H;
-
   if (!floor.excavated) { scene.drawSealed(ctx, cam.state, n, cam); return; }
 
-  // Floor plate.
-  ctx.fillStyle = PALETTE.concrete;
-  ctx.fillRect(0, y + FLOOR_H - 3, WORLD_W, 3);
-
-  // Empty slots read as dark bays, so open space is legible as buildable.
+  // A bare bay: rough rock with a dashed edge, so open space reads as somewhere to build.
   for (let s = 0; s < SLOTS; s++) {
     if (floor.slots[s] != null) continue;
-    ctx.fillStyle = withAlpha(PALETTE.concreteDeeper, 0.85);
-    ctx.fillRect(s * SLOT_W + GAP, y + GAP, SLOT_W - GAP * 2, FLOOR_H - 3 - GAP * 2);
+    box(ctx, '#241a20', s * SLOT_W, y + TOP, SLOT_W, ROOM_H);
+    ctx.setLineDash([5, 4]); ctx.strokeStyle = 'rgba(240,226,196,.22)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(s * SLOT_W + 5, y + TOP + 4, SLOT_W - 10, ROOM_H - 8, 5); ctx.stroke(); ctx.setLineDash([]);
   }
-
-  // What the rock is doing to this floor, read straight off its integrity.
-  //
-  // It used to be one bit — shored or not — which drew the same mark on a
-  // floor with two hundred days in it as on one about to come down. The
-  // standing order names a floor number; this is what makes that number
-  // findable by scrolling, so the hatching thickens as the floor runs down and
-  // goes solid once the shoring has actually failed.
-  if (n >= BAL.silo.excavation.shoringRequiredBelowFloor) {
-    const S = BAL.silo.strain;
-    const integrity = Number.isFinite(floor.integrity) ? floor.integrity : 100;
-    const gone = !floor.shored;
-    if (gone || integrity < S.warnBelow) {
-      const t = gone ? 1 : Math.min(1, (S.warnBelow - integrity) / S.warnBelow);
-      ctx.fillStyle = withAlpha(PALETTE.rust, 0.4 + 0.6 * t);
-      const step = gone ? 12 : 24;
-      const dash = gone ? 10 : 8;
-      for (let x = 4; x < WORLD_W; x += step) ctx.fillRect(x, y + 1, dash, gone ? 2 : 1);
-    }
-  }
+  slab(ctx, y, n, floor);
 }
 
+/** The concrete between this floor and the one above, and how it is bearing up. */
+function slab(ctx, y, n, floor) {
+  box(ctx, '#6a5a4f', 0, y - TOP, WORLD_W, TOP * 2);
+  box(ctx, '#92806d', 0, y - TOP, WORLD_W, 0.9);
+  box(ctx, '#3b2f30', 0, y + TOP - 1, WORLD_W, 1);
+  if (n < BAL.silo.excavation.shoringRequiredBelowFloor) return;
+  // Hazard paint along the beam, thicker as the shoring runs down and solid once it has gone.
+  const S = BAL.silo.strain, integrity = Number.isFinite(floor.integrity) ? floor.integrity : 100, gone = !floor.shored;
+  if (!gone && integrity >= S.warnBelow) return;
+  const t = gone ? 1 : Math.min(1, (S.warnBelow - integrity) / S.warnBelow), step = gone ? 12 : 24;
+  ctx.fillStyle = withAlpha(gone ? '#e2542f' : '#f0a53a', 0.45 + 0.55 * t);
+  for (let x = 4; x < WORLD_W; x += step) { ctx.beginPath(); ctx.moveTo(x + 2.4, y - 1.4); ctx.lineTo(x + 9, y - 1.4); ctx.lineTo(x + 6.6, y + 1.4); ctx.lineTo(x, y + 1.4); ctx.fill(); }
+}
+
+// ----------------------------------------------------------------- rooms ---
+
+/** Which way a room is drawn: 'dark' is somebody's to restore, or without power. */
+const isDark = (state, room, lit) => room.found || (!lit && !room.powered);
+
+/** Its picture, or the nearest thing to it that has arrived. */
+const pictureOf = (room, dark, small) => art.roomPic(room.type, room.width, room.level, dark, small) || art.standIn(room.type, room.width, room.level, dark, small);
+
+/** The room itself, behind whoever is in it. drawRoomFront goes over them. Returns how dim it is, 0 to 1. */
 export function drawRoom(ctx, room, state, cam, flicker) {
   const def = getRoom(room.type);
-  if (!def) return;
-  // Native size: 64x36 art in a 64x37 bay.
-  const x = room.slot * SLOT_W;
-  const y = (room.floor - 1) * FLOOR_H + 1;
-  const w = room.width * SLOT_W;
-  const h = 36;
+  if (!def) return 0;
+  const x = room.slot * SLOT_W, y = (room.floor - 1) * FLOOR_H + TOP, w = room.width * SLOT_W, h = ROOM_H;
+  const F = BAL.render.fx, still = !!state.settings.reducedMotion;
+  const lit = isLit(state, room), dark = isDark(state, room, lit);
+  const small = cam.scale * (cam.dpr || 1) < 3.1; // half-size pictures when stood well back
+  const p = pictureOf(room, dark, small);
+  if (p) ctx.drawImage(p.bg, x, y, w, h);
+  else plainRoom(ctx, def, x, y, w, h, dark);
 
-  const lit = isLit(state, room);
-  const job = roomProgress(state, room, cam.jobSince?.(room));
-  const tint = PALETTE[CATEGORY_TINT[def.category]] || PALETTE.sodium;
-  const F = BAL.render.fx;
-
-  // Dark: no power, or never switched on. A silhouette in cold light.
-  if (room.found || (!lit && !room.powered)) {
-    const name = fixtureAtLevel(def.id, room.level);
-    const s = sprites.isLoaded() ? scene.silhouette(name, COLD, room.found ? F.darkFound : F.darkOff, INK) : null;
-    if (!s) { ctx.fillStyle = INK; ctx.fillRect(x, y, w, h); }
-    else for (let i = 0; i < room.width; i++) ctx.drawImage(s, x + i * SLOT_W, y);
-    ctx.fillStyle = PALETTE.concrete;
-    ctx.fillRect(x, y, 1, h); ctx.fillRect(x + w - 1, y, 1, h);
-    if (job) drawProgress(ctx, x, y, w, job);
-    else if (room.found) drawLeft(ctx, room, x, y, w, h, state, cam);
-    else if (cam.restored?.has(room.id)) drawWarmUp(ctx, x, y, w, h, state, cam);
-    else if (!cam.isClose) drawMark(ctx, 'power', x + w - 13, y + 2);
-    if (state.ui.selectedRoom === room.id) selection(ctx, x, y, w, h);
-    return;
+  if (dark) {
+    // The lit picture is on its way before the lamps are.
+    if (cam.restored?.has(room.id) || room.buildingUntilCycle) art.roomPic(room.type, room.width, room.level, false, small);
+    if (room.found && !room.locked && !cam.blackout) emergencyLamp(ctx, room, x, y, w, still ? 0 : cam.time);
+    return 0;
   }
+  if ((room.upgradingUntilCycle || 0) > state.clock.cycle) art.roomPic(room.type, room.width, room.level + 1, false, small); // so it is here when the work is done
 
-  // Atlas fixture if we have one, procedural blocks if we don't. The game
-  // must never fail to draw a room because an image didn't load.
-  const wall = mix(PALETTE.concreteDeeper, tint, 0.1);
-  if (!drawFixture(ctx, room, def, x, y, w, h, lit, wall)) {
-    ctx.fillStyle = wall;
-    ctx.fillRect(x, y, w, h);
-    drawPlaceholderContents(ctx, room, def, x, y, w, h, lit ? tint : PALETTE.concrete);
-  }
-
-  // Light, additive, one pool per lamp. Powered with nobody there is a dim room.
-  const still = !!state.settings.reducedMotion;
-  let lamp = lit ? flicker : F.standbyLamp;
+  // How bright the lamps are: steady, dipping, or just catching.
+  let lamp = lit ? 1 : 0, dim = lit ? 0 : 1 - F.standbyLamp;
   const on = cam.litAt?.get(room.id);
-  let k = 1;
   if (on != null) {
-    k = (cam.time - on.at) / (on.big ? F.restoredMs : F.lightUpMs);
+    const k = (cam.time - on.at) / (on.big ? F.restoredMs : F.lightUpMs);
     if (k >= 1) cam.litAt.delete(room.id);
-    else if (!still) {
-      const step = LAMP_ON[Math.min(LAMP_ON.length - 1, Math.floor((cam.time - on.at) / F.lampStepMs))];
-      lamp = step * flicker;
-      if (step < 0.4) { ctx.fillStyle = withAlpha(INK, 0.7 - step); ctx.fillRect(x, y, w, h); }
-    }
+    else if (!still) { lamp = LAMP_ON[Math.min(LAMP_ON.length - 1, Math.floor((cam.time - on.at) / F.lampStepMs))]; dim = Math.max(0, 1 - lamp) * 0.86; }
   }
   if (state.flags?.brownout) {
-    const t = cam.time * 0.001 + room.slot * 1.7 + room.floor * 0.9;
     // Two dips a second at most: a strobe is not safe to look at.
-    const dip = !still && Math.sin(t * F.brownoutDipSpeed) > 0.6;
-    lamp *= dip ? F.brownoutLamp / 2 : F.brownoutLamp;
-    ctx.fillStyle = withAlpha(INK, 0.62 - lamp * 0.45); ctx.fillRect(x, y, w, h);
+    const dip = still ? 0 : Math.max(0, Math.sin(cam.time * 0.001 * F.brownoutDipSpeed + room.slot * 1.7 + room.floor * 0.9) - 0.5) * 0.6;
+    lamp *= F.brownoutLamp - dip; dim = Math.max(dim, 0.42 + dip * 0.6);
   }
-  ctx.globalCompositeOperation = 'lighter';
-  ctx.globalAlpha = Math.min(1, 0.75 * lamp);
-  const pool = fx.glow(tint);
-  if (pool) for (let i = 0; i < room.width; i++) ctx.drawImage(pool, x + i * SLOT_W, y);
-  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = PALETTE.concrete; ctx.fillRect(x, y, 2, h); ctx.fillRect(x + w - 2, y, 2, h);
-  ctx.fillStyle = PALETTE.concreteLit; ctx.fillRect(x + 1, y, 1, h);
+  if (dim > 0) box(ctx, withAlpha(SHADE, dim * WASH), x, y, w, h);
+  if (lamp > 0 && (p || !near(cam))) drawLife(ctx, p?.marks || [], x, y, still ? 0 : cam.time * 0.001, lamp * flicker, room.floor * 3 + room.slot);
+  return dim;
+}
 
-  // A room coming back is worth a moment: a frame of light that settles.
-  if (k < 1 && on.big) {
-    ctx.strokeStyle = withAlpha(PALETTE.sodium, 1 - k);
-    ctx.lineWidth = 2;
-    const grow = still ? 0 : Math.round(3 * k);
-    ctx.strokeRect(x - grow, y - grow, w + grow * 2, h + grow * 2);
-  }
-
-  // ---- status marks: one shape each, never colour alone. ----------------
-  if (job) drawProgress(ctx, x, y, w, job);
-  else if (!cam.isClose) { // close up, signs.js says the same in words
-    let mx = x + w - 13;
-    const mark = (kind) => { drawMark(ctx, kind, mx, y + 2); mx -= 12; };
-    if (!lit) mark('crew');
-    if (room.condition < BAL.silo.condition.penaltyBelow) mark('worn');
-    if (room.contaminated) mark('rad');
+/** What stands between the room and the glass, then everything that is said about it. */
+export function drawRoomFront(ctx, room, state, cam, dim = 0) {
+  if (!getRoom(room.type)) return;
+  const x = room.slot * SLOT_W, y = (room.floor - 1) * FLOOR_H + TOP, w = room.width * SLOT_W, h = ROOM_H;
+  const lit = isLit(state, room), dark = isDark(state, room, lit), small = cam.scale * (cam.dpr || 1) < 3.1;
+  const p = pictureOf(room, dark, small);
+  if (p?.fg) {
+    const [fx, fy, fw, fh] = p.at;
+    ctx.drawImage(p.fg, x + fx, y + fy, fw, fh);
+    if (dim > 0) { ctx.globalAlpha = dim * WASH; ctx.drawImage(p.shade, x + fx, y + fy, fw, fh); ctx.globalAlpha = 1; }
   }
 
-  // Condition bar along the bottom edge, once there is something to say.
-  if (room.condition < BAL.silo.condition.start - 1) {
-    const pct = room.condition / BAL.silo.condition.start;
-    ctx.fillStyle = withAlpha(PALETTE.concrete, 0.8);
-    ctx.fillRect(x + 1, y + h - 2, w - 2, 1);
-    ctx.fillStyle = pct < 0.4 ? PALETTE.rust : withAlpha(PALETTE.bone, 0.45);
-    ctx.fillRect(x + 1, y + h - 2, (w - 2) * pct, 1);
+  // The cut edge of the walls, and a soft shadow round the inside of the frame.
+  frame(ctx, x, y, w, h);
+  if (room.locked) drawBars(ctx, x, y, w, h);
+
+  const on = cam.litAt?.get(room.id), k = on?.big ? (cam.time - on.at) / BAL.render.fx.restoredMs : 1;
+  if (k < 1) { // a room coming back is worth a moment
+    const grow = state.settings.reducedMotion ? 0 : 3 * k;
+    ctx.strokeStyle = withAlpha('#ffd27a', 1 - k); ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.roundRect(x - grow, y - grow, w + grow * 2, h + grow * 2, 4); ctx.stroke();
   }
 
+  const job = roomProgress(state, room, cam.jobSince?.(room));
+  // Close up the name is along the top, so the bar goes along the bottom, below the faces.
+  if (job) drawProgress(ctx, x, y, w, job, cam.isClose ? h - 13 : undefined);
+  else if (room.found && cam.restored?.has(room.id) || !room.found && dark && cam.restored?.has(room.id)) drawWarmUp(ctx, x, y, w, h, state, cam);
+  if (dark) { if (state.ui.selectedRoom === room.id) selection(ctx, x, y, w, h); return; }
+
+  // Its level, as studs on the skirting; its condition, once it is worth a repair.
+  const studs = x >= WORLD_W / 2 - HALF_STAIR && x < WORLD_W / 2 + HALF_STAIR ? WORLD_W / 2 + HALF_STAIR + 3 : x + 4.6; // clear of the stair
+  if (near(cam)) for (let i = 0; i < room.level; i++) { ctx.fillStyle = INK; dot(ctx, studs + i * 3.4, y + h - 2.6, 1.35); ctx.fillStyle = '#f3c45c'; dot(ctx, studs + i * 3.4, y + h - 2.7, 0.95); }
+  const pct = room.condition / BAL.silo.condition.start;
+  if (room.condition < BAL.silo.condition.penaltyBelow) {
+    box(ctx, 'rgba(29,18,24,.7)', x + 2, y + h - 0.9, w - 4, 1.5, 0.7);
+    box(ctx, pct < 0.4 ? '#e2542f' : '#f0a53a', x + 2, y + h - 0.9, Math.max(1.5, (w - 4) * pct), 1.5, 0.7);
+  }
   if (state.ui.selectedRoom === room.id) selection(ctx, x, y, w, h);
 }
+const dot = (ctx, x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); };
 
-/**
- * A room nobody has been in for forty years: what has come off the ceiling
- * since, and one red lamp in the corner still turning over.
- */
-function drawLeft(ctx, room, x, y, w, h, state, cam) {
-  const seed = hash(`${room.floor}:${room.slot}`);
-  for (let i = 0; i < 5 * room.width; i++) {
-    const r = rand(seed + i * 977);
-    ctx.fillStyle = withAlpha(PALETTE.concrete, 0.45 + r * 0.4);
-    ctx.fillRect(Math.round(x + 2 + rand(seed + i * 131) * (w - 6)), y + h - (r > 0.75 ? 2 : 1), r > 0.6 ? 3 : 2, r > 0.75 ? 2 : 1);
-  }
-  if (room.locked) { drawBars(ctx, x, y, w, h); return; }
-  const beat = state.settings.reducedMotion ? 0.6 : Math.max(0, Math.sin(cam.time * 0.002 + (seed % 7)));
-  redLamp(ctx, Math.round(x + (seed % 2 ? 7 : w - 7)), y + 2, 0.12 + 0.5 * beat, 30);
+function frame(ctx, x, y, w, h) {
+  box(ctx, '#4a3b38', x - 1, y, 2, h); box(ctx, '#7d6a5b', x - 1, y, 0.7, h);
+  box(ctx, '#4a3b38', x + w - 1, y, 2, h); box(ctx, '#7d6a5b', x + w - 1, y, 0.7, h);
 }
 
-/** A locked room: a grille across it, and a padlock where the lamp was. */
+/** A room with no picture yet: wall, floor, a pool of light. */
+function plainRoom(ctx, def, x, y, w, h, dark) {
+  const wall = dark ? '#1b2029' : WALL[def.category] || WALL.civic;
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, mix(wall, SHADE, 0.45)); g.addColorStop(0.5, wall); g.addColorStop(0.78, mix(wall, SHADE, 0.2)); g.addColorStop(0.8, mix(wall, SHADE, 0.55)); g.addColorStop(1, mix(wall, SHADE, 0.35));
+  box(ctx, g, x, y, w, h);
+}
+
+/** One small red lamp still turning over in a room nobody has been in for forty years. */
+function emergencyLamp(ctx, room, x, y, w, time) {
+  const seed = room.floor * 7 + room.slot * 3, beat = time ? Math.max(0, Math.sin(time * 0.002 + (seed % 7))) : 0.6;
+  let lx = x + (seed % 2 ? 8 : w - 8);
+  if (Math.abs(lx - WORLD_W / 2) < HALF_STAIR + 3) lx = lx < x + w / 2 ? x + w - 8 : x + 8; // not behind the stair
+  shine(ctx, lx, y + 5, 26, '#e0402a', 0.10 + 0.26 * beat);
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.roundRect(lx - 2.6, y + 1.2, 5.2, 3.6, 1.4); ctx.fill();
+  ctx.fillStyle = beat > 0.3 ? '#ff6a48' : '#7a2c22'; ctx.beginPath(); ctx.roundRect(lx - 1.8, y + 1.9, 3.6, 2.3, 1); ctx.fill();
+}
+
+/** A locked room: a grille across it and a padlock. */
 function drawBars(ctx, x, y, w, h) {
-  ctx.fillStyle = 'rgba(8, 11, 13, 0.6)';
-  for (let bx = x + 5; bx < x + w - 2; bx += 7) ctx.fillRect(Math.round(bx), y, 2, h);
-  ctx.fillStyle = withAlpha(PALETTE.concrete, 0.55);
-  for (let bx = x + 5; bx < x + w - 2; bx += 7) ctx.fillRect(Math.round(bx), y, 1, h);
-  ctx.fillRect(x, y + 6, w, 1); ctx.fillRect(x, y + h - 6, w, 1);
-  const px = Math.round(x + w - 13); const py = y + 4;
-  ctx.fillStyle = INK; ctx.fillRect(px - 1, py - 1, 9, 12);
-  ctx.fillStyle = '#8d989e'; ctx.fillRect(px + 1, py, 5, 1); ctx.fillRect(px + 1, py, 1, 5); ctx.fillRect(px + 5, py, 1, 5);
-  ctx.fillStyle = '#c8872e'; ctx.fillRect(px, py + 4, 7, 6);
-  ctx.fillStyle = INK; ctx.fillRect(px + 3, py + 6, 1, 2);
-}
-
-/** An emergency lamp and the wall it lights. */
-function redLamp(ctx, x, y, strength, reach) {
-  const pool = fx.glow(PALETTE.rust);
-  if (pool) {
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, strength);
-    ctx.drawImage(pool, x - reach, y - 2, reach * 2, FLOOR_H - 4);
-    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  box(ctx, 'rgba(18,11,22,.4)', x, y, w, h);
+  ctx.lineCap = 'butt';
+  for (let bx = x + 6; bx < x + w - 2; bx += 8) {
+    box(ctx, INK, bx - 1.3, y, 2.6, h); box(ctx, '#6d6670', bx - 0.8, y, 1.6, h); box(ctx, '#a79fa4', bx - 0.7, y, 0.5, h);
   }
-  ctx.fillStyle = strength > 0.3 ? '#e0623a' : '#5a2818';
-  ctx.fillRect(x - 2, y, 4, 2);
+  for (const by of [y + 7, y + h - 9]) { box(ctx, INK, x, by - 0.5, w, 3); box(ctx, '#7b737b', x, by, w, 2); }
+  const px = x + w / 2, py = y + h / 2;
+  const lx = Math.abs(px - WORLD_W / 2) < 20 ? x + w * 0.25 : px;
+  ctx.strokeStyle = INK; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(lx, py - 3, 4, Math.PI, 0); ctx.stroke(); ctx.strokeStyle = '#c4bfc0'; ctx.lineWidth = 2; ctx.stroke();
+  box(ctx, INK, lx - 7, py - 3.6, 14, 11.6, 2.6); box(ctx, '#e0a030', lx - 6, py - 2.6, 12, 9.6, 1.8); box(ctx, '#f6cf76', lx - 6, py - 2.6, 12, 2, 1.2);
+  ctx.fillStyle = INK; dot(ctx, lx, py + 1.6, 1.4); ctx.fillRect(lx - 0.6, py + 1.6, 1.2, 3);
 }
 
 /** Whoever is still asleep on a level, in berths along its right-hand wall. */
 export function drawBerths(ctx, state, range, cam) {
   const t = state.settings.reducedMotion ? 0 : cam.time * 0.001;
   for (let n = range.from; n <= range.to; n++) {
-    const floor = state.silo.floors[n - 1];
-    const count = floor?.excavated ? floor.sleepers || 0 : 0;
-    const foot = n * FLOOR_H - 3;
-    for (let i = 0; i < count; i++) {
-      const x = WORLD_W - 6 - (count - i) * 12;
-      ctx.fillStyle = INK; ctx.fillRect(x - 1, foot - 27, 12, 27);
-      ctx.fillStyle = '#3c474d'; ctx.fillRect(x, foot - 26, 10, 26);
-      ctx.fillStyle = '#566168'; ctx.fillRect(x, foot - 26, 10, 1); ctx.fillRect(x, foot - 26, 1, 26);
-      ctx.fillStyle = `rgba(112, 184, 220, ${0.62 + 0.28 * Math.sin(t * 1.1 + i * 1.7)})`; ctx.fillRect(x + 2, foot - 23, 6, 13);
-      ctx.fillStyle = 'rgba(34, 54, 66, 0.85)'; ctx.fillRect(x + 4, foot - 21, 3, 3); ctx.fillRect(x + 3, foot - 17, 5, 7);
-      ctx.fillStyle = Math.floor(t * 2 + i) % 5 ? '#63b59e' : '#1f2b28'; ctx.fillRect(x + 4, foot - 6, 2, 2);
-    }
+    const floor = state.silo.floors[n - 1], count = floor?.excavated ? floor.sleepers || 0 : 0;
+    for (let i = 0; i < count; i++) scene.drawSleeperPod?.(ctx, { x: WORLD_W - 13 - (count - 1 - i) * 13, foot: n * FLOOR_H - TOP, t, i });
   }
 }
 
@@ -380,231 +290,89 @@ export function drawBlackout(ctx, state, range, cam) {
   for (let n = range.from; n <= range.to; n++) {
     if (cam.blackout.has(n)) continue;
     const y = (n - 1) * FLOOR_H;
-    ctx.fillStyle = 'rgba(6, 8, 9, 0.86)';
-    ctx.fillRect(-WORLD_W, y, WORLD_W * 3, FLOOR_H);
-    if (state.silo.floors[n - 1]?.excavated) for (const x of [40, 150, 234, 344]) redLamp(ctx, x, y + 2, 0.2 + 0.5 * beat, 34);
+    box(ctx, 'rgba(12,7,16,.88)', -WORLD_W, y, WORLD_W * 3, FLOOR_H + 0.3);
+    if (state.silo.floors[n - 1]?.excavated) for (const x of [40, 150, 234, 344]) shine(ctx, x, y + 6, 32, '#e0402a', 0.12 + 0.34 * beat);
   }
 }
 
-const INK = '#121416';
-const COLD = '#1c222c';
 /** How a lamp catches: off, on, off, on, steady. */
-const LAMP_ON = [0, 1.6, 0, 0.3, 0, 1.8, 0.2, 1.4, 1.2, 1];
+const LAMP_ON = [0, 1.3, 0.1, 0.4, 0.1, 1.35, 0.3, 1.2, 1.1, 1];
 
 function selection(ctx, x, y, w, h) {
-  ctx.strokeStyle = PALETTE.sodium;
-  ctx.lineWidth = 1;
-  ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  ctx.strokeStyle = 'rgba(255,190,84,.35)'; ctx.lineWidth = 4; ctx.beginPath(); ctx.roundRect(x + 0.5, y + 0.5, w - 1, h - 1, 3); ctx.stroke();
+  ctx.strokeStyle = '#ffd27a'; ctx.lineWidth = 1.6; ctx.stroke();
 }
 
-/** Work under way: a wide bar and the shifts left, above head height. */
-export function drawProgress(ctx, x, y, w, job) {
+/** Work under way: a bar and the shifts left. */
+export function drawProgress(ctx, x, y, w, job, down = BAL.render.fx.barTop) {
   const P = BAL.render.fx;
-  // The stair is drawn over the middle of the floor: keep out from under it.
+  // The stair stands in front of the middle of the floor: keep out from behind it.
   const half = BAL.render.stairWidth / 2, mid = WORLD_W / 2;
   if (x >= mid - half && x < mid + half) { w -= mid + half - x; x = mid + half; }
   else if (x < mid && x + w > mid - half && x + w <= mid + half) w = mid - half - x;
-  const digits = sprites.numberWidth(job.shifts, 2);
-  const bw = Math.min(P.barWidth, w - digits - 14), left = Math.round(x + (w - bw - digits - 4) / 2), top = y + P.barTop;
-  ctx.fillStyle = INK;
-  ctx.fillRect(left - 3, top - 3, bw + digits + 10, 16);
-  ctx.fillStyle = PALETTE.concrete; ctx.fillRect(left, top + 2, bw, 6);
-  ctx.fillStyle = PALETTE.sodium; ctx.fillRect(left, top + 2, Math.max(1, Math.round(bw * job.k)), 6);
-  sprites.drawNumber(ctx, job.shifts, left + bw + 4, top, 2);
+  else if (x < mid && x + w > mid) w = mid - half - x;
+  const text = String(job.shifts);
+  ctx.font = `700 8px ${FONTS.num}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const digits = ctx.measureText(text)?.width || text.length * 5;
+  const bw = Math.min(P.barWidth, w - digits - 16), left = x + (w - bw - digits - 4) / 2, top = y + down;
+  box(ctx, INK, left - 4, top - 2.4, bw + digits + 11, 11.8, 5.9); box(ctx, '#3a2c33', left - 3.2, top - 1.6, bw + digits + 9.4, 10.2, 5.1);
+  box(ctx, INK, left, top + 1, bw, 5, 2.5);
+  const g = ctx.createLinearGradient(0, top + 1, 0, top + 6); g.addColorStop(0, '#ffd27a'); g.addColorStop(1, '#e58a2a');
+  box(ctx, g, left + 0.6, top + 1.6, Math.max(3.8, (bw - 1.2) * job.k), 3.8, 1.9);
+  ctx.fillStyle = '#fbeccb'; ctx.fillText(text, left + bw + 3.4, top + 3.9);
 }
 
-/** Restored, waiting for the breaker: a work lamp until the shift turns. */
+/** Paid for, waiting for the breaker: a work lamp until the shift turns. */
 function drawWarmUp(ctx, x, y, w, h, state, cam) {
-  const still = state.settings.reducedMotion;
-  const pulse = still ? 0.6 : 0.45 + 0.25 * Math.sin(cam.time * 0.005);
-  const pool = fx.glow(PALETTE.sodium);
-  if (pool) {
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = pulse;
-    for (let i = 0; i < w / SLOT_W; i++) ctx.drawImage(pool, x + i * SLOT_W, y);
-    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-  }
-  ctx.fillStyle = withAlpha(PALETTE.sodium, 0.7);
-  ctx.fillRect(x + 1, y + h - 2, Math.round((w - 2) * shiftFraction(state)), 2);
+  const pulse = state.settings.reducedMotion ? 0.6 : 0.5 + 0.3 * Math.sin(cam.time * 0.005);
+  for (let i = 0; i < w / SLOT_W; i++) shine(ctx, x + (i + 0.5) * SLOT_W, y + 10, 34, '#ffb455', pulse * 0.5);
+  box(ctx, 'rgba(29,18,24,.7)', x + 2, y + h - 2.6, w - 4, 2, 1);
+  box(ctx, '#f0a53a', x + 2, y + h - 2.6, Math.max(2, (w - 4) * shiftFraction(state)), 2, 1);
 }
 
-/** 11x11 marks on an ink plate, drawn as shapes so no font is involved. */
-export function drawMark(ctx, kind, x, y) {
-  ctx.fillStyle = INK; ctx.fillRect(x, y, 11, 11);
-  const p = (c, ...r) => { ctx.fillStyle = c; for (const [a, b, m, n] of r) ctx.fillRect(x + a, y + b, m, n); };
-  if (kind === 'power') p(PALETTE.concreteLit, [6, 1, 2, 2], [5, 3, 2, 1], [3, 4, 5, 2], [5, 6, 2, 1], [4, 7, 2, 2], [3, 9, 2, 1]);
-  else if (kind === 'crew') p(PALETTE.sodium, [4, 1, 3, 3], [3, 5, 5, 2], [2, 6, 1, 3], [8, 6, 1, 3], [3, 9, 5, 1]);
-  else if (kind === 'worn') p(PALETTE.rust, [5, 1, 1, 2], [4, 3, 3, 2], [3, 5, 5, 2], [2, 7, 7, 3]), p(PALETTE.bone, [5, 4, 1, 3], [5, 8, 1, 1]);
-  else if (kind === 'rad') p(PALETTE.toxin, [4, 4, 3, 3], [1, 2, 3, 2], [7, 2, 3, 2], [4, 8, 3, 2]);
-}
+// -------------------------------------------------------- floor numbers ---
 
-/**
- * Which fixture a room of this level draws.
- *
- * Level 1 keeps the bare `room_<id>`, so every save, test and caller that
- * predates levelled art goes on working and a type with no variants baked
- * still draws. Mirrors `tools/art/rooms.mjs:fixtureName` — the renderer cannot
- * import from tools/, so the two agree by test rather than by sharing code
- * (test/atlas.mjs walks every name this can produce against the sheet).
- */
-function fixtureAtLevel(id, level) {
-  const n = Math.max(1, Math.min(BAL.silo.upgrade.maxLevel, Math.round(level || 1)));
-  const name = n === 1 ? `room_${id}` : `room_${id}_l${n}`;
-  return sprites.frame(name) ? name : `room_${id}`;
-}
-
-/**
- * One atlas fixture per bay, so a three-wide room reads as three machines
- * rather than one stretched one. Dimmed when the room isn't running.
- */
-function drawFixture(ctx, room, def, x, y, w, h, running, wall) {
-  if (!sprites.isLoaded()) return false;
-  // The room at its level. An upgraded room used to draw the same picture as a
-  // new one and the only thing that changed was the pips below — six pixels for
-  // the main thing a mid-game silo does. The sheet carries five fixtures per
-  // type now; `tools/art/rooms.mjs:upgradeLayer` is what the extra plant is.
-  //
-  // Falls back to the bare name, which is level 1's, so a room type whose
-  // variants have not been baked still draws rather than vanishing.
-  const name = fixtureAtLevel(def.id, room.level);
-  const bay = scene.bayArt(name, wall, running);
-  if (bay) for (let i = 0; i < room.width; i++) ctx.drawImage(bay, x + i * SLOT_W, y);
-  else { // no page to paint one on: lay it down in the open
-    ctx.fillStyle = wall; ctx.fillRect(x, y, w, h);
-    ctx.save(); ctx.globalAlpha = running ? 1 : 0.45;
-    for (let i = 0; i < room.width; i++) sprites.draw(ctx, name, x + i * SLOT_W, y, SLOT_W, h);
-    ctx.restore();
-  }
-  // Upgrade pips stay: level has to be readable without opening the room.
-  ctx.fillStyle = withAlpha(PALETTE.bone, 0.6);
-  for (let i = 0; i < room.level; i++) ctx.fillRect(x + 3 + i * 3, y + h - 5, 2, 2);
-  return true;
-}
-
-/**
- * Deterministic block shapes per room type — the same room always looks the
- * same, so the player learns to recognise floors by silhouette.
- */
-function drawPlaceholderContents(ctx, room, def, x, y, w, h, tint) {
-  const seed = hash(def.id);
-  const baseY = y + h - 3;
-  const count = Math.min(room.width * 3, 9);
-  ctx.fillStyle = withAlpha(tint, 0.5);
-  for (let i = 0; i < count; i++) {
-    const r = rand(seed + i * 977);
-    const bw = 3 + Math.floor(r * 5);
-    const bh = 3 + Math.floor(rand(seed + i * 131) * (h - 8));
-    const bx = x + 3 + Math.floor((i / count) * (w - 8)) + Math.floor(rand(seed + i * 31) * 3);
-    ctx.fillRect(bx, baseY - bh, bw, bh);
-  }
-  // Upgrade pips: level shown as marks along the top-left, readable at a glance.
-  ctx.fillStyle = withAlpha(PALETTE.bone, 0.55);
-  for (let i = 0; i < room.level; i++) ctx.fillRect(x + 3 + i * 3, y + h - 5, 2, 2);
-}
+/** The number plate's size in world units: the same size on the glass however far back you stand. */
+const plate = (n, cam) => { const px = cam.scale >= BAL.feel.signScale ? 13 : 11, s = 1 / cam.scale; return { px, s, w: (String(n).length * px * 0.62 + 9) * s, h: (px + 5) * s }; };
+/** Where a floor's number ends, in world units. */
+export const labelEnd = (n, cam) => Math.max(0, cam.xL ?? 0) + 2 + plate(n, cam).w;
 
 export function drawFloorLabel(ctx, n, state, cam) {
   const floor = state.silo.floors[n - 1];
   if (!floor) return;
-  const y = (n - 1) * FLOOR_H;
-  // On the bulkhead just inside the glass, on a plate so it reads over a lit room.
-  const x = Math.max(2, Math.round(cam.xL ?? 0) + 2);
-  if (!sprites.isLoaded()) return;
-  ctx.fillStyle = withAlpha(INK, floor.excavated ? 0.86 : 0.5);
-  ctx.fillRect(x, y + 3, sprites.numberWidth(n, 2) + 4, 14);
-  ctx.globalAlpha = floor.excavated ? 1 : 0.45;
-  sprites.drawNumber(ctx, n, x + 3, y + 5, 2);
-  ctx.globalAlpha = 1;
+  const { px, s, w, h } = plate(n, cam), x = Math.max(0, cam.xL ?? 0) + 2, y = (n - 1) * FLOOR_H + TOP + 1.5;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.globalAlpha = floor.excavated ? 1 : 0.5;
+  box(ctx, 'rgba(29,18,24,.85)', 0, 0, w / s, h / s, 6); box(ctx, '#f3e4c2', 1.5, 1.5, w / s - 3, h / s - 3, 4.5);
+  ctx.fillStyle = '#4a2f2a'; ctx.font = `700 ${px}px ${FONTS.num}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(n), w / s / 2, h / s / 2 + 0.8);
+  ctx.restore(); ctx.textAlign = 'left';
 }
 
 export function lastExcavatedFloor(state) {
-  for (let i = state.silo.floors.length - 1; i >= 0; i--) {
-    if (state.silo.floors[i].excavated) return i + 1;
-  }
+  for (let i = state.silo.floors.length - 1; i >= 0; i--) if (state.silo.floors[i].excavated) return i + 1;
   return 0;
 }
 
-// ------------------------------------------------------------- colour ----
-
-export function withAlpha(colour, a) {
-  const { r, g, b } = parseColour(colour);
-  return `rgba(${r},${g},${b},${a})`;
-}
-
-/** The three channels of any colour this module can read. */
-export function channels(colour) {
-  const { r, g, b } = parseColour(colour);
-  return [r, g, b];
-}
-
-export function mix(a, b, t) {
-  const A = parseColour(a);
-  const B = parseColour(b);
-  const r = Math.round(A.r + (B.r - A.r) * t);
-  const g = Math.round(A.g + (B.g - A.g) * t);
-  const bl = Math.round(A.b + (B.b - A.b) * t);
-  return `rgb(${r},${g},${bl})`;
-}
-
-const colourCache = new Map();
-
 /**
- * Parse any colour this module can PRODUCE, not only the ones it is handed.
- *
- * It used to be called parseHex and read hex only, which was fine for the one
- * pattern anybody wrote here — mix(PALETTE.a, PALETTE.b, t) — and silently
- * wrong for the other one. `mix` returns `rgb(r,g,b)`, so the moment a mixed
- * colour was mixed again the string went through the hex branch: `#` stripped
- * from a string with no `#`, "rg" parsed as base 16 to NaN and floored to 0,
- * "b(" parsed to 11, and the third channel read off whatever digits happened
- * to sit at offset 4.
- *
- * That is not a hypothetical. Eleven colours in portraits.js are second
- * generation, and every one of them was junk: skinShade — the jaw, the nose,
- * the mouth, the ears, the age lines — resolved to rgb(8,16,~27) for every
- * citizen in the silo regardless of their skin, so all six skin tones were
- * modelled in the same near-black; the darkest tone came out rgb(8,16,116),
- * a violet shadow; and an elder's greyed hair landed on rgb(109,111,~110)
- * whichever of the five hair colours they actually had, which is why every
- * old person in the silo had identical slate hair.
- *
- * Fixing it here rather than at the eleven call sites is deliberate: the call
- * sites were all correct, and the next person to compose two mixes should not
- * have to know this happened.
+ * The whole building, back to front, for anything with a camera: the game and
+ * the title. `people` draws whoever is on a floor or on the stair.
  */
-function parseColour(colour) {
-  const key = String(colour);
-  const hit = colourCache.get(key);
-  if (hit) return hit;
-
-  const s = key.trim();
-  const fn = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(s);
-  let v;
-  if (fn) {
-    v = { r: Math.round(+fn[1]), g: Math.round(+fn[2]), b: Math.round(+fn[3]) };
-  } else {
-    let h = s.replace('#', '');
-    if (h.length === 3) h = h.split('').map((c) => c + c).join('');
-    v = {
-      r: parseInt(h.slice(0, 2), 16) || 0,
-      g: parseInt(h.slice(2, 4), 16) || 0,
-      b: parseInt(h.slice(4, 6), 16) || 0,
-    };
+export function drawSilo(ctx, state, cam, range, { flicker = 1, people, onRoom } = {}) {
+  drawShaft(ctx, state, range, cam);
+  for (let n = range.from; n <= range.to; n++) { const floor = state.silo.floors[n - 1]; if (floor) { drawFloor(ctx, floor, n, cam); cam.drawn++; } }
+  const rooms = [], dims = [], seen = new Set();
+  for (let n = range.from; n <= range.to; n++) for (const id of state.silo.floors[n - 1]?.slots || []) {
+    if (id == null || seen.has(id)) continue;
+    seen.add(id);
+    const room = state.silo.rooms[id];
+    if (!room) continue;
+    rooms.push(room); onRoom?.(room);
+    dims.push(drawRoom(ctx, room, state, cam, flicker)); cam.drawn++;
   }
-  colourCache.set(key, v);
-  return v;
+  if (cam.scale * (cam.dpr || 1) > 2) for (const room of rooms) if (isLit(state, room) && !cam.blackout) drawPets(ctx, room, state.settings.reducedMotion ? 0 : (cam.worldTime ?? cam.time) * 0.001);
+  people?.(ctx, state, cam, 'rooms');
+  rooms.forEach((room, i) => drawRoomFront(ctx, room, state, cam, dims[i]));
+  drawStair(ctx, state, range, cam);
+  people?.(ctx, state, cam, 'stair');
+  return rooms;
 }
-
-function hash(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
-function rand(n) {
-  const x = Math.sin(n) * 43758.5453;
-  return x - Math.floor(x);
-}
-
-export default { drawFloor, drawRoom, drawShaft, drawFloorLabel };

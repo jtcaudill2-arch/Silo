@@ -13,20 +13,16 @@ import {
   available, canStart, canTrace, ground, groundFor, isComplete, missingArtifacts, missingRequirements, partsWanted, trace, effects,
 } from '../../sim/research.js';
 import { lockReason } from '../../sim/unlocks.js';
-import { el, button, closeTopModal, sectionLabel, meter, chip, fmt, toast, fmtDuration, humanise, modal } from '../dom.js';
+import { el, button, closeTopModal, sectionLabel, meter, chip, fmt, toast, fmtDuration, humanise, modal, emblem } from '../dom.js';
 
 let branch = 'sustenance';
 
 export const researchPanel = {
   id: 'research',
   title: 'Research',
-  // The bar label, not the panel's name. Silkscreen has one cut and a fixed
-  // six-pixel advance, so RESEARCH measures 46px in a 43px button at nine
-  // panels and loses half its H. "Labs" is what the game calls this room in
-  // prose anyway ("the labs are idle"); the panel is still Research
-  // everywhere it has the width to say so.
+  // The bar label, not the panel's name: nine buttons share 360px, and
+  // "Research" does not fit in its share.
   nav: 'Labs',
-  glyph: '⌬',
   subtitle: (s) => `${Math.floor(s.research.points)} RP`,
 
   badge(state) {
@@ -71,7 +67,7 @@ export const researchPanel = {
     );
 
     const b = BRANCHES[branch];
-    body.appendChild(el('div.branch-head', el('span.branch-glyph', b.glyph), b.name));
+    body.appendChild(el('div.branch-head', el('span.branch-glyph', emblem(`branch_${b.id}`, 32)), b.name));
     body.appendChild(el('div.note', b.desc));
 
     const nodes = branchNodes(branch).sort((a, b2) => nodeDepth(a.id) - nodeDepth(b2.id) || a.cost - b2.cost);
@@ -102,7 +98,7 @@ export const researchPanel = {
         wrap.appendChild(
           el(
             'div.artifact',
-            el('div.artifact-n.mono', String(n)),
+            el('div.artifact-n.mono', emblem(`find_${id}`, 34), String(n)),
             el('div.artifact-name', a?.name || humanise(id)),
             el('div.artifact-desc', a?.desc || '')
           )
@@ -169,7 +165,7 @@ function emptyBench(state, shell) {
 /** A part, how many are wanted, and a button to have the labs find one. */
 function traceRow(state, shell, { artifact, have, need, band }) {
   const check = canTrace(state, artifact);
-  return el('div.trace-row',
+  return el('div.trace-row', emblem(`find_${artifact}`, 32),
     el('div.trace-main',
       el('div.trace-name', ARTIFACTS[artifact]?.name || humanise(artifact), el('span.mono', ` ${have}/${need}`)),
       el('div.trace-why', check.ok || !check.cost ? `In the ${ground(band || groundFor(artifact))}` : check.reason)),
@@ -208,13 +204,13 @@ function nodeRow(state, shell, node) {
     },
     el(
       'div.node-main',
-      el('div.node-name', node.name, done ? el('span.node-tick', ' ✓') : null),
+      el('div.node-name', node.name, done ? el('span.node-tick', emblem('check', 18)) : null),
       el('div.node-desc', node.desc),
       el('div.node-meta', ...meta),
       !done && !check.ok ? el('div.node-why' + (check.needsExpedition ? '.rad' : ''), check.reason) : null,
       queued ? el('div.node-why', 'Queued.') : null
     ),
-    !done ? el('div.row-chevron', '›') : null
+    !done ? el('div.row-chevron', emblem(check.ok || active ? 'chevron' : 'lock', check.ok || active ? 16 : 20)) : null
   );
 }
 

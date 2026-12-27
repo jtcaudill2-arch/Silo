@@ -10,7 +10,7 @@ import { refit, refitPlan, siteAt } from '../sim/build.js';
 import { inService } from '../sim/economy.js';
 import { fittingWidth, onlyOne, refitOptions } from '../sim/forecast.js';
 import { el, button, toast } from './dom.js';
-import { art, bays, changeLines, costText, floorStrip, liveModal, name, neighbourLines, people, powerLine, shifts, useOf } from './cityParts.js';
+import { bays, changeLines, costText, floorStrip, joinMark, liveModal, name, neighbourLines, people, powerLine, shifts, thumb, useOf } from './cityParts.js';
 
 /** @param target {roomId} or {floor, slot}
  *  @param type the kind of room to start with, if the player came here for one */
@@ -133,7 +133,7 @@ function optionRow(o, on, pick) {
   return el(
     'button.city-option' + (on ? '.on' : '') + (o.locked ? '.locked' : ''),
     { type: 'button', role: 'radio', 'aria-checked': String(on), onclick: pick },
-    el('span.city-thumb', art(`cutaway_${def.id}`)),
+    thumb(def.id),
     el(
       'span.city-option-main',
       el('span.city-option-name', def.name, plan.width > 1 ? el('small', ` ${bays(plan.width)}`) : null),
@@ -143,7 +143,7 @@ function optionRow(o, on, pick) {
           use ? el('div.city-use', use) : null,
           changeLines(numbers, use ? 2 : 3),
           neighbourLines(o, true),
-          o.joins ? el('div.city-beside', el('i.city-link'), `Joins the one beside it: ${bays(o.joins)} wide`) : null,
+          o.joins ? el('div.city-beside', joinMark(), `Joins the one beside it: ${bays(o.joins)} wide`) : null,
           crewLine(o),
           powerLine(o, def),
         ]

@@ -515,7 +515,7 @@ async function byHand() {
       const c = r.canvas.getBoundingClientRect();
       // Any lit room with a bay of it on the screen and nothing over it.
       return Object.values(store.state.silo.rooms).filter((x) => !x.found)
-        .flatMap((x) => Array.from({ length: x.width }, (_, i) => ({ x: c.left + r.screenX((x.slot + i + 0.5) * 64), y: c.top + r.screenY((x.floor - 0.5) * 40) })))
+        .flatMap((x) => Array.from({ length: x.width }, (_, i) => ({ x: c.left + r.screenX((x.slot + i + 0.5) * 64), y: c.top + r.screenY((x.floor - 0.5) * 48) })))
         .find((q) => q.x > c.left + 16 && q.y > c.top + 16 && document.elementFromPoint(q.x, q.y) === r.canvas);
     });
     await page.touchscreen.tap(room.x, room.y);

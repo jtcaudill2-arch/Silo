@@ -10,7 +10,7 @@ import { BAL } from '../config/balance.js';
 import { el, button, clear, toast } from './dom.js';
 import { open as openDecisions, get, describe, answer } from '../sim/decisions.js';
 import { face } from './face.js';
-import { frameCanvas } from '../render/sprites.js';
+import { sceneFor } from './cityParts.js';
 import { fullName } from '../sim/population.js';
 import { describeCost } from '../sim/build.js';
 import { on } from '../core/events.js';
@@ -118,7 +118,7 @@ export function mountInbox(store, game) {
 export function openDecision(store, game, id, byItself = false) {
   if (showing || !get(store.state, id)) return;
   const q = describe(store.state, get(store.state, id));
-  const art = q.art ? frameCanvas(q.art, 2) : null;
+  const art = q.art ? sceneFor(q.art) : null;
   const root = el('div.decision', { role: 'dialog', 'aria-modal': 'true', 'aria-label': q.title });
   const close = () => takeDown(game);
 

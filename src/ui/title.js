@@ -1,74 +1,43 @@
 /**
- * title.js — the door.
+ * title.js - the door.
  *
- * The game used to boot straight into the silo, which meant the first thing a
- * player ever saw was a control panel. What the premise actually is — a very
- * deep hole with people living in it — was something you had to infer from a
- * scrollbar. This screen says it in three seconds by showing it: a slow
- * descent through the cross-section, lights on in a few of the levels, tiny
- * people moving in them, and the depth counter climbing past a hundred.
+ * The first thing on screen at every launch, so nothing it needs may sit behind
+ * an await. It says what the game is by showing it: evening over the ruins, the
+ * bunker with its lamps on, and then a slow drift down past level after level
+ * of people getting on with things.
  *
- * ---------------------------------------------------------------------------
- * Why the backdrop is generated rather than simulated
- * ---------------------------------------------------------------------------
- * This is the first thing on screen on every single launch, so nothing it
- * needs may sit behind an await. Three options were on the table:
- *
- *   1. Draw the player's real silo. Needs `loadGame` (IndexedDB, tens of ms
- *      on a cold phone) before a single pixel, and a new player's silo is six
- *      dug floors and a hundred and thirty-eight sealed doors — the opposite
- *      of the thing being sold.
- *   2. `createNewGame` and run it forward a few hundred days. Correct-looking,
- *      and hundreds of milliseconds of simulation on the critical path of the
- *      launch screen. Rejected on that alone.
- *   3. Generate an arrangement of floors, rooms and people directly, in the
- *      shape the renderer already reads, and hand it to the *real* draw
- *      functions.
- *
- * Three, at about a millisecond, off a fixed seed so the silo on the door is
- * the same place every time you open it. `drawShaft`, `drawFloor`, `drawRoom`,
- * `drawFloorLabel` and `drawCitizens` are imported from the render layer
- * unchanged, so the title cannot drift away from the game's own look: change
- * how a lit room is drawn and this changes with it. Nothing here reimplements
- * a pixel.
- *
- * The state object is a stand-in, not a game state — it is never dispatched
- * to, never saved, and its clock sits at cycle -1 so the render layer's
- * cycle-keyed caches invalidate the moment the real silo takes over.
+ * The silo behind the name is made up rather than loaded: a fixed arrangement
+ * of floors, rooms and people in the shape the renderer reads, handed to the
+ * same drawing the game uses, so the two can never look different. It takes
+ * about a millisecond. It is never dispatched to and never saved, and its clock
+ * stands at cycle -1 so the renderer's caches let go of it when the real silo
+ * takes over.
  */
 
 import { BAL } from '../config/balance.js';
 import { ROOMS, getRoom } from '../data/rooms.js';
-import { PALETTE, FLOOR_H, SLOTS, WORLD_W, syncPaletteFromCSS } from '../render/canvas.js';
-import { drawShaft, drawFloor, drawRoom, drawFloorLabel } from '../render/floors.js';
-import { drawCitizens } from '../render/citizens.js';
-import { isLoaded as spritesLoaded } from '../render/sprites.js';
+import { FLOOR_H, SLOTS, WORLD_W, syncPaletteFromCSS } from '../render/canvas.js';
+import { drawSilo } from '../render/floors.js';
+import { drawCitizens, citizensInView } from '../render/citizens.js';
+import * as scene from '../render/scene.js';
+import * as art from '../render/art.js';
 import { DIFFICULTIES } from '../data/briefing.js';
 import { el, button } from './dom.js';
 
 const TOTAL = BAL.silo.totalFloors;
 
-/**
- * World units per second of descent — about three and a quarter levels, or the
- * whole silo in a little over half a minute.
- *
- * Slow enough to read as a descent rather than a scroll, fast enough that it
- * is visibly moving inside the three seconds most people will look at it for.
- * At 96 it covered a fifth of a screen height in that time, which reads as a
- * still image with a drift on it.
- */
-const SCROLL_SPEED = 130;
+/** World units a second on the way down: a little over half a level. */
+const DRIFT = 28;
+/** How long the view rests on the bunker first, and how long it takes to get going. */
+const REST_MS = 2600, SETTLE_MS = 2400;
 /** How long the bottom of the silo is held before the descent starts again. */
-const HOLD_MS = 1600;
-const WRAP_FADE_MS = 520;
-/**
- * Where the top of the viewport sits when nothing is allowed to move.
- *
- * A level, not a centre: parking *on* a floor near the top left half the
- * screen showing the rock above the silo, because there is nothing above
- * floor one. This puts a full screen of cross-section up instead.
- */
-const STILL_TOP_FLOOR = 5;
+const HOLD_MS = 2600;
+const WRAP_FADE_MS = 900;
+/** The painted name. The heading keeps the word as text for whoever cannot see it. */
+const NAME_ART = './assets/pics/title.webp';
+/** The evening the pictures fade up out of. */
+const DUSK = ['#343672', '#8a4c80', '#ea6f4e', '#3a2430'];
+const VEIL_MS = 700, VEIL_WAIT_MS = 1800;
 
 /**
  * Open the title screen.
@@ -77,7 +46,7 @@ const STILL_TOP_FLOOR = 5;
  * animation frame, before the caller has loaded anything.
  *
  *   handle.firstPaint      a promise, for anybody measuring
- *   handle.setSave(s)      what `loadGame` found (or null) — fills the menu in
+ *   handle.setSave(s)      what `loadGame` found (or null), fills the menu in
  *   handle.setReducedMotion(b)
  *   handle.ready(opts)     the game is built; wire Settings up
  *   handle.choice()        resolves 'continue' | 'new' when the player picks
@@ -95,8 +64,7 @@ export function openTitle({ onFirstPaint } = {}) {
   const plate = el(
     'div.title-plate',
     el('div.title-eyebrow', "Mayor's office · Silo 12"),
-    el('h1.title-word', 'DEEPWATER'),
-    el('div.title-rule'),
+    nameplate(),
     el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startExcavatedFloors} with the lights on.`)
   );
 
@@ -164,11 +132,12 @@ export function openTitle({ onFirstPaint } = {}) {
 
   /**
    * Replacing a silo that exists is the only destructive thing on this screen,
-   * so it asks — in the menu, in the game's own voice, rather than in a dialog
+   * so it asks, in the menu, in the game's own voice, rather than in a dialog
    * that would have to fight this screen for the top of the stack.
    */
   function confirmReplace() {
     if (settled || !save) return;
+    root.classList.add('is-full');
     menu.replaceChildren(
       el(
         'div.title-confirm',
@@ -192,6 +161,7 @@ export function openTitle({ onFirstPaint } = {}) {
   }
 
   function restoreMenu() {
+    root.classList.toggle('is-full', !kept.hidden); // a card over the buttons: the name makes room
     if (save) menu.replaceChildren(kept, primary, fresh, settingsBtn);
     else menu.replaceChildren(kept, hardness, primary, settingsBtn);
   }
@@ -206,6 +176,7 @@ export function openTitle({ onFirstPaint } = {}) {
     pick('continue');
   });
   root.addEventListener('keydown', (e) => {
+    root.classList.add('has-keys'); // the focus ring is for whoever is using them
     if (e.key === 'Enter' || e.key === ' ') {
       if (e.target.closest('button')) return;
       e.preventDefault();
@@ -218,8 +189,12 @@ export function openTitle({ onFirstPaint } = {}) {
   const ctx = canvas.getContext('2d', { alpha: false });
   const cam = {
     state,
-    camY: -FLOOR_H * 0.5,
+    camY: -scene.SKY_H,
+    camX: WORLD_W / 2,
+    xL: 0,
     time: 0,
+    worldTime: 0,
+    isClose: false,
     drawn: 0,
     scale: 1,
     dpr: 1,
@@ -238,6 +213,7 @@ export function openTitle({ onFirstPaint } = {}) {
     },
   };
 
+  let surfaceY = -scene.SKY_H;
   function resize() {
     const rect = canvas.getBoundingClientRect();
     cam.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -245,19 +221,24 @@ export function openTitle({ onFirstPaint } = {}) {
     cam.h = Math.max(1, Math.round(rect.height));
     canvas.width = Math.round(cam.w * cam.dpr);
     canvas.height = Math.round(cam.h * cam.dpr);
-    // Pulled a long way further back than the game's own camera, which fits
-    // the six bays across the screen and shows twenty levels. This one shows
-    // about thirty-six, with bare rock either side of the shaft — the thing
-    // being sold is the column, not the room you are standing in.
-    cam.scale = Math.max(0.4, Math.min(1.1, (cam.w * 0.58) / WORLD_W));
-    ctx.imageSmoothingEnabled = false;
+    // Close enough to see faces: about four bays across a phone.
+    cam.scale = Math.max(0.9, Math.min(2.4, cam.w / 284, cam.h / 330));
+    // On a wide screen the name and the menu stand to the left of the silo.
+    const wide = cam.w >= 900;
+    cam.camX = WORLD_W / 2 - (wide ? (cam.w * 0.16) / cam.scale : 0);
+    cam.xL = cam.camX - cam.w / cam.scale / 2;
+    // Start with the bunker's mast just under the name.
+    const under = plate.getBoundingClientRect().bottom - rect.top;
+    surfaceY = Math.min(-scene.SKY_H, -126 - (wide ? cam.h * 0.12 : Math.min(under + 10, cam.h * 0.45)) / cam.scale);
+    if (resting) cam.camY = surfaceY;
     dirty = true;
   }
 
   let dirty = true;
-  let hadSprites = false;
   let last = 0;
+  let resting = true, rested = 0; // still looking at the surface
   let hold = 0;
+  let veil = 1; // fades once the pictures are in
   let parked = null;
   let wrapFade = 0;
   let raf = 0;
@@ -266,7 +247,9 @@ export function openTitle({ onFirstPaint } = {}) {
   const firstPaint = new Promise((res) => (firstPaintResolve = res));
 
   const bottomY = () => Math.max(0, TOTAL * FLOOR_H - cam.viewWorldH());
-  const topY = () => -FLOOR_H * 0.5;
+  const topY = () => surfaceY;
+
+  const parkedY = () => Math.min(bottomY(), Math.max(topY(), (parked - 1) * FLOOR_H - cam.viewWorldH() / 2 + FLOOR_H / 2));
 
   function step(now) {
     raf = requestAnimationFrame(step);
@@ -274,36 +257,32 @@ export function openTitle({ onFirstPaint } = {}) {
     last = now;
 
     if (state.settings.reducedMotion) {
-      // Parked. The clock stops too, so the flicker, the gait and the drift
-      // are all still — this is one frame, held, not a slow version of the
-      // same thing. Nothing is redrawn until something actually changes.
-      const want = Math.min(bottomY(), Math.max(topY(), (STILL_TOP_FLOOR - 1) * FLOOR_H));
+      // One frame of the bunker at dusk, held. Nothing is redrawn until
+      // something actually changes.
+      const want = parked != null ? parkedY() : topY();
       if (cam.camY !== want) {
         cam.camY = want;
         dirty = true;
       }
-      // The atlas usually lands after the first frame. In the moving case the
-      // next frame picks it up for free; a still screen has to be told, or it
-      // holds the fallback stick figures for as long as it is up.
-      const hasSprites = spritesLoaded();
-      if (hasSprites !== hadSprites) {
-        hadSprites = hasSprites;
-        dirty = true;
-      }
       if (!dirty) return;
       dirty = false;
+      veil = 0;
       draw();
       return;
     }
 
     cam.time += dt;
+    cam.worldTime = cam.time;
+    if (veil > 0 && (art.pic('hatch') || cam.time > VEIL_WAIT_MS)) veil = Math.max(0, veil - dt / VEIL_MS);
     if (parked != null) {
-      const want = (parked - 1) * FLOOR_H - cam.viewWorldH() / 2 + FLOOR_H / 2;
-      cam.camY = Math.min(bottomY(), Math.max(topY(), want));
+      cam.camY = parkedY();
       draw();
       return;
     }
-    if (hold > 0) {
+    if (resting) {
+      rested += veil > 0 ? 0 : dt;
+      if (rested > REST_MS) resting = false;
+    } else if (hold > 0) {
       hold -= dt;
       if (hold <= 0) wrapFade = WRAP_FADE_MS;
     } else if (wrapFade > 0) {
@@ -311,9 +290,11 @@ export function openTitle({ onFirstPaint } = {}) {
       const before = wrapFade;
       wrapFade -= dt;
       if (before > WRAP_FADE_MS / 2 && wrapFade <= WRAP_FADE_MS / 2) cam.camY = topY();
-      if (wrapFade < 0) wrapFade = 0;
+      if (wrapFade <= 0) { wrapFade = 0; resting = true; rested = 0; }
     } else {
-      cam.camY += (SCROLL_SPEED * dt) / 1000;
+      rested += dt;
+      const k = Math.min(1, (rested - REST_MS) / SETTLE_MS);
+      cam.camY += (DRIFT * k * k * (3 - 2 * k) * dt) / 1000;
       if (cam.camY >= bottomY()) {
         cam.camY = bottomY();
         hold = HOLD_MS;
@@ -327,52 +308,45 @@ export function openTitle({ onFirstPaint } = {}) {
     cam.drawn = 0;
     ctx.save();
     ctx.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
-    ctx.fillStyle = PALETTE.concreteDeep;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = DUSK[3];
     ctx.fillRect(0, 0, cam.w, cam.h);
 
     // Land the drawn edge on a whole device pixel, as canvas.js does, or the
     // whole cross-section shimmers on the way past.
     const k = cam.scale * cam.dpr;
     const drawnY = k > 0 ? Math.round(cam.camY * k) / k : cam.camY;
-    ctx.translate(Math.round(cam.w / 2), 0);
     ctx.scale(cam.scale, cam.scale);
-    ctx.translate(-WORLD_W / 2, -drawnY);
+    ctx.translate(-cam.xL, -drawnY);
 
-    const range = cam.visibleFloorRange();
+    const range = cam.visibleFloorRange(), xR = cam.xL + cam.w / cam.scale;
     const flicker = state.settings.reducedMotion ? 1 : flickerAt(cam.time);
 
-    drawShaft(ctx, state, range, cam);
-    for (let n = range.from; n <= range.to; n++) {
-      const floor = state.silo.floors[n - 1];
-      if (!floor) continue;
-      drawFloor(ctx, floor, n, cam);
-      cam.drawn++;
-    }
-    const seen = new Set();
-    for (let n = range.from; n <= range.to; n++) {
-      const floor = state.silo.floors[n - 1];
-      if (!floor) continue;
-      for (const id of floor.slots) {
-        if (id == null || seen.has(id)) continue;
-        seen.add(id);
-        const room = state.silo.rooms[id];
-        if (!room) continue;
-        drawRoom(ctx, room, state, cam, flicker);
-        cam.drawn++;
-      }
-    }
-    drawCitizens(ctx, state, cam);
-    for (let n = range.from; n <= range.to; n++) drawFloorLabel(ctx, n, state, cam);
-
+    scene.drawSurface(ctx, state, cam, cam.xL);
+    scene.drawRock(ctx, range, cam.xL, xR);
+    scene.drawGround(ctx, state, cam);
+    cam.people = citizensInView(state, cam);
+    drawSilo(ctx, state, cam, range, { flicker, people: drawCitizens });
     ctx.restore();
 
+    if (veil > 0) {
+      ctx.save();
+      ctx.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
+      ctx.globalAlpha = veil * veil * (3 - 2 * veil);
+      const g = ctx.createLinearGradient(0, 0, 0, cam.h);
+      DUSK.forEach((c, i) => g.addColorStop([0, 0.25, 0.5, 0.72][i], c));
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, cam.w, cam.h);
+      ctx.restore();
+    }
     if (wrapFade > 0) {
       // A triangle: 1 at the cut, 0 at both ends.
       const t = 1 - Math.abs(wrapFade - WRAP_FADE_MS / 2) / (WRAP_FADE_MS / 2);
       ctx.save();
       ctx.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
       ctx.globalAlpha = Math.max(0, Math.min(1, t));
-      ctx.fillStyle = PALETTE.concreteDeeper;
+      ctx.fillStyle = '#1c1019';
       ctx.fillRect(0, 0, cam.w, cam.h);
       ctx.restore();
     }
@@ -391,14 +365,7 @@ export function openTitle({ onFirstPaint } = {}) {
     }
   }
 
-  /**
-   * Which levels are on the glass, top to bottom.
-   *
-   * The counter shows both ends rather than a single number, and that was a
-   * correction: the middle of the viewport starts the descent at nineteen and
-   * finishes it at a hundred and twenty-six, so a one-number readout never
-   * showed either end of the silo — and the bottom of it is the whole point.
-   */
+  /** Which levels are on the glass, top to bottom. Both ends, because the bottom one is the point. */
   function levelsInView() {
     const from = Math.max(1, Math.min(TOTAL, Math.floor(cam.camY / FLOOR_H) + 1));
     const to = Math.max(from, Math.min(TOTAL, Math.ceil((cam.camY + cam.viewWorldH()) / FLOOR_H)));
@@ -423,6 +390,10 @@ export function openTitle({ onFirstPaint } = {}) {
   state.settings.reducedMotion =
     (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
     readReducedMotionHint();
+
+  // The pictures come in one at a time; a still screen has to be told.
+  const offArt = art.onArt(() => { dirty = true; });
+  art.loadArt();
 
   resize();
   raf = requestAnimationFrame(step);
@@ -467,6 +438,7 @@ export function openTitle({ onFirstPaint } = {}) {
         button('Export', { onclick: onExport })
       );
       kept.hidden = false;
+      root.classList.add('is-full');
     },
 
     setReducedMotion(on) {
@@ -477,7 +449,7 @@ export function openTitle({ onFirstPaint } = {}) {
 
     /**
      * Hold the descent on one level, or `null` to let it fall again. For
-     * screenshots and for anything that needs a frame it can compare — the
+     * screenshots and for anything that needs a frame it can compare: the
      * scroll is otherwise a function of the wall clock and never repeats.
      */
     park(floorN) {
@@ -498,6 +470,7 @@ export function openTitle({ onFirstPaint } = {}) {
       if (closed) return Promise.resolve();
       closed = true;
       cancelAnimationFrame(raf);
+      offArt();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       const instant = state.settings.reducedMotion;
@@ -514,6 +487,18 @@ export function openTitle({ onFirstPaint } = {}) {
   };
 }
 
+/** The name, in riveted enamel. Until the picture is there, or if it never comes, the word itself. */
+function nameplate() {
+  const word = el('span.title-word-text', 'DEEPWATER');
+  const img = el('img.title-word-art', { src: NAME_ART, alt: '', width: 1094, height: 554, decoding: 'async' });
+  const h1 = el('h1.title-word', img, word);
+  const plain = () => h1.classList.add('is-plain');
+  const late = setTimeout(plain, 900);
+  img.addEventListener?.('load', () => { clearTimeout(late); h1.classList.remove('is-plain'); });
+  img.addEventListener?.('error', plain);
+  return h1;
+}
+
 // ---------------------------------------------------------------- the silo --
 
 /**
@@ -522,7 +507,7 @@ export function openTitle({ onFirstPaint } = {}) {
  * Built to be read on the way past rather than to be played: the head of the
  * silo is dense and lit, the middle thins out, and the bottom is mostly shut
  * doors with the occasional light still burning in them. That gradient is the
- * whole argument the screen is making — it gets deeper, and it gets darker,
+ * whole argument the screen is making: it gets deeper, and it gets darker,
  * and there are still people down there.
  */
 function buildSilo() {
@@ -538,7 +523,7 @@ function buildSilo() {
     const d = (n - 1) / (TOTAL - 1);
     // Eased rather than linear. A straight ramp had the first screenful
     // already halfway to derelict, and the head of the silo is the part that
-    // has to look inhabited — it is what is behind the name, in the three
+    // has to look inhabited: it is what is behind the name, in the three
     // seconds most people give a title screen.
     const e = Math.pow(d, 0.75);
     // Sealed levels: none at the top, common at the bottom. Floor 144 is
@@ -616,7 +601,8 @@ function buildSilo() {
   // Everybody who is not on shift. `idleFloor` deals them across every floor
   // with a bed or a canteen on it, which is why those were scattered up there
   // rather than stacked at the top.
-  const offShift = Math.round(citizenIds.length * 0.9);
+  // A few, or the canteen at the top is a crush.
+  const offShift = Math.round(citizenIds.length * 0.3);
   for (let i = 0; i < offShift; i++) {
     const c = makePerson(nextCitizen++, rnd, { status: 'idle', job: null });
     citizens[c.id] = c;
@@ -628,7 +614,7 @@ function buildSilo() {
     // Cycle -1 and not 0: the render layer keeps two caches keyed on the cycle
     // number, and a real silo opens on cycle 0. Sharing it would hand the game
     // this screen's bed and canteen floors on its first frame.
-    clock: { tick: 0, cycle: -1, shift: 3, day: 1, year: 0 },
+    clock: { tick: 3, cycle: -1, shift: 6, day: 1, year: 0 }, // early evening, and fine
     settings: { reducedMotion: false },
     ui: { selectedRoom: null, cameraFloor: 1 },
     silo: { floors, rooms, nextRoomId: nextRoom, powerPriority: [], excavating: null, shoring: {} },
@@ -688,9 +674,9 @@ function pickType(rnd, d) {
 /**
  * The fields the render layer actually reads off a citizen, and nothing else.
  *
- * Deliberately not `makeCitizen`: that rolls a name, seven skills, five stats,
- * traits and a portrait seed for every one of a few hundred people, all of
- * which are for screens this one never opens.
+ * Deliberately not `makeCitizen`: that rolls a name, seven skills, five stats
+ * and traits for every one of a few hundred people, all of which are for
+ * screens this one never opens. What they look like comes from the seed.
  */
 function makePerson(id, rnd, { status, job, skill }) {
   const r = rnd();
@@ -703,6 +689,8 @@ function makePerson(id, rnd, { status, job, skill }) {
         : 18 + rnd() * 38;
   return {
     id,
+    portraitSeed: Math.floor(rnd() * 4294967296),
+    gender: rnd() < 0.5 ? 'm' : 'f',
     age,
     status,
     job,
@@ -720,7 +708,7 @@ function makePerson(id, rnd, { status, job, skill }) {
 
 const pad3 = (n) => String(n).padStart(3, '0');
 
-/** mulberry32 — small, fast, and the same silo every launch. */
+/** mulberry32: small, fast, and the same silo every launch. */
 function seeded(seed) {
   let s = seed >>> 0;
   return () => {

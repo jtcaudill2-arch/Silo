@@ -17,13 +17,12 @@ import {
 } from '../sim/build.js';
 import { forecastRestore, forecastStrip, onlyOne, serves, yields, afterUpgrade } from '../sim/forecast.js';
 import { boosts, goodPartners } from '../sim/layout.js';
-import { roomArt, artImage } from './artwork.js';
 import { openRefit } from './refitView.js';
 import { openOccupied } from './occupiedView.js';
 import {
-  amount, art, bays, changeLines, costText, liveModal, neighbourLines, people, powerLine, shifts, status, useOf,
+  amount, bays, changeLines, costText, liveModal, neighbourLines, people, powerLine, resIcon, roomScene, shifts, status, useOf,
 } from './cityParts.js';
-import { el, modal, row, button, meter, emptyState, toast, humanise } from './dom.js';
+import { el, framed, modal, row, button, meter, emptyState, toast, humanise } from './dom.js';
 
 export function openRoom(store, roomId, shell) {
   const first = store.state.silo.rooms[roomId];
@@ -50,7 +49,7 @@ export function openRoom(store, roomId, shell) {
       const refitWhy = siteBlocked(s, siteAt(s, { roomId: r.id }));
 
       const body = [
-        roomPicture(r, def, dark, st),
+        roomPicture(s, r, dark, st),
         el('div.city-state.' + st.tone, st.text),
         r.found || underWork(s, r) ? null : makes(s, r, def),
         act?.say ? el('div.city-say', act.say) : null,
@@ -82,12 +81,12 @@ export function openRoom(store, roomId, shell) {
   });
 }
 
-/** The cutaway, as wide as the card and dark when the room is. */
-function roomPicture(r, def, dark, st) {
-  const imported = roomArt(r.type);
-  const node = imported ? artImage(imported, def.name) : art(`cutaway_${r.type}`);
-  if (!node) return null;
-  return el('div.city-picture' + (dark ? '.dark' : '') + (st.tone === 'busy' ? '.busy' : ''), node);
+/** The room as wide as the card, dark when it is, with the people who work there. */
+function roomPicture(s, r, dark, st) {
+  const crew = r.staff.map((id) => s.citizens[id]).filter(Boolean);
+  const key = `room ${r.type} ${r.width} ${r.level} ${dark} ${crew.map((c) => c.id).join()}`;
+  return el('div.city-picture' + (dark ? '.dark' : '') + (st.tone === 'busy' ? '.busy' : ''),
+    framed(key, 'fill', () => roomScene(r.type, { w: 374, h: 168, width: r.width, level: r.level, dark, crew })));
 }
 
 // ------------------------------------------------------- what it makes ---
@@ -100,7 +99,7 @@ function makes(s, r, def) {
   const load = powerPicture(s).load[r.id] ?? 1;
   const out = yields(s, r).map((y) =>
     el('div.city-make' + (y.value > 0 && (r.powered || y.key === 'beds' || y.key === 'store') ? '' : '.none'),
-      art(`ui_res_${y.key}0`, 'icon'),
+      resIcon(y.key, 28),
       el('b', amount('makes', r.powered || y.key === 'beds' || y.key === 'store' ? y.value : 0)),
       el('span', UNIT[y.key] || y.name.toLowerCase())));
   const eats = Object.entries(def.consumes || {})

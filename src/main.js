@@ -22,12 +22,11 @@ import { openTitle } from './ui/title.js';
 import { ALERT_COACH, REPORT_COACH, HAND_COACH, leaveOneEmpty } from './data/tutorial.js';
 import { startTutorial } from './ui/tutorial.js';
 
-import { SiloRenderer, syncPaletteFromCSS } from './render/canvas.js';
+import { SiloRenderer, syncPaletteFromCSS, WORLD_W } from './render/canvas.js';
 import { DepthGauge } from './render/depthgauge.js';
-import { loadAtlas } from './render/sprites.js';
+import { loadArt } from './render/art.js';
 import { deathMarkAt, citizenAt } from './render/citizens.js';
 import { fullName } from './sim/population.js';
-import { loadArtwork, primeRoomSkills } from './ui/artwork.js';
 import * as audio from './audio/audio.js';
 
 import { Shell } from './ui/shell.js';
@@ -35,7 +34,6 @@ import { openRoom } from './ui/roomView.js';
 import { openRefit } from './ui/refitView.js';
 import { swallowNextClick } from './ui/cityParts.js';
 import { openCitizen } from './ui/citizenCard.js';
-import { ROOMS } from './data/rooms.js';
 import { toast } from './ui/dom.js';
 import { openSettings, saveKept } from './ui/settings.js';
 import { openBattle } from './ui/battleView.js';
@@ -87,9 +85,7 @@ async function main() {
     document.getElementById('title')?.remove();
     title = null;
   }
-  // Kicked off here rather than awaited at first use: the title draws people,
-  // and this is the only thing on the boot path that goes to the network.
-  loadAtlas('./assets/');
+  loadArt('./assets/'); // the title draws rooms too
 
   // ---- load or create -----------------------------------------------------
   status('Looking for a silo…');
@@ -154,12 +150,8 @@ async function main() {
   const siloCanvas = document.getElementById('silo-canvas');
   const gaugeCanvas = document.getElementById('gauge-canvas');
 
-  await loadAtlas('./assets/');
-  // Imported artwork, if any has been. Deliberately not awaited alongside the
-  // atlas as a hard requirement: a silo with no art/ directory boots exactly
-  // as it did before, drawing everything procedurally.
-  primeRoomSkills(ROOMS);
-  await loadArtwork();
+  // Worth a moment's wait so the silo opens painted, but a slow line must never hold the door.
+  await Promise.race([Promise.all([loadArt('./assets/'), document.fonts?.ready]), new Promise((ok) => setTimeout(ok, BAL.render.artWaitMs))]);
   appRoot.hidden = false; // canvases need layout before they can size themselves
   const renderer = new SiloRenderer(siloCanvas, store);
   const gauge = new DepthGauge(gaugeCanvas, store, renderer);
@@ -225,8 +217,10 @@ async function main() {
     // is where the off-shift half of the silo is and the half a player has no
     // other way to reach. Somebody at a post is one tap further away, through
     // the crew list in the room they are working in, where their name already
-    // sits.
-    if (!hit.roomId) {
+    // sits. The stair stands in front of the rooms it passes, so whoever is on it
+    // comes first there too.
+    const onStair = Math.abs(hit.worldX - WORLD_W / 2) <= BAL.render.stairWidth / 2;
+    if (!hit.roomId || onStair) {
       const who = citizenAt(store.state, hit.worldX, hit.worldY, renderer);
       if (who) {
         openCitizen(store, who.id, { shell });

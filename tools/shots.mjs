@@ -2,11 +2,9 @@
 /**
  * shots.mjs — photograph the running game.
  *
- * Companion to contact-sheet.mjs. That one shows the sprites; this one shows
- * what a player actually meets: the silo in cross-section, a room opened, a
- * resident's card, the surface. Art can be individually correct and still fail
- * in composition — a room fixture that reads beautifully at 5x on a
- * checkerboard can be mud when it is drawn 40 pixels tall next to five others.
+ * What a player actually meets: the silo in cross-section, a room opened, a
+ * resident's card, the surface. A picture can be right on its own and still
+ * fail next to five others.
  *
  * Drives a real browser against the real dev server, so what it captures is
  * what ships.

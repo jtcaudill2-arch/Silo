@@ -100,34 +100,47 @@ game day is two minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
 it from there rather than repeating it. `1×/2×/4×` is over the bar at the bottom,
 the space bar pauses, and closing the tab stops the clock: the silo waits exactly as you left it.
 
-## Importing artwork
+## The art
 
-Commissioned art goes through `tools/import-art.mjs`. Drop the source images
-into `art-src/` named by their asset id, then:
+Everything on screen is made by code in this repository. There are three kinds.
+
+**Rooms, the stair, the surface and the fight backdrops** are small 3D scenes,
+modelled and lit in Blender from Python and saved as pictures. A room is
+`tools/art3d/rooms/<type>.py`, built out of the shared pieces in `kit.py` and
+`props.py`. Each is rendered at every width it can have, in three finishes and
+in the dark, with a front layer people can walk behind and a list of marks:
+where a lamp hangs, where somebody stands to work, which bed is free.
 
 ```bash
-node tools/import-art.mjs --report   # what's mapped, what's missing, what's extra
-node tools/import-art.mjs            # convert art-src/ -> assets/art/
-node tools/gen-precache.mjs          # so they work offline
+python3 -m venv .venv && . .venv/bin/activate && pip install bpy pillow numpy
+python tools/art3d/build.py render              # everything that has changed
+python tools/art3d/build.py render clinic w=2   # just this
+python tools/art3d/build.py pack                # into assets/rooms, and list everything in assets/art.json
+node tools/gen-precache.mjs                     # so they work offline
 ```
 
-`src/data/artwork.js` maps asset ids to rooms, citizens and threats — the
-generated art uses a different working title and its own room vocabulary, so
-living quarters are Residences and the mess hall is the Cafeteria. Edit that
-file, not filenames.
+The stair, the surface and the fights are one script each. Render them somewhere
+else, copy the finished `.webp` files into `assets/pics`, then `pack`:
 
-The importer keys mottled magenta plates by RGB distance rather than exact
-match (generated plates are rarely flat `#FF00FF`), trims each sprite to its
-own content, scales every frame of a strip by one shared factor so a walk
-cycle doesn't bob, and resamples nearest-neighbour. It uses the Chromium that
-Playwright already provides rather than adding an image-processing dependency.
+```bash
+cd tools/art3d/scenes
+python hatch.py /tmp/pics && python hatch.py /tmp/pics night
+python surface.py /tmp/pics layer=far           # then mid, near, ground and cap
+python rock.py /tmp/pics                        # and rock_relics, seal, cryo, title_name
+python battle_places.py all pics=/tmp/pics
+python ../stair.py /tmp/pics && python ../stair.py /tmp/pics dark
+```
 
-**Where art is used, and where it isn't.** The silo cross-section draws a room
-into a 64×40 slot and a citizen into about six pixels by nine; high-resolution
-art is a smudge at that size, so the procedural atlas — authored for it — stays.
-Imported art is used in the room detail panel, the citizen card, and the
-surface screens, where there is room to look at it. Everything is optional at
-runtime: with no `assets/art/` the game draws exactly as it did before.
+**People and creatures** are drawn live as shapes, jointed and moved by the
+numbers in `src/render/person.js` and `creatures.js`. What somebody looks like
+comes from their portrait seed (`look.js`), so the figure in the hall, the face
+on the card and the soldier in the fight are the same person.
+
+**Icons** are SVG, in `src/ui/icons.js`.
+
+A picture that has not arrived is never a reason not to draw: a room without one
+is a plain painted wall. `test/art.mjs` checks that nothing the game can ask for
+is missing.
 
 ## Tests
 
@@ -254,5 +267,5 @@ src/
 
 Original work. Names, silos, factions and lore are original to this project.
 
-Bundled fonts — Saira Condensed, IBM Plex Sans, IBM Plex Mono — are SIL Open
+Bundled fonts, Concert One and Nunito, are SIL Open
 Font License 1.1; see `assets/fonts/LICENCE.txt`.

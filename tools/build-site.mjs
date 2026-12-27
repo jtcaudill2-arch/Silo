@@ -117,7 +117,7 @@ if (missing.length) {
    loads fine online and 503s the moment the player opens the game on a train. */
 const shipped = (await walk(OUT))
   .map((f) => './' + relative(OUT, f).split(sep).join('/'))
-  .filter((f) => /\.(js|css|png|woff2|json|webmanifest|html)$/.test(f))
+  .filter((f) => !/\/\.nojekyll$|\.txt$/.test(f))
   .filter((f) => f !== './sw.js'); // the worker is fetched by the browser, never by itself
 
 const unlisted = shipped.filter((f) => !precache.includes(f));

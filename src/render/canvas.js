@@ -6,16 +6,14 @@
  * tall) and the camera scales them to the viewport, so nothing downstream has
  * to think about device pixel ratio or screen size.
  *
- * Draw order is back-to-front: shaft void, floor shells, room interiors,
- * room contents, citizens, overlays. Anything outside the viewport is culled
+ * Draw order is back-to-front: sky, rock, shaft, rooms, people, room fronts,
+ * the stair and whoever is on it, light and particles, signs. Anything outside the viewport is culled
  * before it reaches a draw call — at 144 floors that matters.
  */
 
 import { BAL } from '../config/balance.js';
-import {
-  drawFloor, drawRoom, drawShaft, drawStair, drawLinks, drawFloorLabel, drawBerths, drawBlackout, lastExcavatedFloor,
-} from './floors.js';
-import { drawCitizens, citizenAt } from './citizens.js';
+import { drawSilo, drawLinks, drawFloorLabel, drawBerths, drawBlackout, lastExcavatedFloor } from './floors.js';
+import { drawCitizens, citizensInView, citizenAt } from './citizens.js';
 import * as scene from './scene.js';
 import * as fx from './fx.js';
 import { signsInView, drawSigns, signAt, drawCarry, canCarry, isClose } from './signs.js';
@@ -34,6 +32,8 @@ export class SiloRenderer {
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.store = store;
     this.dpr = 1;
+    this.sharpest = 3; // dots to the point; see keepUp
+    this.pace = { n: -BAL.render.slowFrameWindow, ms: 0 }; // the first while is spent loading, and says nothing
     this.w = 0;
     this.h = 0;
     this.scale = 1;
@@ -51,7 +51,6 @@ export class SiloRenderer {
     // Silo milliseconds, for anything that belongs to the world. A citizen's
     // walk is the silo's time passing, so it runs at the silo's rate.
     this.worldTime = 0;
-    this.spriteBudget = BAL.render.maxSpritesPerFrame;
     this.drawn = 0;
     this.hoverRoom = null;
 
@@ -85,7 +84,7 @@ export class SiloRenderer {
       scene.startOpening(a.floor, this.time);
       for (let i = 0; i < 40; i++) {
         fx.emit(WORLD_W / 2 + (i % 2 ? 1 : -1) * i * 4, a.floor * FLOOR_H - 6, (i % 7) - 3, -8 - (i % 5) * 3,
-          1200 + i * 20, PALETTE.concreteLit, 2, 6);
+          1200 + i * 20, '#cbb79a', 3 + (i % 3), 6, 'puff');
       }
     });
     on('cycle', () => {
@@ -119,7 +118,7 @@ export class SiloRenderer {
     this.litAt.set(room.id, { at: this.time, big });
     if (!big) return;
     if (!this.state.settings.reducedMotion) {
-      fx.burst(room.slot * SLOT_W, (room.floor - 1) * FLOOR_H, room.width * SLOT_W, PALETTE.sodium);
+      fx.burst(room.slot * SLOT_W, (room.floor - 1) * FLOOR_H, room.width * SLOT_W, '#ffc766');
     }
     this.onRestored?.(room, getRoom(room.type));
   }
@@ -141,7 +140,7 @@ export class SiloRenderer {
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return; // hidden: keep what we had
-    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.sharpest);
     const w = Math.round(rect.width);
     const h = Math.round(rect.height);
     if (dpr === this.dpr && w === this.w && h === this.h) return;
@@ -150,7 +149,6 @@ export class SiloRenderer {
     this.h = h;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    this.ctx.imageSmoothingEnabled = false;
     // Fit the six slots across, never below legible. The zoom multiplies this,
     // so a rotation keeps whatever magnification the player chose.
     this.fitScale = Math.max(0.42, Math.min(1.6, (w * 0.96) / WORLD_W));
@@ -163,25 +161,12 @@ export class SiloRenderer {
   }
 
   /**
-   * How close the player is standing.
-   *
-   * There was no zoom at all, and on a phone the cross-section is six slots
-   * wide in about 380 pixels — a citizen is twelve pixels tall and a room
-   * fixture is forty. Everything the game spent its art budget on was too
-   * small to look at, which is most of "it's hard to stay engaged": there was
-   * nothing to lean into.
-   *
-   * Multiplied onto the fitted scale rather than replacing it, so 1 always
-   * means "the whole silo across the screen" whatever the device, and the
-   * clamp is in units a player can reason about: all the way out is the fit,
-   * all the way in is three times that.
+   * How close the player is standing, as a multiple of the whole silo across
+   * the glass, so 1 means the same thing on every device.
    */
-  applyZoom(snap = true) {
+  applyZoom() {
     this.zoom = Math.max(1, Math.min(BAL.render.maxZoom, this.zoom || 1));
-    // Whole device pixels per art pixel, or every sprite has rows of two
-    // thicknesses. Only a pinch in progress is allowed between two sizes.
-    const k = this.fitScale * this.zoom * this.dpr;
-    this.scale = Math.max(1, snap ? Math.round(k) : k) / this.dpr;
+    this.scale = this.fitScale * this.zoom;
     this.camX = this.clampX(this.camX ?? WORLD_W / 2);
   }
 
@@ -199,6 +184,7 @@ export class SiloRenderer {
     const rect = this.canvas.getBoundingClientRect();
     this.camX = this.clampX(world.x - (clientX - rect.left - this.w / 2) / this.scale);
     this.camY = this.targetY = this.clampCamera(world.y - (clientY - rect.top) / this.scale);
+    this.targetX = null; // whatever it was sliding to, it is not going there now
     this.fling = this.flingX = 0;
   }
 
@@ -207,7 +193,7 @@ export class SiloRenderer {
    * With no point, about the middle of the screen, or the nearest dug level
    * when the middle is over rock: zooming in must never end on a blank view.
    */
-  setZoom(next, clientY = null, clientX = null, snap = true) {
+  setZoom(next, clientY = null, clientX = null) {
     const before = this.scale;
     const rect = this.canvas.getBoundingClientRect();
     const cx = clientX ?? rect.left + this.w / 2;
@@ -218,7 +204,7 @@ export class SiloRenderer {
       world.y = Math.max(FLOOR_H / 2, Math.min(Math.max(FLOOR_H / 2, dug), world.y));
     }
     this.zoom = next;
-    this.applyZoom(snap);
+    this.applyZoom();
     if (this.scale === before) return;
     this.hold(world, cx, cy);
     this.onZoom?.(this.zoom);
@@ -259,7 +245,7 @@ export class SiloRenderer {
     const g = this.glide;
     g.t = Math.min(1, g.t + dt / BAL.feel.zoomMs);
     this.zoom = g.from + (g.to - g.from) * (1 - (1 - g.t) ** 3);
-    this.applyZoom(g.t >= 1);
+    this.applyZoom();
     this.hold(g.world, ...this.middle());
     if (g.t < 1) return;
     this.glide = null;
@@ -340,6 +326,25 @@ export class SiloRenderer {
 
   // ------------------------------------------------------------- render ---
 
+  /** Watch how long frames take, and draw fewer dots where that helps. It gets a few goes, spaced out, in case the first was unlucky. */
+  keepUp(dt) {
+    const p = this.pace, { slowFrameMs, slowFrameWindow } = BAL.render;
+    if (p.done || dt <= 0) return;
+    if (p.n >= 0) p.ms += dt;
+    if (++p.n < slowFrameWindow) return;
+    const mean = p.ms / p.n;
+    p.n = p.ms = 0;
+    if (p.was) {
+      if (mean < p.was * 0.85) p.done = true;
+      else { // no better, so have the sharpness back
+        this.sharpest = 3; this.resize();
+        p.goes = (p.goes || 0) + 1; p.done = p.goes === 3; p.was = 0; p.n = -10 * slowFrameWindow;
+      }
+    } else if (mean > slowFrameMs && this.dpr > 2) {
+      p.was = mean; this.sharpest = 2; this.resize();
+    }
+  }
+
   render(dt, simDt = dt) {
     const ctx = this.ctx;
     const state = this.state;
@@ -348,6 +353,7 @@ export class SiloRenderer {
     this.drawn = 0;
     if (this.covered) return;
     this.ready = true;
+    this.keepUp(dt);
 
     // Coast from a flick, before the easing — the fling moves the *target*, so
     // a jump ordered mid-coast (an alert, the depth gauge) still wins and the
@@ -378,6 +384,7 @@ export class SiloRenderer {
     const lerp = state.settings.reducedMotion ? 1 : BAL.render.cameraLerp;
     this.camY += (this.targetY - this.camY) * lerp;
     if (this.targetX != null) {
+      this.targetX = this.clampX(this.targetX);
       this.camX += (this.targetX - this.camX) * lerp;
       if (Math.abs(this.targetX - this.camX) < 0.5) { this.camX = this.targetX; this.targetX = null; }
     }
@@ -386,25 +393,13 @@ export class SiloRenderer {
 
     ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = PALETTE.concreteDeep;
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
+    ctx.fillStyle = '#1a1218';
     ctx.fillRect(0, 0, this.w, this.h);
 
-    // Snap the camera to a whole *device* pixel, not a whole world unit.
-    //
-    // Pixel art has to land on pixel boundaries or it shimmers, which is why
-    // this rounded at all. But it rounded `camY`, which is in world units, and
-    // the transform then multiplies that by scale and dpr — so the smallest
-    // move the screen could make was one world unit, two or three device
-    // pixels depending on zoom. A finger travelling one CSS pixel moved the
-    // camera by a fraction of a world unit, `Math.round` threw it away, and
-    // the screen stayed still until enough movement accumulated to cross a
-    // half-unit and jump. Measured mid-drag: the drawn position only ever took
-    // integer values, so a slow drag advanced in visible steps of 5, 6 and 7
-    // units rather than sliding.
-    //
-    // Dividing back out by the same factor keeps the drawn edge on a device
-    // pixel — the crispness the rounding was for — while letting the camera
-    // hold any position in between.
+    // Land on a whole device pixel, so pictures and lettering stay sharp when
+    // nothing is moving. A device pixel, not a world unit: rounding to those
+    // threw away most of a slow drag and made it lurch.
     const k = this.scale * this.dpr;
     this._drawnCamY = k > 0 ? Math.round(this.camY * k) / k : this.camY;
     const cx = (this._drawnCamX = Math.round(this.camX * k) / k);
@@ -420,43 +415,10 @@ export class SiloRenderer {
     scene.drawRock(ctx, range, xL, xR);
     scene.drawGround(ctx, state, this);
     this.xL = xL;
-    drawShaft(ctx, state, range, this);
-
-    // Floors first (shells), then the rooms sitting in them.
-    for (let n = range.from; n <= range.to; n++) {
-      const floor = state.silo.floors[n - 1];
-      if (!floor) continue;
-      drawFloor(ctx, floor, n, this);
-      this.drawn++;
-    }
-
-    const seen = new Set();
-    const rooms = (this._rooms = []);
-    for (let n = range.from; n <= range.to; n++) {
-      const floor = state.silo.floors[n - 1];
-      if (!floor) continue;
-      for (const id of floor.slots) {
-        if (id == null || seen.has(id)) continue;
-        seen.add(id);
-        const room = state.silo.rooms[id];
-        if (!room) continue;
-        rooms.push(room);
-        this.watchLight(room);
-        drawRoom(ctx, room, state, this, flicker);
-        this.drawn++;
-        if (this.drawn > this.spriteBudget) break;
-      }
-    }
-
-    // The stair over the rooms and under the people: it is a shaft the floors
-    // open onto, so it occludes what it passes, and somebody climbing it has
-    // to be in front of the steps rather than behind them.
-    drawStair(ctx, state, range);
+    this.people = citizensInView(state, this);
+    const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker, people: drawCitizens, onRoom: (room) => this.watchLight(room) }));
     drawLinks(ctx, state, range);
-
-    // Citizens only on the floors closest to the camera centre (spec §3.5).
     drawBerths(ctx, state, range, this);
-    drawCitizens(ctx, state, this);
     // Depth ambience, then things that glow or move over the top of it.
     for (let n = range.from; n <= range.to; n++) if (state.silo.floors[n - 1]?.excavated && scene.tierIndex(n) > 0) {
       ctx.fillStyle = scene.tierTone(n); ctx.fillRect(0, (n - 1) * FLOOR_H, WORLD_W, FLOOR_H);
@@ -467,7 +429,7 @@ export class SiloRenderer {
     fx.stepAmbient(state, rooms, dt, this);
     if (this.blackout) drawBlackout(ctx, state, range, this);
     fx.drawParticles(ctx, dt);
-    if (!this.blackout) fx.drawFloats(ctx, dt, state.settings.reducedMotion);
+    if (!this.blackout) fx.drawFloats(ctx, dt, state.settings.reducedMotion, this.scale);
 
     for (let n = range.from; n <= range.to; n++) {
       if (!this.blackout) drawFloorLabel(ctx, n, state, this);
@@ -502,14 +464,6 @@ export class SiloRenderer {
     const t = this.time * 0.001 * BAL.render.flickerSpeed;
     const n = Math.sin(t * 2.1) * 0.5 + Math.sin(t * 5.7) * 0.3 + Math.sin(t * 11.3) * 0.2;
     return 1 + n * BAL.render.flickerAmplitude;
-  }
-
-  /** The pinch is over: land on the nearest whole-pixel size. */
-  settlePinch() {
-    const k = Math.max(1, Math.round(this.scale * this.dpr));
-    const rect = this.canvas.getBoundingClientRect();
-    this.setZoom(k / (this.fitScale * this.dpr), rect.top + this.h / 2, rect.left + this.w / 2);
-    this.onZoom?.(this.zoom);
   }
 
   // ---------------------------------------------------------- hit test ---
@@ -597,7 +551,7 @@ export class SiloRenderer {
       if (points.has(e.pointerId)) points.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pinch && points.size >= 2) {
         const mid = midpointOf();
-        if (pinch.gap > 8) this.setZoom(pinch.zoom * (gapOf() / pinch.gap), mid.y, mid.x, false);
+        if (pinch.gap > 8) this.setZoom(pinch.zoom * (gapOf() / pinch.gap), mid.y, mid.x);
         this.hold(pinch.world, mid.x, mid.y); // two fingers pan as well
         return;
       }
@@ -632,7 +586,7 @@ export class SiloRenderer {
         // not silently become a drag: it has been still relative to the other
         // one and its `lastY` is stale, so treating it as a drag would jump the
         // camera by whatever the pinch moved.
-        if (points.size < 2) this.settlePinch(), (pinch = null), (dragging = false);
+        if (points.size < 2) { pinch = null; dragging = false; }
         return;
       }
       if (!dragging) return;
@@ -669,7 +623,7 @@ export class SiloRenderer {
       dragging = false;
       clearTimeout(holding);
       this.carry = null;
-      if (points.size < 2) { if (pinch) this.settlePinch(); pinch = null; }
+      if (points.size < 2) pinch = null;
     });
     this.canvas.addEventListener(
       'wheel',
@@ -677,9 +631,7 @@ export class SiloRenderer {
         e.preventDefault();
         // Ctrl-wheel is the desktop pinch, and it is what a trackpad sends.
         if (e.ctrlKey) {
-          this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientY, e.clientX, false);
-          clearTimeout(this._wheelSnap);
-          this._wheelSnap = setTimeout(() => this.settlePinch(), 160);
+          this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientY, e.clientX);
           return;
         }
         if (e.deltaX) this.camX = this.clampX(this.camX + e.deltaX / this.scale);
@@ -695,16 +647,18 @@ export class SiloRenderer {
  * Read from the stylesheet at boot rather than duplicated as literals.
  */
 export const PALETTE = {
-  concreteDeep: '#232729',
-  concreteDeeper: '#1a1d1f',
-  concrete: '#3a4042',
-  concreteLit: '#5a6163',
-  sodium: '#e8a33d',
-  verdigris: '#4e8c7a',
-  rust: '#a34b2a',
-  toxin: '#8fb33a',
-  bone: '#d9d2c4',
+  concreteDeep: '#2a1f26',
+  concreteDeeper: '#1d1218',
+  concrete: '#4a3b40',
+  concreteLit: '#8a7a74',
+  sodium: '#f0a53a',
+  verdigris: '#5fb0a0',
+  rust: '#d1583a',
+  toxin: '#a6cf4a',
+  bone: '#f3e6c8',
 };
+/** What canvas lettering is set in, from the same stylesheet. */
+export const FONTS = { display: 'sans-serif', num: 'sans-serif', text: 'sans-serif' };
 
 export function syncPaletteFromCSS() {
   if (typeof getComputedStyle !== 'function') return PALETTE;
@@ -718,6 +672,9 @@ export function syncPaletteFromCSS() {
   PALETTE.rust = pick('--rust', PALETTE.rust);
   PALETTE.toxin = pick('--toxin', PALETTE.toxin);
   PALETTE.bone = pick('--bone', PALETTE.bone);
+  FONTS.display = pick('--font-display', FONTS.display);
+  FONTS.num = pick('--font-num', FONTS.display);
+  FONTS.text = pick('--font-text', FONTS.text);
   return PALETTE;
 }
 

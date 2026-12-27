@@ -22,14 +22,13 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { el, clear, fmt, fmtDelta, closeTopModal, button, chip, toast } from './dom.js';
+import { el, clear, fmt, fmtDelta, closeTopModal, button, chip, emblem, same, toast } from './dom.js';
 import { on, emit } from '../core/events.js';
 import * as orders from '../sim/directives.js';
 import { lessonOrder } from '../data/tutorial.js';
 import { canCall, call } from '../sim/arrivals.js';
 import { getRoom } from '../data/rooms.js';
 import { runningRooms } from '../sim/economy.js';
-import { frameCanvas } from '../render/sprites.js';
 import { shiftFraction } from '../render/lit.js';
 import {
   describeCost,
@@ -69,6 +68,12 @@ const STRIP = [
   { key: 'chits', label: 'Chits', name: 'Chits' },
   { key: 'filters', label: 'Filters', name: 'Filters' },
 ];
+
+/** Every box in a panel, not the insides of a picture, which come and go. */
+const LAID_OUT = '*:not(svg *):not([data-shows] *)';
+
+/** What goes on an alert, by its kind. */
+const ALERT_ICON = { good: 'check', rad: 'radiation', unlock: 'unlock', birth: 'child', death: 'skull', radio: 'radio', info: 'info' };
 
 const RES_NAME = Object.fromEntries(STRIP.map((d) => [d.key, d.name]));
 
@@ -150,6 +155,7 @@ export class Shell {
     this._rollUntil = new Map(); // resource key -> when its roll must stop
     this._flashTimer = null;
     this.buildChangeLine();
+    document.getElementById('btn-settings')?.replaceChildren(emblem('settings', 30));
     on('cycle', () => this.onCycle());
 
     // Unlock announcements. The baseline is null until the first paint, which
@@ -232,7 +238,7 @@ export class Shell {
           onclick: () => this.toggle(panel.id),
           'aria-label': panel.title,
         },
-        el('span.nav-glyph', panel.glyph),
+        el('span.nav-glyph', emblem(panel.id === 'build' ? 'levels' : panel.id, 30)),
         el('span.nav-label', panel.nav || panel.title)
       );
       this.navbar.appendChild(btn);
@@ -351,14 +357,14 @@ export class Shell {
     // that is the flicker: not a paint bug, the DOM being replaced under the
     // player about a hundred times a minute.
     //
-    // `isEqualNode` is a deep structural compare — tags, attributes, text,
-    // children. It ignores listeners and scroll positions, which is exactly
+    // `same` is a deep structural compare: tags, attributes, text, children.
+    // It ignores listeners and scroll positions, which is exactly
     // right here: if the built tree is identical then the tree already on
     // screen is just as correct, carries live listeners of its own, and has
     // the player's scroll position in it. Building the frame and throwing it
     // away is cheaper than the reflow that swapping it would cost.
     const current = this.host.firstElementChild;
-    if (current && current.isEqualNode(next)) return;
+    if (current && same(current, next)) return;
 
     // Every scroller, not one. The old code restored `.panel-body`'s scrollTop
     // and nothing else, so the horizontal strip of building categories was
@@ -369,7 +375,7 @@ export class Shell {
     // gets the closest one.
     const scrolls = [];
     let i = 0;
-    for (const node of this.host.querySelectorAll('*')) {
+    for (const node of this.host.querySelectorAll(LAID_OUT)) {
       if (node.scrollTop || node.scrollLeft) {
         scrolls.push({ i, top: node.scrollTop, left: node.scrollLeft });
       }
@@ -380,7 +386,7 @@ export class Shell {
     this.host.appendChild(next);
 
     if (scrolls.length) {
-      const nodes = this.host.querySelectorAll('*');
+      const nodes = this.host.querySelectorAll(LAID_OUT);
       for (const s of scrolls) {
         const node = nodes[s.i];
         if (!node) continue;
@@ -402,14 +408,14 @@ export class Shell {
    *
    * Two things fix it and both belong here rather than in the panels, because
    * a panel rebuilds itself twice a second and would have to remember to do
-   * this every time. `.overflowing` puts a fade on the right edge, and the
+   * this every time. `.tabs-overflow` puts a fade on the right edge, and the
    * active tab is scrolled into view — which matters most on the rebuild
    * after a player picks a branch that was only half on screen when they
    * pressed it.
    */
   settleTabs() {
     for (const strip of this.host.querySelectorAll('.tabs')) {
-      strip.classList.toggle('overflowing', strip.scrollWidth > strip.clientWidth + 1);
+      this.host.classList.toggle('tabs-overflow', strip.scrollWidth > strip.clientWidth + 1); // on the host: marked itself, the strip would never match its own rebuild
       const active = strip.querySelector('.tab.active');
       // `nearest`, so a tab already fully in view is left exactly where it is.
       // `auto` rather than smooth: this runs on every rebuild, and a strip
@@ -425,13 +431,14 @@ export class Shell {
       'div.panel',
       el(
         'div.panel-head',
-        frameCanvas(`ui_nav_${panel.id}0`, 2),
+        { dataset: { panel: panel.id } },
+        el('span.panel-icon', emblem(panel.id === 'build' ? 'levels' : panel.id, 36)),
         el(
           'div.panel-names',
           el('div.panel-title', panel.title),
           panel.subtitle ? el('div.panel-sub', panel.subtitle(this.state)) : null
         ),
-        el('button.panel-close', { type: 'button', onclick: () => this.close(), 'aria-label': 'Close' }, '✕')
+        el('button.panel-close', { type: 'button', onclick: () => this.close(), 'aria-label': 'Close' }, emblem('close', 22))
       ),
       body
     );
@@ -773,8 +780,7 @@ export class Shell {
       const n = el('span.crew-n.mono');
       const label = el('span.crew-label');
       clear(this.crewReadout);
-      const art = frameCanvas('citizen_resident_idle0', 2);
-      if (art) this.crewReadout.append(el('span.crew-face', art));
+      this.crewReadout.append(el('span.crew-face', emblem('people', 34)));
       this.crewReadout.append(el('span.crew-text', n, label));
       this._crewNodes = { n, label };
     }
@@ -888,6 +894,7 @@ export class Shell {
             onclick: () => this.openResource(def.key),
             dataset: { res: def.key },
           },
+          emblem(def.key, 24),
           el('span.res-head', el('span.res-label', def.label), delta),
           val,
           el('span.res-bar', bar)
@@ -1009,10 +1016,10 @@ export class Shell {
    * from anything that knows how to write), so `explainAlert` derives the
    * missing sentence from live state instead.
    */
-  pushAlert({ kind = 'alert', glyph = '!', text, why, floor, roomId, resource, panel }) {
+  pushAlert({ kind = 'alert', text, why, floor, roomId, resource, panel }) {
     const L = BAL.legibility;
     if (kind === 'bad' || /^(Raiders|Brownout)/.test(text)) this.slowDown();
-    const detail = { kind, glyph, text, floor, roomId, resource, panel };
+    const detail = { kind, text, floor, roomId, resource, panel };
     detail.why = why || this.explainAlert(detail, this.state);
 
     // One rail entry per distinct message. A condition that flickers — the
@@ -1101,13 +1108,13 @@ export class Shell {
     const card = el(
       'button.alert' + (a.kind ? '.' + a.kind : ''),
       { type: 'button', 'aria-label': a.text },
-      el('span.glyph', { 'aria-hidden': 'true' }, a.glyph),
+      el('span.glyph', { 'aria-hidden': 'true' }, emblem(ALERT_ICON[a.kind] || 'warning', 24)),
       el(
         'span.alert-body',
         el('span.alert-text', a.text),
         a.why ? el('span.alert-why', a.why) : null
       ),
-      goes ? el('span.alert-go', { 'aria-hidden': 'true' }, '›') : null,
+      goes ? el('span.alert-go', { 'aria-hidden': 'true' }, emblem('chevron', 16)) : null,
       el('span.alert-count')
     );
     card.addEventListener('click', () => {

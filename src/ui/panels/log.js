@@ -13,7 +13,7 @@
 import { fullName } from '../../sim/population.js';
 import { face } from '../face.js';
 import { openCitizen } from '../citizenCard.js';
-import { el, button, emptyState, sectionLabel, meter } from '../dom.js';
+import { el, button, emptyState, emblem, sectionLabel, meter } from '../dom.js';
 import { endingProgress } from '../../sim/events.js';
 import { floorOfEntry } from '../shell.js';
 
@@ -61,7 +61,6 @@ export const logPanel = {
   id: 'log',
   title: 'Log',
   nav: 'Log',
-  glyph: '☰',
   subtitle: (s) => `Day ${s.clock.day}`,
 
   /** The shift report bar opens straight onto its own tab. */
@@ -108,7 +107,7 @@ export const logPanel = {
             'div.ending-row',
             el('div.ending-row-head', el('span.k', e.name), el('span.v.mono', e.reached ? 'Reached' : `${Math.round(e.progress * 100)}%`)),
             meter(e.progress, 1),
-            ...(e.reached ? [] : e.steps.map((s) => el('div.ending-row-detail' + (s.done ? '.done' : ''), `${s.done ? '✓' : '○'} ${s.text}`)))
+            ...(e.reached ? [] : e.steps.map((s) => el('div.ending-row-detail' + (s.done ? '.done' : ''), s.done ? emblem('check', 16) : el('span.radio-mark'), s.text)))
           )
         );
       }
@@ -245,7 +244,7 @@ function blockRows(state, shell, b) {
           },
         },
         el('div.log-text', open ? 'Fold the fight away' : `Read the fight, ${b.rounds.length} lines`),
-        el('span.row-chevron', open ? '⌄' : '›')
+        el('span.row-chevron' + (open ? '.open' : ''), emblem('chevron', 16))
       )
     );
     if (open) rows.push(el('div.log-lines', b.rounds.map((t) => el('p', t))));
@@ -271,7 +270,7 @@ function logRow(state, shell, block) {
     return el(
       'button',
       { class: cls, type: 'button', 'aria-label': `${entry.text} Open ${fullName(who)}.`, onclick: () => openCitizen(shell.store, who.id, { shell }) },
-      portrait, text, el('span.row-chevron', '›')
+      portrait, text, el('span.row-chevron', emblem('chevron', 16))
     );
   }
   if (floor == null) return el('div', { class: cls }, text);
@@ -289,7 +288,7 @@ function logRow(state, shell, block) {
         }
       },
     },
-    text, el('span.log-where.mono', `LEVEL ${floor}`)
+    text, el('span.log-where.mono', `Level ${floor}`)
   );
 }
 
@@ -335,7 +334,7 @@ function renderChanges(state, shell, body) {
           },
           when,
           el('div.log-text', c.text),
-          el('span.log-where.mono', `FL ${c.floor}`)
+          el('span.log-where.mono', `Level ${c.floor}`)
         )
       );
     } else if (c.res || c.panel) {
@@ -351,7 +350,7 @@ function renderChanges(state, shell, body) {
           },
           when,
           el('div.log-text', c.text),
-          el('span.log-where.mono', c.res ? 'STORES' : 'OPEN')
+          el('span.log-where.mono', c.res ? 'Stores' : 'Open')
         )
       );
     } else {

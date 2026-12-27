@@ -295,7 +295,6 @@ export class Game {
         });
         emit('alert', {
           kind: band === 'critical' ? 'bad' : 'warn',
-          glyph: '⌛',
           text: `${humanise(key)}: ${whole}d left`,
           why: cause,
           resource: key,
@@ -343,7 +342,6 @@ export class Game {
       });
       emit('alert', {
         kind: band === 'critical' ? 'bad' : 'warn',
-        glyph: '⚙',
         text: `${def?.name || room.type}: ${Math.round(room.condition)}%`,
         why:
           `Every room wears as it runs. This one is on level ${room.floor} and ` +
@@ -383,7 +381,6 @@ export class Game {
         });
         emit('alert', {
           kind: 'warn',
-          glyph: '⌬',
           text: 'Labs idle — pick a project',
           why:
             `${Math.floor(state.research.points)} points banked and nothing being worked on for ` +
@@ -407,7 +404,7 @@ export class Game {
           ? `Under ${O.uprisingThreshold} for ${O.uprisingConsecutiveDays} days, and they can take the silo from you.`
           : 'Order is what keeps people doing as you ask.');
         actions.push({ type: 'LOG', entry: { kind: 'alert', text: `Order is down to ${at}. ${why}` } });
-        emit('alert', { kind: mood === 'critical' ? 'bad' : 'warn', glyph: '§', text: mood === 'critical' ? `Order ${at}: close to an uprising` : `Order is down to ${at}`, why, panel: 'policy' });
+        emit('alert', { kind: mood === 'critical' ? 'bad' : 'warn', text: mood === 'critical' ? `Order ${at}: close to an uprising` : `Order is down to ${at}`, why, panel: 'policy' });
       }
     }
 

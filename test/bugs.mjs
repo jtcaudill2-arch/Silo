@@ -283,7 +283,7 @@ group('walking about in dark rooms', () => {
   g.s.clock.shift = 4;
   g.s.clock.cycle += 777; // the renderer remembers which rooms are where by cycle
   const cam = {
-    camY: -20, time: 0, drawn: 0, spriteBudget: 400,
+    camY: -20, time: 0, drawn: 0,
     viewWorldH: () => 838, visibleFloorRange: () => ({ from: 1, to: 22 }),
   };
   let toClinic = 0;

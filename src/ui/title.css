@@ -1,45 +1,31 @@
 /* ============================================================================
-   title.css — the door.
+   title.css - the door.
 
-   Same palette discipline as styles.css: every colour here is a var() off the
-   palette block, or pure black. Black is not a palette entry and is not meant
-   to be one — a scrim is an absence of light rather than a colour, which is
-   the only reason the game is allowed to draw one.
-
-   The layout is three bands down a phone: the name at the top, the descending
-   cross-section behind everything, the menu at the bottom under a thumb. The
-   canvas is the whole screen rather than a panel, because the point being made
-   is that the silo does not fit on it.
+   Three bands down a phone: the name in the sky, the silo sliding past behind
+   everything, and the menu at the bottom under a thumb. The picture is the whole
+   screen, because the point being made is that the silo does not fit on it.
    ========================================================================= */
 
 .title {
+  --t-ink: #2b1a24;
+  --t-cream: #fbf0d6;
+  --t-shade: 28, 14, 24; /* plum, for the wash behind the menu */
   position: fixed;
   inset: 0;
-  /* Above the game (0) and its rails, below the modal root (60) — Settings
+  /* Above the game (0) and its rails, below the modal root (60): Settings
      opens the real sheet, and it has to land on top of this. */
   z-index: 50;
   display: flex;
   flex-direction: column;
-  background: var(--concrete-deep);
+  background: #3a2430;
+  color: var(--t-cream);
   overflow: hidden;
-  /* The whole screen is a tap target; nothing here should ever be a scroll or
-     a double-tap zoom. */
   touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
 }
-
-/* Opaque from the first frame, and it fades only on the way out.
- *
- * It used to fade in as well, which looked considerate and was wrong twice
- * over. There is nothing behind it to fade in *from* — the boot screen it
- * replaces is the same concrete — and the game's own interface comes up
- * underneath while the boot continues, so a quarter of a second of partial
- * opacity put the topbar, the standing order and the navbar on screen through
- * the title. Measured at first paint: the resource counters, "STANDING ORDER:
- * Build a Recycling Plant" and four nav labels, all legible through the name
- * of the game.
- */
+/* Opaque from the first frame, and it fades only on the way out: the game's own
+   screen comes up underneath and must not show through the name. */
 .title.is-out {
   opacity: 0;
   transition: opacity 300ms ease-out;
@@ -51,135 +37,152 @@
   width: 100%;
   height: 100%;
   display: block;
-  image-rendering: pixelated;
 }
 
-/* Top and bottom wash, so display type never has to compete with a lit room
-   sliding underneath it. Heaviest at the two edges the text lives on. */
+/* A little weight at the top for the name, and more at the bottom for the menu. */
 .title-scrim {
   position: absolute;
   inset: 0;
   pointer-events: none;
   background:
-    linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 0.92) 0%,
-      rgba(0, 0, 0, 0.84) 16%,
-      rgba(0, 0, 0, 0.56) 30%,
-      rgba(0, 0, 0, 0.18) 42%,
-      rgba(0, 0, 0, 0.14) 54%,
-      rgba(0, 0, 0, 0.34) 64%,
-      rgba(0, 0, 0, 0.76) 76%,
-      rgba(0, 0, 0, 0.94) 90%
-    );
+    radial-gradient(120% 46% at 50% 0%, rgba(var(--t-shade), 0.42), rgba(var(--t-shade), 0) 100%),
+    linear-gradient(to bottom, rgba(var(--t-shade), 0) 52%, rgba(var(--t-shade), 0.5) 72%, rgba(var(--t-shade), 0.86) 100%);
 }
 
 /* ------------------------------------------------------------- the name --- */
 .title-plate {
   position: relative;
-  padding: calc(env(safe-area-inset-top) + 46px) 22px 0;
-  text-align: left;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: calc(env(safe-area-inset-top) + 46px) 18px 0;
+  text-align: center;
 }
-/* Text sits over a cross-section that is different on every frame, so every
-   line on this screen carries its own shadow rather than trusting the wash. */
 .title-eyebrow {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
+  font-weight: 600;
   font-size: 14px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--sodium);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  line-height: 18px;
+  letter-spacing: 0.04em;
+  color: #ffd98e;
+  text-shadow: 0 1px 2px rgba(var(--t-shade), 0.9), 0 0 10px rgba(var(--t-shade), 0.6);
 }
-/* DEEPWATER is nine characters and Silkscreen draws every one of them at
-   exactly 0.75em plus a design pixel of tracking — 0.875em a letter, 7.875em
-   for the word, with no kerning and no condensed cut to fall back on. The old
-   clamp(46px, 15vw, 68px) was tuned for Saira, which sets the same nine
-   letters in about half the width; at 412px it asked for 61.8px, wanted
-   487px, and put the R of DEEPWATER off the side of the phone. Caught on the
-   first screenshot of the title after the swap.
-
-   So the size is stated rather than computed, at the two widths that matter,
-   and both are multiples of 4 so the word stays on the device grid: 40px
-   needs 315px of the 368 a 412px phone has after the plate's padding, and
-   32px needs 252px of the 276 a 320px phone has. line-height 1 rather than
-   0.92 — a bitmap face has no overshoot to absorb a negative leading, and
-   0.92 clipped the top row of pixels off every letter. */
 .title-word {
-  margin: 6px 0 0;
+  position: relative;
+  width: min(84vw, 420px, 50vh);
+  margin: 6px 0 4px;
+  font-size: 0;
+}
+.title-word-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1094 / 554;
+  filter: drop-shadow(0 6px 0 rgba(var(--t-shade), 0.35)) drop-shadow(0 12px 18px rgba(var(--t-shade), 0.55));
+}
+/* The word under the picture: always there to be read aloud, seen only when the
+   picture is not. */
+.title-word-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 32px;
+  font-size: min(13vw, 62px, 8vh);
   line-height: 1;
-  letter-spacing: 0.125em;
-  color: var(--bone);
-  /* The name is a stencil on a bulkhead, not a logo: it sits on the metal. */
-  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.85);
+  color: var(--t-cream);
+  text-shadow: 0 3px 0 #b5502b, 0 6px 14px rgba(var(--t-shade), 0.8);
 }
-.title-rule {
-  width: 74px;
-  height: 2px;
-  margin: 14px 0 12px;
-  background: var(--sodium);
-}
+.title-word.is-plain .title-word-text { opacity: 1; }
+.title-word.is-plain .title-word-art { visibility: hidden; }
+
 .title-sub {
+  position: relative; /* over the shadow of the name */
   font-family: var(--font-body);
-  font-size: 14px;
+  font-weight: 500;
+  font-size: 15px;
   line-height: 20px;
-  color: var(--bone-dim);
-  max-width: 22em;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95), 0 0 10px rgba(0, 0, 0, 0.8);
+  color: var(--t-cream);
+  max-width: 24em;
+  margin-top: 6px;
+  text-shadow: 0 1px 2px rgba(var(--t-shade), 0.95), 0 0 12px rgba(var(--t-shade), 0.8);
 }
 
-/* The depth counter, ticking past as the camera falls. It is the one number
-   on this screen and it is the whole pitch. */
+/* The depth, on a small enamel tag, counting as the view goes down. */
 .title-level {
   position: absolute;
-  top: calc(env(safe-area-inset-top) + 14px);
-  right: 16px;
-  font-family: var(--font-mono);
-  font-size: 14px;
-  letter-spacing: 0.14em;
-  color: var(--bone-faint);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  z-index: 1;
+  top: calc(env(safe-area-inset-top) + 12px);
+  right: 12px;
+  padding: 3px 10px 4px;
+  border-radius: 999px;
+  background: rgba(var(--t-shade), 0.55);
+  font-family: var(--font-body);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.05em;
+  font-variant-numeric: tabular-nums;
+  color: var(--t-cream);
 }
 
 /* ------------------------------------------------------------- the menu --- */
 .title-menu {
   position: relative;
   /* Everything above this is top-anchored; the controls go under a thumb. */
-  margin-top: auto;
+  margin: auto auto 0;
+  width: 100%;
+  max-width: 460px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 0 16px calc(env(safe-area-inset-bottom) + 18px);
+  gap: 10px;
+  padding: 0 18px calc(env(safe-area-inset-bottom) + 20px);
 }
 
+/* A big enamel button: lit along the top, thick along the bottom, and it goes
+   down when it is pressed. */
 .title-btn {
+  --face: #2f8f86; --lit: #55b8a8; --deep: #1b5d59; --word: #fffaf0;
+  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 1px;
   width: 100%;
-  min-height: 52px;
-  padding: 9px 14px;
-  border: 1px solid var(--steel-dark);
-  border-radius: var(--radius);
-  background: var(--concrete-deep);
-  color: var(--bone);
+  min-height: 58px;
+  padding: 8px 18px 13px;
+  border: 3px solid var(--t-ink);
+  border-radius: 20px;
+  background: linear-gradient(var(--lit), var(--face) 46%);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 246, 220, 0.55),
+    inset 0 -6px 0 var(--deep),
+    0 5px 12px rgba(var(--t-shade), 0.5);
+  color: var(--word);
   font: inherit;
-  text-align: left;
+  text-align: center;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+  transition: transform 90ms ease-out, filter 120ms ease-out;
 }
-.title-btn:active { background: var(--concrete); }
-.title-btn:focus-visible {
-  outline: 2px solid var(--sodium);
+.title-btn:active:not([disabled]) {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 246, 220, 0.35),
+    inset 0 -3px 0 var(--deep),
+    0 2px 5px rgba(var(--t-shade), 0.5);
+}
+.title button:focus { outline: none; }
+.title.has-keys button:focus {
+  outline: 3px solid #ffe3a1;
   outline-offset: 2px;
 }
 .title-btn[disabled] {
-  opacity: 0.45;
+  filter: saturate(0.45) brightness(0.8);
   cursor: default;
 }
 .title-btn[hidden] { display: none; }
@@ -187,127 +190,156 @@
 .title-btn-label {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 16px;
-  letter-spacing: 0;
-  text-transform: uppercase;
-  line-height: 18px;
+  font-size: 21px;
+  line-height: 25px;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 0 rgba(var(--t-shade), 0.45);
 }
 .title-btn-sub {
-  font-family: var(--font-mono);
+  font-family: var(--font-body);
+  font-weight: 500;
   font-size: 13px;
-  letter-spacing: 0.04em;
-  color: var(--bone-faint);
-  line-height: 16px;
+  line-height: 17px;
 }
 .title-btn-sub:empty { display: none; }
 
-/* Every button is opaque. A translucent control over a moving cross-section
-   is a control you cannot read on half the frames it is drawn over — the
-   amber wash goes on top of the concrete, not instead of it. */
 .title-btn.primary {
-  border-color: var(--sodium);
-  background-image: linear-gradient(var(--sodium-dim), var(--sodium-dim));
+  --face: #f0a53a; --lit: #ffcf6e; --deep: #b9651f; --word: var(--t-ink);
+  min-height: 66px;
 }
-.title-btn.primary .title-btn-label { color: var(--sodium); }
-.title-btn.primary:active {
-  background-image: linear-gradient(var(--sodium-line), var(--sodium-line));
-}
+.title-btn.primary .title-btn-label { font-size: 24px; line-height: 28px; text-shadow: 0 1px 0 rgba(255, 240, 200, 0.6); }
 
 .title-btn.ghost {
-  min-height: 44px;
-  border-color: transparent;
-  background-color: rgba(0, 0, 0, 0.35);
+  --face: #54404d; --lit: #6d5563; --deep: #33242e;
+  align-self: center;
+  width: auto;
+  min-width: 150px;
+  min-height: 46px;
+  padding: 5px 22px 9px;
+  border-radius: 16px;
 }
-/* One step down the Silkscreen scale, not one pixel. */
-.title-btn.ghost .title-btn-label {
-  font-size: 12px;
-  color: var(--bone-faint);
-}
-.title-btn.ghost:active { background-color: rgba(0, 0, 0, 0.6); }
+.title-btn.ghost .title-btn-label { font-size: 16px; line-height: 20px; }
 
-.title-btn.warn { border-color: var(--rust); }
-.title-btn.warn .title-btn-label { color: var(--rust); }
+.title-btn.warn { --face: #c8402f; --lit: #e87257; --deep: #7f2319; }
 
-/* The one destructive answer on the screen, asked in the menu rather than in
-   a dialog stacked over it. */
-.title-confirm {
-  padding: 10px 12px;
-  border-left: 2px solid var(--rust);
-  background: rgba(0, 0, 0, 0.55);
+/* The one destructive answer on the screen, asked in the menu rather than in a
+   dialog stacked over it. The same card carries a save that would not open. */
+.title-confirm,
+.title-kept {
+  padding: 12px 16px 13px;
+  border: 3px solid var(--t-ink);
+  border-radius: 18px;
+  background: #f3e6c8;
+  color: var(--t-ink);
+  box-shadow: inset 0 2px 0 #fffaf0, 0 5px 12px rgba(var(--t-shade), 0.45);
 }
+.title-kept { display: flex; align-items: center; gap: 12px; }
+.title-kept[hidden] { display: none; }
 .title-confirm-q {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 16px;
-  letter-spacing: 0;
-  color: var(--bone);
+  font-size: 18px;
+  line-height: 23px;
 }
 .title-confirm-a {
-  margin-top: 3px;
+  margin-top: 2px;
   font-family: var(--font-body);
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--bone-dim);
+  font-weight: 500;
+  font-size: 14px;
+  line-height: 19px;
+  color: #5a3d48;
 }
-
-/* A save that would not open. */
-.title-kept {
-  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
-  border-left: 2px solid var(--rust); background: rgba(0, 0, 0, 0.55);
-}
-.title-kept[hidden] { display: none; }
 
 /* How hard: three rows, one line each. */
-.title-diff { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+.title-diff { display: flex; flex-direction: column; gap: 7px; margin-bottom: 2px; }
 .title-diff-q {
-  font-family: var(--font-display); font-size: 12px; line-height: 14px;
-  text-transform: uppercase; color: var(--bone); padding: 0 2px 2px;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  align-self: center;
+  padding: 2px 14px 4px;
+  border-radius: 999px;
+  background: rgba(var(--t-shade), 0.82);
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 16px;
+  line-height: 20px;
+  color: var(--t-cream);
 }
 .title-diff-row {
-  display: flex; flex-direction: column; justify-content: center; gap: 1px;
-  min-height: 50px; padding: 6px 14px; text-align: left;
-  border: 1px solid var(--steel-dark); border-left-width: 4px;
-  background: var(--concrete-deep); color: var(--bone);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  min-height: 50px;
+  padding: 5px 16px 7px 46px;
+  border: 3px solid var(--t-ink);
+  border-radius: 16px;
+  background: #57424f;
+  box-shadow: inset 0 2px 0 rgba(255, 240, 210, 0.16), inset 0 -4px 0 rgba(var(--t-shade), 0.45);
+  color: var(--t-cream);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
 }
-.title-diff-row.on { border-color: var(--sodium); background: var(--concrete); }
-.title-diff-name { font-family: var(--font-body); font-weight: 500; font-size: 16px; line-height: 20px; }
-.title-diff-row.on .title-diff-name { color: var(--sodium); }
-.title-diff-line { font-family: var(--font-body); font-size: 13px; line-height: 17px; color: var(--bone-dim); }
-
-/* Anything wider than a small phone gets the big cut. 40px x 0.875em x 9
-   letters is 315px, inside the 368 a 412px screen leaves after the plate. */
-@media (min-width: 380px) {
-  .title-word { font-size: 40px; }
+/* the lamp that says which */
+.title-diff-row::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  width: 17px;
+  height: 17px;
+  margin-top: -11px;
+  box-sizing: border-box;
+  border: 3px solid var(--t-ink);
+  border-radius: 50%;
+  background: #35262f;
 }
+.title-diff-row.on {
+  background: linear-gradient(#fff6de, #f0dfb8);
+  box-shadow: inset 0 2px 0 #fff, inset 0 -4px 0 #d2b176;
+  color: var(--t-ink);
+}
+.title-diff-row.on::before {
+  background: radial-gradient(circle at 35% 30%, #fff3c4, #f0a53a 60%);
+  box-shadow: 0 0 9px 2px rgba(240, 165, 58, 0.75);
+}
+.title-diff-name { font-family: var(--font-display); font-weight: 400; font-size: 16px; line-height: 20px; }
+.title-diff-line { font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 17px; }
 
-/* Short screens: the name gives up its top margin before the menu gives up
-   any of its height. A control you cannot reach is worse than a small name.
-   32px is already the small cut, so on a short screen the word simply stops
-   growing rather than shrinking below its design size again. */
+/* Short screens: the name gives way before the menu does. */
 @media (max-height: 700px) {
-  .title-plate { padding-top: calc(env(safe-area-inset-top) + 22px); }
-  .title-word { font-size: 32px; }
-  .title-rule { margin: 10px 0 8px; }
-  .title-btn { min-height: 46px; }
+  .title-plate { padding-top: calc(env(safe-area-inset-top) + 34px); }
+  .title-eyebrow { display: none; }
+  .title-word { width: min(74vw, 36vh); margin-top: 0; }
+  .title-sub { font-size: 14px; line-height: 18px; }
+  .title-menu { gap: 8px; padding-bottom: calc(env(safe-area-inset-bottom) + 12px); }
+  .title-btn { min-height: 50px; padding: 5px 16px 10px; }
+  .title-btn.primary { min-height: 58px; }
+  .title-btn.ghost { min-height: 42px; }
+  .title-diff { gap: 5px; }
+  .title-diff-row { min-height: 46px; padding-top: 3px; padding-bottom: 5px; }
 }
 
-/* Wide screens: this is a phone game, but a desktop browser must not stretch
-   the menu across a metre of glass. */
-@media (min-width: 620px) {
-  .title-plate { padding-left: 36px; padding-right: 36px; }
-  .title-menu {
-    width: 420px;
-    padding-left: 34px;
-    padding-right: 34px;
-  }
+@media (max-height: 640px) {
+  .title.is-full .title-plate { padding-top: calc(env(safe-area-inset-top) + 12px); }
+  .title.is-full .title-word { width: 25vh; margin-bottom: 0; }
+  .title.is-full .title-sub, .title.is-full .title-level { display: none; }
+  .title.is-full .title-menu { gap: 6px; }
+  .title.is-full .title-btn { min-height: 44px; }
+  .title.is-full .title-confirm, .title.is-full .title-kept { padding: 7px 14px 8px; }
 }
 
-/* Motion. The canvas stops itself — the camera parks and the clock is frozen,
-   so the flicker and the gait stop with it — and this stops the rest. */
+/* A desk: the name and the menu down the left, and the silo beside them. The
+   camera in title.js makes the same room at the same width. */
+@media (min-width: 900px) {
+  .title-plate, .title-menu { width: 460px; margin-left: max(4vw, 32px); margin-right: 0; }
+  .title-menu { padding-bottom: 7vh; }
+  .title-scrim { background: linear-gradient(to right, rgba(var(--t-shade), 0.62), rgba(var(--t-shade), 0) 58%); }
+}
+
+/* Motion. The canvas stops itself; this stops the rest. */
 @media (prefers-reduced-motion: reduce) {
-  .title,
-  .title.is-out { transition: none; }
+  .title, .title.is-out, .title-btn { transition: none; }
 }
 body.reduced-motion .title,
-body.reduced-motion .title.is-out { transition: none; }
+body.reduced-motion .title.is-out,
+body.reduced-motion .title-btn { transition: none; }

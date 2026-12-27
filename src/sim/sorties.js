@@ -330,7 +330,7 @@ export function settleFight(state, fight, res) {
       members: fight.memberIds.filter((id) => !res.casualties.includes(id)),
       siloId: order.siloId, heat: order.kind === 'aid' ? 0 : BAL.rivals.heatPerSortie, win,
       text: win ? 'Came home from a sortie with something to show for it.' : 'Came home from a sortie that went wrong.',
-      alert: { kind: win ? 'good' : 'warn', glyph: '⚔', text: home.text ? `${sq} is home with ${home.text}` : text, panel: 'airlock' },
+      alert: { kind: win ? 'good' : 'warn', text: home.text ? `${sq} is home with ${home.text}` : text, panel: 'airlock' },
     }
   );
   return actions;

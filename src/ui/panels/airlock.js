@@ -16,8 +16,8 @@ import { isComplete } from '../../sim/research.js';
 import { lockReason } from '../../sim/unlocks.js';
 import { KINDS, targets, canSend, send, chances, squadsToSend, strikeTarget, doseOf } from '../../sim/sorties.js';
 import { attackOn, raiseWatch, bestSquad } from '../../sim/rivals.js';
-import * as sprites from '../../render/sprites.js';
-import { el, button, row, sectionLabel, chip, toast, modal, humanise } from '../dom.js';
+import { foe, outside } from '../cityParts.js';
+import { el, button, framed, row, sectionLabel, chip, toast, modal, humanise, emblem } from '../dom.js';
 
 /** A range, or the one number when both ends are the same. */
 const span = ([lo, hi]) => (lo === hi ? `${lo}` : `${lo}–${hi}`);
@@ -29,7 +29,6 @@ export const airlockPanel = {
   id: 'airlock',
   title: 'Surface',
   nav: 'Surface',
-  glyph: '☀',
   subtitle: (s) => (s.expeditions.active.length ? `${s.expeditions.active.length} out` : `${targets(s).length} sorties`),
 
   badge(state) {
@@ -60,11 +59,8 @@ export const airlockPanel = {
     // The sky, at the top of the one screen that is about going out into it.
     // This panel is a list of destinations and their doses; the reason anybody
     // walks into that is not conveyed by a table.
-    const sky = sprites.frameCanvas('skyline', 2);
-    if (sky) {
-      sky.setAttribute('aria-hidden', 'true');
-      body.appendChild(el('div.sky-banner', sky, el('div.sky-caption', 'The surface, from the outer door')));
-    }
+    body.appendChild(el('div.sky-banner', framed('sky', 'fill', () => outside(366, 138)),
+      el('div.sky-caption', 'The surface, from the outer door')));
     // What can be done today comes before what takes a week.
     body.appendChild(sortieSection(state, shell));
 
@@ -194,15 +190,13 @@ function targetCard(state, shell, t, ready) {
   const kind = KINDS[t.kind];
   const luck = going ? chances(state, t, going) : null;
   const days = t.until - state.clock.day;
-  const art = sprites.frameCanvas(kind.art, 2);
-  if (art) art.setAttribute('aria-hidden', 'true');
   const loot = Object.entries(t.loot || {}).map(([k, v]) => `${v} ${k}`);
   if (t.gear) loot.push(`${t.gear} gun${t.gear > 1 ? 's' : ''}`);
 
   return el(
     'div.rv-target' + (t.strike ? '.strike' : ''),
     { dataset: { target: t.id } },
-    el('div.rv-art', art),
+    el('div.rv-art', targetArt(kind.art)),
     el(
       'div.rv-t-main',
       el('div.rv-t-name', t.strike ? `Strike first: ${silo.name}` : `${kind.name}, ${silo.name}`),
@@ -226,6 +220,11 @@ function targetCard(state, shell, t, ready) {
     })
   );
 }
+
+/** Who or what is there: people, or the goods they are guarding. */
+const targetArt = (art) => (art.startsWith('threat_')
+  ? framed(art, '', () => foe(art.slice(7), 60))
+  : emblem(art === 'prop_crate' ? 'crate' : 'shield', 42));
 
 /** How far out the best suit in the silo goes, on somebody or on the rack. */
 function bestSuit(state) {
@@ -269,7 +268,7 @@ function bandRow(state, shell, band, suitTier) {
         ? el('div.band-why', `No squad of ${BAL.military.squadMin}+ is standing by.`)
         : null
     ),
-    !locked && squads.length ? el('div.row-chevron', '›') : null
+    !locked && squads.length ? el('div.row-chevron', emblem('chevron', 16)) : locked ? emblem('lock', 22) : null
   );
 }
 
@@ -292,7 +291,7 @@ function openLaunch(state, shell, band, squadId = null) {
         row({
           title: sq.name,
           sub: `${members.length} strong · readiness ${Math.round(readiness(state, sq.id) * 100)}%`,
-          value: selected === sq.id ? '●' : '○',
+          value: el('span.radio-mark' + (selected === sq.id ? '.on' : '')),
           onclick: () => {
             selected = sq.id;
             render();

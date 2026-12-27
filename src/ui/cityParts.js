@@ -11,17 +11,125 @@ import { underWork } from '../sim/economy.js';
 import { some } from '../sim/build.js';
 import { links } from '../sim/layout.js';
 import { USES, headline } from '../sim/forecast.js';
-import * as sprites from '../render/sprites.js';
-import { el, modal, fmt, humanise } from './dom.js';
+import * as art from '../render/art.js';
+import { lookOf } from '../render/look.js';
+import { drawFigure } from '../render/person.js';
+import { CREATURES } from '../render/creatures.js';
+import { threatKind } from '../render/battleScene.js';
+import { canvas, roomPicture, threatPicture } from './pictures.js';
+import { el, modal, fmt, framed, humanise, emblem, same } from './dom.js';
 
-/** A piece of atlas art as a node, or nothing if the atlas never loaded. */
-export function art(name, cls = '') {
-  const c = sprites.frameCanvas(name, 1);
-  if (!c) return null;
-  c.className = 'city-art' + (cls ? ' ' + cls : '');
-  c.setAttribute('aria-hidden', 'true');
-  return c;
+// ------------------------------------------------------------- pictures ---
+
+/** What people wear to work at each trade. */
+const WEAR = {
+  farming: 'farmer', mechanics: 'mechanic', engineering: 'engineer', medicine: 'medic', admin: 'deputy', combat: 'militia', science: 'scientist',
+};
+const wear = (type) => WEAR[getRoom(type)?.staff?.skill] || 'resident';
+
+/** Somebody made up, the same every time for the same number. */
+const stranger = (n) => lookOf({ portraitSeed: (n * 7919 + 13) >>> 0, age: 24 + ((n * 11) % 34), gender: n % 2 ? 'f' : 'm' });
+const sum = (text) => [...text].reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 7);
+
+/** The inside of a room with its own crew at work, or two strangers if none are given. */
+export function roomScene(type, { w = 366, h = 150, width = 2, level = 1, dark = false, crew } = {}) {
+  const n = sum(type);
+  const there = crew
+    ? crew.map((c) => ({ look: lookOf(c), role: wear(type) }))
+    : [n, n + 1].map((s) => ({ look: stranger(s), role: wear(type) }));
+  return roomPicture(type, { w, h, width, level, dark, crew: dark ? [] : there });
 }
+
+/** How tall each stands beside a person. */
+const TALL = { alpha: 1.45, broodmother: 1.5, ravager: 1, bloater: 1.1 };
+
+/** Somebody from outside, whole. With `bust`, from the belt up and filling the box. */
+function outsider(role, { w, h, seed = 1, flip = false, bust = false }) {
+  const look = lookOf({ portraitSeed: (seed * 7919 + sum(role)) >>> 0, age: 26 + ((seed * 9) % 30), gender: seed % 2 ? 'm' : 'f' });
+  return canvas(w, h, '', (ctx) => {
+    ctx.translate(w / 2, bust ? h * 1.62 : h - 4);
+    drawFigure(ctx, { look, role, action: 'idle', t: seed * 1.7, seed, size: h * (bust ? 1.36 : 0.76), flip });
+  });
+}
+
+/** One of an enemy, for a list. */
+export function foe(enemy, size = 60) {
+  const kind = threatKind(enemy);
+  return CREATURES[kind] ? threatPicture(kind, { size }) : outsider(kind, { w: size, h: size + 4, bust: true });
+}
+
+/** `count` of an enemy, standing in a row. */
+export function lineUp(enemy, count, size = 84) {
+  return Array.from({ length: count }, (_, i) => {
+    const kind = threatKind(enemy, i);
+    const flip = i >= count / 2;
+    return CREATURES[kind]
+      ? threatPicture(kind, { size: Math.round(size * (TALL[kind] || 1)), seed: i + 1, flip })
+      : outsider(kind, { w: Math.round(size * 0.8), h: Math.round(size * 1.2), seed: i + 1, flip });
+  });
+}
+
+/** The strips the country is painted in, back to front: [name, height, how far down it sits], in parts of the box. */
+const COUNTRY = [['sky_far', 0.5, 0.78], ['sky_mid', 0.66, 0.88], ['sky_near', 0.6, 1.02]];
+
+/**
+ * The country above the hatch on a hazy afternoon, from the painted strips the
+ * game's own sky is built from.
+ */
+export function outside(w = 366, h = 150) {
+  return canvas(w, h, '', (ctx) => {
+    const sky = ctx.createLinearGradient(0, 0, 0, h * 0.75);
+    [['#5f7f8f', 0], ['#c99a72', 0.62], ['#f2c98a', 1]].forEach(([tone, at]) => sky.addColorStop(at, tone));
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+    const sun = ctx.createRadialGradient(w * 0.3, h * 0.4, 0, w * 0.3, h * 0.4, h * 0.7);
+    [['rgba(255,244,205,.95)', 0], ['rgba(255,236,180,.9)', 0.12], ['rgba(255,214,140,.35)', 0.18], ['rgba(255,200,120,0)', 1]].forEach(([tone, at]) => sun.addColorStop(at, tone));
+    ctx.fillStyle = sun;
+    ctx.fillRect(0, 0, w, h);
+    let all = true;
+    COUNTRY.forEach(([name, tall, foot], i) => {
+      const img = art.pic(name);
+      if (!img) { all = false; return; }
+      const high = h * tall, wide = high * (img.width / img.height);
+      for (let x = -wide * [0.3, 0.55, 0.12][i]; x < w; x += wide) ctx.drawImage(img, x, h * foot - high, wide, high);
+      if (i < 2) { // air in front of what is far off
+        ctx.fillStyle = `rgba(240,196,140,${[0.42, 0.2][i]})`;
+        ctx.fillRect(0, 0, w, h);
+      }
+    });
+    return all;
+  });
+}
+
+/**
+ * The picture for a question or an event. The name is the one in its data:
+ * `cutaway_<room>`, `skyline`, or `threat_<enemy>`, who stand at the door.
+ */
+export function sceneFor(name, w = 366, h = 150) {
+  if (name === 'skyline') return outside(w, h);
+  if (name.startsWith('threat_')) {
+    return el('div.scene', outside(w, h),
+      el('div.scene-crowd', lineUp(name.slice(7), 3, Math.round(h * 0.62))));
+  }
+  const type = name.replace(/^(cutaway|room)_/, '');
+  return getRoom(type) ? roomScene(type, { w, h }) : null;
+}
+
+/** A small picture of a room, for a list. */
+export const thumb = (type, dark = false) =>
+  el('span.city-thumb' + (dark ? '.dark' : ''), framed(`thumb ${type} ${dark}`, 'fill', () => roomPicture(type, { w: 84, h: 60, dark })));
+
+/** The mark on a wall two rooms share. */
+const link = (bad) => el('i.city-link' + (bad ? '.bad' : ''), emblem(bad ? 'link_bad' : 'link_good', 18));
+
+export const joinMark = () => link(false);
+
+/** A weapon, armour or suit. */
+export const gearIcon = (id, size = 40) => emblem(`gear_${id}`, size, 'gear-icon');
+
+/** What a room makes, as one of the set. */
+const MAKES = { store: 'crate', beds: 'sleep', wear: 'wrench' };
+export const resIcon = (key, size = 20) => emblem(MAKES[key] || key, size);
 
 /**
  * One floor as the silo draws it. `mark` rings the bays in question; `ghost`
@@ -30,14 +138,19 @@ export function art(name, cls = '') {
 export function floorStrip(state, floorN, { mark, ghost, rooms, onpick } = {}) {
   const standing = rooms || roomsOn(state, floorN);
   const cells = [];
+  const inside = (r, slot) => !!r && slot >= r.slot && slot < r.slot + r.width;
+  const at = (slot) => (inside(ghost, slot) ? ghost : standing.find((r) => inside(r, slot)));
   for (let slot = 0; slot < BAL.silo.slotsPerFloor; slot++) {
-    const g = ghost && slot >= ghost.slot && slot < ghost.slot + ghost.width ? ghost : null;
-    const room = g || standing.find((r) => slot >= r.slot && slot < r.slot + r.width);
+    const room = at(slot), g = room && room === ghost ? ghost : null;
     const dark = !g && room && (room.found || !room.powered);
-    const seam = room && slot > room.slot; // the same room carrying on
+    const seam = room && slot > 0 && at(slot - 1) === room; // the same room carrying on
+    // One picture for the whole room, or for what the new one leaves of it, hung in its first bay.
+    let w = room && !seam ? 1 : 0;
+    while (w && slot + w < BAL.silo.slotsPerFloor && at(slot + w) === room) w++;
     const cell = el(
       'span.city-bay' + (room ? '' : '.bare') + (dark ? '.dark' : '') + (g ? '.ghost' : '') + (seam ? '.seam' : ''),
-      room ? art(`room_${room.type}`) : null
+      w ? el('span.city-room', { style: { width: `${w * 100}%` } }, framed(`strip ${room.type} ${w} ${room.level || 1} ${!!dark}`, 'fill',
+        () => roomPicture(room.type, { w: 72 * w, h: 50, width: w, level: room.level || 1, dark: !!dark }))) : null
     );
     if (mark && slot >= mark.slot && slot < mark.slot + mark.width) {
       cell.classList.add('mark');
@@ -48,7 +161,7 @@ export function floorStrip(state, floorN, { mark, ghost, rooms, onpick } = {}) {
   }
   // The links the new room would make show with it, so the reason is visible.
   for (const l of ghost ? ghost.links || [] : rooms ? [] : links(state, floorN)) {
-    cells[l.slot].appendChild(el('i.city-link' + (l.good ? '' : '.bad')));
+    cells[l.slot].appendChild(link(!l.good));
   }
   return el('div.city-strip', { role: 'img', 'aria-label': stripLabel(floorN, standing), onclick: onpick }, cells);
 }
@@ -102,7 +215,7 @@ export const percent = (x) => (x > 0 ? '+' : '−') + Math.round(Math.abs(x) * 1
 
 /** The rooms next door that matter: what they do for it, and what it does for them. */
 export function neighbourLines(f, short = false) {
-  const line = (bad, text) => el('div.city-beside' + (bad ? '.bad' : ''), el('i.city-link' + (bad ? '.bad' : '')), el('span', text));
+  const line = (bad, text) => el('div.city-beside' + (bad ? '.bad' : ''), link(bad), el('span', text));
   return [
     ...f.beside.map((b) => line(b.bad, `Beside ${name(b.room)}: ${percent(b.amount)}${short ? '' : `, ${b.why}`}`)),
     // Two rooms that help each other are one line, not two.
@@ -181,7 +294,7 @@ export function liveModal({ title, paint, cls, onClose }) {
 function swap(host, children) {
   const next = host.cloneNode(false);
   for (const c of children.flat(3)) if (c) next.appendChild(c);
-  if (next.isEqualNode(host)) return;
+  if (same(next, host)) return;
   const scroller = host.closest('.modal-body');
   const top = scroller?.scrollTop || 0;
   host.replaceChildren(...next.childNodes);

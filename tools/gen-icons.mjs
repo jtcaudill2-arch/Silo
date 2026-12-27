@@ -1,141 +1,82 @@
 #!/usr/bin/env node
 /**
- * gen-icons.mjs — generate the PWA icons.
+ * gen-icons.mjs - the picture on the phone's home screen.
  *
- * The icon is the Depth Gauge: a column of floor bars, lit at the top where
- * the silo is dug and dark below where it isn't. Same idea as the in-game
- * rail, so the launcher icon and the app read as the same object.
+ * A round-shouldered silo standing in deep water, seen from outside: the hatch
+ * above the surface, one warm lit window in the shape of a drop, and the dark
+ * levels going down under it. Drawn here as SVG and photographed with the
+ * Chromium that is already installed (see chromium.mjs), so there is one
+ * drawing and no image library.
  *
- * Written as raw PNG (zlib + CRC) so there's no image dependency to install.
+ *   node tools/gen-icons.mjs            write the PNGs into assets/
+ *   node tools/gen-icons.mjs --out=dir  write them somewhere else, to look at
  */
-
-import { deflateSync } from 'node:zlib';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { chromium } from 'playwright';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { browserPath } from './chromium.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const OUT = join(ROOT, 'assets');
+const OUT = process.argv.find((a) => a.startsWith('--out='))?.slice(6) || join(ROOT, 'assets');
+const INK = '#2b1a24';
 
-const P = {
-  deep: [0x23, 0x27, 0x29],
-  deeper: [0x1a, 0x1d, 0x1f],
-  concrete: [0x3a, 0x40, 0x42],
-  sodium: [0xe8, 0xa3, 0x3d],
-  bone: [0xd9, 0xd2, 0xc4],
-};
+/** The surface of the water, from edge to edge and well past both. */
+const SURFACE = `M-272 158${'q33-30 66 0t66 0'.repeat(8)}`;
+const SILO = 'M118 900V176A92 92 0 0 1 210 84H302A92 92 0 0 1 394 176V900Z';
+const DROP = 'M256 170C280 218 332 254 332 310A76 74 0 0 1 180 310C180 254 232 218 256 170Z';
 
-function render(size, { maskable = false } = {}) {
-  const px = new Uint8Array(size * size * 3);
-  const set = (x, y, c) => {
-    if (x < 0 || y < 0 || x >= size || y >= size) return;
-    const i = (y * size + x) * 3;
-    px[i] = c[0];
-    px[i + 1] = c[1];
-    px[i + 2] = c[2];
-  };
-  const rect = (x, y, w, h, c) => {
-    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c);
-  };
+const DEFS = `
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe7a8"/><stop offset=".5" stop-color="#ffc764"/><stop offset="1" stop-color="#f29a3f"/></linearGradient>
+  <linearGradient id="deep" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3dbcad"/><stop offset=".3" stop-color="#1f8589"/><stop offset=".72" stop-color="#1b4867"/><stop offset="1" stop-color="#232443"/></linearGradient>
+  <linearGradient id="hull" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#ffb676"/><stop offset=".42" stop-color="#e67a35"/><stop offset="1" stop-color="#a3432c"/></linearGradient>
+  <linearGradient id="under" gradientUnits="userSpaceOnUse" x1="0" y1="320" x2="0" y2="512"><stop stop-color="#1b4867" stop-opacity="0"/><stop offset="1" stop-color="#232443" stop-opacity=".86"/></linearGradient>
+  <radialGradient id="glow"><stop stop-color="#ffd873" stop-opacity=".95"/><stop offset=".45" stop-color="#ffc04f" stop-opacity=".55"/><stop offset="1" stop-color="#ffc04f" stop-opacity="0"/></radialGradient>
+  <radialGradient id="lamp" cx=".42" cy=".62" r=".62"><stop stop-color="#fffdf0"/><stop offset=".45" stop-color="#ffe88c"/><stop offset="1" stop-color="#fbb23c"/></radialGradient>
+  <clipPath id="body"><path d="${SILO}"/></clipPath>`;
 
-  rect(0, 0, size, size, P.deeper);
+/** A level nobody has switched on yet: two dark rooms side by side. */
+const dark = (y) => [[150, 98], [264, 98]].map(([x, w]) => `<rect x="${x}" y="${y}" width="${w}" height="46" rx="12" fill="#1a1c38" stroke="${INK}" stroke-width="12"/><path d="M${x + 18} ${y + 14}h22" stroke="#6fa3b4" stroke-width="7" stroke-linecap="round" opacity=".7"/>`).join('');
 
-  // Maskable icons need their content inside the safe zone (the inner 80%).
-  const inset = maskable ? Math.round(size * 0.18) : Math.round(size * 0.1);
-  const innerW = size - inset * 2;
-  const innerH = size - inset * 2;
+/** `k` is how much of the square the picture takes: the round masks of some phones cut the corners off. */
+const drawing = (k) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%"><defs>${DEFS}</defs>
+<g transform="translate(256 256) scale(${k}) translate(-256 -256)">
+  <rect x="-272" y="-272" width="1056" height="480" fill="#ffe7a8"/>
+  <rect x="-272" y="0" width="1056" height="190" fill="url(#sky)"/>
+  <path d="${SURFACE}V900H-272Z" fill="#232443"/>
+  <path d="${SURFACE}V512H-272Z" fill="url(#deep)"/>
+  <path d="${SURFACE}" fill="none" stroke="${INK}" stroke-width="26"/><path d="${SURFACE}" fill="none" stroke="#d6f7ea" stroke-width="11"/>
+  <path d="M322 100V30" stroke="${INK}" stroke-width="24"/><path d="M322 100V30" stroke="#a3b0b8" stroke-width="8"/>
+  <circle cx="322" cy="26" r="15" fill="#e4553f" stroke="${INK}" stroke-width="13"/>
+  <path d="M176 96A46 42 0 0 1 268 96Z" fill="#a3b0b8" stroke="${INK}" stroke-width="18" stroke-linejoin="round"/><path d="M196 80a26 22 0 0 1 16-14" fill="none" stroke="#f3f7f2" stroke-width="9" stroke-linecap="round"/>
+  <path d="${SILO}" fill="url(#hull)"/>
+  <g clip-path="url(#body)">
+    <path d="M150 320V182A64 64 0 0 1 214 118H236" fill="none" stroke="#fffaf0" stroke-width="18" stroke-linecap="round" opacity=".8"/>
+    ${[176, 236, 296].map((y) => `<circle cx="367" cy="${y + 4}" r="8" fill="${INK}" opacity=".6"/><circle cx="364" cy="${y}" r="6.5" fill="#ffd9ae"/>`).join('')}
+    <rect x="100" y="320" width="312" height="700" fill="url(#under)"/>
+  </g>
+  <circle cx="256" cy="295" r="175" fill="url(#glow)" opacity=".8"/>
+  <path d="M118 404H394M118 477H394M118 550H394" stroke="${INK}" stroke-width="13"/>
+  ${dark(418)}${dark(491)}${dark(564)}
+  <path d="${SILO}" fill="none" stroke="${INK}" stroke-width="20"/>
+  <path d="${DROP}" fill="url(#lamp)" stroke="${INK}" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M256 190V380M186 302H326" stroke="${INK}" stroke-width="13"/>
+  <path d="M204 324a46 46 0 0 0 24 34" fill="none" stroke="#fff" stroke-width="13" stroke-linecap="round" opacity=".95"/>
+  <g fill="none" stroke="#a6ece0" stroke-width="9" opacity=".85"><circle cx="58" cy="318" r="18"/><circle cx="86" cy="256" r="9"/><circle cx="452" cy="372" r="21"/><circle cx="428" cy="304" r="10"/><circle cx="66" cy="420" r="11"/></g>
+</g></svg>`;
 
-  rect(inset, inset, innerW, innerH, P.deep);
+const PICTURES = [['icon-192.png', 192, 1], ['icon-512.png', 512, 1], ['icon-maskable-512.png', 512, 0.8]];
 
-  // 24 floor bars. The top 14 are dug — the same 14 the game starts with.
-  const bars = 24;
-  const dug = 14;
-  const gap = Math.max(1, Math.round(innerH / bars / 5));
-  const barH = Math.max(1, Math.floor(innerH / bars) - gap);
-  const barX = inset + Math.round(innerW * 0.16);
-  const barW = Math.round(innerW * 0.68);
-
-  for (let b = 0; b < bars; b++) {
-    const y = inset + Math.round((b * innerH) / bars);
-    if (b < dug) {
-      // Lit floors, with the built portion brighter and varying by row so
-      // the icon reads as a building rather than a barcode.
-      const fill = [0.55, 0.85, 0.35, 1.0, 0.7, 0.45, 0.9, 0.6, 0.8, 0.4, 0.75, 0.5, 0.95, 0.3][b];
-      rect(barX, y, barW, barH, P.concrete);
-      rect(barX, y, Math.round(barW * fill), barH, P.sodium);
-    } else {
-      rect(barX, y, barW, barH, [0x2c, 0x31, 0x33]);
-    }
+const browser = await chromium.launch({ executablePath: browserPath(), args: ['--no-sandbox'] });
+try {
+  await mkdir(OUT, { recursive: true });
+  for (const [name, size, k] of PICTURES) {
+    const page = await browser.newPage({ viewport: { width: size, height: size } });
+    await page.setContent(`<style>*{margin:0}svg{display:block}</style>${drawing(k)}`);
+    await writeFile(join(OUT, name), await page.screenshot());
+    await page.close();
+    console.log(`gen-icons: ${name} (${size}x${size})`);
   }
-
-  // The sodium viewport bracket, the thing that makes it recognisably ours.
-  const bt = inset + Math.round((3 * innerH) / bars) - 1;
-  const bb = inset + Math.round((8 * innerH) / bars) + 1;
-  const bx0 = barX - Math.max(2, Math.round(size * 0.035));
-  const bx1 = barX + barW + Math.max(2, Math.round(size * 0.035));
-  const t = Math.max(1, Math.round(size / 64));
-  rect(bx0, bt, bx1 - bx0, t, P.bone);
-  rect(bx0, bb, bx1 - bx0, t, P.bone);
-  rect(bx0, bt, t, bb - bt, P.bone);
-  rect(bx1 - t, bt, t, bb - bt + t, P.bone);
-
-  return px;
-}
-
-// ---- minimal PNG encoder ---------------------------------------------------
-
-function crc32(buf) {
-  let c;
-  const table = crc32.table || (crc32.table = (() => {
-    const t = new Int32Array(256);
-    for (let n = 0; n < 256; n++) {
-      c = n;
-      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      t[n] = c;
-    }
-    return t;
-  })());
-  let crc = -1;
-  for (let i = 0; i < buf.length; i++) crc = (crc >>> 8) ^ table[(crc ^ buf[i]) & 0xff];
-  return (crc ^ -1) >>> 0;
-}
-
-function chunk(type, data) {
-  const len = Buffer.alloc(4);
-  len.writeUInt32BE(data.length);
-  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
-  const crc = Buffer.alloc(4);
-  crc.writeUInt32BE(crc32(body));
-  return Buffer.concat([len, body, crc]);
-}
-
-function encodePNG(size, rgb) {
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 2; // colour type: truecolour
-  // Each scanline is prefixed with a filter byte (0 = none).
-  const raw = Buffer.alloc(size * (size * 3 + 1));
-  for (let y = 0; y < size; y++) {
-    raw[y * (size * 3 + 1)] = 0;
-    Buffer.from(rgb.buffer, y * size * 3, size * 3).copy(raw, y * (size * 3 + 1) + 1);
-  }
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw, { level: 9 })),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
-
-await mkdir(OUT, { recursive: true });
-const jobs = [
-  ['icon-192.png', 192, {}],
-  ['icon-512.png', 512, {}],
-  ['icon-maskable-512.png', 512, { maskable: true }],
-];
-for (const [name, size, opts] of jobs) {
-  await writeFile(join(OUT, name), encodePNG(size, render(size, opts)));
-  console.log(`gen-icons: ${name} (${size}×${size})`);
+} finally {
+  await browser.close();
 }

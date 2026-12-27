@@ -19,7 +19,6 @@ export const policyPanel = {
   id: 'policy',
   title: 'Order',
   nav: 'Order',
-  glyph: '§',
   subtitle: (s) => `${Math.round(s.order.value)}`,
 
   badge(state) {
@@ -113,7 +112,7 @@ export const policyPanel = {
               shell.renderPanel(true);
             },
           },
-          el('div.policy-switch', active ? '■' : '□'),
+          el('div.switch', { 'aria-hidden': 'true' }),
           el(
             'div.policy-main',
             el('div.policy-name', p.name),

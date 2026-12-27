@@ -16,8 +16,8 @@ import { forecastRestore, reading, worthOf, worthRefitting } from '../../sim/for
 import { powerPicture } from '../../sim/economy.js';
 import { employableCitizens } from '../../sim/jobs.js';
 import { occupantsOf } from '../../sim/occupied.js';
-import { el, button, sectionLabel, toast, meter } from '../dom.js';
-import { art, bays, changeLines, costText, floorStrip, name, neighbourLines, powerLine, shifts, useOf } from '../cityParts.js';
+import { el, button, sectionLabel, toast, meter, emblem } from '../dom.js';
+import { bays, changeLines, costText, floorStrip, name, neighbourLines, powerLine, shifts, thumb, useOf } from '../cityParts.js';
 import { openRefit } from '../refitView.js';
 
 const SHOWN = 6; // dark rooms listed before "Show all"
@@ -27,7 +27,6 @@ export const buildPanel = {
   id: 'build',
   title: 'Levels',
   nav: 'Levels',
-  glyph: '⌗',
   subtitle: (s) => `${s.silo.floors.filter((f) => f.excavated).length} of ${BAL.silo.totalFloors} open`,
 
   render(state, shell) {
@@ -107,8 +106,8 @@ function standing(state) {
   const power = sparePower(state);
   return el(
     'div.city-standing',
-    el('span', el('b', String(free)), free === 1 ? ' person free' : ' people free'),
-    el('span' + (power < 0 ? '.bad' : ''), el('b', String(Math.abs(power))), power < 0 ? ' power short' : ' power spare')
+    el('span', emblem('people', 24), el('b', String(free)), free === 1 ? ' person free' : ' people free'),
+    el('span' + (power < 0 ? '.bad' : ''), emblem(power < 0 ? 'no_power' : 'power', 24), el('b', String(Math.abs(power))), power < 0 ? ' power short' : ' power spare')
   );
 }
 
@@ -151,7 +150,7 @@ function darkSection(state, shell, list) {
       return el(
         'div.city-dark',
         el('button.city-dark-open', { type: 'button', onclick: () => shell.onOpenRoom?.(id) },
-          el('span.city-thumb.dark', art(`cutaway_${room.type}`)),
+          thumb(room.type, true),
           el('span.city-option-main',
             el('span.city-option-name', name(room), el('small', ` Level ${room.floor}, ${bays(room.width)}`)),
             use ? el('div.city-use', use) : null,

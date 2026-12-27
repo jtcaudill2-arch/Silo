@@ -100,7 +100,7 @@ const resourceReducers = {
         kind: 'alert',
         text: 'Power demand exceeded generation. Rooms are browning out from the bottom of the priority list.',
       });
-      emit('alert', { kind: 'warn', glyph: '⚡', text: 'Brownout. Check power priority' });
+      emit('alert', { kind: 'warn', text: 'Brownout. Check power priority' });
     }
   },
 
@@ -284,7 +284,7 @@ export const siloReducers = {
       text: o?.text || `Level ${a.floor} is open. Every room on it is dark and seized. Restore the ones you can crew.`,
       data: { floor: a.floor },
     });
-    emit('alert', { kind: 'good', glyph: '⌗', text: `Level ${a.floor} is open`, floor: a.floor });
+    emit('alert', { kind: 'good', text: `Level ${a.floor} is open`, floor: a.floor });
   },
 };
 
@@ -666,7 +666,7 @@ const orderReducers = {
       text: "The Sheriff's office has opened an investigation. Three names are on the list.",
       data: { citizenId: a.investigation.victimId },
     });
-    emit('alert', { kind: 'warn', glyph: '§', text: 'Investigation opened' });
+    emit('alert', { kind: 'warn', text: 'Investigation opened' });
   },
 
   INVESTIGATION_PATCH(state, a) {
@@ -1031,7 +1031,7 @@ const expeditionReducers = {
       // The squad half is the same line. `sq.assignment` is set to 'garrison'
       // ten lines up, so a returning squad is back on watch, and watch is
       // `training` — the status `SQUAD_MEMBER` gives them when they enlist and
-      // the one `sprites.js:onDuty` reads to draw them as the silo's guard.
+      // the one `roles.js:onDuty` reads to draw them as the silo's guard.
       // Sent to `idle` instead, the whole garrison came home off duty.
       c.status = c.job && state.silo.rooms[c.job.roomId] ? 'working'
         : c.squadId != null && state.military.squads[c.squadId] ? 'training'
@@ -1394,7 +1394,7 @@ const worldReducers = {
     if (a.count) Object.assign(state.world.pendingRaid, { count: a.count, arms: a.arms });
     // An announced one already has the bar across the top. This one is counted
     // tomorrow and comes the day after.
-    if (!a.count) emit('alert', { kind: 'warn', glyph: '⚑', text: 'Raiders will be here in two days' });
+    if (!a.count) emit('alert', { kind: 'warn', text: 'Raiders will be here in two days' });
   },
 
   RAID_RESOLVED(state) {

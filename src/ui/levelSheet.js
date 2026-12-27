@@ -10,8 +10,8 @@ import { canExcavate, startExcavation, excavationCost, nextFloorToExcavate, desc
 import { canWake, peopleAsleep, wake } from '../sim/sleepers.js';
 import { readEnvironment } from '../sim/population.js';
 import { employmentSummary } from '../sim/jobs.js';
-import { frameCanvas } from '../render/sprites.js';
-import { face } from './goalsView.js';
+import { roomPicture } from './pictures.js';
+import { face } from './face.js';
 import { el, modal, button, toast } from './dom.js';
 
 const fact = (k, v, cls = '') => el('div.fact', el('span.fact-k', k), el('span.fact-v' + (cls ? `.${cls}` : ''), v));
@@ -29,7 +29,7 @@ export function openLevelSheet(store, shell, n) {
   for (let s = 0; s < W; s += bays[s]?.width || 1) {
     const r = bays[s];
     strip.appendChild(r
-      ? el('div.plan-room', { style: { gridColumn: `span ${r.width}` } }, Array.from({ length: r.width }, () => frameCanvas(`room_${r.type}`, 2)))
+      ? el('div.plan-room', { style: { gridColumn: `span ${r.width}` } }, roomPicture(r.type, { w: 62 * r.width, h: 50, width: r.width, dark: true }))
       : el('div.plan-room.bare'));
   }
   const spare = bays.filter((b) => !b).length;
@@ -71,7 +71,7 @@ export function openWakeSheet(store, n, onWoken) {
   const food = Math.round(count * BAL.resources.perCitizen.foodPerDay);
   const posts = employmentSummary(state).open;
   const body = el('div.sheet',
-    el('div.berths', peopleAsleep(state, n).map((c) => el('div.berth', face(c, 64)))),
+    el('div.berths', peopleAsleep(state, n).map((c) => el('div.berth', face(c, state, 'berth-face')))),
     el('div.sheet-lede', `${count} people, asleep for forty years. Asleep they need nothing. Awake they eat, breathe and work.`),
     el('div.facts',
       fact('To wake them', describeCost(check.cost)),

@@ -43,7 +43,7 @@ async function player() {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
     await page.goto(`http://localhost:${PORT}/`);
-    await page.waitForSelector('#title-primary:not([disabled])');
+    await built(page);
     return page;
   };
   const enter = async (page) => {
@@ -66,6 +66,11 @@ async function player() {
   return { context, open, enter, settle, close: () => context.close() };
 }
 
+/** The title answers before the pictures behind it have loaded, so wait for the game as well. */
+const built = async (page) => {
+  await page.waitForSelector('#title-primary:not([disabled])');
+  await page.waitForFunction(() => window.DEEPWATER);
+};
 const where = (page) => page.evaluate(() => {
   const s = DEEPWATER.store.state;
   return `${s.clock.tick} ${Math.round(s.resources.scrap)}`;
@@ -109,7 +114,7 @@ try {
         await gone;
         page = await me.open();
       }
-      await page.waitForSelector('#title-primary:not([disabled])');
+      await built(page);
       ok(await where(page) === left, `${how === 'reload' ? 'reloading' : 'closing'} straight after a purchase keeps it`, `left at ${left}, back at ${await where(page)}`);
       await me.enter(page);
     }
@@ -126,7 +131,7 @@ try {
       return `${s.clock.tick} ${Math.round(s.resources.scrap)}`;
     });
     await page.reload();
-    await page.waitForSelector('#title-primary:not([disabled])');
+    await built(page);
     ok(await where(page) === now, 'an old copy never wins over a newer save', `${await where(page)} for ${now}`);
     await me.close();
   }
@@ -148,7 +153,7 @@ try {
     await page.tap('#btn-settings');
     await page.locator('button', { hasText: 'Start a new silo' }).tap();
     await Promise.all([page.waitForNavigation(), page.locator('button', { hasText: 'Begin again' }).tap()]);
-    await page.waitForSelector('#title-primary:not([disabled])');
+    await built(page);
     ok(/new silo/i.test(await title(page)) && await looks(page) === 'true,true', 'and starting again from Settings keeps them', await looks(page));
     await me.close();
   }
@@ -174,7 +179,7 @@ try {
     // The next version can open it after all.
     await records(page, `if (r.key === 'slot:0') r.schemaVersion = ${good}`);
     await page.reload();
-    await page.waitForSelector('#title-primary:not([disabled])');
+    await built(page);
     ok(!/could not be opened/.test(await title(page)), 'and nothing is said once the bad one opens again', await title(page));
     await records(page, "if (r.key === 'slot:0') r.schemaVersion = 99");
     await page.reload();

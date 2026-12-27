@@ -16,7 +16,7 @@ export const GROUPS = {
   // Longest first, so the slow ones are not left running alone at the end.
   sim: [
     'campaign', 'harness', 'pacing', 'obedient', 'unlocks', 'wiring', 'flow', 'rivals', 'incidents', 'callers', 'city', 'bugs',
-    'battle', 'look', 'hands', 'levels', 'deep', 'expedition', 'conquest', 'world', 'order', 'atlas', 'reachability',
+    'battle', 'look', 'hands', 'levels', 'deep', 'expedition', 'conquest', 'world', 'order', 'art', 'reachability',
   ],
   browser: ['browser', 'mobile', 'goals', 'saves', 'update'],
 };
