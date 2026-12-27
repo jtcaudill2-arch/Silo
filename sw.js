@@ -9,7 +9,7 @@
    it will be overwritten.
    ========================================================================= */
 
-const VERSION = 'deepwater-549cd329cbe7';
+const VERSION = 'deepwater-e506e8deca64';
 const CACHE = `whole-${VERSION}`;
 
 /* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */
@@ -143,7 +143,7 @@ const PRECACHE = {
   './src/ui/panels/research.js': 'sha256-5727tt6x6jaclc2nr5WJjOheTeSSPy3/ol9O3o/D8hk=',
   './src/ui/panels/resources.js': 'sha256-A3fc25H/2GSUlyAtg3ky6fFbKdKanTUTi46TntupOT8=',
   './src/ui/people.css': 'sha256-jwS1lGSbqhOu/gEt7Xkh8F0GRIJdoVAZ0tkaCi6sU5c=',
-  './src/ui/refitView.js': 'sha256-e9DPmwB3G8Lb67wFpwyZ1kohWPY5uOWwsgz5GNli1RM=',
+  './src/ui/refitView.js': 'sha256-wbSlcW0NBWNik7DZPyXLnufFFVfn1SqJ44olBFxeD/s=',
   './src/ui/rivals.css': 'sha256-xutXU1gGQBBUylRpCSDCvtNwJ85kAhPlCkCHZ9eNR5U=',
   './src/ui/rivalsView.js': 'sha256-ea3/6XOq5U4WZn6CHaY2Rc50USBKCrEQWdVCfgKsNxg=',
   './src/ui/roomView.js': 'sha256-whaxY2ULKDjhtvHsqQgWXnZ59aLzlCBg3UfqFcBcvws=',

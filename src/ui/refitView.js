@@ -35,7 +35,7 @@ export function openRefit(store, target, shell, done, type) {
       // The clock runs behind this sheet. What it opened on stays chosen.
       picked ??= chosen?.def.id ?? null;
       const short = open.slice(0, BAL.city.shortlist);
-      const list = all ? options : !chosen || short.includes(chosen) ? short : [chosen, ...short];
+      const list = all ? options : !chosen || short.includes(chosen) ? short : [chosen, ...short.slice(0, -1)];
 
       const body = [
         floorStrip(state, site.floor, {
