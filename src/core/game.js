@@ -25,14 +25,15 @@ import * as events from '../sim/events.js';
 import * as decisions from '../sim/decisions.js';
 import * as arrivals from '../sim/arrivals.js';
 import * as occupied from '../sim/occupied.js';
+import * as crates from '../sim/crates.js';
 import * as sorties from '../sim/sorties.js';
 import * as rivals from '../sim/rivals.js';
 import * as goals from '../sim/goals.js';
-import { resolve as resolveCombat } from '../sim/combat.js';
+import { resolve as resolveCombat, applyResolution } from '../sim/combat.js';
 import { planCost } from '../sim/battle.js';
 import { streamFor } from './rng.js';
 import { digOutcome } from '../sim/dig.js';
-import { manifestFor } from '../data/sections.js';
+import { manifestFor, sleepersOn } from '../data/sections.js';
 import { getRoom } from '../data/rooms.js';
 
 /** "water" -> "Water". The UI's own humanise lives in the DOM layer. */
@@ -89,6 +90,7 @@ export class Game {
     const c = Loop.clockFromTick(t);
     this.state.clock.tick = t;
     this.state.clock.tickOfCycle = c.tickOfCycle;
+    this.store.dirty = true; // the bar under the day has moved
   }
 
   // ------------------------------------------------------------ cycle ----
@@ -102,6 +104,7 @@ export class Game {
     });
 
     store.dispatchAll(economy.simulateCycle(this.state, this.ctx));
+    store.dispatchAll(crates.simulateCycle(this.state));
     store.dispatchAll(jobs.simulateCycle(this.state));
     store.dispatchAll(research.simulateCycle(this.state));
     store.dispatchAll(military.simulateCycle(this.state));
@@ -152,21 +155,19 @@ export class Game {
   /** The battle waiting to be fought, and how to record its result. */
   nextBattle() {
     const state = this.state;
+    // `after` is everything the result is about to do, for the report to read.
+    const settled = (f, after) => ({ health: {}, ...f, after, settle: (res) => this.store.dispatchAll(after(res)) });
     const fight = raid.raidFight(state);
     if (fight) {
-      return {
-        ...fight,
-        kind: 'raid',
-        intro: `${fight.attacker} is at the airlock.`,
-        place: 'airlock',
-        health: {},
-        settle: (res) => this.store.dispatchAll(raid.settleRaid(state, fight, res)),
-      };
+      return settled(
+        { ...fight, kind: 'raid', intro: `${fight.attacker} is at the airlock.`, place: 'airlock' },
+        (res) => raid.settleRaid(state, fight, res)
+      );
     }
     // Sorties and level clearances: ordered by the player, fought at once.
     for (const source of [sorties, occupied]) {
       const f = source.nextFight(state);
-      if (f) return { health: {}, ...f, settle: (res) => this.store.dispatchAll(source.settleFight(state, f, res)) };
+      if (f) return settled(f, (res) => source.settleFight(state, f, res));
     }
     const out = expedition.nextFight(state);
     if (!out) return null;
@@ -175,6 +176,7 @@ export class Game {
       ...f,
       kind: exp.target ? 'siege' : 'expedition',
       squad: state.military.squads[exp.squadId]?.name || 'The squad',
+      after: (res) => applyResolution(state, res),
       settle: (res) =>
         this.store.dispatch({ type: 'EXPEDITION_FOUGHT', id: exp.id, battleId: f.battleId, result: res }),
     };
@@ -208,6 +210,11 @@ export class Game {
   async runBattles() {
     for (let battle = this.nextBattle(); battle; battle = this.nextBattle()) {
       this.loop.hold('battle', true);
+      // Fought already, and the app was closed on the report.
+      const stored = () => (this.state.battle?.id === battle.battleId ? this.state.battle : null);
+      battle.decided = stored();
+      battle.decide = (plan, { told, ...res }) =>
+        this.store.dispatch({ type: 'BATTLE_SET', battle: { id: battle.battleId, plan, res } });
       let played = null;
       try {
         played = await this.battleHandler(battle);
@@ -215,17 +222,20 @@ export class Game {
         // A broken screen must not leave the silo stuck at the same battle.
         console.error('[battle] the screen failed; resolving without it:', err);
       }
-      const cost = planCost(played?.plan);
-      if (Object.keys(cost).length) {
-        const deltas = Object.fromEntries(Object.entries(cost).map(([k, v]) => [k, -v]));
-        this.store.dispatch({ type: 'RESOURCE_DELTA', deltas });
-      }
+      played = stored() || played;
+      // Settled before the kit is paid for, so it does just what the report said.
       battle.settle(
         played?.res ||
           (battle.memberIds.length
             ? resolveCombat(this.state, battle.memberIds, battle.enemy, { battleId: battle.battleId, ...battle.opts })
             : null)
       );
+      const cost = planCost(played?.plan);
+      if (Object.keys(cost).length) {
+        const deltas = Object.fromEntries(Object.entries(cost).map(([k, v]) => [k, -v]));
+        this.store.dispatch({ type: 'RESOURCE_DELTA', deltas });
+      }
+      if (this.state.battle) this.store.dispatch({ type: 'BATTLE_SET', battle: null });
     }
     this.store.dispatchAll(expedition.simulateDay(this.state));
     this.checkFailure();
@@ -280,8 +290,7 @@ export class Game {
                 ? `${humanise(key)} runs out in ${whole === 0 ? 'under a day' : `${whole} day${whole === 1 ? '' : 's'}`}. ` +
                   'People start dying after that, and there is no warning shorter than this one. ' +
                   cause
-                : `${humanise(key)} is falling. About ${whole} days left at the current rate — ` +
-                  `the tank is still full, and that is the problem. ${cause}`,
+                : `${humanise(key)} is falling. About ${whole} days left at this rate. ${cause}`,
           },
         });
         emit('alert', {
@@ -316,7 +325,7 @@ export class Game {
       }
       if (wornWarned[room.id] === band) continue;
       nextWorn[room.id] = band;
-      const where = `${def?.name || room.type} on floor ${room.floor}`;
+      const where = `${def?.name || room.type} on level ${room.floor}`;
       actions.push({
         type: 'LOG',
         entry: {
@@ -337,7 +346,7 @@ export class Game {
         glyph: '⚙',
         text: `${def?.name || room.type}: ${Math.round(room.condition)}%`,
         why:
-          `Every room wears as it runs. This one is on floor ${room.floor} and ` +
+          `Every room wears as it runs. This one is on level ${room.floor} and ` +
           (band === 'critical'
             ? 'stops producing entirely at zero — if it makes power, the rooms below it in the priority list stop too.'
             : 'output starts falling below 40. A Maintenance Bay slows the wear; a repair reverses it.'),
@@ -353,7 +362,8 @@ export class Game {
     // Labs with nothing to work on. Points pile up, no node advances, and the
     // silo looks busy the whole time — the panel badge that says otherwise is
     // one small numeral that reads identically on day one and day two hundred.
-    const startable = !state.research.active && research.available(state).length > 0;
+    // One that waits on a part from outside is not something to pick.
+    const startable = !state.research.active && research.available(state).some((n) => research.canStart(state, n.id).ok);
     const banked = state.research.points > 0;
     if (startable && banked) {
       const since = state.flags.idleResearchSince;
@@ -383,6 +393,22 @@ export class Game {
       }
     } else if (state.flags.idleResearchSince != null) {
       actions.push({ type: 'FLAG_SET', flags: { idleResearchSince: null, idleResearchWarned: false } });
+    }
+
+    // The one figure that can take the silo away from the mayor.
+    const O = BAL.order;
+    const mood = state.order.value < O.uprisingThreshold ? 'critical' : state.order.value < O.warnBelow ? 'low' : null;
+    if (mood !== (state.flags.unrestWarned ?? null)) {
+      const worse = mood && !(state.flags.unrestWarned === 'critical');
+      actions.push({ type: 'FLAG_SET', flags: { unrestWarned: mood, ...(mood && state.flags.unrestDay == null ? { unrestDay: state.clock.day } : {}) } });
+      if (worse) {
+        const at = Math.round(state.order.value);
+        const why = `${order.unrestCause(state)} ` + (mood === 'critical'
+          ? `Under ${O.uprisingThreshold} for ${O.uprisingConsecutiveDays} days, and they can take the silo from you.`
+          : 'Order is what keeps people doing as you ask.');
+        actions.push({ type: 'LOG', entry: { kind: 'alert', text: `Order is down to ${at}. ${why}` } });
+        emit('alert', { kind: mood === 'critical' ? 'bad' : 'warn', glyph: '§', text: mood === 'critical' ? `Order ${at}: close to an uprising` : `Order is down to ${at}`, why, panel: 'policy' });
+      }
     }
 
     if (actions.length) {
@@ -469,12 +495,15 @@ export class Game {
       // Both are computed here and carried on the action so the reducer stays
       // pure; the manifest needs no stream at all, being a fact about the
       // building rather than about the seed.
+      const squatters = occupied.rollOccupants(this.state, dig.floor);
       this.store.dispatch({
         type: 'EXCAVATION_COMPLETE',
         floor: dig.floor,
         outcome,
         manifest: manifestFor(dig.floor),
-        occupied: occupied.rollOccupants(this.state, dig.floor),
+        // Nobody sleeps through somebody else moving in.
+        sleepers: squatters ? 0 : sleepersOn(dig.floor),
+        occupied: squatters,
       });
       this.store.dispatchAll(occupied.announce(this.state, dig.floor));
     }
@@ -482,13 +511,13 @@ export class Game {
       const room = this.state.silo.rooms[id];
       if (!room) continue; // joined to the one beside it a moment ago
       if (room.buildingUntilCycle && cycleNo >= room.buildingUntilCycle) {
-        this.store.dispatch({ type: 'ROOM_PATCH', id, patch: { buildingUntilCycle: 0 } });
+        this.store.dispatch({ type: 'ROOM_PATCH', id, patch: { buildingUntilCycle: 0, powered: economy.reaches(this.state, room) } });
         const def = getRoom(room.type);
         this.store.dispatch({
           type: 'LOG',
           entry: {
             kind: 'alert',
-            text: `${def?.name || room.type} on floor ${room.floor} is finished and online.`,
+            text: `${def?.name || room.type} on level ${room.floor} is finished and online.`,
             data: { floor: room.floor, roomId: id },
           },
         });
@@ -522,7 +551,7 @@ export class Game {
   // ------------------------------------------------------------ frame ----
   frame(dt, simDt = dt) {
     // Played time is time the player sat there, so it is the real clock.
-    this.store.dispatch({ type: 'PLAYED_MS', ms: dt, emit: false });
+    this.store.dispatch({ type: 'PLAYED_MS', ms: dt, emit: false, quiet: true });
     for (const fn of this.frameHooks) fn(dt, simDt);
     this.store.flush();
   }

@@ -13,7 +13,7 @@
 
 import { BAL } from '../src/config/balance.js';
 import { getRoom } from '../src/data/rooms.js';
-import { autoAssign } from '../src/sim/jobs.js';
+import { assignAll, autoAssign, employableCitizens } from '../src/sim/jobs.js';
 import {
   canExcavate, startExcavation, canUpgrade, upgrade, canRepair, repair,
   canShore, shoreFloor, strainedFloors, demolish, restore, refit, siteAt,
@@ -23,7 +23,6 @@ import { canStart, isComplete } from '../src/sim/research.js';
 import { RESEARCH_LIST } from '../src/data/research.js';
 import { readEnvironment } from '../src/sim/population.js';
 import { computeCaps, staffSlots, inService } from '../src/sim/economy.js';
-import { employableCitizens } from '../src/sim/jobs.js';
 import {
   formSquad, squadMembers, equipBest, equipGroup, craft, canCraft, craftableItems, unassignedGear,
   getItem, readySquads,
@@ -32,13 +31,14 @@ import { canLaunch, launch, launchConquest, airlockCapacity } from '../src/sim/e
 import { canLaunchRun } from '../src/sim/conquest.js';
 import { occupiedFloors, parties, sendParty } from '../src/sim/occupied.js';
 import { PLAYER_SILO_ID } from '../src/data/silos.js';
-import { directiveVerb, TRADE } from '../src/sim/directives.js';
+import { carryOut, directiveVerb, TRADE } from '../src/sim/directives.js';
 import { call } from '../src/sim/arrivals.js';
 import { send as sendSortie, targets } from '../src/sim/sorties.js';
 import * as decisions from '../src/sim/decisions.js';
 import { perform } from '../src/sim/diplomacy.js';
 import { canTake, has as doctrineHas } from '../src/sim/doctrine.js';
 import { NODE_LIST as DOCTRINE_NODES } from '../src/data/doctrine.js';
+import { wake } from '../src/sim/sleepers.js';
 
 /**
  * Research order: unblock the economy, then climb the suit line, then finish.
@@ -1046,9 +1046,9 @@ function conquer(state) {
 
 /**
  * What a player's thumb does with a standing order, as actions. The verb comes
- * from `directiveVerb`, the same table the button on the card uses. An order
- * that only opens a panel is followed the way that panel offers it, in the
- * order its buttons stand. Null when there was nothing to press.
+ * from `directiveVerb` and a `do` order from `carryOut`, the same two the button
+ * on the card uses. An order that opens a screen is followed the way that screen
+ * offers it. Null when there was nothing to press.
  */
 export function followOrder(state, d) {
   const v = directiveVerb(state, d);
@@ -1063,8 +1063,10 @@ export function followOrder(state, d) {
     case 'call': return some(call(state));
     case 'clear': return some(sendParty(state, v.floor));
     case 'shore': return some(shoreFloor(state, v.floor));
-    case 'assign': return some(autoAssign(state));
+    case 'assign': return some(assignAll(state));
     case 'research': return [{ type: 'RESEARCH_SET_ACTIVE', active: { id: v.research, progress: 0, cycles: 0 } }];
+    case 'wake': return some(wake(state, v.floor));
+    case 'do': return some(carryOut(state, d));
     default: return d.blocked || d.wait ? null : some(inThePanel(state, d));
   }
 }
@@ -1080,58 +1082,12 @@ function refitFor(state, v) {
 const some = (actions) => (actions && actions.length ? actions : null);
 
 function inThePanel(state, d) {
-  const M = state.military;
-  const home = M.squadIds.filter((id) => !M.squads[id].deployed);
-  const members = home.flatMap((id) => squadMembers(state, id));
-  const recruit = (squadId, n) => employableCitizens(state)
-    .filter((c) => c.squadId == null && c.health >= 60)
-    .sort((a, b) => (b.skills.combat || 0) - (a.skills.combat || 0))
-    .slice(0, n)
-    .map((c) => ({ type: 'SQUAD_MEMBER', squadId, citizenId: c.id }));
-  const kit = (kind, best) => {
-    const lacking = members.filter((c) => !c.gear?.[kind]).length;
-    if (unassignedGear(state, kind).length >= lacking || !canCraft(state, best).ok) {
-      return equipGroup(state, members.map((c) => c.id));
-    }
-    return craft(state, best);
-  };
   switch (d.id) {
-    case 'raid':
-      if (!home.length) return formSquad(state);
-      return recruit(home.find((id) => squadMembers(state, id).length < BAL.military.squadMax), 1);
-    case 'squad': return formSquad(state);
-    case 'squad_fill': {
-      const thin = home.find((id) => squadMembers(state, id).length < 4);
-      return recruit(thin, 4 - squadMembers(state, thin).length);
-    }
-    case 'arm': return kit('weapon', 'pipe_gun');
-    case 'suits': return kit('suit', 'suit_1');
-    case 'issue_loot': return equipGroup(state, members.map((c) => c.id));
-    case 'breach_kit': return kit('weapon', 'breaching_carbine');
-    case 'train': return [{ type: 'SQUAD_PATCH', id: home[0], patch: { assignment: 'training' } }];
-    case 'launch': {
-      const band = d.band || 'near';
-      const id = home.find((sq) => canLaunch(state, sq, band).ok);
-      return id == null ? null : launch(state, id, band);
-    }
+    case 'launch': case 'relic': return launch(state, d.squadId, d.band);
     case 'sortie': return sendSortie(state, targets(state).find((t) => t.id === d.target));
-    case 'kit': {
-      const item = getItem(d.item);
-      const want = members.filter((c) => (getItem(state.military.gear[c.gear?.[item.kind]]?.item)?.tier ?? 0) < item.tier).length;
-      const made = unassignedGear(state, item.kind).filter((g) => getItem(g.item).tier >= item.tier).length;
-      return made >= want || (made && !canCraft(state, item.id).ok) ? equipGroup(state, members.map((c) => c.id)) : craft(state, item.id);
-    }
+    case 'conquest': return launchConquest(state, d.squadId, d.siloId);
     case 'trade': return perform(state, d.siloId, 'trade', TRADE);
-    case 'pact': return perform(state, d.siloId, 'nap');
-    case 'decon': return [{ type: 'DECON', members: state.pendingDecon.members }];
-    case 'doctrine': {
-      const node = DOCTRINE_NODES.filter((n) => canTake(state, n.id)).sort((a, b) => a.cost - b.cost)[0];
-      return node ? [{ type: 'DOCTRINE_TAKE', id: node.id }] : null;
-    }
-    case 'talk': {
-      const silo = Object.values(state.world.silos).find((x) => x.known && x.status !== 'collapsed' && x.id !== PLAYER_SILO_ID);
-      return silo ? perform(state, silo.id, 'hail') : null;
-    }
+    case 'doctrine': return [{ type: 'DOCTRINE_TAKE', id: d.node }];
     case 'policy': return [{ type: 'POLICY_TOGGLE', id: 'stipend' }];
     default: return null;
   }

@@ -10,7 +10,6 @@
  * wait behind a bar at the bottom instead of pushing the page around.
  */
 
-import { BAL } from '../../config/balance.js';
 import { fullName } from '../../sim/population.js';
 import { face } from '../face.js';
 import { openCitizen } from '../citizenCard.js';
@@ -63,7 +62,7 @@ export const logPanel = {
   title: 'Log',
   nav: 'Log',
   glyph: '☰',
-  subtitle: (s) => `Y${s.clock.year} D${s.clock.day % 12}`,
+  subtitle: (s) => `Day ${s.clock.day}`,
 
   /** The shift report bar opens straight onto its own tab. */
   focusTab(id) {
@@ -107,9 +106,9 @@ export const logPanel = {
         body.appendChild(
           el(
             'div.ending-row',
-            el('div.ending-row-head', el('span.k', e.name), el('span.v.mono', `${Math.round(e.progress * 100)}%`)),
+            el('div.ending-row-head', el('span.k', e.name), el('span.v.mono', e.reached ? 'Reached' : `${Math.round(e.progress * 100)}%`)),
             meter(e.progress, 1),
-            el('div.ending-row-detail', e.detail)
+            ...(e.reached ? [] : e.steps.map((s) => el('div.ending-row-detail' + (s.done ? '.done' : ''), `${s.done ? '✓' : '○'} ${s.text}`)))
           )
         );
       }
@@ -218,7 +217,7 @@ function dayHead({ day, blocks }) {
   const fights = blocks.filter((b) => b.rounds.length).length;
   return el(
     'div.log-day',
-    el('span.log-day-name', `Year ${Math.floor(day / BAL.time.DAYS_PER_YEAR)} · Day ${day % BAL.time.DAYS_PER_YEAR}`),
+    el('span.log-day-name', `Day ${day}`),
     el(
       'span.log-day-sum',
       dead ? el('span.bad', `${dead} dead`) : null,
@@ -281,7 +280,7 @@ function logRow(state, shell, block) {
     {
       class: cls,
       type: 'button',
-      'aria-label': `${entry.text} Go to floor ${floor}.`,
+      'aria-label': `${entry.text} Go to level ${floor}.`,
       onclick: () => {
         if (roomId && shell.state.silo.rooms[roomId]) shell.onOpenRoom?.(roomId);
         else {
@@ -290,7 +289,7 @@ function logRow(state, shell, block) {
         }
       },
     },
-    text, el('span.log-where.mono', `FL ${floor}`)
+    text, el('span.log-where.mono', `LEVEL ${floor}`)
   );
 }
 
@@ -315,7 +314,7 @@ function renderChanges(state, shell, body) {
   for (const c of [...changes].reverse()) {
     if (c.day !== lastDay) {
       lastDay = c.day;
-      body.appendChild(sectionLabel(`Year ${Math.floor(c.day / 12)} · Day ${c.day % 12}`));
+      body.appendChild(sectionLabel(`Day ${c.day}`));
     }
     const when = el('div.log-when.mono', `${c.cycle % 8 + 1}/8`);
     const tone = TONE[c.kind] || 'change';
@@ -325,7 +324,7 @@ function renderChanges(state, shell, body) {
           'button.log-entry.' + tone,
           {
             type: 'button',
-            'aria-label': `${c.text} Go to floor ${c.floor}.`,
+            'aria-label': `${c.text} Go to level ${c.floor}.`,
             onclick: () => {
               if (c.roomId && shell.state.silo.rooms[c.roomId]) shell.onOpenRoom?.(c.roomId);
               else {

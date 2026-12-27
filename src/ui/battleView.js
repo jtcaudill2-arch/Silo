@@ -4,24 +4,28 @@
  * Three screens in one overlay. The plan is the player's whole say: a tactic,
  * who stands in front, and what they carry. Then the fight plays out and the
  * only order left is the one to pull them out. The result was decided the
- * moment they pressed Fight; see sim/battle.js.
+ * moment they pressed Fight, and it is stored then too, so closing the app on
+ * the report brings back the report and not the fight. See sim/battle.js.
  */
 
 import { el, button, clear } from './dom.js';
-import { facePortrait } from '../render/portraits.js';
+import { face } from './face.js';
 import { BattleScene } from '../render/battleScene.js';
-import { resolve as resolveCombat, odds } from '../sim/combat.js';
+import { resolve as resolveCombat, odds, lineUp, handicaps, MARKED } from '../sim/combat.js';
 import {
-  defaultPlan, toughest, frontSlots, planCost, choreograph, momentum, withdraw, forecast, known,
-} from '../sim/battle.js';
+  defaultPlan, toughest, frontSlots, planCost, choreograph, momentum, standing, withdraw, forecast, costInWords,
+  aftermath, known, howMany } from '../sim/battle.js';
 import { TACTICS, TACTIC_BY_ID, CARRY, matchup, styleOf } from '../data/tactics.js';
 import { getItem } from '../data/items.js';
+import { getRoom } from '../data/rooms.js';
 import { getBand } from '../sim/expedition.js';
-import { fullName } from '../sim/population.js';
+import { fullName, healsPerDay, readEnvironment } from '../sim/population.js';
 import { BAL } from '../config/balance.js';
 import * as audio from '../audio/audio.js';
 
 const B = BAL.battle;
+
+const listed = (bag) => Object.entries(bag).map(([k, v]) => `${v} ${v === 1 ? k.replace(/s$/, '') : k}`).join(', ');
 
 /**
  * Play one battle. Resolves with `{ res, plan }` once the player has read the
@@ -29,7 +33,8 @@ const B = BAL.battle;
  */
 export function openBattle(store, battle) {
   const state = store.state;
-  const members = battle.memberIds.map((id) => state.citizens[id]).filter(Boolean);
+  // With whatever they were handed off the rack for this one.
+  const members = lineUp(state, battle.memberIds, battle.opts?.loan);
   const reducedMotion = !!state.settings.reducedMotion;
 
   const root = el('div.battle', { role: 'dialog', 'aria-label': 'Battle' });
@@ -51,6 +56,10 @@ export function openBattle(store, battle) {
       showReport(null, null);
       return;
     }
+    if (battle.decided) {
+      showReport(battle.decided.res, battle.decided.plan);
+      return;
+    }
 
     const plan = {
       ...defaultPlan(state, members),
@@ -65,7 +74,7 @@ export function openBattle(store, battle) {
       return el(
         'div.battle-head',
         el('div.battle-eyebrow', eyebrow),
-        el('div.battle-title', `${battle.enemy.count} × ${battle.enemy.displayName}`)
+        el('div.battle-title', howMany(battle.enemy))
       );
     }
 
@@ -86,10 +95,10 @@ export function openBattle(store, battle) {
       const canvas = el('canvas.battle-canvas');
       const oddsBox = el('div.battle-odds');
       const tacticBox = el('div.battle-tactics', { role: 'radiogroup', 'aria-label': 'Tactic' });
-      const tacticNote = el('div.battle-note');
       const squadBox = el('div.battle-squad');
       const frontLabel = el('div.section-label');
       const kitBox = el('div.battle-kit');
+      const against = handicaps(state, battle.memberIds, battle.enemy, battle.opts);
 
       clear(root).append(
         el(
@@ -101,18 +110,21 @@ export function openBattle(store, battle) {
             el('div.battle-intro', battle.intro || ''),
             battle.enemy.def?.desc ? el('div.battle-desc', battle.enemy.def.desc) : null,
             oddsBox,
+            against.length ? el('div.battle-against', against.join(' ')) : null,
+            battle.stake ? el('div.battle-losses', battle.stake) : null,
             el('div.section-label', 'Tactic'),
+            met ? null : el('div.battle-note.battle-unknown', 'You have not fought these before. The chance above cannot count your tactic yet.'),
             tacticBox,
-            tacticNote,
             frontLabel,
+            el('div.battle-note', `The front hits harder, and is about ${Math.round(B.frontRisk / B.backRisk)} times as likely to go down.`),
             squadBox,
             el('div.section-label', 'Carry in'),
             kitBox
           ),
           el(
             'div.battle-foot',
-            button('Let them handle it', { class: 'ghost', onclick: () => start(null) }),
-            button('Fight', { class: 'primary', onclick: () => start(plan) })
+            button('Skip to the result', { class: 'ghost', onclick: () => showReport(decide(), plan) }),
+            button('Fight', { class: 'primary', onclick: () => watch(decide()) })
           )
         )
       );
@@ -134,17 +146,13 @@ export function openBattle(store, battle) {
       };
 
       function paintOdds() {
-        const r = odds(state, battle.memberIds, battle.enemy, { ...battle.opts, plan: { ...plan, blind: !met } });
-        const f = forecast(r, members.length, { ...plan, blind: !met }, battle.enemy);
-        const [lo, hi] = f.losses;
+        const seen = { ...plan, blind: !met };
+        const r = odds(state, battle.memberIds, battle.enemy, { ...battle.opts, plan: seen });
+        const f = forecast(r, members.length, seen, battle.enemy, battle.opts?.away);
         clear(oddsBox).append(
           el('div.battle-verdict.' + f.tone, f.verdict),
-          el('div.battle-bar', el('i.' + f.tone, { style: { width: `${Math.round(100 * (r / (r + 1)))}%` } })),
-          el(
-            'div.battle-losses',
-            f.best.name === f.worst.name ? `Likely ${f.best.name.toLowerCase()}. ` : `Somewhere between ${f.worst.name.toLowerCase()} and ${f.best.name.toLowerCase()}. `,
-            hi === 0 ? 'Nobody should be lost.' : lo === hi ? `Expect to lose ${hi}.` : `Expect to lose ${lo} to ${hi} of ${members.length}.`
-          )
+          el('div.battle-bar', el('i.' + f.tone, { style: { width: `${Math.round(100 * f.chance)}%` } })),
+          el('div.battle-losses', costInWords(f, members.length))
         );
       }
 
@@ -159,15 +167,12 @@ export function openBattle(store, battle) {
                 type: 'button', role: 'radio', 'aria-checked': String(plan.tactic === t.id),
                 onclick: () => { plan.tactic = t.id; audio.play('tap'); paint(); },
               },
-              t.name,
-              m ? el('span.battle-match.' + (m > 0 ? 'good' : 'bad'), m > 0 ? 'Good here' : 'Bad here') : null
+              el('span.battle-tactic-name', t.name,
+                m ? el('span.battle-match.' + (m > 0 ? 'good' : 'bad'), m > 0 ? 'Good here' : 'Bad here') : null),
+              el('span.battle-sub', t.desc)
             )
           );
         }
-        clear(tacticNote).append(
-          TACTIC_BY_ID[plan.tactic].desc,
-          met ? '' : el('span.battle-unknown', ' You have not fought these before. Afterwards you will know what works.')
-        );
       }
 
       function paintSquad() {
@@ -178,6 +183,7 @@ export function openBattle(store, battle) {
           const front = plan.front.includes(c.id);
           const hp = Math.round(battle.health?.[c.id] ?? c.health);
           const weapon = c.gear?.weapon ? getItem(state.military.gear[c.gear.weapon]?.item)?.name : null;
+          const lent = battle.opts?.loan?.[c.id]?.weapon ? ' from the rack' : '';
           squadBox.append(
             el(
               'button.battle-member' + (front ? '.on' : ''),
@@ -190,11 +196,11 @@ export function openBattle(store, battle) {
                   paint();
                 },
               },
-              face(c),
+              face(c, state, 'tiny'),
               el(
                 'span.battle-member-main',
                 el('span.battle-name', fullName(c)),
-                el('span.battle-sub', `${hp} health · combat ${Math.round(c.skills.combat || 0)} · ${weapon || 'unarmed'}`)
+                el('span.battle-sub', `${hp} health · combat ${Math.round(c.skills.combat || 0)} · ${weapon ? weapon + lent : 'unarmed'}`)
               ),
               el('span.battle-line', front ? 'Front' : 'Back')
             )
@@ -212,11 +218,10 @@ export function openBattle(store, battle) {
         clear(kitBox);
         for (const item of CARRY) {
           const n = plan[item.id];
-          const price = Object.entries(item.cost).map(([k, v]) => `${v} ${k}`).join(', ');
           kitBox.append(
             el(
               'div.battle-item',
-              el('div.battle-member-main', el('span.battle-name', item.name), el('span.battle-sub', `${item.desc} ${price} each.`)),
+              el('div.battle-member-main', el('span.battle-name', item.name), el('span.battle-sub', `${item.desc} ${listed(item.cost)} each.`)),
               el(
                 'div.battle-step',
                 button('−', { class: 'sm', disabled: n <= 0, onclick: () => { plan[item.id]--; paint(); } }),
@@ -233,26 +238,22 @@ export function openBattle(store, battle) {
 
     // -------------------------------------------------------------- fight --
 
-    function start(chosen) {
-      const res = resolveCombat(state, battle.memberIds, battle.enemy, {
-        battleId: battle.battleId, ...battle.opts, plan: chosen || undefined,
-      });
-      if (!chosen) {
-        showReport(res, null);
-        return;
-      }
-      const script = choreograph(state, res, { ...battle, plan: chosen });
-      watch(res, script, chosen);
+    /** From here there is no going back: the result is stored before it is shown. */
+    function decide() {
+      const res = resolveCombat(state, battle.memberIds, battle.enemy, { battleId: battle.battleId, ...battle.opts, plan });
+      battle.decide?.(plan, res);
+      return res;
     }
 
-    function watch(res, script, chosen) {
+    function watch(res) {
+      const script = choreograph(state, res, { ...battle, plan });
       const canvas = el('canvas.battle-canvas');
       const bar = el('i');
       const line = el('div.battle-line-now', battle.intro || '');
       const people = el('div.battle-people');
       const cells = new Map();
       for (const c of members) {
-        const cell = el('div.battle-person', { title: fullName(c) }, face(c), el('span', c.firstName));
+        const cell = el('div.battle-person', { title: fullName(c) }, face(c, state, 'tiny'), el('span', c.firstName));
         cells.set(c.id, cell);
         people.append(cell);
       }
@@ -263,7 +264,7 @@ export function openBattle(store, battle) {
       clear(root).append(
         el(
           'div.battle-page.battle-live',
-          head(TACTIC_BY_ID[chosen.tactic].name),
+          head(TACTIC_BY_ID[plan.tactic].name),
           el('div.battle-momentum', el('span', 'Us'), el('div.battle-bar', bar), el('span', 'Them')),
           el('div.battle-stage', canvas),
           line,
@@ -273,15 +274,13 @@ export function openBattle(store, battle) {
         )
       );
       cancelAnimationFrame(raf);
-      scene = new BattleScene(canvas, battle, { plan: chosen, reducedMotion });
+      scene = new BattleScene(canvas, battle, { plan, reducedMotion });
       scene.setScript(script);
 
       let t = 0;
       let rate = 1;
       let last = 0;
       let next = 0;
-      let fallen = 0;
-      let left = script.foes;
       let asked = 0;
       let over = false;
 
@@ -290,14 +289,21 @@ export function openBattle(store, battle) {
         if (performance.now() - asked < 2600) {
           over = true;
           cancelAnimationFrame(raf);
-          showReport(withdraw(state, res, script, t, battle.battleId), chosen);
+          const out = withdraw(state, res, script, t, battle.battleId);
+          battle.decide?.(plan, out);
+          showReport(out, plan);
           return;
         }
         asked = performance.now();
-        pull.textContent = 'Tap again to pull out';
+        pull.textContent = battle.kind === 'raid' ? 'Tap again: they will take from the stores' : 'Tap again to pull out';
         setTimeout(() => { if (!over) pull.textContent = 'Pull them out'; }, 2600);
       }
 
+      const count = () => {
+        const { us, them } = standing(script, t, members.length);
+        foes.textContent = `${them} of them left · ${us} of ours standing`;
+      };
+      count();
       const frame = (now) => {
         if (over) return;
         const dt = Math.min(0.05, last ? (now - last) / 1000 : 0);
@@ -313,99 +319,118 @@ export function openBattle(store, battle) {
       raf = requestAnimationFrame(frame);
 
       function beat(b) {
+        const cell = cells.get(b.id)?.classList;
         switch (b.kind) {
-          case 'shot': audio.play('shot'); break;
+          case 'shot': audio.play('shot'); return;
           case 'grenade': audio.play('boom'); break;
           case 'line': line.textContent = b.text; break;
-          case 'hurt': cells.get(b.id)?.classList.add('hurt'); audio.play('hit'); break;
-          case 'down':
-            fallen++;
-            cells.get(b.id)?.classList.add('down');
-            audio.play('death');
-            break;
-          case 'foe': left--; audio.play('hit'); break;
+          case 'hurt': cell?.add('hurt'); audio.play('hit'); break;
+          case 'down': cell?.add('down'); audio.play('death'); break;
+          case 'saved': cell?.remove('down'); cell?.add('hurt'); break;
+          case 'foe': audio.play('hit'); break;
           case 'end':
             over = true;
-            setTimeout(() => showReport(res, chosen), reducedMotion ? 0 : 700);
+            setTimeout(() => showReport(res, plan), reducedMotion ? 0 : 700);
             break;
         }
-        foes.textContent = `${left} of them left · ${members.length - fallen} of ours standing`;
+        count();
       }
     }
 
     // ------------------------------------------------------------- report --
 
+    /** Everything the result does to the silo, one line for each kind of thing. */
+    function rowsFor(res, chosen) {
+      const did = aftermath(state, battle.after?.(res) || []);
+      const rows = [];
+      const add = (k, v, cls = '') => rows.push(el('div.battle-row' + (cls ? '.' + cls : ''), el('span', k), el('span', v)));
+      const name = (id) => fullName(state.citizens[id]);
+      const env = readEnvironment(state);
+      const days = (h) => {
+        const c = state.citizens[h.id];
+        const now = (battle.health?.[h.id] ?? c.health) - (c.health - h.health);
+        return Math.ceil((BAL.rivals.hurtUnder - Math.max(1, now)) / healsPerDay(c, env));
+      };
+      const inDays = (n) => `${n} day${n === 1 ? '' : 's'}`;
+
+      add('Died', did.dead.length ? did.dead.map(name).join(', ') : 'Nobody', did.dead.length ? 'bad' : 'good');
+      if (res?.saved?.length) add('Patched up', `${res.saved.map(name).join(', ')} would have died without a medkit`, 'good');
+      const down = new Set(res?.fell);
+      // Not somebody who was in that state before it started.
+      const badly = did.hurt.filter((h) => down.has(h.id) || (h.health < B.badlyHurt && state.citizens[h.id].health >= B.badlyHurt));
+      const rest = did.hurt.filter((h) => !badly.includes(h));
+      const waits = new Map();
+      for (const h of badly) {
+        const n = Math.max(1, days(h));
+        waits.set(n, [...(waits.get(n) || []), name(h.id)]);
+      }
+      for (const [n, who] of [...waits].sort((a, b) => a[0] - b[0])) add('Badly hurt', `${who.join(', ')}. ${inDays(n)} to mend`, 'bad');
+      if (rest.length) {
+        const longest = Math.max(...rest.map(days));
+        add('Hurt', `${rest.length}, ${longest > 0 ? `mended in ${inDays(longest)} at most` : 'nothing worse than scratches'}`);
+      }
+      for (const m of did.marked) add('For life', `${name(m.id)} ${MARKED[m.trait]}`, 'bad');
+      const took = listed(did.lost);
+      if (took) add('They took', took, 'bad');
+      for (const d of did.damaged) {
+        const room = state.silo.rooms[d.id];
+        add('They broke', `${getRoom(room.type)?.name || room.type}, level ${room.floor}. Now at ${d.condition} of 100`, 'bad');
+      }
+      const got = [listed(did.gained), ...did.gear].filter(Boolean).join(', ');
+      if (got) add(battle.kind === 'raid' ? 'Left behind' : 'Brought home', got, 'good');
+      const wasted = listed(did.wasted);
+      if (wasted) add('No room for', `${wasted}. The stores are full`, 'bad');
+      if (did.gearLost.length) add('Kit lost', `${did.gearLost.join(', ')}, with the dead`, 'bad');
+      if (did.dose > 0) add('Radiation', `${did.dose} rad each`);
+      const used = listed(planCost(chosen));
+      if (used) add('Used', used);
+      if (res) {
+        const ran = res.outcome.win ? battle.enemy.count - res.enemyKilled : 0;
+        add('Theirs', `${res.enemyKilled} of ${battle.enemy.count} down${ran ? `, ${ran} ran` : ''}`);
+      }
+      return rows;
+    }
+
+    function lessonOf(chosen) {
+      const name = TACTIC_BY_ID[chosen.tactic].name;
+      const m = matchup(chosen.tactic, battle.enemy.id);
+      if (m > 0) return `${name} was the right call against them.`;
+      const better = TACTICS.filter((t) => matchup(t.id, battle.enemy.id) > 0).map((t) => t.name).join(' or ');
+      return `${m < 0 ? `${name} played into their hands. ` : ''}Next time, try ${better}.`;
+    }
+
     function showReport(res, chosen) {
       cancelAnimationFrame(raf);
       scene = null;
-      if (!res) {
-        clear(root).append(
-          el(
-            'div.battle-page.battle-report.lost',
-            el('div.battle-eyebrow', 'Raid'),
-            el('div.battle-outcome', 'Nobody was there'),
-            el('div.battle-intro', `${battle.enemy.count} of ${battle.attacker}'s people came through the airlock and walked straight in. Keep a squad at home and there will be somebody to meet them.`),
-            el('div.battle-foot', button('Continue', { class: 'primary', onclick: () => finish(null) }))
-          )
-        );
-        audio.play('lost');
-        return;
-      }
-      const win = res.outcome.win;
-      const names = (ids) => ids.map((id) => fullName(state.citizens[id])).join(', ');
-      const rows = [];
-      const add = (k, v, cls = '') => rows.push(el('div.battle-row' + (cls ? '.' + cls : ''), el('span', k), el('span', v)));
-      add('Lost', res.casualties.length ? names(res.casualties) : 'Nobody', res.casualties.length ? 'bad' : 'good');
-      if (res.saved?.length) add('Patched up', names(res.saved), 'good');
-      const hurt = (res.injuries || []).filter((i) => i.health <= -B.hurtShownAt).length;
-      if (hurt) add('Badly hurt', String(hurt));
-      if (res.captured?.length) add('Taken prisoner', names(res.captured), 'bad');
-      add('Theirs down', `${res.enemyKilled} of ${battle.enemy.count}`);
-      const spoils = battle.spoils?.(res);
-      if (spoils) add(battle.kind === 'raid' ? 'Left behind' : 'Brought home', spoils, 'good');
-
-      let lesson = null;
-      if (chosen) {
-        const m = matchup(chosen.tactic, battle.enemy.id);
-        const name = TACTIC_BY_ID[chosen.tactic].name;
-        lesson = m > 0
-          ? `${name} was the right call against ${battle.enemy.displayName}.`
-          : m < 0
-            ? `${name} played into their hands. Something else next time.`
-            : `${name} neither helped nor hurt against ${battle.enemy.displayName}.`;
-      }
-
+      const win = !!res?.outcome.win;
+      const onward = () => {
+        if (res) {
+          const style = styleOf(battle.enemy.id);
+          const flags = { fought: { ...(state.flags.fought || {}), [style]: true } };
+          // Not one that plays into their hands.
+          if (matchup(chosen.tactic, battle.enemy.id) >= 0) {
+            flags.lastTactic = { ...(state.flags.lastTactic || {}), [style]: chosen.tactic };
+          }
+          store.dispatch({ type: 'FLAG_SET', flags });
+        }
+        finish(res ? { res, plan: chosen } : null);
+      };
       clear(root).append(
         el(
           'div.battle-page.battle-report' + (win ? '.won' : '.lost'),
           el('div.battle-eyebrow', whereText()),
-          el('div.battle-outcome', res.outcome.name),
-          el('div.battle-rows', rows),
-          lesson ? el('div.battle-lesson', lesson) : null,
-          el('div.battle-log', (res.log || []).filter(Boolean).map((l) => el('p', l))),
-          battle.kind === 'raid' || battle.kind === 'sortie' || battle.where ? null : el('div.battle-note', 'The rest of the trip comes home with them.'),
-          el('div.battle-foot', button('Continue', {
-            class: 'primary',
-            onclick: () => {
-              const style = styleOf(battle.enemy.id);
-              const flags = { fought: { ...(state.flags.fought || {}), [style]: true } };
-              if (chosen) flags.lastTactic = { ...(state.flags.lastTactic || {}), [style]: chosen.tactic };
-              store.dispatch({ type: 'FLAG_SET', flags });
-              finish({ res, plan: chosen });
-            },
-          }))
+          el('div.battle-outcome', res ? res.outcome.name : 'Nobody was there'),
+          res ? null : el('div.battle-intro', `${battle.enemy.count} of ${battle.attacker}'s people came through the airlock and walked straight in. Keep a squad at home and there will be somebody to meet them.`),
+          el('div.battle-rows', rowsFor(res, chosen)),
+          res ? el('div.battle-lesson', lessonOf(chosen)) : null,
+          res ? el('div.battle-log', (res.log || []).filter(Boolean).map((l) => el('p', l))) : null,
+          battle.kind === 'siege' || battle.kind === 'expedition' ? el('div.battle-note', 'The rest of the trip comes home with them.') : null,
+          el('div.battle-foot', button('Continue', { class: 'primary', onclick: onward }))
         )
       );
       audio.play(win ? 'won' : 'lost');
     }
   });
-}
-
-function face(c) {
-  const p = facePortrait(c, 32);
-  if (!p) return el('span.battle-face');
-  p.className = 'battle-face';
-  return p;
 }
 
 export default openBattle;

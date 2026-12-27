@@ -13,6 +13,7 @@ import { getEnemy } from '../data/encounters.js';
 import { employableCitizens } from './jobs.js';
 import { readySquads, squadMembers } from './military.js';
 import { odds, unitPower, applyResolution } from './combat.js';
+import { howMany } from './battle.js';
 import { readEnvironment, fullName } from './population.js';
 import { newcomers, takeIn, names } from './newcomers.js';
 import { raise, open } from './decisions.js';
@@ -33,7 +34,7 @@ export function occupiedFloors(state) {
 /** Why nothing can be done on this level yet, or null. */
 export function heldReason(state, floor) {
   const o = occupantsOf(state, floor);
-  return o ? `Floor ${floor} belongs to somebody else. Clear it first.` : null;
+  return o ? `Level ${floor} belongs to somebody else. Clear it first.` : null;
 }
 
 // --------------------------------------------------------------- who is in ---
@@ -76,7 +77,7 @@ export function announce(state, floor) {
       type: 'LOG',
       entry: {
         kind: 'bad',
-        text: `Floor ${floor} is not empty. ${occ.count} ${def.name.toLowerCase()}. Nothing there can be restored until it is cleared.`,
+        text: `Level ${floor} is not empty. ${howMany({ count: occ.count, name: def.name }).toLowerCase()}. Nothing there can be restored until it is cleared.`,
         data: { floor },
       },
     },
@@ -141,11 +142,11 @@ export function nextFight(state) {
     enemy: forceOf(state, occ),
     opts: { terrain: O.terrain },
     place: 'silo',
-    where: `Floor ${floor.n}`,
+    where: `Level ${floor.n}`,
     squad: occ.sent.squad,
     intro: def.human
-      ? `Floor ${floor.n}. They heard the door and they are standing up.`
-      : `Floor ${floor.n}. The lights are off and something in there is breathing.`,
+      ? `Level ${floor.n}. They heard the door and they are standing up.`
+      : `Level ${floor.n}. The lights are off and something in there is breathing.`,
   };
 }
 
@@ -159,17 +160,16 @@ export function settleFight(state, fight, res) {
   if (!res) {
     return [
       { type: 'FLOOR_PATCH', n: floor, patch: { occupied: rest } },
-      log('alert', `Nobody was left to go down to floor ${floor}.`),
+      log('alert', `Nobody was left to go down to level ${floor}.`),
     ];
   }
 
   const actions = applyResolution(state, res, { context: 'clearance', kiaKind: 'killed clearing a level' });
-  const name = fight.enemy.name.toLowerCase();
   if (!res.outcome.win) {
     const left = Math.max(1, occ.count - (res.enemyKilled || 0));
     actions.push(
       { type: 'FLOOR_PATCH', n: floor, patch: { occupied: { ...rest, count: left, tries: (occ.tries || 0) + 1 } } },
-      log('bad', `${sent?.squad || 'The crew'} did not take floor ${floor}. ${left} ${name} still hold it.`)
+      log('bad', `${sent?.squad || 'The crew'} did not take level ${floor}. ${howMany({ ...fight.enemy, count: left }).toLowerCase()} still hold${left === 1 ? 's' : ''} it.`)
     );
     return actions;
   }
@@ -179,7 +179,7 @@ export function settleFight(state, fight, res) {
     { type: 'FLOOR_PATCH', n: floor, patch: { occupied: null } },
     { type: 'RESOURCE_DELTA', deltas: salvage },
     { type: 'STAT_BUMP', stats: { levelsCleared: 1 } },
-    log('good', `Floor ${floor} is ours. ${sent?.squad || 'The crew'} brought back ${list(salvage)}.`)
+    log('good', `Level ${floor} is ours. ${sent?.squad || 'The crew'} brought back ${list(salvage)}.`)
   );
   // Nobody is left to talk to, so stop asking about them.
   for (const d of open(state)) {
@@ -187,14 +187,14 @@ export function settleFight(state, fight, res) {
   }
   const lost = new Set(res.casualties);
   for (const id of fight.memberIds) {
-    if (!lost.has(id)) actions.push({ type: 'CITIZEN_HISTORY', id, text: `Helped take floor ${floor} back.` });
+    if (!lost.has(id)) actions.push({ type: 'CITIZEN_HISTORY', id, text: `Helped take level ${floor} back.` });
   }
   const rng = streamFor(state.meta.seed, 'occupied-hider', floor);
   if (occ.enemy !== 'squatters' && readEnvironment(state).housingFree > 0 && rng.chance(O.hiderChance)) {
     const [c] = newcomers(state, `hider:${floor}`, [[19, 50]], {
-      real: true, history: `Found hiding on floor ${floor} when it was cleared.`,
+      real: true, history: `Found hiding on level ${floor} when it was cleared.`,
     });
-    actions.push(...takeIn([c]), log('good', `${fullName(c)} had been hiding from them in a locker on floor ${floor}. They are staying.`));
+    actions.push(...takeIn([c]), log('good', `${fullName(c)} had been hiding from them in a locker on level ${floor}. They are staying.`));
   }
   return actions;
 }
@@ -216,7 +216,7 @@ const list = (r) => Object.entries(r).map(([k, v]) => `${v} ${k}`).join(', ');
 export function squattersOn(state, floor, real = false) {
   const n = occupantsOf(state, floor)?.count || 0;
   return newcomers(state, `squatter:${floor}`, Array.from({ length: n }, () => [18, 48]), {
-    real, history: `Was living on floor ${floor} before the lights came on.`,
+    real, history: `Was living on level ${floor} before the lights came on.`,
   });
 }
 
@@ -238,8 +238,8 @@ export function letJoin(state, floor) {
     ...takeIn(people),
     { type: 'STAT_BUMP', stats: { levelsCleared: 1 } },
     { type: 'ORDER_DELTA', amount: O.joinOrder, reason: 'taking squatters in' },
-    { type: 'LOG', entry: { kind: 'good', text: `${names(people)} came up from floor ${floor} and are staying. The level is ours.`, data: { floor } } },
-    ...(thief ? [{ type: 'CRIME_ADD', crime: { id: 'theft', text: `Rations are missing again, and ${fullName(thief)} from floor ${floor} has not been hungry since.` } }] : []),
+    { type: 'LOG', entry: { kind: 'good', text: `${names(people)} came up from level ${floor} and are staying. The level is ours.`, data: { floor } } },
+    ...(thief ? [{ type: 'CRIME_ADD', crime: { id: 'theft', text: `Rations are missing again, and ${fullName(thief)} from level ${floor} has not been hungry since.` } }] : []),
   ];
 }
 
@@ -253,12 +253,12 @@ export function evict(state, floor) {
       { type: 'FLOOR_PATCH', n: floor, patch: { occupied: null } },
       { type: 'STAT_BUMP', stats: { levelsCleared: 1 } },
       { type: 'ORDER_DELTA', amount: O.evictOrder, reason: 'putting squatters out' },
-      { type: 'LOG', entry: { kind: 'plain', text: `The squatters on floor ${floor} packed and went up the stairs without a word. The level is ours.`, data: { floor } } },
+      { type: 'LOG', entry: { kind: 'plain', text: `The squatters on level ${floor} packed and went up the stairs without a word. The level is ours.`, data: { floor } } },
     ];
   }
   return [
     { type: 'FLOOR_PATCH', n: floor, patch: { occupied: { ...occ, count: occ.count + 1, tries: (occ.tries || 0) + 1, refused: true } } },
-    { type: 'LOG', entry: { kind: 'bad', text: `The squatters on floor ${floor} said no and barred the door. There is one more of them than there was.`, data: { floor } } },
+    { type: 'LOG', entry: { kind: 'bad', text: `The squatters on level ${floor} said no and barred the door. There is one more of them than there was.`, data: { floor } } },
   ];
 }
 
@@ -283,8 +283,8 @@ export function simulateDay(state) {
         entry: {
           kind: 'bad',
           text: def.human
-            ? `${taken} ${key} gone from the stores in the night. The prints go down to floor ${n}.`
-            : `Something came up from floor ${n} in the night and spoiled ${taken} ${key}.`,
+            ? `${taken} ${key} gone from the stores in the night. The prints go down to level ${n}.`
+            : `Something came up from level ${n} in the night and spoiled ${taken} ${key}.`,
           data: { floor: n },
         },
       }

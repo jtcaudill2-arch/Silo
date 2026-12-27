@@ -33,8 +33,10 @@
 
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
-import { resolve as resolveCombat, applyResolution, unitPower, averageSuitStat } from './combat.js';
+import { resolve as resolveCombat, applyResolution, odds, unitPower, averageSuitStat } from './combat.js';
+import { forecast as oddsInWords } from './battle.js';
 import { conquestState, CONQUEST_STAGES } from './diplomacy.js';
+import { dial } from './difficulty.js';
 import { readySquads, squadMembers, lootGear } from './military.js';
 import { getItem, LOOT } from '../data/items.js';
 
@@ -153,47 +155,44 @@ export function isConquestRun(expedition) {
  * The garrison, as something `combat.resolve` can be handed.
  *
  * `silo.power.military` is a 0-100 rating in the world table, not a force, so
- * it is converted here rather than anywhere else — one place to look when the
+ * it is converted here rather than anywhere else: one place to look when the
  * defence feels wrong. `defenseMult` is whatever undermining has already done
  * to them, and `scale` is how much of the garrison this particular fight
- * meets: all of it at the door, a share of it on each floor above.
- *
- * `human: true` on purpose, but not for the reason this comment used to give.
- * It claimed the flag bought the `raiderFleeLossFraction` cap, "the difference
- * between a hard fight and a squad wipe". It buys no such thing:
- * combat.js:200 applies that cap only when `outcome.win` is true, and the
- * worst winning band already caps casualties at 0.35 against a fraction of
- * 0.4, so `Math.min` never binds at any squad size. A wipe happens on defeat
- * or rout, where the clause is skipped entirely.
- *
- * What the flag actually does is keep `rollEnemyForce` from rolling mutation
- * levels and modifiers onto them (combat.js:96) — which `garrisonForce`
- * bypasses anyway by building the enemy object here — and make
- * expedition.js:393 record the dead as `raidersKilled` rather than
- * `mutantsKilled`. That last one is the honest reason to keep it: these are
- * people, and the tally should say so.
+ * meets. `human` makes the dead count as raiders and not as mutants.
  */
 export function garrisonForce(silo, scale = 1, defenseMult = 1, partyForce = 0) {
   const military = silo?.power?.military ?? 40;
-  // They answer what is at the door. See `garrisonResponse` in balance.js for
-  // the measurement — without this the target's military rating stops
-  // deciding anything past about 430 of party force, which a squad of trained
-  // veterans passes comfortably.
-  const response = partyForce > 0
-    ? Math.pow(Math.max(1, partyForce / Q.garrisonReferenceForce), Q.garrisonResponse)
-    : 1;
-  const power = Math.max(1, military * Q.garrisonPowerPerMilitary * defenseMult * scale * response);
+  // They answer what is at the door. See `garrisonResponse` in balance.js.
+  const response = Math.pow(Math.max(1, partyForce / Q.garrisonReferenceForce), Q.garrisonResponse);
+  const power = Math.max(1, (Q.garrison[0] + Q.garrison[1] * military) * defenseMult * scale * response);
+  const name = `${silo?.name || 'The silo'}'s garrison`;
   return {
     id: `garrison:${silo?.id ?? '?'}`,
-    name: `${silo?.name || 'The silo'}'s garrison`,
+    name,
     def: { id: 'garrison', name: 'Garrison', human: true },
-    count: Math.max(2, Math.round(military / 8)),
+    count: Math.max(4, Math.round(power / Q.garrisonEach)),
     level: 1,
     modifier: null,
     power,
     human: true,
-    displayName: `${silo?.name || 'The silo'}'s garrison`,
+    displayName: name,
   };
+}
+
+/** The garrison these people would meet in one fight of this stage. */
+function theyMeet(state, silo, stage, ids) {
+  const scale = stage === 'hold' ? Q.holdGarrisonScale : Q.breachGarrisonScale;
+  return garrisonForce(silo, scale * dial(state, 'raid'), conquestState(state, silo.id).defenseMult ?? 1, partyForce(state, ids));
+}
+
+/** How the first fight of a breach or a hold should go for this squad, or null for a stage with no fight in it. */
+export function siegeForecast(state, siloId, squadId) {
+  const stage = nextStage(state, siloId);
+  if (stage !== 'breach' && stage !== 'hold') return null;
+  const ids = squadMembers(state, squadId).map((c) => c.id);
+  const enemy = theyMeet(state, state.world.silos[siloId], stage, ids);
+  const ratio = odds(state, ids, enemy, { leaderId: state.military.squads[squadId]?.leaderId ?? ids[0] });
+  return { ratio, count: enemy.count, ...oddsInWords(ratio, ids.length, null, enemy, true) };
 }
 
 /** What the party is worth in a fight, for the garrison to answer. */
@@ -332,7 +331,7 @@ export function sack(silo, rng, share) {
  * what accumulates.
  *
  * Exported for test/wiring.mjs §11. The end-to-end assertion there can only
- * see the total, and a total cannot distinguish "five floors accumulated"
+ * see the total, and a total cannot distinguish "every fight added up"
  * from "one bad floor" — combat.js:217 lets a single fight take
  * 34 x 1.2 x 1.5 = 61 points, which overlaps what several floors produce. So
  * the arithmetic is pinned there, exactly, on known wounds.
@@ -517,7 +516,7 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
   const fight = (battleId, memberIds, enemy, opts, intro) => {
     // Halfway through the trip, which is when they are standing at the door.
     const day = Math.ceil(((expedition.launchDay ?? 0) + (expedition.returnDay ?? 0)) / 2);
-    opts = { ...opts, day };
+    opts = { ...opts, day, away: true };
     const res = results[battleId] || resolveCombat(state, memberIds, enemy, { battleId, ...opts });
     fights.push({ battleId, memberIds: memberIds.slice(), enemy, opts, res, intro, day, health: {}, place: 'silo' });
     return res;
@@ -598,7 +597,7 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
 
   // ---- breach: the whole garrison, at the door ---------------------------
   else if (stage === 'breach') {
-    const enemy = garrisonForce(silo, Q.breachGarrisonScale, c.defenseMult ?? 1, partyForce(state, roster));
+    const enemy = theyMeet(state, silo, stage, roster);
     const res = fight(`breach:${silo.id}:${expedition.id}`, roster, enemy,
       { leaderId: expedition.leaderId }, `The outer door of ${silo.name}.`);
     actions.push(
@@ -610,7 +609,7 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
 
     if (res.outcome.win) {
       actions.push({ type: 'CONQUEST_PATCH', siloId: silo.id, patch: { stage: 'hold' } });
-      journal.push('The door is open and the first floor is theirs. Now they have to keep it.');
+      journal.push('The door is open and the entry level is theirs. Now they have to keep it.');
       const got = sack(silo, rng, Q.sack.breachShare);
       loot = got.loot; artifacts = got.artifacts;
       actions.push(...got.gear);
@@ -628,74 +627,35 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
     }
   }
 
-  // ---- hold: five floors, one load-out -----------------------------------
+  // ---- hold: every fight on one load-out ---------------------------------
   else if (stage === 'hold') {
     let standing = roster.slice();
     let won = 0;
     let ammo = 1;
     // Wounds, carried across the floors by hand.
     //
-    // `applyResolution` builds an *absolute* `health` from the citizen it can
-    // see, and nothing dispatches between these five fights — so five patches
-    // each read the same pre-assault health and the reducer, which assigns,
-    // kept only the last. Measured on one citizen: wounds of 22, 8, 22, 17
-    // and 13 became a single write of 87 against a start of 100. Eighty-two
-    // points of damage arrived as thirteen, and the stage whose entire
-    // premise is "five fights on one load-out" was being fought by people who
-    // healed between floors.
+    // `applyResolution` builds an absolute `health` from the citizen it can
+    // see, and nothing dispatches between these fights, so every patch starts
+    // from the health they had before the assault and only the last would
+    // stick. So the wounds are added up here and emitted once, at the true
+    // total; expedition.js does the same for two fights in one run.
     //
-    // So the wounds are accumulated here and emitted once, at the true
-    // cumulative value. The same shape existed on the salvage path and has
-    // since been fixed the same way — see the `hurt` map in expedition.js,
-    // where two fights in one run were also overwriting each other.
-    //
-    // WHAT THIS STILL DOES NOT DO, on purpose, with the measurement.
-    //
-    // The recording is right; the feedback loop is not. `resolveCombat` and
-    // `partyForce` read `state.citizens[id].health`, and nothing has written
-    // these wounds there yet — so floor five is fought by a squad the game
-    // scores at 100 that in fact finished floor four on 11. Ammunition decays
-    // between floors and health does not, which is half of "one load-out".
-    //
-    // It was implemented — `unitPower` takes a health override, `resolve`
-    // takes a `healthOf` — and then backed out, because it costs more than it
-    // buys at the current numbers. With wounds carrying, the reference player
-    // stopped being able to take a silo at all on one of the two campaign
-    // seeds. Compensating on `holdGarrisonScale` does not cleanly recover it;
-    // silos taken per campaign, two seeds each:
-    //
-    //   0.45 (today)   3, 3        with wounds carrying:  0, 3
-    //   0.40                                              2, 1
-    //   0.36                                              1, 1
-    //   0.32                                              2, 2
-    //   0.28                                              1, 2
-    //   0.24                                              2, 3
-    //
-    // Halving the garrison does not restore throughput and would leave the
-    // hold softer per floor than the breach, which is backwards. And it fights
-    // the Dominion change made in the same pass: that was set to 3 concurrent
-    // holdings on the measurement that the reference player peaks at 2, and a
-    // campaign that takes 1-2 silos total puts it back out of reach.
-    //
-    // So it needs its own pass — probably `holdCombats` and the garrison scale
-    // together, re-measured against Dominion — rather than being smuggled in
-    // beside four other balance changes. The override plumbing was removed
-    // rather than left dead, because unused plumbing implies a feature that is
-    // not there.
+    // They are recorded and not fed back: the next fight is scored on the
+    // health they walked in with.
     const hurt = new Map();
     let victories = 0;
 
     for (let i = 0; i < Q.holdCombats; i++) {
       if (!standing.length) break;
-      const enemy = garrisonForce(silo, Q.holdGarrisonScale, c.defenseMult ?? 1, partyForce(state, standing));
+      const enemy = theyMeet(state, silo, stage, standing);
       const res = fight(`hold:${silo.id}:${expedition.id}:${i}`, standing, enemy, {
         leaderId: expedition.leaderId,
         // What is left in the pouches after each floor. There is no resupply
         // inside somebody else's silo, which is the whole difficulty of this
-        // stage — the fifth fight is the same garrison against a squad with a
-        // fraction of the ammunition it started with.
+        // stage: the last fight is the same garrison against a squad with less
+        // ammunition than it started with.
         ammoFactorOverride: ammo,
-      }, `Inside ${silo.name}, floor ${i + 1} of ${Q.holdCombats}.`);
+      }, `Inside ${silo.name}, fight ${i + 1} of ${Q.holdCombats}.`);
       // Everything except the wounds. See `accumulate` below for why the
       // wounds cannot go through `applyResolution` here.
       for (const a of applyResolution(state, res, { context: 'conquest', kiaKind: 'killed taking the floors' })) {
@@ -704,17 +664,17 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
         actions.push(a);
       }
       casualties = casualties.concat(res.casualties);
-      standing = standing.filter((id) => !res.casualties.includes(id));
-      journal.push(`— Floor ${i + 1} —`, ...res.log);
+      standing = standing.filter((id) => !res.fell.includes(id));
+      journal.push(`Fight ${i + 1} of ${Q.holdCombats}.`, ...res.log);
       if (!res.outcome.win) {
-        journal.push(`Floor ${i + 1} is where it stopped.`);
+        journal.push(`That is where it stopped.`);
         break;
       }
       won++;
       ammo = Math.max(0.2, ammo - Q.holdAmmoDecayPerFight);
     }
 
-    survivors = standing;
+    survivors = roster.filter((id) => !casualties.includes(id));
 
     // The wounds, once, at their true total — and only for people who are
     // still alive to carry them.
@@ -723,10 +683,7 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
       .map(([id, v]) => (v.rad ? { id, health: v.health, radiation: v.radiation } : { id, health: v.health }));
     if (patches.length) actions.push({ type: 'CITIZENS_PATCH', patches });
 
-    // And one victory bonus for the assault, not one per floor. Five floors
-    // used to pay `order.victoryBonus` five times — +20 Order arriving in a
-    // single action stream, which is twenty days of satellite upkeep repaid at
-    // the moment of conquest and was never anybody's intention.
+    // And one victory bonus for the assault, not one per fight.
     if (victories > 0) {
       actions.push({ type: 'ORDER_DELTA', amount: BAL.order.victoryBonus, reason: 'a silo taken' });
     }
@@ -739,14 +696,14 @@ export function resolveRun(state, expedition, { results = {} } = {}) {
       loot = got.loot; artifacts = got.artifacts;
       actions.push(...got.gear);
       if (got.taken.length) journal.push(`Out of their storerooms: ${got.taken.join(', ')}.`);
-      journal.push(`All ${Q.holdCombats} floors. ${silo.name} is Silo 12's.`);
+      journal.push(`Every floor is taken. ${silo.name} is Silo 12's.`);
     } else {
-      journal.push(`${won} of ${Q.holdCombats} floors held. The rest of it is still theirs.`);
+      journal.push(`${won} of ${Q.holdCombats} fights won. The silo is still theirs.`);
       actions.push({
         type: 'LOG',
         entry: {
           kind: 'alert',
-          text: `The assault on ${silo.name} stopped on floor ${won + 1} of ${Q.holdCombats}.`,
+          text: `The assault on ${silo.name} was stopped in fight ${won + 1} of ${Q.holdCombats}.`,
         },
       });
     }

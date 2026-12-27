@@ -49,14 +49,6 @@ for (const f of ROOT_FILES) {
 }
 files.sort();
 
-const list = ['./', ...files];
-const block =
-  '/* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */\n' +
-  'const PRECACHE = [\n' +
-  list.map((f) => `  '${f}',`).join('\n') +
-  '\n];\n' +
-  '/* ---- PRECACHE:END ---- */';
-
 /**
  * A version that changes when the game does.
  *
@@ -66,11 +58,7 @@ const block =
  * never would. Worse, `sw.js` itself only changed when a file was *added or
  * removed*, because the generated list is the only part of it derived from the
  * tree. Edit a module and the worker is byte-identical, so no new worker
- * installs, and the only thing that refreshes anything is the background
- * revalidate in the fetch handler: a returning player gets the previous build
- * on this launch and the current one on the next. Every content-only change —
- * which is most changes — reached them a session late, with nothing on screen
- * saying anything was pending.
+ * installs and a returning player keeps the build they had.
  *
  * So the version is a hash of what is actually being cached. Any byte of any
  * precached file moves it, which moves `sw.js`, which installs a new worker,
@@ -79,11 +67,23 @@ const block =
  * version and re-download the game for everybody.
  */
 const digest = createHash('sha1');
+const hashes = {};
 for (const f of files) {
+  const bytes = await readFile(join(ROOT, f.slice(2)));
   digest.update(f);
-  digest.update(await readFile(join(ROOT, f.slice(2))));
+  digest.update(bytes);
+  hashes[f] = 'sha256-' + createHash('sha256').update(bytes).digest('base64');
 }
 const version = 'deepwater-' + digest.digest('hex').slice(0, 12);
+
+/** Each file with its hash, which the worker checks as it installs. './' is index.html. */
+const list = [['./', hashes['./index.html']], ...Object.entries(hashes)];
+const block =
+  '/* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */\n' +
+  'const PRECACHE = {\n' +
+  list.map(([f, hash]) => `  '${f}': '${hash}',`).join('\n') +
+  '\n};\n' +
+  '/* ---- PRECACHE:END ---- */';
 
 const swPath = join(ROOT, 'sw.js');
 const sw = await readFile(swPath, 'utf8');

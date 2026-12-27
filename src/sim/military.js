@@ -12,10 +12,11 @@ import { getItem, bestCraftable, ITEM_LIST } from '../data/items.js';
 import { getRoom } from '../data/rooms.js';
 import { fullName } from './population.js';
 import { effects as researchEffects } from './research.js';
-import { ammoAppetite } from './combat.js';
+import { ammoAppetite, unitPower } from './combat.js';
 import { SQUAD_NAMES } from '../data/names.js';
 import { doctrineMod } from './doctrine.js';
 import { layoutFactor } from './layout.js';
+import { employableCitizens, LIFE } from './jobs.js';
 
 // ------------------------------------------------------------------ gear ---
 
@@ -138,6 +139,32 @@ export function unassignedGear(state, kind) {
 }
 
 /**
+ * Rank by the stat that decides the fight, not by the tier chip.
+ *
+ * This sorted on `tier` and broke ties on `durability`, which was fine while
+ * tier *was* the stats — one number per rung, monotonic. It stopped being
+ * fine the moment two items shared a tier and differed: a freshly looted
+ * Slag Autogun (T4, durability 100) outranked a lightly worn Magnetic Rifle
+ * (T4, durability 90) and got handed to the best soldier in the silo,
+ * costing 81% more ammunition per run for 4% more power and a pierce tier.
+ * The game auto-equipped the trap and the player had no way to stop it.
+ *
+ * Each kind ranks on its own axis, because they do not share one: a weapon
+ * is worth its power, a plate its damage reduction, and a suit the band it
+ * opens — band first and always, since the airlock gate reads the *worst*
+ * suit going out, so a better-wearing suit that cannot reach the ground is
+ * not the better suit.
+ */
+function gearRank(g) {
+  const st = getItem(g.item)?.stats || {};
+  const wear = 0.6 + 0.4 * ((g.durability ?? 100) / BAL.gear.durabilityMax);
+  if (getItem(g.item)?.kind === 'weapon') return (st.power ?? 0) * wear;
+  if (getItem(g.item)?.kind === 'armor') return (st.dr ?? 0) + (st.soak ?? 0) * 0.5;
+  return (st.band ?? 0) * 10 - (st.wear ?? 1);
+}
+const betterGear = (a, b) => gearRank(b) - gearRank(a) || b.durability - a.durability;
+
+/**
  * Give a citizen the best available piece in each slot — including when the
  * slot is already filled with something worse.
  *
@@ -156,29 +183,6 @@ export function equipBest(state, citizenId, claimed = new Set()) {
   const actions = [];
   const c = state.citizens[citizenId];
   if (!c) return actions;
-  // Rank by the stat that decides the fight, not by the tier chip.
-  //
-  // This sorted on `tier` and broke ties on `durability`, which was fine while
-  // tier *was* the stats — one number per rung, monotonic. It stopped being
-  // fine the moment two items shared a tier and differed: a freshly looted
-  // Slag Autogun (T4, durability 100) outranked a lightly worn Magnetic Rifle
-  // (T4, durability 90) and got handed to the best soldier in the silo,
-  // costing 81% more ammunition per run for 4% more power and a pierce tier.
-  // The game auto-equipped the trap and the player had no way to stop it.
-  //
-  // Each kind ranks on its own axis, because they do not share one: a weapon
-  // is worth its power, a plate its damage reduction, and a suit the band it
-  // opens — band first and always, since the airlock gate reads the *worst*
-  // suit going out, so a better-wearing suit that cannot reach the ground is
-  // not the better suit.
-  const rank = (g) => {
-    const st = getItem(g.item)?.stats || {};
-    const wear = 0.6 + 0.4 * ((g.durability ?? 100) / BAL.gear.durabilityMax);
-    if (getItem(g.item)?.kind === 'weapon') return (st.power ?? 0) * wear;
-    if (getItem(g.item)?.kind === 'armor') return (st.dr ?? 0) + (st.soak ?? 0) * 0.5;
-    return (st.band ?? 0) * 10 - (st.wear ?? 1);
-  };
-  const better = (a, b) => rank(b) - rank(a) || b.durability - a.durability;
 
   for (const kind of ['weapon', 'armor', 'suit']) {
     // `claimed` is what earlier citizens in this same batch have already been
@@ -188,7 +192,7 @@ export function equipBest(state, citizenId, claimed = new Set()) {
     // strips all but the last of them bare.
     const pool = unassignedGear(state, kind).filter((g) => !claimed.has(g.id));
     if (!pool.length) continue;
-    pool.sort(better);
+    pool.sort(betterGear);
     const candidate = pool[0];
 
     const wornId = c.gear?.[kind];
@@ -196,12 +200,31 @@ export function equipBest(state, citizenId, claimed = new Set()) {
       const worn = state.military.gear[wornId];
       // Only swap for a strictly better piece. Equal tier and equal wear is
       // a lateral move that would churn the rack every time this is called.
-      if (worn && better(candidate, worn) >= 0) continue;
+      if (worn && betterGear(candidate, worn) >= 0) continue;
     }
     claimed.add(candidate.id);
     actions.push({ type: 'GEAR_ASSIGN', gearId: candidate.id, citizenId, slot: kind });
   }
   return actions;
+}
+
+/**
+ * Spare guns and plate for a fight at the door, to whoever has none of their
+ * own, best fighters first: {[citizenId]: {weapon, armor}}. Nobody is issued
+ * anything; it goes back on the rack afterwards.
+ */
+export function fromTheRack(state, citizenIds) {
+  const loan = {};
+  const people = citizenIds.map((id) => state.citizens[id])
+    .sort((a, b) => (b.skills.combat || 0) - (a.skills.combat || 0) || a.id - b.id);
+  for (const kind of ['weapon', 'armor']) {
+    const spare = unassignedGear(state, kind).sort(betterGear);
+    for (const c of people) {
+      if (!spare.length) break;
+      if (!c.gear?.[kind]) (loan[c.id] ??= {})[kind] = spare.shift().id;
+    }
+  }
+  return loan;
 }
 
 /**
@@ -213,6 +236,27 @@ export function equipGroup(state, citizenIds) {
   const actions = [];
   for (const id of citizenIds) actions.push(...equipBest(state, id, claimed));
   return actions;
+}
+
+/** Hand the rack out until nobody would swap: what one puts down may be what another wants. */
+export function handOut(state, citizenIds) {
+  const out = [];
+  const gear = { ...state.military.gear };
+  const citizens = { ...state.citizens };
+  const at = { ...state, citizens, military: { ...state.military, gear } };
+  for (let round = 0; round < citizenIds.length; round++) {
+    const next = equipGroup(at, citizenIds);
+    if (!next.length) break;
+    out.push(...next);
+    for (const { citizenId, gearId, slot } of next) {
+      const c = citizens[citizenId];
+      const old = c.gear?.[slot];
+      if (gear[old]) gear[old] = { ...gear[old], assignedTo: null };
+      gear[gearId] = { ...gear[gearId], assignedTo: citizenId };
+      citizens[citizenId] = { ...c, gear: { ...c.gear, [slot]: gearId } };
+    }
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- squads ---
@@ -231,6 +275,24 @@ export function formSquad(state, name) {
   const auto = SQUAD_NAMES.find((n) => !used.has(n)) || `Squad ${state.military.nextSquadId}`;
   return [{ type: 'SQUAD_CREATE', name: name || auto }];
 }
+
+/**
+ * Who to put in a squad: the best at it, short of anybody a room the silo lives
+ * off would miss while they are outside.
+ */
+export function volunteers(state, n) {
+  const worth = (c) => unitPower(state, c) * (LIFE.has(state.silo.rooms[c.job?.roomId]?.type) ? BAL.military.missedAtHome : 1);
+  return employableCitizens(state)
+    .filter((c) => c.squadId == null && c.age <= BAL.rivals.volunteerAge[1] && c.health >= BAL.directives.healthyEnough)
+    .sort((a, b) => worth(b) - worth(a) || a.id - b.id)
+    .slice(0, n);
+}
+
+/** Into the squad, and back to the post they have. They leave it when they are called out. */
+export const enlist = (squadId, people) => people.flatMap((c) => [
+  { type: 'SQUAD_MEMBER', squadId, citizenId: c.id },
+  ...(c.job ? [{ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: c.job.roomId }] : []),
+]);
 
 export function squadMembers(state, squadId) {
   const sq = state.military.squads[squadId];

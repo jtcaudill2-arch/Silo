@@ -6,15 +6,82 @@
  * opens it. See sim/decisions.js.
  */
 
+import { BAL } from '../config/balance.js';
 import { el, button, clear, toast } from './dom.js';
 import { open as openDecisions, get, describe, answer } from '../sim/decisions.js';
-import { facePortrait } from '../render/portraits.js';
+import { face } from './face.js';
 import { frameCanvas } from '../render/sprites.js';
 import { fullName } from '../sim/population.js';
+import { describeCost } from '../sim/build.js';
 import { on } from '../core/events.js';
 import * as audio from '../audio/audio.js';
 
+// A question, or a level somebody else is living on: a card that takes the
+// screen and stops the clock. One is up at a time and the rest wait their turn,
+// so the clock runs again when the last of them has gone.
 let showing = null;
+const waiting = [];
+
+/** Open a card by itself, as soon as nothing else has the screen. */
+export function whenFree(game, open) {
+  waiting.push(open);
+  game.loop.hold('card', true);
+  queueMicrotask(() => next(game)); // once the shift that raised it has finished
+}
+
+function next(game) {
+  if (showing) return;
+  if (game.battling) {
+    const again = () => next(game);
+    game.battling.then(again, again);
+    return;
+  }
+  while (!showing && waiting.length) {
+    try {
+      waiting.shift()();
+    } catch (err) {
+      console.error('[card] would not open:', err); // and must not hold up the clock or the next one
+    }
+  }
+  game.loop.hold('card', !!showing);
+}
+
+export const cardUp = () => !!showing;
+
+/** Keep the screen for something that is not a card, until the function returned is called. */
+export function claim(game) {
+  showing = { remove() {} };
+  game.loop.hold('card', true);
+  return () => takeDown(game);
+}
+
+export function putUp(game, root, byItself) {
+  showing = root;
+  game.loop.hold('card', true);
+  document.body.append(root);
+  if (byItself) settle(root);
+}
+
+export function takeDown(game) {
+  showing?.remove();
+  showing = null;
+  // After whatever the answer sets off, which can be a battle.
+  queueMicrotask(() => next(game));
+}
+
+/** A card nobody asked for opens under a thumb already on its way down. That tap is not an answer. */
+function settle(root) {
+  const stop = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+  };
+  root.classList.add('settling');
+  root.addEventListener('click', stop, true);
+  setTimeout(() => {
+    root.classList.remove('settling');
+    root.removeEventListener('click', stop, true);
+  }, BAL.legibility.cardSettleMs);
+}
 
 /** Fill #inbox, keep it current, and open urgent questions as they arrive. */
 export function mountInbox(store, game) {
@@ -23,53 +90,37 @@ export function mountInbox(store, game) {
   const paint = () => {
     clear(host);
     // An attack has its own bar across the top; see ui/rivalsView.js.
-    for (const d of openDecisions(store.state).filter((x) => x.kind !== 'raid_warning').slice(0, 3)) {
-      const q = describe(store.state, d);
-      if (!q) continue;
-      host.append(
-        el(
-          'button.inbox-card',
-          { type: 'button', onclick: () => openDecision(store, game, d.id) },
-          el('span.inbox-title', q.title),
-          el('span.inbox-left', q.daysLeft <= 0 ? 'Last chance' : `${q.daysLeft} day${q.daysLeft === 1 ? '' : 's'} left`)
-        )
-      );
-    }
+    const asked = openDecisions(store.state).filter((x) => x.kind !== 'raid_warning').slice(0, 3)
+      .map((d) => ({ id: d.id, ...describe(store.state, d) })).filter((q) => q.title);
+    const card = (q, title, more = '') => el(
+      `button.inbox-card${more}`,
+      // Whoever was asking may have died since this was drawn.
+      { type: 'button', onclick: () => (get(store.state, q.id) ? openDecision(store, game, q.id) : paint()) },
+      el('span.inbox-title', title),
+      el('span.inbox-left', q.daysLeft <= 0 ? 'Last chance' : `${q.daysLeft} day${q.daysLeft === 1 ? '' : 's'} left`)
+    );
+    host.append(...asked.map((q) => card(q, q.title)));
+    // Down among the rooms they fold into one, and it opens the soonest.
+    const first = asked.slice().sort((x, y) => x.daysLeft - y.daysLeft)[0];
+    if (asked.length > 1) host.append(card(first, `${asked.length} choices`, '.inbox-all'));
   };
   on('action:DECISION_ADD', (a) => {
     paint();
     audio.play('radio');
-    if (a.urgent) queueMicrotask(() => openNext(store, game));
+    const { id } = openDecisions(store.state).at(-1);
+    if (a.urgent) whenFree(game, () => openDecision(store, game, id, true));
   });
   on('action:DECISION_DONE', paint);
   on('day', paint);
   paint();
 }
 
-/** Urgent ones open one after another, never on top of each other or a battle. */
-function openNext(store, game) {
-  if (showing) return;
-  if (game.battling) {
-    game.battling.then(() => openNext(store, game));
-    return;
-  }
-  const newest = openDecisions(store.state).at(-1);
-  if (newest) openDecision(store, game, newest.id);
-}
-
-export function openDecision(store, game, id) {
+export function openDecision(store, game, id, byItself = false) {
   if (showing || !get(store.state, id)) return;
   const q = describe(store.state, get(store.state, id));
-  game.loop.hold('decision', true);
   const art = q.art ? frameCanvas(q.art, 2) : null;
   const root = el('div.decision', { role: 'dialog', 'aria-modal': 'true', 'aria-label': q.title });
-  showing = root;
-
-  const close = () => {
-    root.remove();
-    showing = null;
-    game.loop.hold('decision', false);
-  };
+  const close = () => takeDown(game);
 
   root.append(
     el('div.decision-scrim', { onclick: close }),
@@ -83,11 +134,9 @@ export function openDecision(store, game, id) {
         el('div.decision-text', q.text),
         q.people.length
           ? el('div.decision-people', q.people.map((c) => {
-              const p = facePortrait(c, 32);
-              p.className = 'decision-face';
               const best = Object.entries(c.skills || {}).sort((a, b) => b[1] - a[1])[0];
               const grown = c.age >= 16;
-              return el('div.decision-person', p, el('span', el('b', fullName(c)), el('br'),
+              return el('div.decision-person', face(c, store.state, 'decision-face'), el('span', el('b', fullName(c)), el('br'),
                 `${Math.floor(c.age)}${grown && best ? ` · ${best[0]} ${Math.round(best[1])}` : ''}${c.radiation > 20 ? ` · ${Math.round(c.radiation)} rad` : ''}`));
             }))
           : null
@@ -111,19 +160,15 @@ export function openDecision(store, game, id) {
               },
             },
             el('span.decision-label', o.label),
-            el('span.decision-detail', [costText(o.cost), o.blocked || o.detail].filter(Boolean).join(' · '))
+            el('span.decision-detail', [describeCost(o.cost), o.blocked || o.detail].filter(Boolean).join(' · '))
           )
         ),
         button('Decide later', { class: 'ghost', onclick: close })
       )
     )
   );
-  document.body.append(root);
+  putUp(game, root, byItself);
   root.querySelector('.decision-option')?.focus?.({ preventScroll: true });
-}
-
-function costText(cost) {
-  return Object.entries(cost || {}).map(([k, v]) => `${v} ${k}`).join(', ');
 }
 
 export default { mountInbox, openDecision };

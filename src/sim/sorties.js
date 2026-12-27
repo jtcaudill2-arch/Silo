@@ -15,17 +15,18 @@ import { rollEnemyForce, applyResolution, odds } from './combat.js';
 import { forecast as oddsInWords } from './battle.js';
 import { squadMembers, readySquads, lootGear } from './military.js';
 import { inService } from './economy.js';
+import { dial } from './difficulty.js';
 import { getRoom } from '../data/rooms.js';
 import { hasTreaty, remember, valueOf } from './diplomacy.js';
 import { specialtyResource } from './world.js';
-import { forceOf, partyOf, inReach, callOff, bestSquad } from './rivals.js';
+import { forceOf, partyOf, powerOf, inReach, callOff, bestSquad } from './rivals.js';
 
 const S = BAL.sorties;
 const of = (state) => state.sorties || {};
 
 export const KINDS = {
-  convoy: { name: 'Supply convoy', place: 'near', art: 'prop_crate', who: 'guards', line: 'Loaded, slow, and a day from help.' },
-  outpost: { name: 'Outpost', place: 'approach', art: 'prop_locker', who: 'defenders', line: 'Dug in. Taking it costs them ground.' },
+  convoy: { name: 'Supply convoy', enemy: 'Convoy guards', desc: 'Paid by the trip, and watching the wrong side of the road.', place: 'near', art: 'prop_crate', who: 'guards', line: 'Loaded, slow, and a day from help.' },
+  outpost: { name: 'Outpost', enemy: 'Outpost guards', dugIn: true, desc: 'Behind sandbags they filled themselves, with one way in.', place: 'approach', art: 'prop_locker', who: 'defenders', line: 'Dug in. Taking it costs them ground.' },
   ambush: { name: 'Raiding party', place: 'near', art: 'threat_raider', who: 'raiders', line: 'On the road and looking the other way.' },
   aid: { name: 'Relief force', place: 'approach', art: 'threat_ash_company', who: 'attackers', line: 'They are at your ally\'s door.' },
 };
@@ -60,14 +61,27 @@ function lootFor(rng, kind, silo, force) {
 export function makeTarget(state, silo, kind, rng, extra = {}) {
   const day = state.clock.day;
   const force = forceOf(state, silo, { wealth: false }) * S.force[kind] * rng.float(0.75, 1.3);
-  const party = partyOf(force);
+  const party = matched(state, kind, force, rng);
   return {
     kind, siloId: silo.id, ...party, made: day,
     until: day + rng.int(S.lastDays[0], S.lastDays[1]),
-    loot: lootFor(rng, kind, silo, RAIDERS[party.band].power * party.count),
+    loot: lootFor(rng, kind, silo, powerOf(party)),
     gear: kind === 'ambush' ? Math.max(1, Math.round(party.count / 3)) : 0,
     ...extra,
   };
+}
+
+/** The same party, or a bigger one if your best squad would walk over it. */
+function matched(state, kind, force, rng) {
+  const M = S.match;
+  const [least, most] = M[kind];
+  const kinder = 1 + M.early * Math.pow(M.falls, state.clock.day);
+  const want = (rng.float(least, most) * kinder) / dial(state, 'raid');
+  const party = partyOf(force);
+  const squads = state.military.squadIds.filter((id) => squadMembers(state, id).length >= BAL.military.squadMin);
+  if (!squads.length) return party;
+  const ratio = chances(state, { kind, ...party }, bestSquad(state, squads))?.ratio ?? 0;
+  return ratio <= want ? party : partyOf(force * Math.pow(ratio / want, M.answer));
 }
 
 /** The attack on its way to you, met on the road instead of at the door. */
@@ -76,7 +90,7 @@ export function strikeTarget(state, attack) {
   const rng = streamFor(state.meta.seed, 'strike', attack.siloId, attack.day);
   return {
     ...makeTarget(state, silo, 'ambush', rng), id: `strike${attack.day}`, strike: true,
-    band: attack.band, count: attack.count, strength: attack.strength,
+    band: attack.band, count: attack.count, strength: attack.strength, arms: attack.arms,
   };
 }
 
@@ -127,7 +141,7 @@ export function targets(state) {
   const day = state.clock.day;
   return (of(state).targets || [])
     .filter((t) => day < t.until && state.world.silos[t.siloId] && fairGame(state, state.world.silos[t.siloId]))
-    .sort((a, b) => RAIDERS[a.band].power * a.count - RAIDERS[b.band].power * b.count);
+    .sort((a, b) => powerOf(a) - powerOf(b));
 }
 
 // --------------------------------------------------------------- sending ---
@@ -158,8 +172,9 @@ export function canSend(state, squadId = null) {
 }
 
 function enemyOf(state, target, exact = true) {
-  const def = RAIDERS[target.band];
-  if (!exact) return { id: def.id, def, count: target.count, power: def.power * target.count, human: true };
+  const { enemy, desc, dugIn } = KINDS[target.kind];
+  const def = { ...RAIDERS[target.band], ...(enemy ? { name: enemy, desc, dugIn } : {}), power: RAIDERS[target.band].power * (target.arms ?? 1) };
+  if (!exact) return { id: def.id, def, count: target.count, power: powerOf(target), human: true };
   return rollEnemyForce(streamFor(state.meta.seed, 'sortie', target.id), { ...def, count: [target.count, target.count] });
 }
 
@@ -169,7 +184,7 @@ export function chances(state, target, squadId) {
   if (!ids.length) return null;
   const enemy = enemyOf(state, target, false);
   const ratio = odds(state, ids, enemy, { ambush: S.ambush[target.kind], leaderId: state.military.squads[squadId]?.leaderId ?? ids[0] });
-  return { ratio, ...oddsInWords(ratio, ids.length, null, enemy) };
+  return { ratio, ...oddsInWords(ratio, ids.length, null, enemy, true) };
 }
 
 /** The dose each of them brings home, as a range. */
@@ -215,12 +230,11 @@ export function nextFight(state) {
     kind: 'sortie',
     memberIds,
     enemy: enemyOf(state, order),
-    opts: { ambush: S.ambush[order.kind], leaderId: memberIds.includes(sq.leaderId) ? sq.leaderId : memberIds[0], day: order.day },
+    opts: { ambush: S.ambush[order.kind], leaderId: memberIds.includes(sq.leaderId) ? sq.leaderId : memberIds[0], day: order.day, away: true },
     intro: `${whose(silo, order)}. ${KINDS[order.kind].line}`.replace(/^./, (c) => c.toUpperCase()),
     place: KINDS[order.kind].place,
     squad: sq.name,
     order,
-    spoils: (res) => haul(order, res).text,
   };
 }
 

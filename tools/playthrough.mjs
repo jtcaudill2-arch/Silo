@@ -26,6 +26,7 @@
  * Usage: node tools/playthrough.mjs [rounds]      (default 30, four days each)
  */
 
+import { takeTheDesk } from '../test/opening.mjs';
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
@@ -33,10 +34,11 @@ import { join } from 'node:path';
 import { browserPath } from './chromium.mjs';
 
 import { fileURLToPath } from 'node:url';
+import { freePort } from './port.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const SHOTS = join(ROOT, '.shots');
-const PORT = 8207;
+const PORT = await freePort();
 const ROUNDS = Number(process.argv[2] || 30);
 await mkdir(SHOTS, { recursive: true });
 
@@ -67,11 +69,7 @@ await page.waitForSelector('#title-primary:not([disabled])', { timeout: 20000 })
 await page.click('#title-primary');
 await page.waitForSelector('#title', { state: 'detached', timeout: 10000 });
 await page.waitForFunction(() => !document.getElementById('boot'), { timeout: 15000 });
-await page.waitForSelector('.report.briefing', { timeout: 8000 });
-const dots = await page.$$eval('.briefing-dots i', (n) => n.length);
-for (let i = 1; i < dots; i++) await page.click('.report-foot .btn.primary');
-await page.click('.report-foot .btn.primary');
-await page.waitForSelector('.report.briefing', { state: 'detached', timeout: 5000 });
+await takeTheDesk(page);
 await shot('10-first-morning');
 
 // The coach asks for a floor tap. Give it one, then take whatever exit it offers.

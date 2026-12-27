@@ -81,7 +81,7 @@ export function openCitizen(store, citizenId, opts = {}) {
       const skill = def.staff?.skill;
       body.appendChild(
         row({
-          title: `${def.name}, floor ${room.floor}`,
+          title: `${def.name}, level ${room.floor}`,
           sub: `${humanise(skill || '')} ${Math.round(c.skills[skill] || 0)}. Works at ${pct(workFactor(c, skill))}.`,
           onclick: opts.onOpenRoom || opts.shell?.onOpenRoom ? () => goToRoom(room.id) : undefined,
         })
@@ -150,7 +150,7 @@ export function openCitizen(store, citizenId, opts = {}) {
       },
       el(
         'div.post-main',
-        el('div.post-name', `${p.name}, floor ${p.floor}`),
+        el('div.post-name', `${p.name}, level ${p.floor}`),
         el(
           'div.post-sub',
           `${humanise(p.skill)} ${p.level}. `,
@@ -256,7 +256,7 @@ export function openCitizen(store, citizenId, opts = {}) {
     } else {
       for (const h of [...c.history].reverse()) {
         body.appendChild(
-          el('div.hist-line', el('span.hist-day.mono', `Y${Math.floor(h.day / 12)}D${h.day % 12}`), el('span', h.text))
+          el('div.hist-line', el('span.hist-day.mono', `Day ${h.day}`), el('span', h.text))
         );
       }
     }
@@ -363,6 +363,7 @@ function originLabel(origin) {
     case 'arrival': return 'came to the door';
     case 'survivor': return 'wasteland survivor';
     case 'refugee': return 'refugee';
+    case 'sleeper': return 'woken here';
     case 'defector': return 'defector';
     case 'trade': return 'traded for';
     default: return origin;

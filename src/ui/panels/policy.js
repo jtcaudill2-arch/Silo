@@ -7,7 +7,8 @@
 
 import { BAL } from '../../config/balance.js';
 import { POLICY_LIST } from '../../data/policies.js';
-import { policyCapacity, canTogglePolicy, deliverVerdict, canCharge, prisonerActions } from '../../sim/order.js';
+import { policyCapacity, canTogglePolicy, deliverVerdict, canCharge, prisonerActions, canFeast, feast, unrestCause } from '../../sim/order.js';
+import { describeCost } from '../../sim/build.js';
 import { lockReason } from '../../sim/unlocks.js';
 import { fullName, isDissident } from '../../sim/population.js';
 import { face } from '../face.js';
@@ -63,6 +64,23 @@ export const policyPanel = {
         )
       );
     }
+
+    if (order < BAL.order.warnBelow) body.appendChild(el('div.note.warn', unrestCause(state)));
+
+    const table = canFeast(state);
+    const F = BAL.order.feast;
+    body.appendChild(row({
+      title: 'Hold a feast',
+      sub: table.ok ? `Order up ${F.order}, and everybody in a better mood. Costs ${describeCost(table.cost)}.` : table.reason,
+      value: button('Hold it', {
+        class: 'sm', disabled: !table.ok,
+        onclick: () => {
+          shell.store.dispatchAll(feast(shell.store.state));
+          toast('The canteen is open all night.', 'good');
+          shell.renderPanel(true);
+        },
+      }),
+    }));
 
     // ---- investigations awaiting a verdict --------------------------------
     const open = (state.order.investigations || []).filter((i) => !i.verdict);

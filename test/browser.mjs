@@ -13,6 +13,7 @@
  * Usage: node test/browser.mjs [--headed] [--shots]
  */
 
+import { takeTheDesk } from './opening.mjs';
 import { chromium } from 'playwright';
 import { browserPath } from '../tools/chromium.mjs';
 import { spawn } from 'node:child_process';
@@ -20,9 +21,10 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BAL } from '../src/config/balance.js';
+import { freePort } from '../tools/port.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const PORT = Number(process.env.PORT || 8137);
+const PORT = Number(process.env.PORT || await freePort());
 const BASE = `http://localhost:${PORT}/`;
 const EXEC = browserPath();
 const SHOTS = process.argv.includes('--shots');
@@ -117,34 +119,20 @@ try {
   if (errors.length) fail(`console errors on boot:\n      ${errors.join('\n      ')}`);
   else ok('no console errors on boot');
 
-  // ---- 1b. the handover -----------------------------------------------------
-  // A new silo opens on the previous mayor's note with the clock stopped.
-  await page.waitForSelector('.report.briefing', { timeout: 8000 });
-  const brief = await page.evaluate(() => ({
-    heading: document.querySelector('.briefing .report-title')?.textContent || '',
-    paras: document.querySelectorAll('.briefing-para').length,
-    dots: document.querySelectorAll('.briefing-dots i').length,
-    speed: window.DEEPWATER.store.state.settings.speed,
-    backDisabled: document.querySelector('.report-foot .btn.ghost:nth-of-type(2)')?.disabled,
-  }));
-  if (!brief.heading || !brief.paras) fail('the handover note showed no text');
-  else if (brief.speed !== 0) fail(`the handover did not stop the clock (speed ${brief.speed})`);
-  else ok(`handover opens paused: "${brief.heading}", ${brief.dots} sections`);
-
-  // Paging forward reaches the last section, whose button takes the desk.
-  for (let i = 1; i < brief.dots; i++) await page.click('.report-foot .btn.primary');
-  const lastLabel = await page.$eval('.report-foot .btn.primary', (b) => b.textContent);
-  if (lastLabel !== 'Take the desk') fail(`last handover button reads "${lastLabel}"`);
-  else ok('handover pages through to "Take the desk"');
-  await page.click('.report-foot .btn.primary');
-  await page.waitForSelector('.report.briefing', { state: 'detached', timeout: 4000 });
-  const afterBrief = await page.evaluate(() => ({
+  // ---- 1b. the opening ------------------------------------------------------
+  // A new silo opens dark, with the clock stopped and one switch to throw.
+  const cold = await takeTheDesk(page);
+  if (cold.lines.length !== 3 || !cold.dark) fail(`the silo opens on ${cold.lines.length} lines, dark: ${cold.dark}`);
+  else if (cold.speed !== 0 || cold.cycle !== 0) fail(`the opening did not stop the clock (speed ${cold.speed}, shift ${cold.cycle})`);
+  else ok(`opens in the dark with the clock stopped: "${cold.button}", then "${cold.heading}"`);
+  const desk = await page.evaluate(() => ({
     seen: window.DEEPWATER.store.state.flags.tutorialSeen,
     speed: window.DEEPWATER.store.state.settings.speed,
+    bar: getComputedStyle(document.getElementById('directive')).visibility,
   }));
-  if (!afterBrief.seen) fail('finishing the handover did not set tutorialSeen');
-  else if (afterBrief.speed !== 1) fail(`the silo did not resume after the handover (speed ${afterBrief.speed})`);
-  else ok('handover dismisses, marks itself seen, and resumes at 1×');
+  if (!desk.seen) fail('the opening did not set tutorialSeen');
+  else if (desk.speed !== 1 || desk.bar !== 'visible') fail(`the silo did not start after the opening (speed ${desk.speed}, bar ${desk.bar})`);
+  else ok('the lights come on, and it runs at 1×');
 
   // The guide has the standing order until it is done or skipped. Driving it is
   // test/goals.mjs; here it is skipped.
@@ -317,6 +305,10 @@ try {
 
   // Filters must actually filter.
   const filtered = await page.evaluate(() => {
+    // Somebody has to be idle for there to be a list, and in some silos nobody is.
+    const { store } = window.DEEPWATER;
+    const busy = store.state.citizenIds.map((id) => store.state.citizens[id]).find((c) => c.job && c.squadId == null);
+    if (busy) store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: busy.id, roomId: null });
     const chips = [...document.querySelectorAll('.chip-row .chip')];
     const idle = chips.find((c) => c.textContent === 'Idle');
     idle.click();
@@ -343,7 +335,7 @@ try {
     buttons: [...document.querySelectorAll('.city-level button')].map((b) => b.textContent),
   }));
   if (next.bays !== BAL.silo.slotsPerFloor || !next.rooms) fail(`the next level shows ${next.bays} bays and "${next.rooms}"`);
-  else if (next.buttons.length !== 1 || !/Open floor \d+.*scrap/.test(next.buttons[0])) fail(`the next level offers ${JSON.stringify(next.buttons)}, not one button with a price`);
+  else if (next.buttons.length !== 1 || !/Open level \d+.*scrap/.test(next.buttons[0])) fail(`the next level offers ${JSON.stringify(next.buttons)}, not one button with a price`);
   else ok(`Levels leads with the next seal: ${next.title}, ${next.rooms}, "${next.buttons[0]}"`);
   if (SHOTS) await page.screenshot({ path: join(SHOT_DIR, 'levels.png') });
   await page.click('.panel-close');
@@ -498,6 +490,7 @@ try {
   // It used to close the panel and strand the dialog on top of it, which left
   // a keyboard user with no way to dismiss a citizen card at all.
   await page.click('.nav-btn[data-panel="population"]');
+  await page.click('.roster-controls .chip:text-is("All")').catch(() => page.click('text="All"'));
   await page.waitForSelector('.roster-row', { timeout: 4000 });
   await page.click('.roster-row');
   await page.waitForSelector('.modal', { timeout: 4000 });
@@ -561,11 +554,45 @@ try {
   else ok(`crisis takes the screen and pauses: "${crisis.headline}", ${crisis.options} ways out`);
   await page.click('.decision-option');
 
+  // Two in the same shift. A card that opens by itself takes no notice of a
+  // thumb already on its way down, the second waits for the first, and the
+  // clock waits for both.
+  await page.waitForTimeout(100);
+  const pair = await page.evaluate(async (settle) => {
+    const { store, game } = window.DEEPWATER;
+    const { raise } = await import('/src/sim/decisions.js');
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const look = () => ({
+      cards: document.querySelectorAll('.decision').length,
+      title: document.querySelector('.decision-title')?.textContent,
+      asked: store.state.decisions.open.filter((d) => /tithe|blight/.test(d.kind)).length,
+      held: game.loop.held,
+    });
+    const tap = () => document.querySelector('.decision-option:not([disabled])').click();
+    const seen = [];
+    store.dispatchAll([...raise(store.state, 'crisis_first_blight', { food: 40 }), ...raise(store.state, 'tithe')]);
+    await wait(30);
+    tap();
+    seen.push(look());
+    for (let i = 0; i < 2; i++) {
+      await wait(settle + 200);
+      tap();
+      await wait(30);
+      seen.push(look());
+    }
+    return seen;
+  }, BAL.legibility.cardSettleMs);
+  const [early, one, both] = pair;
+  if (early.cards !== 1 || early.asked !== 2) fail(`a tap as the card opened answered it: ${JSON.stringify(early)}`);
+  else if (one.cards !== 1 || one.asked !== 1 || one.title === early.title || !one.held) fail(`the second question did not wait for the first: ${JSON.stringify(one)}`);
+  else if (both.cards || both.asked || both.held) fail(`the clock did not start again after the last question: ${JSON.stringify(both)}`);
+  else ok('two urgent questions come one at a time, ignore a tap too soon, and hold the clock until the last');
+
   // ---- 7. tapping a room opens the room panel -----------------------------
   const roomPoint = await page.evaluate(() => {
     const { renderer, store } = window.DEEPWATER;
     const room = Object.values(store.state.silo.rooms)[0];
-    renderer.focusFloor(room.floor, true);
+    renderer.focusRoom(room, true);
     renderer.render(16);
     const rect = renderer.canvas.getBoundingClientRect();
     // Convert the room's world position back to client coords.
@@ -829,23 +856,22 @@ try {
 
     // And there is a way to get closer. A citizen is twelve pixels tall on a
     // phone; without this every frame of baked art is too small to look at.
-    const zoom = await page.evaluate(() => {
+    const zoom = await page.evaluate(async () => {
       const r = window.DEEPWATER.renderer;
+      const go = document.getElementById('btn-view');
+      const settle = async () => { while (r.glide) await new Promise((f) => requestAnimationFrame(f)); return r.scale; };
       const before = r.scale;
-      document.getElementById('zoom-in')?.click();
-      const after = r.scale;
-      document.getElementById('zoom-out')?.click();
-      return { before, after, back: r.scale, hasButtons: !!document.getElementById('zoom-in') };
+      const close = r.isClose;
+      go?.click();
+      const after = await settle();
+      go?.click();
+      return { before, close, after, back: await settle(), whole: r.fitScale, button: !!go };
     });
-    if (!zoom.hasButtons) {
-      fail('there is no zoom control on the cross-section');
-    } else if (!(zoom.after > zoom.before)) {
-      fail(`zooming in left the scale at ${zoom.after} from ${zoom.before}`);
-    } else if (Math.abs(zoom.back - zoom.before) > 0.001) {
-      fail(`zooming in and out again left the scale at ${zoom.back}, not back at ${zoom.before}`);
-    } else {
-      ok(`the cross-section zooms: ${zoom.before.toFixed(2)} to ${zoom.after.toFixed(2)} and back`);
-    }
+    if (!zoom.button) fail('there is no view button on the cross-section');
+    else if (!zoom.close) fail(`a silo opens standing back, at ${zoom.before}`);
+    else if (!(zoom.after < zoom.before)) fail(`stepping back left the scale at ${zoom.after} from ${zoom.before}`);
+    else if (Math.abs(zoom.back - zoom.before) > 0.001) fail(`stepping back and in again left the scale at ${zoom.back}, not ${zoom.before}`);
+    else ok(`one button steps back and in: ${zoom.before.toFixed(2)} to ${zoom.after.toFixed(2)} and back`);
     }
   }
 
@@ -886,7 +912,8 @@ try {
     const s = store.state;
     return { pop: s.citizenIds.length, cycle: s.clock.cycle, rooms: Object.keys(s.silo.rooms).length };
   });
-  if (offlineSnap.pop !== BAL.citizens.startPopulation || offlineSnap.cycle < 5) {
+  // One silo in twelve loses somebody to old age by the fourth day.
+  if (offlineSnap.pop < BAL.citizens.startPopulation - 2 || offlineSnap.cycle < 5) {
     fail(`offline boot degraded: ${JSON.stringify(offlineSnap)}`);
   } else {
     ok(`loads and plays with the network disabled (${offlineSnap.cycle} cycles run offline)`);

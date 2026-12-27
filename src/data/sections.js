@@ -149,6 +149,22 @@ const NEAR = {
   10: [{ type: 'hydroponics', width: 3 }, { type: 'generator_hall', width: 2 }],
 };
 
+/**
+ * Who is asleep behind the first seals. The three on floor 4 are the crew for
+ * its hall, and further down there is somebody every two or three levels: the
+ * silo runs out of hands before it runs out of rooms, and they are the way on.
+ */
+const NEAR_SLEEPERS = { 4: 3, 6: 2, 8: 4, 10: 3, 12: 4, 14: 3, 17: 4 };
+
+/** How many people are asleep on floor `n` when its seal is cut. */
+export function sleepersOn(n) {
+  if (OPENING[n] || n > BAL.silo.totalFloors) return 0;
+  if (NEAR[n] || NEAR_SLEEPERS[n]) return NEAR_SLEEPERS[n] || 0;
+  const S = BAL.sleepers;
+  if (hash(n, 97) % 100 >= S.percent) return 0;
+  return S.count[0] + (hash(n, 98) % (S.count[1] - S.count[0] + 1));
+}
+
 /** Is this one of the levels the silo starts alive on? */
 export function isOpeningLevel(n) {
   return Object.prototype.hasOwnProperty.call(OPENING, n);
@@ -238,4 +254,4 @@ export function manifestFor(n) {
   return out;
 }
 
-export default { sectionFor, suitsSection, maxWidthOn, manifestFor, isOpeningLevel, SECTION_NAMES };
+export default { sectionFor, suitsSection, maxWidthOn, manifestFor, sleepersOn, isOpeningLevel, SECTION_NAMES };

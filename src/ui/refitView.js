@@ -7,7 +7,8 @@
 
 import { BAL } from '../config/balance.js';
 import { refit, refitPlan, siteAt } from '../sim/build.js';
-import { fittingWidth, refitOptions } from '../sim/forecast.js';
+import { inService } from '../sim/economy.js';
+import { fittingWidth, onlyOne, refitOptions } from '../sim/forecast.js';
 import { el, button, toast } from './dom.js';
 import { art, bays, changeLines, costText, floorStrip, liveModal, name, neighbourLines, people, powerLine, shifts, useOf } from './cityParts.js';
 
@@ -23,7 +24,7 @@ export function openRefit(store, target, shell, done, type) {
   let all = false;
 
   return liveModal({
-    title: `Floor ${first.floor}`,
+    title: `Level ${first.floor}`,
     cls: 'city-sheet',
     paint: (sheet) => {
       const state = store.state;
@@ -31,6 +32,8 @@ export function openRefit(store, target, shell, done, type) {
       if (!site) return null;
       const open = options.filter((o) => !o.locked);
       const chosen = options.find((o) => o.def.id === picked) || (blocked ? null : open[0]) || null;
+      // The clock runs behind this sheet. What it opened on stays chosen.
+      picked ??= chosen?.def.id ?? null;
       const short = open.slice(0, BAL.city.shortlist);
       const list = all ? options : !chosen || short.includes(chosen) ? short : [chosen, ...short];
 
@@ -39,14 +42,15 @@ export function openRefit(store, target, shell, done, type) {
           mark: site,
           ghost: chosen && { ...chosen.room, links: linksOf(chosen) },
         }),
-        el('div.city-lead', site.room
-          ? `Rip out the ${name(site.room)} and put another room here.`
-          : `${bays(site.width)} standing empty. Choose what goes here.`,
-        keepLine(chosen)),
+        el('div.city-lead', leadText(site, chosen)),
         blocked ? el('div.city-warn', blocked) : null,
         site.width > 1 ? widthPicker(site, width, (n) => { width = n; sheet.redraw(); }) : null,
         el('div.city-list', { role: 'radiogroup', 'aria-label': 'Rooms' },
-          list.map((o) => optionRow(o, o === chosen, () => { picked = o.def.id; sheet.redraw(); }))),
+          list.map((o) => optionRow(o, o === chosen, () => {
+            picked = o.def.id;
+            sheet.redraw();
+            sheet.node.querySelector('.city-option.on')?.scrollIntoView({ block: 'nearest' });
+          }))),
         options.length > list.length || all
           ? button(all ? 'Fewer rooms' : `All rooms (${options.length})`, {
             class: 'wide city-all', onclick: () => { all = !all; sheet.redraw(); },
@@ -56,6 +60,7 @@ export function openRefit(store, target, shell, done, type) {
 
       const ok = chosen?.plan.ok;
       const foot = [
+        lastLine(state, site, chosen),
         button('Back', { class: 'ghost', onclick: () => sheet.close() }),
         el('button.btn.primary.city-go', {
           type: 'button',
@@ -75,17 +80,28 @@ export function openRefit(store, target, shell, done, type) {
           },
         },
         el('span.city-go-main', chosen ? `Build ${chosen.def.name}` : 'Choose a room'),
-        ' ', el('span.city-go-sub', !chosen ? '' : ok ? costText(chosen.plan.net) : chosen.plan.reason)),
+        ' ', el('span.city-go-sub', !chosen ? '' : ok ? `${costText(chosen.plan.net)} · ${shifts(chosen.plan.shifts)}` : chosen.plan.reason)),
       ];
-      return { body, foot, title: `${site.room ? 'Refit' : 'Build'} · Floor ${site.floor}` };
+      return { body, foot, title: `${site.room ? 'Refit' : 'Build'} · Level ${site.floor}` };
     },
   });
 }
 
-function keepLine(o) {
+/** What goes, and what is lost whichever room is chosen. */
+function leadText(site, o) {
+  const old = site.room;
+  if (!old) return `${bays(site.width)} standing empty. Choose what goes here.`;
   const n = o?.plan.keep?.width;
-  if (!n) return '';
-  return n === 1 ? ' The other bay stays as it is.' : ` The other ${n} bays stay as they are.`;
+  let then = '';
+  if (n) then = ` The other ${n === 1 ? 'bay stays as it is.' : `${n} bays stay as they are.`}`;
+  else if (inService(old)) then = ` It stops now${old.level > 1 ? `, and its rank ${old.level} is lost` : ''}.`;
+  return `Rip out the ${name(old)} and put another room here.${then}`;
+}
+
+/** The last of its kind is the one loss no number shows. */
+function lastLine(state, site, o) {
+  const why = !o?.plan.keep && onlyOne(state, site.room);
+  return why ? el('div.city-warn', why) : null;
 }
 
 /** The walls the new room would mark, in the strip's terms. */
@@ -113,7 +129,7 @@ function optionRow(o, on, pick) {
   const { plan, def } = o;
   const use = useOf(def.id);
   // A room with a number leads with it. One without says what it is for.
-  const numbers = o.changes.filter((c) => !use || c.weight > 2);
+  const numbers = o.changes.filter((c) => !use || c.weight > 2 || c.must);
   return el(
     'button.city-option' + (on ? '.on' : '') + (o.locked ? '.locked' : ''),
     { type: 'button', role: 'radio', 'aria-checked': String(on), onclick: pick },
@@ -144,9 +160,13 @@ function crewLine(o) {
 }
 
 function priceLines(plan) {
-  return Object.entries(plan.net)
-    .filter(([, v]) => v)
-    .map(([k, v]) => el('span', v > 0 ? `${v} ${k}` : `+${-v} ${k}`));
+  const line = ([k, v]) => el('span', `${Math.abs(v)} ${k}`);
+  const all = Object.entries(plan.net);
+  const back = all.filter(([, v]) => v < 0);
+  return [
+    ...all.filter(([, v]) => v > 0).map(line),
+    back.length ? el('span.city-back', el('small', 'Gives back'), back.map(line)) : null,
+  ];
 }
 
 export default openRefit;

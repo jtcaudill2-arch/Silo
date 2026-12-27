@@ -3,18 +3,21 @@
  *
  * Crises come round on a fixed day of the campaign, not on dice (spec §16):
  * pacing that depends on chance is not pacing. Between them, most days bring
- * one small question from the deck in data/incidents.js. All of it is asked
- * through sim/decisions.js and lapses if nobody answers.
+ * one small question from the deck in data/incidents.js and data/callers.js.
+ * All of it is asked through sim/decisions.js and lapses if nobody answers.
  */
 
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { CRISIS_LIST, CRISES, FLAVOUR, ENDINGS, LATER } from '../data/events.js';
 import { INCIDENT_LIST } from '../data/incidents.js';
+import { CALLERS, CALLER_LIST, canAsk } from '../data/callers.js';
 import { raise, open } from './decisions.js';
 import { questionsDue } from './expedition.js';
+import { mayCome } from './rivals.js';
 
 const I = BAL.incidents;
+const DECK = [...INCIDENT_LIST, ...CALLER_LIST.filter((c) => !c.follow)];
 
 /** Crises whose time has come and which haven't fired yet. */
 export function dueCrises(state) {
@@ -61,6 +64,11 @@ function deliverLater(state) {
   const keep = [];
   let changed = false;
   for (const item of state.incidents?.later || []) {
+    // Fallen, taken, or bound by a promise since: there is nobody left to come.
+    if (item.what === 'raid' && item.day <= state.clock.day && !mayCome(state, state.world.silos[item.data.siloId])) {
+      changed = true;
+      continue;
+    }
     const out = item.day <= state.clock.day
       ? LATER[item.what]?.(state, item.data, streamFor(state.meta.seed, 'later', item.what, item.day)) ?? null
       : null;
@@ -80,12 +88,20 @@ export function incidentPool(state) {
   const day = state.clock.day;
   const last = state.incidents?.last || {};
   const out = [];
-  for (const incident of INCIDENT_LIST) {
-    if (last[incident.id] !== undefined && day - last[incident.id] < I.repeatAfter) continue;
+  for (const incident of DECK) {
+    const seen = last[incident.id];
+    if (seen !== undefined && (incident.once || day - seen < (incident.gap ?? I.repeatAfter))) continue;
     const data = incident.setup(state, streamFor(state.meta.seed, 'incident-setup', incident.id, day));
     if (data) out.push({ incident, data });
   }
   return out;
+}
+
+/** Somebody coming back about an earlier answer: they take the day's place, not an extra one. */
+function followUp(state) {
+  const later = (state.incidents?.later || []).find((x) =>
+    x.what === 'caller' && x.day <= state.clock.day && canAsk(state, x.data.id, x.data));
+  return later ? { incident: CALLERS[later.data.id], data: later.data, later } : null;
 }
 
 function rollIncident(state) {
@@ -94,10 +110,10 @@ function rollIncident(state) {
   if (day < I.firstDay || open(state).filter((d) => d.until > day).length >= I.maxOpen) return [];
   const rng = streamFor(state.meta.seed, 'incident', day);
   if (!rng.chance(I.chancePerDay)) return [];
-  const pick = rng.weighted(incidentPool(state), (x) => x.incident.weight);
+  const pick = followUp(state) || rng.weighted(incidentPool(state), (x) => x.incident.weight);
   if (!pick) return [];
   const asked = raise(state, `incident_${pick.incident.id}`, pick.data);
-  return asked.length ? [{ type: 'INCIDENT_SEEN', id: pick.incident.id }, ...asked] : [];
+  return asked.length ? [{ type: 'INCIDENT_SEEN', id: pick.incident.id, later: pick.later }, ...asked] : [];
 }
 
 function rollFlavour(state) {
@@ -117,9 +133,11 @@ function rollFlavour(state) {
 // ---------------------------------------------------------------- endings ---
 
 export function checkEndings(state) {
-  if (state.meta.ending || state.meta.gameOver) return [];
+  if (state.meta.gameOver) return [];
+  // Two final pages in two minutes is one too many.
+  if (state.clock.day - (state.flags.endingDay ?? -Infinity) < BAL.endings.apartDays) return [];
   for (const ending of ENDINGS) {
-    if (!ending.check(state)) continue;
+    if (state.meta.endings?.includes(ending.id) || !ending.check(state)) continue;
     return [
       {
         type: 'GAME_OVER',
@@ -132,38 +150,33 @@ export function checkEndings(state) {
   return [];
 }
 
-/** Progress toward each ending, for the log panel. Never a spoiler. */
+/** How far along each road is, and what is left to do on it. */
 export function endingProgress(state) {
+  const E = BAL.endings;
   const allies = Object.values(state.world.silos).filter((x) =>
     (x.treaties || []).some((t) => t.kind === 'alliance')
   ).length;
-  const hasRecord = state.research.completed.includes('origin_record');
-
+  const held = state.world.satellites.length;
+  const registry = state.world.silos[E.registry];
+  const trust = Math.max(0, Math.round(registry?.reputation ?? 0));
+  const record = { text: 'Read the Origin Record', done: state.research.completed.includes('origin_record') };
+  const road = (id, name, ...steps) => ({
+    id, name, reached: !!state.meta.endings?.includes(id) || state.meta.ending === id,
+    steps, progress: steps.reduce((n, s) => n + (s.done ? 1 : s.share || 0), 0) / steps.length,
+  });
   return [
-    {
-      id: 'compact',
-      name: 'The Compact',
-      detail: `${allies}/${BAL.endings.compactAlliesRequired} alliances, the Registry's trust, and the Origin Record.`,
-      progress: Math.min(1, allies / BAL.endings.compactAlliesRequired) * (hasRecord ? 1 : 0.6),
-    },
-    {
-      id: 'dominion',
-      name: 'Dominion',
-      detail: `${state.world.satellites.length}/${BAL.endings.dominionSilosRequired} silos held, and the Record taken.`,
-      progress:
-        Math.min(1, state.world.satellites.length / BAL.endings.dominionSilosRequired) *
-        (hasRecord ? 1 : 0.6),
-    },
-    {
-      id: 'surface',
-      name: 'Surface',
-      detail: 'Tier-four suits, the Origin Record, and somebody standing in the Scar.',
-      progress:
-        ((state.research.completed.includes('env_suit_4') ? 1 : 0) +
-          (hasRecord ? 1 : 0) +
-          ((state.map.discovered || []).includes('scar') ? 1 : 0)) /
-        3,
-    },
+    road('compact', 'The Compact',
+      { text: `Alliances: ${Math.min(allies, E.compactAlliesRequired)} of ${E.compactAlliesRequired}`, done: allies >= E.compactAlliesRequired, share: allies / E.compactAlliesRequired },
+      registry?.status === 'collapsed' ? { text: 'The Registry has fallen, and this road with it', done: false }
+        : { text: `Standing with ${registry?.name || 'the Registry'}: ${trust}, needs more than ${E.registryTrust}`, done: trust > E.registryTrust, share: Math.min(0.99, trust / E.registryTrust) },
+      record),
+    road('dominion', 'Dominion',
+      { text: `Silos held: ${Math.min(held, E.dominionSilosRequired)} of ${E.dominionSilosRequired}`, done: held >= E.dominionSilosRequired, share: held / E.dominionSilosRequired },
+      record),
+    road('surface', 'Surface',
+      { text: 'Research Env-Suit IV', done: state.research.completed.includes('env_suit_4') },
+      { text: 'Stand in the Scar', done: (state.map.discovered || []).includes('scar') },
+      record),
   ];
 }
 

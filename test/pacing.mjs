@@ -171,7 +171,7 @@ for (const c of CRISIS_LIST) {
 console.log('');
 console.log('  endings');
 for (const e of endingProgress(s)) {
-  console.log(`  ${e.name.padEnd(14)} ${String(Math.round(e.progress * 100) + '%').padStart(5)}  ${e.detail}`);
+  console.log(`  ${e.name.padEnd(14)} ${String(Math.round(e.progress * 100) + '%').padStart(5)}  ${e.steps.map((s) => `${s.done ? '✓' : '○'} ${s.text}`).join(', ')}`);
 }
 
 // ------------------------------------------------------------------ checks --

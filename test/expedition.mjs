@@ -24,6 +24,8 @@ import { craft, formSquad, equipBest, readiness } from '../src/sim/military.js';
 import { launch, canLaunch, resolveExpedition, riskPreview, airlockCapacity } from '../src/sim/expedition.js';
 import { resolve as resolveCombat, rollEnemyForce } from '../src/sim/combat.js';
 import { getEnemy, RAIDERS, MUTANTS } from '../src/data/encounters.js';
+import { canTrace, partsWanted, trace } from '../src/sim/research.js';
+import { RESEARCH_LIST } from '../src/data/research.js';
 import { streamFor } from '../src/core/rng.js';
 import { fullName } from '../src/sim/population.js';
 import { BAL } from '../src/config/balance.js';
@@ -389,6 +391,73 @@ function store2Launch(run, band) {
   if (store.unknownActionTypes.size) {
     fail(`actions with no reducer: ${[...store.unknownActionTypes].join(', ')}`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// What the next suits are made of does turn up
+// ---------------------------------------------------------------------------
+{
+  const { store, squadId } = expeditionarySilo();
+  const s = store.state;
+  const roster = [...s.military.squads[squadId].members];
+  for (const [aid, { from, every }] of Object.entries(BAL.expedition.sure)) {
+    const band = BAL.expedition.bands.find((b) => b.rewardTier === from).key;
+    let dry = 0;
+    let worst = 0;
+    s.expeditions.dry = {};
+    for (let id = 1; id <= 40; id++) {
+      const out = resolveExpedition(s, { id, squadId, band, purpose: 'salvage', launchDay: 0, returnDay: 5, roster, leaderId: roster[0] });
+      if (!out.survivors.length) continue;
+      dry = out.artifacts[aid] ? 0 : dry + 1;
+      worst = Math.max(worst, dry);
+      s.expeditions.dry = out.actions.find((a) => a.type === 'EXPEDITION_RESOLVE').dry;
+    }
+    if (worst >= every) fail(`${worst} trips in a row came home from ${band} with no ${aid}, and it promises one in ${every}`);
+    else ok(`${aid} comes home at least once in ${every} trips to ${band}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The labs can work out where a lost part lies, and then a squad brings it back
+// ---------------------------------------------------------------------------
+{
+  const { store, squadId } = expeditionarySilo();
+  const s = store.state;
+  const roster = [...s.military.squads[squadId].members];
+  const trip = (id, band) => {
+    const out = resolveExpedition(s, { id, squadId, band, purpose: 'salvage', launchDay: 0, returnDay: 5, roster, leaderId: roster[0] });
+    return { ...out, end: out.actions.find((a) => a.type === 'EXPEDITION_RESOLVE') };
+  };
+  const price = BAL.research.traceCost[2];
+  s.research.points = price - 1;
+  if (canTrace(s, 'sealed_canister').ok || trace(s, 'sealed_canister').length) fail('a part was traced without the points for it');
+  s.research.points = price + 5;
+  store.dispatchAll(trace(s, 'sealed_canister'));
+  if (s.research.points !== 5 || s.expeditions.lead !== 'sealed_canister') fail(`tracing left ${s.research.points} points and "${s.expeditions.lead}"`);
+  s.research.points = 99999;
+  if (canTrace(s, 'sealed_canister').ok) fail('the same part can be traced twice');
+
+  let empty = 0, early = 0;
+  for (let id = 1; id <= 30; id++) {
+    const near = trip(id, 'near');
+    if (near.artifacts.sealed_canister || near.end.found) early++;
+    const mid = trip(id, 'mid');
+    if (mid.survivors.length ? !mid.artifacts.sealed_canister || !mid.end.found : mid.end.found) empty++;
+  }
+  if (early) fail('a traced part came home from ground it is not on');
+  else if (empty) fail(`${empty} of 30 trips to the right ground came back without the traced part`);
+  else ok('a traced part comes home from the first trip to its own ground, and from nowhere else');
+
+  // One at a time, for as long as the first is still wanted.
+  s.research.completed = RESEARCH_LIST.filter((n) => !Object.keys(n.artifacts).length).map((n) => n.id);
+  const parts = partsWanted(s).map((p) => p.artifact);
+  if (parts.length > 1) {
+    s.expeditions.lead = parts[0];
+    if (canTrace(s, parts[1]).ok) fail('two parts can be traced at once');
+    else ok('the labs trace one part at a time');
+  } else fail(`only ${parts.length} parts are wanted, so nothing was checked`);
+  s.expeditions.lead = 'nothing_wants_this';
+  if (!canTrace(s, parts[0]).ok) fail('a part nothing needs any more blocks the next one');
 }
 
 console.log('');

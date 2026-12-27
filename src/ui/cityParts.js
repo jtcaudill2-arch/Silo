@@ -8,8 +8,9 @@ import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { on } from '../core/events.js';
 import { underWork } from '../sim/economy.js';
+import { some } from '../sim/build.js';
 import { links } from '../sim/layout.js';
-import { USES } from '../sim/forecast.js';
+import { USES, headline } from '../sim/forecast.js';
 import * as sprites from '../render/sprites.js';
 import { el, modal, fmt, humanise } from './dom.js';
 
@@ -53,7 +54,7 @@ export function floorStrip(state, floorN, { mark, ghost, rooms, onpick } = {}) {
 }
 
 function stripLabel(floorN, rooms) {
-  return `Floor ${floorN}: ` + (rooms.map((r) => getRoom(r.type)?.name).join(', ') || 'empty');
+  return `Level ${floorN}: ` + (rooms.map((r) => getRoom(r.type)?.name).join(', ') || 'empty');
 }
 
 export function roomsOn(state, floorN) {
@@ -65,15 +66,15 @@ export const bays = (n) => `${n} bay${n === 1 ? '' : 's'}`;
 export const people = (n) => (n === 1 ? '1 person' : `${n} people`);
 export const shifts = (n) => `${n} shift${n === 1 ? '' : 's'}`;
 
-/** "158 scrap, 12 parts", with change handed back said as change. */
+const listed = (parts) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
+
+/** "158 scrap, 12 parts", or what it costs and what comes back, said apart. */
 export function costText(cost) {
-  const pay = [];
-  const back = [];
-  for (const [k, v] of Object.entries(cost || {})) {
-    if (v > 0) pay.push(`${v} ${k}`);
-    else if (v < 0) back.push(`${-v} ${k}`);
-  }
-  return (pay.join(', ') || 'Free') + (back.length ? `, ${back.join(', ')} back` : '');
+  const of = (sign) => Object.entries(cost || {}).filter(([, v]) => v * sign > 0).map(([k, v]) => some(v * sign, k));
+  const pay = of(1);
+  const back = of(-1);
+  if (!back.length) return pay.join(', ') || 'Free';
+  return `${pay.length ? `Costs ${listed(pay)}, gives` : 'Gives'} back ${listed(back)}`;
 }
 
 const PLAIN = new Set(['beds', 'air', 'store', 'research', 'makes']);
@@ -86,9 +87,9 @@ export function amount(key, v) {
   return s === '0' ? '0' : (v > 0 ? '+' : '−') + s;
 }
 
-/** What a change does, worst and best first: "Food +3.4 → +8.1". */
+/** What a change does, gains first and no loss left out: "Food +3.4 → +8.1". */
 export function changeLines(changes, most = 3) {
-  return changes.slice(0, most).map((c) =>
+  return headline(changes, most).map((c) =>
     el(
       'div.city-change' + (c.good ? '.good' : '.bad'),
       el('span.city-change-k', c.name),
@@ -111,10 +112,9 @@ export function neighbourLines(f, short = false) {
   ];
 }
 
-/** What it does to the lights: its own, or somebody else's. */
+/** What it does to the lights: its own, or somebody else's. `def` is the room going in, if one is. */
 export function powerLine(f, def) {
-  if (!(def.consumes?.power > 0)) return null;
-  if (!f.lit) {
+  if (def?.consumes?.power > 0 && !f.lit) {
     const would = f.makes.filter((m) => m.value > 0).map((m) => `${amount('makes', m.value)} ${m.name.toLowerCase()}`).join(', ');
     return el('div.city-why', would ? `Would give ${would}, but there is no power for it.` : 'There is no power to run it.');
   }
@@ -130,7 +130,7 @@ export const useOf = (type) => USES[type] || null;
 /** What state a room is in, in one sentence. */
 export function status(state, room, posts) {
   const def = getRoom(room.type);
-  if (room.found) return { tone: 'dark', text: 'Dark. Nobody has switched it on yet.' };
+  if (room.found) return { tone: 'dark', text: room.locked ? 'Dark, and locked. Nobody can hide in it.' : 'Dark. Nobody has switched it on yet.' };
   if (underWork(state, room)) {
     return { tone: 'busy', text: `Being fitted out. Ready in ${shifts(room.buildingUntilCycle - state.clock.cycle)}.` };
   }

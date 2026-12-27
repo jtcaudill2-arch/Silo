@@ -36,6 +36,13 @@ export function mountRivals(store, game, shell) {
     );
   };
   for (const e of ['action:RIVALS_PATCH', 'action:RAID_RESOLVED', 'action:DECISION_DONE', 'day']) on(e, paint);
+  // A new silo, or a save read back in, is a different state altogether.
+  let shown = store.state;
+  store.subscribe((state) => {
+    if (state === shown) return;
+    shown = state;
+    paint();
+  });
   paint();
 }
 

@@ -17,7 +17,7 @@ import { BAL, TIME } from '../config/balance.js';
 import { CRISES } from '../data/events.js';
 import { getRoom } from '../data/rooms.js';
 
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 /**
  * Undo what the bugs of schema 21 wrote into saves: people posted to dark
@@ -421,14 +421,20 @@ export const MIGRATIONS = {
   // whose day is already gone is marked as had, so they do not all land at once.
   21: (state) => {
     delete state.lastReport;
+    state.battle ??= null;
     state.decisions ??= { open: [], nextId: 1 };
     state.incidents ??= { last: {}, later: [] };
     state.rivals ??= { attack: null, count: 1, nextRaidDay: null, paid: 0, nerve: 1, ahead: null, news: {}, titheDay: null };
+    state.rivals.quietUntil ??= null;
+    state.rivals.waiting ??= null;
     state.sorties ??= { targets: [], order: null, nextId: 1, refreshDay: 0, sent: {} };
     for (const silo of Object.values(state.world?.silos || {})) silo.holdings ??= 2;
     state.goals = { done: {}, claimed: {}, jobs: [], nextJob: 1, nextJobDay: 0, jobsDone: 0, guests: [], lastFight: null, ...state.goals };
+    if (state.expeditions) state.expeditions.dry ??= {};
+    if (state.expeditions) state.expeditions.lead ??= null;
     if (state.stats) state.stats.fightsWon ??= state.stats.raidsRepelled || 0;
     if (state.meta) state.meta.difficulty ??= 'standard';
+    if (state.meta) state.meta.endings ??= [];
     // Posts come from bays now, not ranks, so a ranked-up room can be holding
     // more people than it has posts. The extra ones go back in the pool.
     for (const room of Object.values(state.silo?.rooms || {})) {
@@ -450,6 +456,28 @@ export const MIGRATIONS = {
       if (c.atDay <= (clock.day || 0) && !state.flags.crises[id]) state.flags.crises[id] = true;
     }
     mendPeople(state);
+    return state;
+  },
+
+  // 22 -> 23: people asleep behind the seals, and crates. Two builds went out
+  // calling themselves 22. The other one had sleepers and calls at the door but
+  // none of the step above, so a save without goals is one of those and gets it
+  // now. Levels already open stay as empty as they were: four strangers on a
+  // floor somebody has lived on for a year would be a strange thing to load into.
+  22: (state) => {
+    if (!state.goals) state = MIGRATIONS[21](state);
+    delete state.calls;
+    if (state.rivals) {
+      state.rivals.quietUntil ??= null;
+      state.rivals.waiting ??= null;
+    }
+    for (const f of state.silo?.floors || []) f.sleepers ??= 0;
+    for (const room of Object.values(state.silo?.rooms || {})) {
+      if (!room) continue;
+      delete room.haulAt;
+      delete room.pushHeat;
+      delete room.pushedCycle;
+    }
     return state;
   },
 };

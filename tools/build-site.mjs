@@ -10,9 +10,8 @@
  *
  * It also enforces the invariant that matters for a PWA: every path in the
  * service worker's PRECACHE list must exist in the shipped tree. A precache
- * entry that 404s doesn't fail loudly — the install handler swallows it by
- * design — it just quietly produces a game that dies the first time it's
- * opened offline. Better to fail here, where someone is watching.
+ * entry that 404s stops the worker installing, so nobody can play offline and
+ * nobody gets the update. Better to fail here, where someone is watching.
  *
  * Usage: node tools/build-site.mjs [--out dist]
  */
@@ -98,7 +97,7 @@ if (!block) {
   console.error('build-site: no PRECACHE block in sw.js — run `npm run precache`');
   process.exit(1);
 }
-const precache = [...block[0].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+const precache = [...block[0].matchAll(/'(\.\/[^']*)'/g)].map((m) => m[1]);
 
 const missing = [];
 for (const entry of precache) {
@@ -134,10 +133,9 @@ if (unlisted.length) {
  * `VERSION` names the cache, and `sw.js` only differs between builds when its
  * generated content does — so a stale version is not a cosmetic problem, it is
  * a worker that never installs. Every returning player keeps the build they
- * already had until the background revalidate happens to replace each file, a
- * session late and silently. The list being right and the version being wrong
- * is exactly the state this catches: `npm run precache` writes both, and the
- * checks above pass without it.
+ * already had. The list being right and the version being wrong is exactly the
+ * state this catches: `npm run precache` writes both, and the checks above
+ * pass without it.
  *
  * Recomputed the same way gen-precache computes it — over the precached files'
  * own bytes, in list order — so this is the same claim rather than a second

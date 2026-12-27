@@ -238,10 +238,9 @@ export function drawRoom(ctx, room, state, cam, flicker) {
     ctx.fillStyle = PALETTE.concrete;
     ctx.fillRect(x, y, 1, h); ctx.fillRect(x + w - 1, y, 1, h);
     if (job) drawProgress(ctx, x, y, w, job);
-    else if (!room.found) {
-      if (cam.restored?.has(room.id)) drawWarmUp(ctx, x, y, w, h, state, cam);
-      else drawMark(ctx, 'power', x + w - 13, y + 2);
-    }
+    else if (room.found) drawLeft(ctx, room, x, y, w, h, state, cam);
+    else if (cam.restored?.has(room.id)) drawWarmUp(ctx, x, y, w, h, state, cam);
+    else if (!cam.isClose) drawMark(ctx, 'power', x + w - 13, y + 2);
     if (state.ui.selectedRoom === room.id) selection(ctx, x, y, w, h);
     return;
   }
@@ -294,7 +293,7 @@ export function drawRoom(ctx, room, state, cam, flicker) {
 
   // ---- status marks: one shape each, never colour alone. ----------------
   if (job) drawProgress(ctx, x, y, w, job);
-  else {
+  else if (!cam.isClose) { // close up, signs.js says the same in words
     let mx = x + w - 13;
     const mark = (kind) => { drawMark(ctx, kind, mx, y + 2); mx -= 12; };
     if (!lit) mark('crew');
@@ -312,6 +311,79 @@ export function drawRoom(ctx, room, state, cam, flicker) {
   }
 
   if (state.ui.selectedRoom === room.id) selection(ctx, x, y, w, h);
+}
+
+/**
+ * A room nobody has been in for forty years: what has come off the ceiling
+ * since, and one red lamp in the corner still turning over.
+ */
+function drawLeft(ctx, room, x, y, w, h, state, cam) {
+  const seed = hash(`${room.floor}:${room.slot}`);
+  for (let i = 0; i < 5 * room.width; i++) {
+    const r = rand(seed + i * 977);
+    ctx.fillStyle = withAlpha(PALETTE.concrete, 0.45 + r * 0.4);
+    ctx.fillRect(Math.round(x + 2 + rand(seed + i * 131) * (w - 6)), y + h - (r > 0.75 ? 2 : 1), r > 0.6 ? 3 : 2, r > 0.75 ? 2 : 1);
+  }
+  if (room.locked) { drawBars(ctx, x, y, w, h); return; }
+  const beat = state.settings.reducedMotion ? 0.6 : Math.max(0, Math.sin(cam.time * 0.002 + (seed % 7)));
+  redLamp(ctx, Math.round(x + (seed % 2 ? 7 : w - 7)), y + 2, 0.12 + 0.5 * beat, 30);
+}
+
+/** A locked room: a grille across it, and a padlock where the lamp was. */
+function drawBars(ctx, x, y, w, h) {
+  ctx.fillStyle = 'rgba(8, 11, 13, 0.6)';
+  for (let bx = x + 5; bx < x + w - 2; bx += 7) ctx.fillRect(Math.round(bx), y, 2, h);
+  ctx.fillStyle = withAlpha(PALETTE.concrete, 0.55);
+  for (let bx = x + 5; bx < x + w - 2; bx += 7) ctx.fillRect(Math.round(bx), y, 1, h);
+  ctx.fillRect(x, y + 6, w, 1); ctx.fillRect(x, y + h - 6, w, 1);
+  const px = Math.round(x + w - 13); const py = y + 4;
+  ctx.fillStyle = INK; ctx.fillRect(px - 1, py - 1, 9, 12);
+  ctx.fillStyle = '#8d989e'; ctx.fillRect(px + 1, py, 5, 1); ctx.fillRect(px + 1, py, 1, 5); ctx.fillRect(px + 5, py, 1, 5);
+  ctx.fillStyle = '#c8872e'; ctx.fillRect(px, py + 4, 7, 6);
+  ctx.fillStyle = INK; ctx.fillRect(px + 3, py + 6, 1, 2);
+}
+
+/** An emergency lamp and the wall it lights. */
+function redLamp(ctx, x, y, strength, reach) {
+  const pool = fx.glow(PALETTE.rust);
+  if (pool) {
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, strength);
+    ctx.drawImage(pool, x - reach, y - 2, reach * 2, FLOOR_H - 4);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.fillStyle = strength > 0.3 ? '#e0623a' : '#5a2818';
+  ctx.fillRect(x - 2, y, 4, 2);
+}
+
+/** Whoever is still asleep on a level, in berths along its right-hand wall. */
+export function drawBerths(ctx, state, range, cam) {
+  const t = state.settings.reducedMotion ? 0 : cam.time * 0.001;
+  for (let n = range.from; n <= range.to; n++) {
+    const floor = state.silo.floors[n - 1];
+    const count = floor?.excavated ? floor.sleepers || 0 : 0;
+    const foot = n * FLOOR_H - 3;
+    for (let i = 0; i < count; i++) {
+      const x = WORLD_W - 6 - (count - i) * 12;
+      ctx.fillStyle = INK; ctx.fillRect(x - 1, foot - 27, 12, 27);
+      ctx.fillStyle = '#3c474d'; ctx.fillRect(x, foot - 26, 10, 26);
+      ctx.fillStyle = '#566168'; ctx.fillRect(x, foot - 26, 10, 1); ctx.fillRect(x, foot - 26, 1, 26);
+      ctx.fillStyle = `rgba(112, 184, 220, ${0.62 + 0.28 * Math.sin(t * 1.1 + i * 1.7)})`; ctx.fillRect(x + 2, foot - 23, 6, 13);
+      ctx.fillStyle = 'rgba(34, 54, 66, 0.85)'; ctx.fillRect(x + 4, foot - 21, 3, 3); ctx.fillRect(x + 3, foot - 17, 5, 7);
+      ctx.fillStyle = Math.floor(t * 2 + i) % 5 ? '#63b59e' : '#1f2b28'; ctx.fillRect(x + 4, foot - 6, 2, 2);
+    }
+  }
+}
+
+/** The opening, before the breaker: every floor that has no light yet. */
+export function drawBlackout(ctx, state, range, cam) {
+  const beat = state.settings.reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(cam.time / 700);
+  for (let n = range.from; n <= range.to; n++) {
+    if (cam.blackout.has(n)) continue;
+    const y = (n - 1) * FLOOR_H;
+    ctx.fillStyle = 'rgba(6, 8, 9, 0.86)';
+    ctx.fillRect(-WORLD_W, y, WORLD_W * 3, FLOOR_H);
+    if (state.silo.floors[n - 1]?.excavated) for (const x of [40, 150, 234, 344]) redLamp(ctx, x, y + 2, 0.2 + 0.5 * beat, 34);
+  }
 }
 
 const INK = '#121416';

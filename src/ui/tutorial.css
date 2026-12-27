@@ -37,6 +37,10 @@
   pointer-events: none;
 }
 .tut-spot.off { display: none; }
+/* Through a wait the ring is only showing something. A tap on it would open a
+   sheet, and an open sheet stops the clock. */
+.tut-spot.waiting { pointer-events: auto; }
+.tut-spot.waiting .tut-pulse { display: none; }
 
 /* A second ring, breathing, so the eye finds it without the box itself
    moving — the box is anchored to a live rect every frame, and animating its
@@ -139,25 +143,3 @@ body.reduced-motion .tut-pulse { animation: none; opacity: 0.34; }
    positioned at 0,0 by default, which is the top bar, and its Skip button is
    the one thing on this layer that takes a tap. */
 .tut-card.unplaced { visibility: hidden; }
-
-/* The opening: a card over the silo it is about, not a page in front of it. */
-.report-wrap .report.opening {
-  inset: auto 10px calc(env(safe-area-inset-bottom) + 14px);
-  width: auto; height: auto; max-height: calc(100vh - 28px); transform: none;
-  grid-template-rows: auto auto auto;
-  border: 1px solid var(--sodium);
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.7);
-}
-.opening .report-eyebrow { font-size: 12px; line-height: 14px; letter-spacing: 0; }
-.opening .report-title { margin-top: 6px; }
-.opening .report-body { padding-bottom: 18px; }
-.opening .briefing-para { font-size: 18px; line-height: 26px; color: var(--bone); }
-.opening .report-foot .btn { flex: 1; min-height: 52px; }
-.briefing-faces {
-  /* As many whole faces as fit: the rest wrap out of sight. */
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px;
-  height: 48px; margin: 14px 18px 0; padding: 0; overflow: hidden;
-}
-@media (min-width: 620px) {
-  .report-wrap .report.opening { left: 50%; right: auto; width: 460px; transform: translateX(-50%); }
-}

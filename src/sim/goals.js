@@ -17,6 +17,9 @@ import { readySquads, squadMembers, lootGear } from './military.js';
 import { airlockCapacity } from './expedition.js';
 import { endingProgress } from './events.js';
 import { fullName } from './population.js';
+import { bundleValue } from './diplomacy.js';
+import { boosts } from './layout.js';
+import { league } from './world.js';
 
 const G = () => BAL.goals;
 const PLAYER = 12;
@@ -62,6 +65,8 @@ export const METRICS = {
   trips: (s) => s.stats.expeditionsReturned || 0,
   reach: (s) => s.doctrine?.frontier || 0,
   research: (s) => s.research.completed.length,
+  endings: (s) => new Set([...(s.meta.endings || []), s.meta.ending].filter(Boolean)).size,
+  first: (s) => (league(s)[0].me ? 1 : 0),
   origin: (s) => (s.research.completed.includes('origin_record') ? 1 : 0),
   trades: (s) => s.stats.tradesCompleted || 0,
   contacts: (s) => silos(s).filter((x) => x.contact && x.contact !== 'none').length,
@@ -71,6 +76,10 @@ export const METRICS = {
   road: (s) =>
     s.meta.ending ? 100 : Math.min(99, Math.round(100 * Math.max(...endingProgress(s).map((e) => e.progress)))),
   jobsDone: (s) => s.goals?.jobsDone || 0,
+  paired: (s) => workingRooms(s).filter((r) => boosts(s, r).some((b) => !b.bad)).length,
+  topRank: (s) => workingRooms(s).filter((r) => r.level >= BAL.silo.upgrade.maxLevel).length,
+  sorties: (s) => s.stats.sortiesWon || 0,
+  births: (s) => s.stats.births || 0,
 };
 
 const count = (state, metric) => METRICS[metric]?.(state) ?? 0;
@@ -207,12 +216,17 @@ export function nextJob(state) {
 function write(state, def, rng, n, J) {
   const day = state.clock.day;
   const job = { id: `job${n}`, kind: def.id, from: def.from, text: def.text, until: day + range(rng, J.days) };
+  // What is asked for and what is paid both grow with the silo.
+  const scale = Math.min(J.payMax, 1 + Math.max(0, state.citizenIds.length - J.payFrom) * J.payPerHead);
 
   if (def.stock) {
     const have = (k) => state.resources[k] || 0;
     // Enough to notice, not enough to hurt, and possible with the store there is.
     const sizes = Object.entries(def.stock).map(([k, least]) => {
-      if (def.id === 'send') return [k, least, have(k) * J.sendCap >= least];
+      if (def.id === 'send') {
+        const ask = [tidy(least * scale), least].find((n) => have(k) * J.sendCap >= n);
+        return [k, ask, ask != null];
+      }
       const want = tidy(Math.max(have(k) * rng.float(...J.bankOver), have(k) + least));
       return [k, want, want <= (state.caps[k] ?? BAL.resources.baseCaps[k] ?? 0) * J.bankCap];
     }).filter(([, , ok]) => ok);
@@ -231,8 +245,12 @@ function write(state, def, rng, n, J) {
   if (def.from === 'silo') Object.assign(job, { siloId: who.id, asker: who.name });
   else Object.assign(job, { citizenId: who.id, asker: fullName(who) });
 
-  const scale = Math.min(J.payMax, 1 + day * J.payPerDay);
-  job.pay = Object.fromEntries(Object.entries(rng.pick(JOB_PAY[def.from])).map(([k, v]) => [k, tidy(v * scale)]));
+  // Never paid in what was asked for, and goods are paid at a little over their worth.
+  const lines = JOB_PAY[def.from].filter((p) => !(job.stock in p));
+  const fits = lines.filter((p) => Object.keys(p).every((k) => (state.resources[k] || 0) < (state.caps[k] ?? Infinity) * J.payFull));
+  const line = rng.pick(fits.length ? fits : lines);
+  const rate = job.send ? (J.sendWorth * bundleValue({ [job.stock]: job.need })) / bundleValue(line) : scale;
+  job.pay = Object.fromEntries(Object.entries(line).map(([k, v]) => [k, Math.max(1, tidy(v * rate))]));
   return job;
 }
 
@@ -242,7 +260,7 @@ function write(state, def, rng, n, J) {
 function pay(state, reward, key) {
   const out = [];
   const deltas = Object.fromEntries(Object.entries(reward).filter(([, v]) => typeof v === 'number'));
-  if (Object.keys(deltas).length) out.push({ type: 'RESOURCE_DELTA', deltas });
+  if (Object.keys(deltas).length) out.push({ type: 'RESOURCE_DELTA', deltas, over: true });
   for (const item of reward.gear || []) {
     const got = lootGear(item);
     if (got) out.push(got.action);
@@ -295,15 +313,16 @@ function guests(state, list = state.goals?.guests || []) {
   return asked.length ? [...asked, { type: 'GOAL_GUESTS', done: key }] : [];
 }
 
-const plural = (n, one) => (n === 1 ? `a ${one}` : `${n} ${one}s`);
+/** Names are left alone: there is no good plural of "Env-Suit I". */
+const several = (n, name) => (n === 1 ? `${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}` : `${n} × ${name}`);
 
-/** "120 scrap, 4 Pipe Guns and four people". */
+/** "120 scrap, 4 × Pipe Gun and 4 people at the door". */
 export function rewardParts(reward = {}) {
   const out = Object.entries(reward).filter(([, v]) => typeof v === 'number').map(([k, v]) => ({ kind: 'resource', key: k, n: v, text: `${v} ${k}` }));
   const gear = {};
   for (const id of reward.gear || []) gear[id] = (gear[id] || 0) + 1;
   for (const [id, n] of Object.entries(gear)) {
-    out.push({ kind: 'gear', key: id, n, text: plural(n, lootGear(id)?.item.name || id) });
+    out.push({ kind: 'gear', key: id, n, text: several(n, lootGear(id)?.item.name || id) });
   }
   if (reward.people) {
     const n = PARTIES.find((p) => p.id === reward.people)?.ages.length || 1;
@@ -389,7 +408,7 @@ export function simulateDay(state) {
     if (step >= 0) {
       out.push({ type: 'PENDING_RAID', siloId: 0, strength: Math.min(D.strengthMax, D.strength + step * D.strengthPerChapter) });
       out.push({ type: 'GOAL_FIGHT', day, n: fought });
-      out.push({ type: 'LOG', entry: { kind: 'alert', text: 'Somebody has been testing the outer door. They will be back tomorrow, and your squad will be standing there.' } });
+      out.push({ type: 'LOG', entry: { kind: 'alert', text: 'Somebody has been testing the outer door. They will be back in two days, and your squad will be standing there.' } });
     }
   }
   return out;

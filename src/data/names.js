@@ -21,10 +21,10 @@ export const FIRST_NAMES_F = [
 export const FIRST_NAMES_M = [
   'Osric', 'Tomas', 'Guro', 'Bram', 'Idris', 'Karst', 'Sile', 'Vane', 'Holt',
   'Emeric', 'Faro', 'Gideon', 'Hark', 'Ivor', 'Joss', 'Kelder', 'Lonn',
-  'Mattias', 'Ness', 'Oren', 'Piet', 'Quill', 'Roald', 'Stellan', 'Torvald',
+  'Mattias', 'Ness', 'Oren', 'Piet', 'Quillon', 'Roald', 'Stellan', 'Torvald',
   'Ulric', 'Verne', 'Wendel', 'Yorick', 'Zev', 'Ansel', 'Barrow', 'Cull',
-  'Dorn', 'Efrem', 'Fitch', 'Garrick', 'Hollis', 'Isak', 'Jarl', 'Kip',
-  'Lucan', 'Marek', 'Nolan', 'Orrin', 'Pell', 'Ruben', 'Sorren', 'Teodor',
+  'Dorn', 'Efrem', 'Fitch', 'Garrick', 'Holloran', 'Isak', 'Jarl', 'Kip',
+  'Lucan', 'Marek', 'Nolan', 'Orrin', 'Pellew', 'Ruben', 'Sorren', 'Teodor',
   'Ulf', 'Vidar', 'Wend', 'Yohan', 'Zeb', 'Alder', 'Brant', 'Corvin', 'Dain',
   'Ewan', 'Ferro', 'Gorm', 'Hale', 'Ingo', 'Joren',
 ];
@@ -40,7 +40,7 @@ export const FIRST_NAMES_N = [
  * naming itself after the machinery it maintains.
  */
 export const SURNAMES = [
-  'Voss', 'Corran', 'Rhee', 'Sayen', 'Fole', 'Verrick', 'Oss', 'Sant', 'Han',
+  'Voss', 'Corran', 'Rhee', 'Sayen', 'Fole', 'Verrin', 'Oss', 'Sant', 'Han',
   'Mott', 'Ruun', 'Karst', 'Vane', 'Ashgrove', 'Beckwith', 'Calder',
   'Dunmore', 'Eastley', 'Farrow', 'Gault', 'Halloway', 'Ingram', 'Joss',
   'Kessler', 'Lindqvist', 'Marlowe', 'Nyholm', 'Ormond', 'Prewitt', 'Quist',
@@ -48,8 +48,8 @@ export const SURNAMES = [
   'Zaleski', 'Ardmore', 'Blackwood', 'Cordry', 'Delacroix', 'Ellender',
   'Foxwell', 'Grimsby', 'Havelock', 'Ivers', 'Jarrow', 'Keening', 'Lowe',
   'Mercer', 'Nadeau', 'Oakhurst', 'Pyle', 'Quarrier', 'Roswell', 'Sedgwick',
-  'Tallow', 'Underhill', 'Vickers', 'Whitlock', 'Yarrow', 'Zorn',
-  'Ironside', 'Ladder', 'Bellows', 'Cinder', 'Draper', 'Ferrier', 'Girder',
+  'Tarrow', 'Underhill', 'Vickers', 'Whitlock', 'Yarrow', 'Zorn',
+  'Ironside', 'Ladder', 'Bellows', 'Cindra', 'Draper', 'Ferrier', 'Girder',
   'Hobb', 'Keel', 'Lathe', 'Millwright', 'Nail', 'Pitch', 'Rivet', 'Solder',
   'Tinker', 'Vent', 'Wick', 'Anneal', 'Brine', 'Coil', 'Dross',
 ];

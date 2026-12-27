@@ -18,15 +18,18 @@
  * Usage: node test/mobile.mjs [--headed] [--shots]
  */
 
+import { takeTheDesk } from './opening.mjs';
 import { chromium } from 'playwright';
 import { browserPath } from '../tools/chromium.mjs';
 import { spawn } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort } from '../tools/port.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const PORT = Number(process.env.PORT || 8141);
+const PORT = Number(process.env.PORT || await freePort());
 const MOUNT = '/Silo/'; // the repo name, as Pages would serve it
 const BASE = `http://localhost:${PORT}${MOUNT}`;
 const EXEC = browserPath();
@@ -74,25 +77,27 @@ ok('dist/ builds and its precache list checks out');
 //
 // Checked by editing a precached file and regenerating, because the failure is
 // specifically that a *content* change is invisible: adding or removing one is
-// the case that already worked.
+// the case that already worked. On a copy: the worker refuses a file that does
+// not match its hash, and another suite may be playing from this tree.
 {
-  const swPath = join(ROOT, 'sw.js');
-  const victim = join(ROOT, 'src', 'ui', 'dom.js');
+  const copy = await mkdtemp(join(tmpdir(), 'deepwater-'));
+  for (const f of ['src', 'assets', 'index.html', 'manifest.webmanifest', 'sw.js', 'tools/gen-precache.mjs']) {
+    await cp(join(ROOT, f), join(copy, f), { recursive: true });
+  }
+  const swPath = join(copy, 'sw.js');
+  const victim = join(copy, 'src', 'ui', 'dom.js');
   const readVersion = async () =>
     (await readFile(swPath, 'utf8')).match(/const VERSION = '([^']*)';/)?.[1] ?? null;
 
   const before = await readVersion();
   const original = await readFile(victim, 'utf8');
-  let after = null;
-  try {
-    await writeFile(victim, original + '\n// touched by test/mobile.mjs\n', 'utf8');
-    await run([join(ROOT, 'tools/gen-precache.mjs')]);
-    after = await readVersion();
-  } finally {
-    await writeFile(victim, original, 'utf8');
-    await run([join(ROOT, 'tools/gen-precache.mjs')]);
-  }
+  await writeFile(victim, original + '\n// touched by test/mobile.mjs\n', 'utf8');
+  await run([join(copy, 'tools/gen-precache.mjs')]);
+  const after = await readVersion();
+  await writeFile(victim, original, 'utf8');
+  await run([join(copy, 'tools/gen-precache.mjs')]);
   const restored = await readVersion();
+  await rm(copy, { recursive: true, force: true });
 
   if (!before) {
     fail('sw.js carries no VERSION line, so nothing names the cache');
@@ -305,13 +310,9 @@ try {
   if (ghosts.length) fail(`[hidden] elements still rendering: ${ghosts.slice(0, 5).join(', ')}`);
   else ok('nothing marked hidden is still on screen');
 
-  // ---- 4. the handover, by finger ------------------------------------------
-  await page.waitForSelector('.report.briefing', { timeout: 8000 });
-  const dots = await page.locator('.briefing-dots i').count();
-  for (let i = 1; i < dots; i++) await page.tap('.report-foot .btn.primary');
-  await page.tap('.report-foot .btn.primary');
-  await page.waitForSelector('.report.briefing', { state: 'detached', timeout: 4000 });
-  ok(`paged through the ${dots}-part handover by tapping`);
+  // ---- 4. the opening, by finger -------------------------------------------
+  await takeTheDesk(page, (sel) => page.tap(sel));
+  ok('threw the breaker and took the desk by tapping');
 
   // What the player meets on the first morning, counted as rendered rather
   // than as intent — the difference is the whole bug above.

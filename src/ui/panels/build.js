@@ -61,7 +61,7 @@ function nextLevel(state, shell) {
   const left = dig ? Math.max(0, dig.untilCycle - state.clock.cycle) : 0;
   return el(
     'section.city-level',
-    el('div.city-level-name', `Floor ${n}`, el('small', ` ${sectionFor(n)?.name || ''}`)),
+    el('div.city-level-name', `Level ${n}`, el('small', ` ${sectionFor(n)?.name || ''}`)),
     floorStrip(state, n, { rooms }),
     el('div.city-level-rooms', countRooms(rooms)),
     dig
@@ -74,24 +74,19 @@ function nextLevel(state, shell) {
             const actions = startExcavation(shell.store.state);
             if (!actions.length) return;
             shell.store.dispatchAll(actions);
-            toast(`The crew is opening floor ${n}.`);
+            toast(`The crew is opening level ${n}.`);
             shell.renderPanel(true);
           },
         },
-        el('span.city-go-main', `Open floor ${n}`),
+        el('span.city-go-main', `Open level ${n}`),
         ' ', el('span.city-go-sub', check.ok ? costText(cost) : check.reason)
       )
   );
 }
 
-/** Share of the dig done. Kept in memory: the save only knows when it ends. */
-const digs = new Map();
+/** Share of the dig done. A save from before the start was kept counts from now. */
 function digDone(state, dig, left) {
-  if (!digs.has(dig.untilCycle)) {
-    digs.clear();
-    digs.set(dig.untilCycle, Math.max(1, left));
-  }
-  return 100 * (1 - left / Math.max(left, digs.get(dig.untilCycle)));
+  return 100 * (1 - left / Math.max(1, dig.untilCycle - (dig.sinceCycle ?? state.clock.cycle)));
 }
 
 /** "Air Filtration, 2 Water Reclaimers" read off the plan. */
@@ -103,7 +98,7 @@ function countRooms(rooms) {
 
 function sparePower(state) {
   const plant = powerPicture(state);
-  return Math.round(plant.capacity - plant.demand);
+  return Math.floor(plant.capacity) - Math.ceil(plant.demand); // as the top bar has it
 }
 
 /** The two things that decide whether anything below is worth doing. */
@@ -158,7 +153,7 @@ function darkSection(state, shell, list) {
         el('button.city-dark-open', { type: 'button', onclick: () => shell.onOpenRoom?.(id) },
           el('span.city-thumb.dark', art(`cutaway_${room.type}`)),
           el('span.city-option-main',
-            el('span.city-option-name', name(room), el('small', ` Floor ${room.floor}, ${bays(room.width)}`)),
+            el('span.city-option-name', name(room), el('small', ` Level ${room.floor}, ${bays(room.width)}`)),
             use ? el('div.city-use', use) : null,
             changeLines(f.changes.filter((c) => !use || c.weight > 2), use ? 1 : 2),
             neighbourLines(f, true),
@@ -203,7 +198,7 @@ function emptySection(state, shell) {
   return el(
     'section',
     sectionLabel('Empty bays'),
-    runs.map((site) => siteRow(state, shell, site, { floor: site.floor, slot: site.slot }, `Floor ${site.floor}`,
+    runs.map((site) => siteRow(state, shell, site, { floor: site.floor, slot: site.slot }, `Level ${site.floor}`,
       el('div.city-use', `${bays(site.width)} standing empty.`), 'Build'))
   );
 }
@@ -219,16 +214,16 @@ function spareSection(state, shell) {
     'section',
     sectionLabel('Worth refitting'),
     spare.map(({ room, best, full }) => siteRow(state, shell, room, { roomId: room.id }, name(room), [
-      el('div.city-use', `Floor ${room.floor}, ${bays(room.width)}. Your stores are only ${full}% full.`),
-      el('div.city-use', `${best.def.name} instead:`),
+      el('div.city-use', `Level ${room.floor}, ${bays(room.width)}. Your stores are only ${full}% full.`),
+      el('div.city-use', `${best.def.name} instead: ${useOf(best.def.id) || ''}`),
       changeLines(best.changes, 1),
-    ], 'Refit'))
+    ], 'Refit', best.def.id))
   );
 }
 
-function siteRow(state, shell, site, target, title, sub, verb) {
+function siteRow(state, shell, site, target, title, sub, verb, type) {
   return el(
-    'button.city-site', { type: 'button', onclick: () => openRefit(shell.store, target, shell, () => shell.renderPanel(true)) },
+    'button.city-site', { type: 'button', onclick: () => openRefit(shell.store, target, shell, () => shell.renderPanel(true), type) },
     floorStrip(state, site.floor, { mark: site }),
     el('span.city-site-main',
       el('span.city-option-main', el('span.city-option-name', title), sub),

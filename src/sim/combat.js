@@ -6,10 +6,9 @@
  * through its gates rather than besieging anybody, which is by design: the
  * fighting happens on the approach runs.
  *
- * The maths is exactly the spec's. What earns auto-resolve its keep is the
- * log: round-by-round, four to eight lines, naming citizens. "Deputy Marra
- * Voss takes fire covering the retreat. Marra Voss did not make it back."
- * The writing does the work a tactical layer would have.
+ * Two strengths, one die, and an outcome read off the ratio. What earns
+ * auto-resolve its keep is the log: four to eight lines, naming citizens. The
+ * writing does the work a tactical layer would have.
  *
  * Every roll comes from a stream keyed on (seed, purpose, battleId), so a
  * fight resolves identically whether the player watched it or it was replayed
@@ -23,7 +22,7 @@ import { getItem, SUITS } from '../data/items.js';
 import { fullName } from './population.js';
 import { traitMod } from '../data/traits.js';
 import { effects as researchEffects } from './research.js';
-import { planMods } from './battle.js';
+import { planMods, defaultPlan, downCount, fallLine, howMany } from './battle.js';
 
 const C = BAL.combat;
 
@@ -202,22 +201,34 @@ export function rollEnemyForce(rng, enemyDef, { bandIndex = 0, dayIndex = 0, siz
 
 // --------------------------------------------------------------- resolve ---
 
+/** Our side, holding what they own and whatever was handed out for this fight. */
+export function lineUp(state, ids, loan) {
+  return ids.map((id) => state.citizens[id])
+    .filter((c) => c && c.status !== 'dead')
+    .map((c) => (loan?.[c.id] ? { ...c, gear: { ...c.gear, ...loan[c.id] } } : c));
+}
+
 /**
  * Resolve one battle.
  *
  * @param {object} state
  * @param {number[]} memberIds  our side, by citizen id
  * @param {object} enemy        from rollEnemyForce
- * @param {object} opts         { battleId, leaderId, ambush, terrain, suitIntegrity, defending }
- * @returns {object} { outcome, ratio, casualties, injuries, loot, log, gearLost }
+ * @param {object} opts         { battleId, leaderId, ambush, terrain, suitIntegrity, plan, loan, away }
+ *   loan  {[citizenId]: {weapon, armor}} handed out for this fight only
+ *   away  nobody but them to carry the fallen home
+ * @returns {object} `fell` is everybody who went down, `casualties` those of
+ *   them who are dead, and `injuries` covers everybody else.
  */
 export function resolve(state, memberIds, enemy, opts = {}) {
   const rng = streamFor(state.meta.seed, 'combat', opts.battleId ?? 'battle', opts.day ?? state.clock.day);
-  const members = memberIds.map((id) => state.citizens[id]).filter((c) => c && c.status !== 'dead');
-  const log = [];
+  const members = lineUp(state, memberIds, opts.loan);
 
   if (!members.length) {
-    return { outcome: emptyOutcome(), ratio: 0, casualties: [], injuries: [], loot: 0, log: ['Nobody was left to fight.'], gearLost: [] };
+    return {
+      outcome: C.outcomes.at(-1), ratio: 0, casualties: [], fell: [], saved: [], injuries: [], loot: 0,
+      log: ['Nobody was left to fight.'], gearLost: [], enemyKilled: 0,
+    };
   }
 
   const leader = opts.leaderId != null ? state.citizens[opts.leaderId] : members[0];
@@ -226,114 +237,90 @@ export function resolve(state, memberIds, enemy, opts = {}) {
   // somebody else's silo is carrying what it carried in, and the stores back
   // home are irrelevant to it. See sim/conquest.js, the hold stage.
   const af = opts.ammoFactorOverride ?? ammoFactor(state, members);
-
-  // The player's plan, if there was a player. Null for every headless fight,
-  // and null changes nothing below.
-  const plan = planMods(opts.plan, enemy);
-
+  const plan = planMods(opts.plan || defaultPlan(state, members), enemy);
   const { powers, strength } = ourStrength(state, members, enemy, { ...opts, leader, ammo: af, plan });
 
-  const roll = rng.gaussianClamped(C.rollMean, C.rollSd, C.rollClamp[0], C.rollClamp[1]);
-  const effectiveOurs = strength * roll;
+  const luck = Math.exp(C.luck * rng.gaussianClamped(0, 1, -C.luckClamp, C.luckClamp));
+  const ratio = (strength * luck) / Math.max(0.001, theirStrength(state, members, enemy));
+  const outcome = C.outcomes.find((o) => ratio >= o.min);
+  const pierced = goesThrough(state, members, enemy);
 
-  // ---- theirs -------------------------------------------------------------
-  const theirPower = theirStrength(state, members, enemy);
-  if (enemy.def?.minWeaponTier && bestPierce(state, members) < enemy.def.minWeaponTier) {
-    log.push(
-      `Nothing the squad is carrying will go through it. Pierce ${enemy.def.minWeaponTier} or nothing.`
-    );
-  }
-  const theirRoll = rng.gaussianClamped(C.rollMean, C.rollSd, C.rollClamp[0], C.rollClamp[1]);
-  const effectiveTheirs = Math.max(0.001, theirPower * theirRoll);
-
-  const ratio = effectiveOurs / effectiveTheirs;
-  const outcome = C.outcomes.find((o) => ratio >= o.min) || C.outcomes[C.outcomes.length - 1];
-
-  // ---- casualties, weighted inversely to unit power -----------------------
-  const casFraction = rng.float(outcome.cas[0], outcome.cas[1]) * (plan?.losses ?? 1);
-  let casCount = Math.round(members.length * casFraction);
-  // Raiders break rather than fight to the last, which caps how bad it gets.
-  if (enemy.human && outcome.win) casCount = Math.min(casCount, Math.ceil(members.length * C.raiderFleeLossFraction));
-  casCount = Math.min(casCount, members.length);
-
-  const casualties = [];
-  const pool = powers.slice();
-  for (let i = 0; i < casCount; i++) {
-    if (!pool.length) break;
-    // Weak members die first, but roll it — it must not be deterministic.
-    const pick = rng.weighted(pool, (u) =>
+  // ---- who goes down, weighted inversely to unit power --------------------
+  const down = downCount(outcome, members.length, rng.next(), plan.losses, enemy.human);
+  const fell = [];
+  const standing = powers.slice();
+  for (let i = 0; i < down && standing.length; i++) {
+    // Weak members go down first, but roll it — it must not be deterministic.
+    const pick = rng.weighted(standing, (u) =>
       Math.pow(1 / Math.max(0.2, u.p), C.casualtyWeightExponent) *
-      (plan ? (plan.front.has(u.c.id) ? BAL.battle.frontRisk : BAL.battle.backRisk) : 1));
-    if (!pick) break;
-    casualties.push(pick.c);
-    pool.splice(pool.indexOf(pick), 1);
+      (plan.front.has(u.c.id) ? BAL.battle.frontRisk : BAL.battle.backRisk));
+    fell.push(pick.c);
+    standing.splice(standing.indexOf(pick), 1);
   }
 
-  // A medkit is a chance that somebody who went down gets back up. They go
-  // back in the pool, so they come home wounded like everybody else.
+  // ---- and who of them is dead --------------------------------------------
+  let dead = fell.filter(() => rng.chance(outcome.dies));
+  // A medkit is a chance that somebody who would have died does not.
   const saved = [];
-  for (let i = 0; i < (plan?.medkits ?? 0) && casualties.length; i++) {
-    if (!rng.chance(BAL.battle.medkitSaveChance)) continue;
-    const c = casualties.pop();
-    saved.push(c.id);
-    pool.push(powers.find((u) => u.c === c));
+  for (let i = 0; i < plan.medkits && dead.length; i++) {
+    if (rng.chance(BAL.battle.medkitSaveChance)) saved.push(dead.pop());
+  }
+  // Beaten a long way from home, each of them who can still walk can carry one.
+  const left = [];
+  if (opts.away && !outcome.win) {
+    left.push(...fell.filter((c) => !dead.includes(c) && !saved.includes(c)).slice(standing.length + saved.length));
+    dead = dead.concat(left);
   }
 
-  // ---- survivors: injuries, traits, bleed, rad ----------------------------
+  // ---- everybody else: wounds, lasting marks, dose ------------------------
   const injuries = [];
-  for (const { c } of pool) {
+  for (const c of members) {
+    if (dead.includes(c)) continue;
+    const badly = fell.includes(c);
     // `soak` is the fraction of a wound the plate takes instead of the person
-    // wearing it. It is deliberately read *after* the outcome and the
-    // casualty draw, and it consumes no rolls of its own — so armour decides
-    // how badly the survivors come home and cannot decide who lives, who
-    // dies, or whether the fight was won. That separation is what keeps every
-    // win rate in the game where it was.
+    // wearing it. It is read *after* the outcome and the draw above, and it
+    // consumes no rolls of its own — so armour decides how badly people come
+    // home and cannot decide who dies or whether the fight was won.
     const soak = armorSoak(state, c);
+    const [lo, hi] = badly ? C.injury.wound : C.injury.scratch;
     const hurt = Math.round(
-      rng.int(C.injury.survivorHealthLoss[0], C.injury.survivorHealthLoss[1]) *
-        (outcome.win ? 0.7 : 1.2) *
+      rng.int(lo, hi) *
+        (badly ? 1 : outcome.win ? 0.7 : 1.2) *
         (1 - soak) *
         traitMod(c.traits, 'injuryTaken') * doctrineMod(state, 'injuryTaken')
     );
-    const inj = { id: c.id, health: -hurt, rad: 0, trait: null };
-    if (enemy.def?.bleed) inj.bleed = enemy.def.bleed;
+    const inj = { id: c.id, health: -hurt, rad: 0, trait: null, badly };
     if (enemy.modifier?.radOnHit) inj.rad += enemy.modifier.radOnHit;
     if (enemy.def?.ruptureRad) inj.rad += enemy.def.ruptureRad;
-    if (rng.chance(C.injury.permanentTraitChance * (outcome.win ? 0.6 : 1.3))) {
-      inj.trait = rng.pick(C.injury.permanentTraits);
+    if (badly && outcome.key !== 'decisive' && rng.chance(C.injury.permanentTraitChance)) {
+      const marks = C.injury.permanentTraits;
+      inj.trait = rng.weighted(Object.keys(marks).filter((t) => !c.traits.includes(t)), (t) => marks[t]) ?? null;
     }
     injuries.push(inj);
   }
 
   // ---- gear ---------------------------------------------------------------
-  const gearLost = [];
-  if (outcome.gearLost) {
-    for (const c of casualties) {
-      for (const slot of ['weapon', 'armor', 'suit']) {
-        const gid = c.gear?.[slot];
-        if (gid) gearLost.push(gid);
-      }
-    }
-  }
+  const gearLost = !outcome.gearLost ? [] : dead.flatMap((c) =>
+    ['weapon', 'armor', 'suit'].map((slot) => c.gear?.[slot]).filter(Boolean));
 
-  // ---- the log ------------------------------------------------------------
-  log.push(...writeCombatLog(rng, { members, casualties, enemy, outcome, ratio, leader, ammoFactor: af, ambush: opts.ambush ?? 0 }));
+  const told = writeCombatLog(rng, {
+    members, fell, dead, left, enemy, outcome, leader, pierced, ammoFactor: af, ambush: opts.ambush ?? 0, gearLost,
+  });
 
   return {
     outcome,
     ratio,
-    casualties: casualties.map((c) => c.id),
+    casualties: dead.map((c) => c.id),
+    fell: fell.map((c) => c.id),
+    saved: saved.map((c) => c.id),
     injuries,
-    loot: outcome.loot * (plan?.loot ?? 1),
+    loot: outcome.loot * plan.loot,
     gearLost,
-    log,
-    saved,
-    matchup: plan?.matchup ?? 0,
-    captured:
-      outcome.captureRisk && enemy.def?.takesPrisoners && rng.chance(outcome.captureRisk)
-        ? rng.sample(casualties.map((c) => c.id), 1)
-        : [],
-    enemyKilled: Math.round(enemy.count * Math.min(1, ratio * 0.7)),
+    loan: opts.loan || null,
+    told,
+    log: [...told.open, ...told.fell, ...told.middle, told.close, ...told.tail],
+    // Things do not run. People do, so a won fight against them leaves some.
+    enemyKilled: outcome.win && !enemy.human ? enemy.count : Math.round(enemy.count * Math.min(1, ratio * 0.7)),
   };
 }
 
@@ -348,7 +335,7 @@ function ourStrength(state, members, enemy, opts) {
     p: unitPower(state, c, {
       ammoFactor: opts.ammo, leaderBonus: lb, partySize: members.length,
       mutant: enemy.def ? !enemy.def.human : false,
-    }) * (opts.plan?.front.has(c.id) ? BAL.battle.frontPower : 1),
+    }) * (opts.plan.front.has(c.id) ? BAL.battle.frontPower : 1),
   }));
   const total = powers.reduce((a, b) => a + b.p, 0);
 
@@ -363,7 +350,7 @@ function ourStrength(state, members, enemy, opts) {
     : 1;
   return {
     powers,
-    strength: total * moraleMod * sizeMod * ambushMod * terrainMod * suitMod * (opts.plan?.power ?? 1),
+    strength: total * moraleMod * sizeMod * ambushMod * terrainMod * suitMod * opts.plan.power,
   };
 }
 
@@ -372,22 +359,38 @@ function theirStrength(state, members, enemy) {
   if (enemy.modifier?.incomingMult) power /= enemy.modifier.incomingMult; // carapace = harder to hurt
   // A Hulk is immune to weapons below tier 3 (spec §11). What gets through is
   // the weapon's own `pierce`, not its rank.
-  if (enemy.def?.minWeaponTier && bestPierce(state, members) < enemy.def.minWeaponTier) power *= 3.5;
+  if (!goesThrough(state, members, enemy)) power *= 3.5;
   return power;
 }
 
 /**
- * The odds as the player is allowed to know them: the same strengths with the
- * two dice left out. Consumes no rng, so looking at a fight never changes it.
+ * The ratio before the die is thrown; battle.js turns it into a chance.
+ * Consumes no rng, so looking at a fight never changes it.
  */
 export function odds(state, memberIds, enemy, opts = {}) {
-  const members = memberIds.map((id) => state.citizens[id]).filter((c) => c && c.status !== 'dead');
+  const members = lineUp(state, memberIds, opts.loan);
   if (!members.length) return 0;
   const leader = opts.leaderId != null ? state.citizens[opts.leaderId] : members[0];
   const ammo = opts.ammoFactorOverride ?? ammoFactor(state, members);
-  const plan = planMods(opts.plan, enemy);
+  const plan = planMods(opts.plan || defaultPlan(state, members), enemy);
   const { strength } = ourStrength(state, members, enemy, { ...opts, leader, ammo, plan });
   return strength / Math.max(0.001, theirStrength(state, members, enemy));
+}
+
+/** What is counting against them before a shot is fired, in the player's words. */
+export function handicaps(state, memberIds, enemy, opts = {}) {
+  const members = lineUp(state, memberIds, opts.loan);
+  const out = [];
+  const bare = members.filter((c) => !c.gear?.weapon).length;
+  if (bare) out.push(bare === members.length ? 'None of them has a weapon.' : `${bare} of ${members.length} ${bare === 1 ? 'has' : 'have'} no weapon.`);
+  if ((opts.ammoFactorOverride ?? ammoFactor(state, members)) < C.ammoFactorFull) out.push('There is not enough ammunition to go round.');
+  if (!goesThrough(state, members, enemy)) out.push(`Nothing they carry will go through it. That takes a tier-${enemy.def.minWeaponTier} weapon.`);
+  return out;
+}
+
+/** Can anything they carry get through its hide? */
+function goesThrough(state, members, enemy) {
+  return !enemy.def?.minWeaponTier || bestPierce(state, members) >= enemy.def.minWeaponTier;
 }
 
 /** The fraction of a wound this citizen's armour absorbs. Bare skin is 0. */
@@ -409,130 +412,102 @@ function bestPierce(state, members) {
   return best;
 }
 
-function emptyOutcome() {
-  return C.outcomes[C.outcomes.length - 1];
-}
-
 // ------------------------------------------------------------- the writer ---
+
+/** "Wren Hale", "Wren Hale and Kest Pyle", "Wren Hale, Kest Pyle and Ada Crane". */
+function nameAll(people) {
+  const names = people.map(fullName);
+  return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
 
 /**
  * Four to eight lines, naming people. This is where auto-resolve earns its
  * keep, so the lines are built from the *actual* resolution — who died, who
  * led, whether the ammunition held — not from a generic template.
+ *
+ * In parts, because the screen shows them at different moments: how it opened,
+ * who went down, and only at the very end how it came out.
  */
-function writeCombatLog(rng, { members, casualties, enemy, outcome, ratio, leader, ammoFactor: af, ambush }) {
-  const dead = new Set(casualties.map((c) => c.id));
-  const survivors = members.filter((m) => !dead.has(m.id));
+function writeCombatLog(rng, { members, fell, dead, left, enemy, outcome, leader, pierced, ammoFactor: af, ambush, gearLost }) {
+  const survivors = members.filter((m) => !dead.includes(m));
+  const hurt = fell.filter((m) => !dead.includes(m));
+  const them = howMany(enemy);
 
-  // Three fixed beats — opening, a middle, a close — plus optional colour and
-  // the names of the dead. The fixed beats guarantee the four-line floor even
-  // in a clean win against raiders, where nothing else has anything to say.
   const opening =
     ambush < 0
-      ? `${enemy.displayName} hit the squad before anyone saw them — ${enemy.count} of them, already inside the line.`
+      ? `${them} hit the squad before anyone saw them, already inside the line.`
       : ambush > 0
-      ? `The squad had the ground first. ${enemy.count} ${enemy.displayName} walked into it.`
-      : `${enemy.count} ${enemy.displayName}. No cover worth the name on either side.`;
+      ? `The squad had the ground first. ${them} walked into it.`
+      : enemy.def?.dugIn ? `${them}, behind their own sandbags. The squad had to cross open ground.`
+      : `${them}. No cover worth the name on either side.`;
 
   const command = leader
     ? rng.pick([
-        `${fullName(leader)} put the squad on the left wall and held them there.`,
+        `${fullName(leader)} put people along the left wall and held them there.`,
         `${fullName(leader)} called it early and moved everyone off the open ground.`,
-        `${fullName(leader)} took the front. Whether that was brave or careless depends on how it ends.`,
+        `${fullName(leader)} took the front.`,
         `${fullName(leader)} split them and took the flank personally.`,
       ])
     : 'Nobody was in charge of it, and it showed.';
 
-  // How the middle of the fight actually went, from the ratio.
-  const middle =
-    ratio >= 2
-      ? rng.pick([
-          'The first volley did most of the work. The rest was tidying up.',
-          'They never got close enough to be a problem.',
-        ])
-      : ratio >= 1.1
-      ? rng.pick([
-          'It turned on the second push, and it turned the right way.',
-          'Close work in the middle of it, and then it broke their way.',
-          'The line bent twice and held both times.',
-        ])
-      : ratio >= 0.9
-      ? rng.pick([
-          'It went on far longer than it should have, and neither side gained a metre.',
-          'Both sides spent everything they had and neither could finish it.',
-        ])
-      : rng.pick([
-          'The line came apart in the middle and never re-formed.',
-          'They were flanked inside a minute and spent the rest of it withdrawing.',
-        ]);
+  // How the middle of it went. It gives the result away, so it is only read afterwards.
+  const middle = {
+    decisive: ['The first volley did most of the work.', 'They never got close enough to be a problem.'],
+    victory: ['It turned on the second push, and it turned the right way.', 'The line bent twice and held both times.'],
+    costly: ['Close work in the middle of it, and then it broke our way.', 'The line bent twice and held both times.'],
+    stalemate: ['It went on far longer than it should have, and neither side gained a metre.'],
+    defeat: ['The line came apart in the middle and never formed again.', 'They were flanked, and spent the rest of it falling back.'],
+    rout: ['They were flanked inside a minute.', 'The line came apart almost at once.'],
+  }[outcome.key];
 
   const colour = [];
+  if (!pierced) colour.push(`Nothing they were carrying will go through it. It takes a tier-${enemy.def.minWeaponTier} weapon.`);
   if (af < 0.8) {
     colour.push(
       af < 0.55
-        ? 'They ran dry in the first minute and finished it with whatever was to hand.'
-        : 'Ammunition ran short halfway through, and the rate of fire fell off with it.'
+        ? 'They ran dry in the first minute and went on with whatever was to hand.'
+        : 'Ammunition ran short halfway through.'
     );
   }
   if (enemy.def?.swarm) colour.push('They kept coming in twos and threes long after it should have stopped.');
   if (enemy.def?.bleed) colour.push('Everything they touched kept bleeding.');
-  if (enemy.def?.ruptureRad) colour.push('The first one to die came apart, and the dosimeters went over together.');
+  if (enemy.def?.ruptureRad) colour.push('The first one to die came apart, and every dosimeter went over together.');
   if (enemy.def?.spawns) colour.push('Every time the squad cleared ground, more of them came up out of it.');
-  if (enemy.def?.takesPrisoners && !outcome.win) colour.push('They took at least one alive. That is not mercy.');
   if (enemy.modifier) colour.push(modifierLine(enemy.modifier));
 
   // The dead, by name. Never summarised into a count alone.
-  const named = casualties.slice(0, 3).map((c) =>
-    rng.pick([
-      `${fullName(c)} takes fire covering the withdrawal. ${fullName(c)} did not make it back.`,
-      `${fullName(c)} went down in the first exchange and stayed down.`,
-      `${fullName(c)} was carrying the spare rounds forward when it happened.`,
-      `They could not reach ${fullName(c)}. They tried twice.`,
-    ])
-  );
-  if (casualties.length > 3) {
-    named.push(
-      `${casualties.slice(3).map(fullName).join(', ')} did not come back either.`
-    );
-  }
+  const kept = dead.filter((c) => !left.includes(c));
+  const named = kept.slice(0, 2).map((c) => fallLine(rng, c, true));
+  if (kept.length > 2) named.push(`${nameAll(kept.slice(2))} did not get up either.`);
+  if (left.length) named.push(`There was nobody left to carry ${nameAll(left)}.`);
+  if (hurt.length) named.push(`${nameAll(hurt)} came back badly hurt.`);
 
-  const closing = outcome.win
-    ? ratio >= 2
-      ? 'Over almost before it started. They walked the ground afterwards and took what was worth taking.'
-      : ratio >= 1.4
-      ? 'The line held. They stripped what they could carry and moved on.'
-      : 'They won it, but slowly, and they paid for every metre.'
-    : outcome.key === 'stalemate'
-    ? 'Neither side could finish it. The squad broke contact and went the long way round.'
-    : outcome.key === 'rout'
-    ? 'The squad broke. What came back came back in pieces, and without its gear.'
-    : 'They lost the position and most of what they were carrying.';
+  const close = {
+    decisive: 'Over almost before it started.',
+    victory: 'The line held.',
+    costly: 'They won it slowly, and they paid for every metre.',
+    stalemate: 'Neither side could finish it, and in the end our people let go.',
+    defeat: 'They lost the ground and fell back.',
+    rout: 'The line broke, and everybody who could still run did.',
+  }[outcome.key] + (gearLost.length ? ' What the dead were carrying is gone.' : '');
 
   const tail =
     survivors.length && !outcome.win ? [`${fullName(rng.pick(survivors))} got the rest of them out.`] : [];
 
-  // Assemble to the 4-8 line budget: the fixed beats and the named dead are
-  // never cut; colour is trimmed to fit.
-  const fixed = [opening, command, middle, closing];
-  const budget = 8 - fixed.length - named.length - tail.length;
-  const trimmedColour = budget > 0 ? colour.slice(0, budget) : [];
-
-  return [opening, command, ...trimmedColour, ...named, middle, closing, ...tail].filter(Boolean);
+  // The fixed lines and the named dead are never cut; colour is trimmed to fit.
+  const budget = Math.max(pierced ? 0 : 1, 8 - 4 - named.length - tail.length);
+  return { open: [opening, command, ...colour.filter(Boolean).slice(0, budget)], fell: named, middle: [rng.pick(middle)], close, tail };
 }
 
 function modifierLine(mod) {
   switch (mod.key) {
-    case 'irradiated': return 'Whatever they were carrying, it was hot. Everyone downwind took a dose.';
+    case 'irradiated': return 'They were hot. Everyone downwind took a dose.';
     case 'carapaced': return 'Rounds came off them flat. Twice the shooting for half the effect.';
     case 'frenzied': return 'They did not slow down, and they did not appear to feel any of it.';
     default: return '';
   }
 }
 
-/**
- * Turn a resolution into actions. Kept separate from resolve() so the same
- * maths can be used for a preview the player sees before committing.
- */
 /**
  * Where a death happened, by the context that produced the fight.
  *
@@ -562,6 +537,17 @@ const DEATH_PLACE = {
   clearance: 'was killed clearing one of our own levels.',
 };
 
+/** What is said when a fight leaves somebody with one of these for life. */
+export const MARKED = {
+  crippled: 'will not walk right again. They are crippled, and much less use in a fight or at work.',
+  scarred: 'is scarred for life. It has not slowed them down.',
+  shellshocked: 'is shell-shocked, and will be less use in a fight from now on.',
+};
+
+/**
+ * Turn a resolution into actions. Kept separate from resolve() so the report
+ * can say what a result will do before it is done.
+ */
 export function applyResolution(state, res, { context = 'expedition', kiaKind = 'killed in action' } = {}) {
   const actions = [];
 
@@ -595,33 +581,20 @@ export function applyResolution(state, res, { context = 'expedition', kiaKind = 
     const patch = { id: inj.id, health: Math.max(1, c.health + inj.health) };
     if (inj.rad) patch.radiation = Math.min(100, c.radiation + inj.rad);
     patches.push(patch);
-    if (inj.trait) actions.push({ type: 'CITIZEN_TRAIT', id: inj.id, trait: inj.trait });
+    if (inj.trait) {
+      actions.push(
+        { type: 'CITIZEN_TRAIT', id: inj.id, trait: inj.trait },
+        { type: 'LOG', entry: { kind: 'combat', text: `${fullName(c)} ${MARKED[inj.trait]}`, data: { citizenId: inj.id } } }
+      );
+    }
   }
   if (patches.length) actions.push({ type: 'CITIZENS_PATCH', patches });
 
   for (const gid of res.gearLost) actions.push({ type: 'GEAR_DESTROY', id: gid });
 
-  // A fight wears out what was carried through it.
-  //
-  // `durabilityLossPerCombat` has sat in balance.js since gear existed and was
-  // read by nothing; `GEAR_WEAR` had a reducer and was dispatched from nowhere
-  // in src/. So `unitPower`'s wear term above was pinned at exactly 1.0 for
-  // the whole history of the project, every weapon in every save finished its
-  // campaign at durability 100, and the Armory's repair loop — which filters
-  // on `durability < max` — had never repaired a single item.
-  //
-  // Measured here, at the shipped loss of 6 a fight, mag_rifle +
-  // breacher_plate, 600 fights a cell:
-  //
-  //   fights unrepaired   durability   wear   Warband raid   breach mil 95
-  //                    0          100   1.00           82%             93%
-  //                    2           88   0.95           76%             92%
-  //                    5           70   0.88           66%             88%
-  //                    8           52   0.81           56%             85%
-  //                   12           28   0.71           40%             75%
-  //
-  // Sixteen points against a Warband at the door for five unrepaired fights.
-  // That is the Armory becoming a room worth staffing.
+  // A fight wears out what was carried through it, and worn kit fights worse
+  // (unitPower), until the Armory mends it. That is what makes the Armory a
+  // room worth staffing.
   //
   // Survivors only. The casualties' kit is either destroyed above or handed
   // back to the rack by CITIZEN_DIE, and wearing a piece that is about to be
@@ -633,7 +606,7 @@ export function applyResolution(state, res, { context = 'expedition', kiaKind = 
     const c = state.citizens[inj.id];
     if (!c) continue;
     for (const slot of ['weapon', 'armor']) {
-      const gid = c.gear?.[slot];
+      const gid = res.loan?.[inj.id]?.[slot] ?? c.gear?.[slot];
       if (gid && state.military.gear[gid]) {
         wear.push({ id: gid, durability: BAL.gear.durabilityLossPerCombat });
       }

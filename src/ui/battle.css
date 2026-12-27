@@ -27,10 +27,10 @@
 .battle-live .battle-stage { flex: 1 1 auto; min-height: 180px; }
 
 .battle-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px 16px 16px; }
-.battle-scroll .section-label { margin-top: 18px; }
+.battle-scroll .section-label { margin-top: 18px; padding-inline: 0; }
 .battle-intro { font: 500 15px/1.45 var(--font-prose); color: var(--bone); }
 .battle-desc { font: 400 14px/1.45 var(--font-prose); color: var(--bone-dim); margin-top: 4px; }
-.battle-note { font: 400 14px/1.45 var(--font-prose); color: var(--bone-dim); margin-top: 8px; min-height: 40px; }
+.battle-note { font: 400 14px/1.45 var(--font-prose); color: var(--bone-dim); margin-top: 8px; }
 .battle-unknown { color: var(--sodium); }
 
 .battle-odds { margin-top: 14px; }
@@ -50,7 +50,9 @@
   margin-left: -1px; background: var(--bone);
 }
 
-.battle-tactics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.battle-against { font: 500 14px/1.4 var(--font-prose); color: #e08a63; margin-top: 4px; }
+
+.battle-tactics { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .battle-tactic {
   min-height: 44px; padding: 6px 12px; border: 2px solid var(--concrete-lit);
   background: var(--concrete-deep); color: var(--bone);
@@ -58,7 +60,8 @@
   display: flex; flex-direction: column; justify-content: center; gap: 2px;
 }
 .battle-tactic.on { border-color: var(--sodium); background: var(--sodium-dim); }
-.battle-match { font: 500 12px/1 var(--font-prose); }
+.battle-tactic-name { display: flex; justify-content: space-between; gap: 12px; }
+.battle-match { font: 500 13px/1.2 var(--font-prose); }
 .battle-match.good { color: #7fc2ab; }
 .battle-match.bad { color: #e08a63; }
 
@@ -69,7 +72,6 @@
 }
 .battle-member.on { border-color: var(--sodium-line); }
 .battle-member.on .battle-line { color: var(--sodium); }
-.battle-face { width: 32px; height: 32px; flex: 0 0 32px; image-rendering: pixelated; }
 .battle-member-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .battle-name { font: 500 14px/1.3 var(--font-prose); }
 .battle-sub { font: 400 13px/1.35 var(--font-prose); color: var(--bone-dim); }
@@ -105,9 +107,9 @@
   font: 400 12px/1.3 var(--font-prose); color: var(--bone-dim); overflow: hidden;
 }
 .battle-person span { max-width: 46px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.battle-person.hurt .battle-face { outline: 2px solid var(--rust); }
+.battle-person.hurt .face { outline: 2px solid var(--rust); }
 .battle-person.down { opacity: .4; text-decoration: line-through; }
-.battle-person.down .battle-face { filter: grayscale(1); }
+.battle-person.down .face { filter: grayscale(1); }
 
 .battle-report { padding-top: 40px; overflow-y: auto; }
 .battle-report > * { padding-inline: 20px; }
@@ -116,6 +118,7 @@
 .battle-report.won .battle-outcome { color: #7fc2ab; }
 .battle-report.lost .battle-outcome { color: #e08a63; }
 .battle-rows { display: flex; flex-direction: column; gap: 8px; }
+.battle-intro + .battle-rows { margin-top: 14px; }
 .battle-row { display: flex; gap: 16px; font: 400 15px/1.4 var(--font-prose); }
 .battle-row span:first-child { flex: 0 0 104px; color: var(--bone-dim); }
 .battle-lesson { margin-top: 18px; font: 500 15px/1.45 var(--font-prose); color: var(--sodium); }

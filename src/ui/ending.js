@@ -11,12 +11,15 @@
  * screen are the only obituary the four hundred people in it get.
  */
 
+import { BAL } from '../config/balance.js';
 import { el, button, fmt, chip } from './dom.js';
 import { ENDINGS } from '../data/events.js';
 import { GOALS } from '../data/goals.js';
+import * as goals from '../sim/goals.js';
 
 /**
- * Show the ending full-screen. Resolves when the player dismisses it.
+ * Show the ending full-screen. Resolves with 'close' or 'new' when the player
+ * dismisses it.
  * @param {object} state    final game state
  * @param {object} opts     { onNewGame }
  */
@@ -38,14 +41,14 @@ export function showEnding(state, { onNewGame } = {}) {
     const body = el('div.report-body');
     build(state, ending, body);
 
-    const closeBtn = button(won ? 'Close the log' : 'Close the log', {
+    const closeBtn = button(won ? 'Keep playing' : 'Title screen', {
       class: 'ghost',
       onclick: () => finish(),
     });
     const newBtn = button('Begin again', {
       class: 'primary',
       onclick: () => {
-        finish();
+        finish('new');
         onNewGame?.();
       },
     });
@@ -55,11 +58,11 @@ export function showEnding(state, { onNewGame } = {}) {
       el(
         'div.report-head',
         el('div.report-eyebrow', won ? 'Silo 12, final entry' : 'Silo 12, the log ends'),
-        el('div.report-title', ending ? ending.name : 'The silo is dark'),
+        el('div.report-title', ending ? ending.name : state.meta.gameOver === 'deposed' ? 'They took the silo' : 'The silo is dark'),
         el(
           'div.report-headline',
           ending
-            ? `Year ${state.clock.year}, day ${state.clock.day}.`
+            ? `Day ${state.clock.day}.`
             : reasonLine(state)
         )
       ),
@@ -71,13 +74,13 @@ export function showEnding(state, { onNewGame } = {}) {
     root.appendChild(wrap);
     requestAnimationFrame(() => newBtn.focus());
 
-    function finish() {
+    function finish(choice = 'close') {
       wrap.remove();
       document.removeEventListener('keydown', onKey);
-      resolve();
+      resolve(choice);
     }
     const onKey = (e) => {
-      if (e.key === 'Escape') finish();
+      if (e.key === 'Escape' && won) finish();
     };
     document.addEventListener('keydown', onKey);
   });
@@ -88,7 +91,9 @@ function reasonLine(state) {
     return 'The last resident of Silo 12 is dead. The lights are still on.';
   }
   if (state.meta.gameOver === 'deposed') {
-    return 'You are no longer the mayor. Somebody else is writing in this log now.';
+    const days = state.order.daysBelowThreshold;
+    return `Order was under ${BAL.order.uprisingThreshold}${days > 1 ? ` for ${days} days` : ''}, and people rose up. ` +
+      'Next time, hold a feast when it falls, light a Sheriff’s Office, and find work for idle hands.';
   }
   return 'The administration of Silo 12 has ended.';
 }
@@ -103,6 +108,8 @@ function build(state, ending, body) {
   }
 
   const dug = state.silo.floors.filter((f) => f.excavated).length;
+  // The goal an ending completes is not marked until the next shift.
+  const reached = new Set(goals.check(state).map((a) => a.id));
   const contacted = Object.values(state.world.silos).filter((s) => s.contact !== 'none').length;
 
   body.appendChild(el('div.report-section', 'The administration in numbers'));
@@ -113,11 +120,11 @@ function build(state, ending, body) {
     ['Born', fmt(state.stats.births)],
     ['Died', fmt(state.stats.deaths)],
     ['Rooms', fmt(Object.keys(state.silo.rooms).length)],
-    ['Floors', `${dug}/${state.silo.floors.length}`],
+    ['Levels', `${dug}/${state.silo.floors.length}`],
     ['Research', fmt(state.research.completed.length)],
     ['Silos met', fmt(contacted)],
     ['Fights won', fmt(state.stats.fightsWon || 0)],
-    ['Goals', `${GOALS.filter((g) => state.goals?.done?.[g.id] !== undefined).length}/${GOALS.length}`],
+    ['Goals', `${GOALS.filter((g) => state.goals?.done?.[g.id] !== undefined || reached.has(g.id)).length}/${GOALS.length}`],
     ['Jobs done', fmt(state.goals?.jobsDone || 0)],
     ['Biggest crowd', fmt(state.stats.peakPopulation || 0)],
   ]) {
@@ -140,7 +147,7 @@ function build(state, ending, body) {
     body.appendChild(el('div.report-section', 'The last of them'));
     for (const e of deaths) {
       body.appendChild(
-        el('div.report-line.death', el('span.report-day.mono', `D${e.day % 12}`), el('span', e.text))
+        el('div.report-line.death', el('span.report-day.mono', `Day ${e.day}`), el('span', e.text))
       );
     }
   }

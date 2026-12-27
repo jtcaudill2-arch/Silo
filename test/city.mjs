@@ -19,9 +19,11 @@ import { staffSlots, roomCapability, computeCaps, simulateCycle, powerPicture } 
 import { readEnvironment } from '../src/sim/population.js';
 import { layoutFactor, links, boosts } from '../src/sim/layout.js';
 import {
-  siteAt, siteBlocked, refit, refitPlan, restore, canRestore, upgrade, canUpgrade, canDemolish, demolish, joinNeighbours,
+  siteAt, siteBlocked, refit, refitPlan, restore, canRestore, upgrade, canUpgrade, canDemolish, demolish, joinNeighbours, excavationCost,
 } from '../src/sim/build.js';
-import { reading, yields, afterUpgrade, forecastRefit, forecastRestore, refitOptions, worthRefitting, USES } from '../src/sim/forecast.js';
+import {
+  reading, yields, afterUpgrade, forecastRefit, forecastRestore, forecastStrip, headline, onlyOne, refitOptions, serves, worthRefitting, USES,
+} from '../src/sim/forecast.js';
 
 registerCoreReducers();
 
@@ -78,6 +80,11 @@ function finish(g) {
   g.s.clock.cycle = Math.max(now, until);
   g.game.advanceConstruction(g.s.clock.cycle);
   g.s.clock.cycle = now;
+}
+
+function openLevel4(g) {
+  g.store.dispatch({ type: 'EXCAVATION_START', floor: 4, untilCycle: g.s.clock.cycle });
+  g.game.advanceConstruction(g.s.clock.cycle);
 }
 
 /** Where two readings differ, or null. */
@@ -204,8 +211,7 @@ function differ(want, got) {
 {
   const g = silo();
   give(g, { scrap: 6000, parts: 600, alloy: 200 });
-  g.store.dispatch({ type: 'EXCAVATION_START', floor: 4, untilCycle: g.s.clock.cycle });
-  g.game.advanceConstruction(g.s.clock.cycle);
+  openLevel4(g);
   const dark = rooms(g.s).filter((r) => r.found);
   check(dark.length > 2, `floor 4 opens with ${dark.length} dark rooms`);
   const start = copy(g.s);
@@ -285,6 +291,15 @@ function differ(want, got) {
   check(!odd.length, 'a rank never adds a post', odd.map((d) => d.id).join(', '));
   const flat = ROOM_LIST.filter((d) => d.staff && staffSlots(d, { width: 2, level: 1 }) !== 2 * staffSlots(d, { width: 1, level: 1 }));
   check(!flat.length, 'a bay always does', flat.map((d) => d.id).join(', '));
+
+  // Nothing reads the rank of these three, so nobody is sold one.
+  const h = silo();
+  give(h, { scrap: 9000, parts: 900, alloy: 900 });
+  const sold = ROOM_LIST.filter((d) => {
+    const r = { ...rooms(h.s).find((x) => !x.found && x.level === 1), type: d.id };
+    return canUpgrade({ ...h.s, silo: { ...h.s.silo, rooms: { ...h.s.silo.rooms, [r.id]: r } } }, r.id).ok === ['schoolhouse', 'radio_room', 'suit_bay'].includes(d.id);
+  });
+  check(!sold.length, 'a rank is only sold where it does something', sold.map((d) => d.id).join(', '));
 
   let wrong = null;
   const g = silo();
@@ -378,6 +393,117 @@ function differ(want, got) {
   const st = migrate(old, 21);
   check(extra.length > 0 && !unsound(st) && st.silo.rooms[hall.id].staff.length === staffSlots(getRoom('generator_hall'), hall),
     'an old save lets the spare hands go', unsound(st));
+}
+
+// ------------------------------------------- 9. nothing pays to be torn out ---
+{
+  let paid = null;
+  let odd = null;
+  const g = silo();
+  give(g, { scrap: 5000, parts: 500, alloy: 300 });
+  openLevel4(g);
+  const start = copy(g.s);
+  const spot = rooms(start).find((r) => r.found && r.width > 1);
+  const floorplan = (s, r) => s.silo.floors[r.floor - 1].slots.forEach((id, i, all) => { if (id === r.id && i >= r.slot + r.width) all[i] = null; });
+  for (const def of ROOM_LIST) {
+    for (const width of [1, 2]) {
+      for (const condition of [5, 20, 39]) {
+        const run = (lit) => {
+          g.store.replace(copy(start));
+          const r = g.s.silo.rooms[spot.id];
+          Object.assign(r, { type: def.id, width, condition });
+          floorplan(g.s, r);
+          const had = { ...g.s.resources };
+          if (lit) { g.store.dispatchAll(restore(g.s, r.id)); if (r.found) return null; }
+          g.store.dispatchAll(demolish(g.s, r.id));
+          return Object.fromEntries(Object.keys(had).map((k) => [k, g.s.resources[k] - had[k]]));
+        };
+        const dark = run(false);
+        const lit = run(true);
+        if (Object.entries(dark).some(([k, v]) => k !== 'scrap' && v)) odd ??= `${def.id} gives back ${JSON.stringify(dark)}`;
+        if (lit && Object.keys(lit).some((k) => lit[k] > 0 || lit[k] > dark[k])) paid ??= `${def.id}, ${width} wide at ${condition}: ${lit.scrap} scrap, ${lit.parts} parts`;
+      }
+    }
+  }
+  check(!paid, 'turning a room on and stripping it never pays, whatever it is', paid);
+  check(!odd, 'a stripped room gives back scrap and nothing else', odd);
+  const dig = [2, 9].map((n) => { const s = copy(start); s.silo.floors.forEach((f) => { f.excavated = f.n <= n; }); return excavationCost(s).parts || 0; });
+  check(!dig[0] && dig[1] > 0, `opening a deep level takes parts (${dig[1]} on level 10)`, String(dig));
+}
+
+// ------------------------------------------------- 10. the sheet says what goes ---
+{
+  const g = silo();
+  const { s } = g;
+  give(g, { scrap: 3000, parts: 300, alloy: 200 });
+  const hall = rooms(s, 'generator_hall')[0];
+  g.store.dispatchAll(refit(s, { roomId: rooms(s, 'storage_depot')[0].id }, 'generator_hall', { width: 1 })); // the last one cannot go
+  finish(g);
+  const lost = [];
+  const hidden = refitOptions(s, { roomId: hall.id }, { width: hall.width }).options
+    .filter((o) => !o.locked && o.after.power < o.before.power)
+    .find((o) => { lost.push(o); return !headline(o.changes, 2).some((c) => c.key === 'power' && !c.good); });
+  check(lost.length > 5 && !hidden, `all ${lost.length} rooms that could replace a Generator Hall show the power that goes`, hidden?.def.id);
+  const strip = forecastStrip(s, hall.id);
+  check(strip.changes.some((c) => c.key === 'power' && c.must && !c.good) && strip.darkens.length > 0, 'and so does stripping it, with the rooms that go dark');
+
+  const gate = { id: 'gate', type: 'airlock', floor: 1, slot: 0, width: 1, level: 1, staff: [], powered: true, found: false, condition: 90 };
+  s.silo.rooms.gate = gate;
+  check(/^This is your only Airlock\. /.test(onlyOne(s, gate) || ''), 'the last Airlock is called the last Airlock');
+  s.silo.rooms.other = { ...gate, id: 'other', found: true };
+  check(!!onlyOne(s, gate), 'a dark one does not count');
+  s.silo.rooms.other.found = false;
+  check(!onlyOne(s, gate), 'a second working one does');
+  check(serves(s, gate)[0].value < serves(s, { ...gate, level: 2 })[0].value, 'its next rank is worth a number');
+
+  const flat = ROOM_LIST.filter((def) => {
+    const r = { ...gate, id: 'flat', type: def.id, width: 2, staff: def.staff ? s.citizenIds.filter((id) => s.citizens[id].age > 20).slice(0, 2) : [] };
+    s.silo.rooms.flat = r;
+    const now = [...yields(s, r), ...serves(s, r)];
+    const then = [...afterUpgrade(s, r), ...serves(s, { ...r, level: 2 })];
+    const sold = !/add nothing/.test(canUpgrade(s, 'flat').reason || '');
+    return sold && !then.some((b, i) => b.value > now[i].value);
+  });
+  delete s.silo.rooms.flat;
+  check(!flat.length, 'no rank is sold that does nothing', flat.map((d) => d.id).join());
+
+  let idle = null;
+  let tips = 0;
+  for (const seed of [3, 7, 11, 21]) {
+    const t = silo(seed, 6).s;
+    for (const { best } of worthRefitting(t)) { tips++; if (best.plan.posts && !best.plan.crew.length) idle ??= `${seed}: ${best.def.id}`; }
+  }
+  check(!idle, `none of ${tips} tips to refit a depot is for a room nobody would work in`, idle);
+}
+
+// ------------------------------------------------- 11. the card and the store ---
+{
+  let off = null;
+  let n = 0;
+  for (const difficulty of ['calm', 'standard', 'hard']) {
+    const g = silo(7, 2);
+    g.s.meta.difficulty = difficulty;
+    for (const r of rooms(g.s).filter((x) => !x.found && x.powered && x.staff.length)) {
+      const made = yields(g.s, r).filter((y) => g.s.resources[y.key] !== undefined && y.key !== 'power');
+      const without = copy(g.s);
+      for (const id of r.staff) without.citizens[id].job = null;
+      without.silo.rooms[r.id].staff = [];
+      for (const y of made) {
+        const flow = (s) => simulateCycle(s).find((a) => a.type === 'FLOWS_SET').flows[y.key].in;
+        const got = flow(g.s) - flow(without);
+        n++;
+        if (!same(got, y.value)) off ??= `${difficulty}: ${r.type} says ${y.value} ${y.key}, the store gets ${got}`;
+      }
+    }
+  }
+  check(!off && n > 6, 'the number on a room card is what reaches the store, on every difficulty', off);
+
+  const g = silo(7, 2);
+  give(g, { scrap: 3000, parts: 300, alloy: 200 });
+  openLevel4(g);
+  const dark = rooms(g.s).find((r) => r.found && canRestore(g.s, r.id).ok && forecastRestore(g.s, r.id).lit && getRoom(r.type).consumes?.power > 0);
+  g.store.dispatchAll(restore(g.s, dark.id));
+  check(!dark.found && dark.powered, `a restored ${getRoom(dark.type).name} is on at once when there is power for it`);
 }
 
 console.log(failed ? `\n${failed} failed` : '\nall good');

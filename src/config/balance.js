@@ -14,6 +14,7 @@ export const BAL = {
     defaultSeed: 0x5110c12,
     saveSlots: 3,
     autosaveEveryTicks: 15,
+    saveSoonMs: 1000, // how long after a fight, an answer or a purchase
     logMaxEntries: 600,
   },
 
@@ -44,6 +45,7 @@ export const BAL = {
     // whole silo — it stays a separate number because it is the guard that
     // stops `tierForFloor`'s out-of-range fallback (the *first* tier) from
     // quietly pricing the bottom of the silo like the top.
+    lockPerBay: 9, // scrap, to bar the door of a dark room
     reachableFloors: 144,
     slotsPerFloor: 6,
     // Three: the levels the twenty people who are left have been living on —
@@ -116,6 +118,10 @@ export const BAL = {
       scrapByDepth: 1.3,
       scrapDepthPower: 1.8,
       scrapTierStep: 1.1,
+      // From here down the crew has to make hinges as well as cut them. It is
+      // what a silo with every room at the top rank still needs parts for.
+      partsFromFloor: 10,
+      partsShare: 0.05, // of the scrap
       // The step on crossing into a new tier, on top of the depth growth. Each
       // boundary is also a research gate, so this is what makes the first
       // floor of the Mids feel like arriving somewhere rather than like the
@@ -270,7 +276,7 @@ export const BAL = {
       //
       // It also sets how much power the opening has, which is what decides
       // whether the silo can afford to switch anything on: generation scales
-      // with the hall's condition, and the salvage press on floor 3 costs four
+      // with the hall's condition, and the salvage press on level 3 costs four
       // power the plant did not previously have to find.
       //
       // Swept over ten seeds at 300 days, obedient at three actions a day:
@@ -308,6 +314,12 @@ export const BAL = {
       // than something to save for. Only scrap is charged on a room already in
       // service (see repairCost).
       fractionOfBuildCost: 0.30,
+      // What stripping a room out gives back: this share of its scrap, less the
+      // wear on it, and none of the parts or alloy. No dark room is in better
+      // condition than `commissionBelow`, so restoring one costs at least 0.18
+      // of its scrap. Pay more than that here and lighting dark rooms to strip
+      // them out is a living.
+      stripShare: 0.15,
       scrapOnly: ['generator_hall', 'water_reclaimer', 'air_filtration', 'hydroponics', 'recycling', 'workshop'],
       // Nothing behind a seal may arrive above this, or a level would open
       // with something on it that looks like it already works. `derelict`
@@ -318,9 +330,11 @@ export const BAL = {
       maxLevel: 5,
       scrapBase: 70,
       scrapGrowth: 2.3,
-      // Parts, not chits: nothing at home earns a chit.
-      partsBase: 5,
-      partsGrowth: 2,
+      // Parts, not chits: nothing at home earns a chit. A seventh of the scrap
+      // at first and a fifth by the last rank. At a fourteenth, one Workshop
+      // paid for every rank in the silo and the store stood full from day 20.
+      partsBase: 10,
+      partsGrowth: 2.6,
       downtimeCycles: 6, // shifts the work takes; the room runs throughout
       outputPerLevel: 0.35, // +35% of base output per level above 1, same crew
     },
@@ -391,8 +405,10 @@ export const BAL = {
       waterPerDay: 1.2,
       airLoadPerCitizen: 1.0,
     },
-    // Shortage consequences, applied per game day.
+    // Shortage consequences, applied per game day. Health goes by the share of
+    // people nothing was made for, and `least` is the smallest it gets.
     shortage: {
+      least: 0.2,
       starvation: { healthPerDay: -8, orderPerDay: -5, moralePerDay: -6 },
       dehydration: { healthPerDay: -11, orderPerDay: -4, moralePerDay: -5 },
       noMeds: { injuryHealMult: 0.15, radPermanentChance: 0.5 },
@@ -422,6 +438,9 @@ export const BAL = {
     // second source besides the surface — a silo that never digs and never
     // opens its airlock cannot finish the tree at all.
     artifactChance: 0.45,
+    // Above this level a dig always turns something up, so the first ones pay
+    // towards the next.
+    neverBareAbove: 11,
     // Condition taken off a room on the floor above when a seal gives way.
     collapseConditionPerTier: [12, 20, 30, 40, 52, 68],
     // Air quality lost when whatever was sealed in there is still leaking.
@@ -718,6 +737,7 @@ export const BAL = {
       // squad has to be fit again before the next raid.
       regenPerDayFed: 6,
       regenClinicPerLevel: 5,
+      unwellBelow: 95, // who the clinic counts as a patient
       injuryFloor: 5,
       deathAtZero: true,
     },
@@ -789,6 +809,7 @@ export const BAL = {
       // edge. The food-days rule and the bed taper above still throttle it,
       // so this is a ceiling on pace, not a guarantee of it.
       chancePerDayPerCouple: 0.030,
+      nameTries: 20, // first names drawn before a newborn may share somebody's
       housingRequired: true,
     },
     relationships: {
@@ -832,8 +853,11 @@ export const BAL = {
     vitalityWeight: 1.0,
     healthWeight: 1.0,
     moraleWeight: 0.35, // morale contributes this fraction of output swing
+    slowBelow: 0.8, // health, age or mood taking more than this off is worth a word
     idleFoodMult: 1.0,
     idleDissentPerCitizenPerDay: 0.012,
+    calledOut: 0.5, // what somebody in a squad counts for in a room the silo lives off
+    assignRounds: 12, // moves made one after another by a single press of an order
     shiftsPerDay: 8,
     restShiftsRequired: 2,
     // What everybody at a post pays in. The only steady source of chits, and
@@ -967,6 +991,9 @@ export const BAL = {
     archiveBonus: 0.25,
     openArchivesBonus: 0.2,
     maxQueue: 5,
+    // Points to work out where one lost part is, by the reward tier of the
+    // ground it lies on. The next trip there brings it home.
+    traceCost: { 2: 3000, 3: 6000, 4: 12000 },
   },
 
   // ------------------------------------------------------------- order ---
@@ -997,9 +1024,13 @@ export const BAL = {
     sheriffBonusPerLevel: 1.6,
     deputyBonus: 0.7,
     dissidentMultiplier: 1.35,
+    dissentKept: 0.8, // of yesterday's, when nothing new feeds it
     uprisingThreshold: 25,
     uprisingConsecutiveDays: 3,
     uprisingChancePerDay: 0.34,
+    // The mayor's one quick answer to an angry silo, and somewhere for a full
+    // larder to go: days of food for everybody in one night.
+    feast: { foodEach: 4, everyDays: 6, order: 10, morale: 8 },
     maxPoliciesBase: 2,
     policyPerAdminSkill: 40, // 2 + floor(adminSkill / 40)
     crime: {
@@ -1078,6 +1109,7 @@ export const BAL = {
       alloy_income: 45, // the next level is waiting for it
       squad: 60,
       squad_fill: 59,
+      squad_more: 42,
       breach_kit: 56,
       arm: 55,
       suits: 54,
@@ -1086,12 +1118,19 @@ export const BAL = {
       issue_loot: 44,
       restore: 40,
       launch: 39,
+      trace: 41, // before the trip it is for
+      wear: 47, // another maintenance crew
+      unrest: 91, // three days of it and the mayor can be gone
+      unrest_soon: 63,
+      relief: 39, // so that a launch can follow
       sortie: 26, // under the next seal: something for a squad to do on a quiet day
       call: 35,
+      wake: 58, // hands for every other order on the list
       kit: 43, // the next rung of guns, plate and suits
       trade: 38,
       pact: 37,
       talk: 36,
+      sweep: 36,
       upgrade: 34,
       hideouts: 32,
       excavate: 30,
@@ -1110,6 +1149,7 @@ export const BAL = {
     runwayFloor: 60,
     // A shortage further off than this is not an order yet.
     horizonDays: { water: 20, food: 20, fuel: 10, filters: 8 },
+    alarmDays: 5, // with nothing to press about it, it is only said this close
     thinMargin: 0.12, // food or water made, over what is used
     enoughMargin: 0.2, // past this another room of it is waste
     airMargin: 0.08,
@@ -1120,13 +1160,19 @@ export const BAL = {
     bedsSpare: 3, // fewer than this and the next arrivals sleep on the floor
     bedsPlenty: 12,
     wornBelow: 50, // where a running room is worth patching before a new one
+    feastKeeps: 2, // days of food still on the shelf after a feast
+    wornMany: 5, // this many below it is more than the crews can keep up with
     lookahead: 4, // levels down the plan an order may point at
     darkEnough: 8, // dark rooms past which the next seal can wait
     postsOpen: { least: 6, share: 0.12 }, // empty posts, with nobody free, past which no more are wanted
+    savingDays: 8, // a price further off than this is not something being saved for
+    sleepersWithin: 3, // levels down, that a silo short of hands is told to dig for people
     talkEveryDays: 5,
-    launchOdds: 1.1, // the worst of the forecast, for a band to be suggested
+    launchLeast: 1, // the worst of the forecast for the near ruins, below which nobody is told to go
+    launchOdds: 1.1, // the same for anywhere further out
     shelves: { digs: 1.6, days: 6 }, // room for this many levels' price, and this many days of food and water
     most: 12, // of one kind of room, past which another is not suggested
+    squadsAt: [120, 300], // people here before a second squad is worth having, and a third
     launchEveryDays: 4, // a squad wants a few nights in its own bed
     // A sortie is a day trip, so it is asked for more often, and only of people
     // who are nearly whole, against somebody they should beat.
@@ -1142,7 +1188,7 @@ export const BAL = {
     // A big order somebody is close to affording holds back what would spend
     // the same stores.
     holdAbove: 50,
-    holdDays: 3,
+    holdDays: 1,
     unaffordablePenalty: 40,
     waitPenalty: 45, // an order with no button never hides one that has one
     capPressure: 0.8,
@@ -1153,6 +1199,7 @@ export const BAL = {
 
   // ---------------------------------------------------------- military ---
   military: {
+    missedAtHome: 0.75, // what a fighter who runs the water, food, air, power or salvage counts for
     squadMin: 4,
     squadMax: 8,
     maxSquads: 6,
@@ -1222,6 +1269,9 @@ export const BAL = {
 
   // -------------------------------------------------------- expeditions ---
   expedition: {
+    // Never more than `every` trips from reward tier `from` or better without one.
+    // The next suits need these, and at their odds alone some silos waited 100 days.
+    sure: { suit_weave: { from: 2, every: 2 }, reactor_core: { from: 3, every: 4 } },
     hoursPerDay: 24,
     decon: {
       shiftsPerMember: 1,
@@ -1366,55 +1416,63 @@ export const BAL = {
     ambushSwing: 0.25,
     terrainSwing: 0.15,
     suitIntegrityMin: 0.7,
-    rollMean: 1.0,
-    rollSd: 0.14,
-    rollClamp: [0.6, 1.5],
+    // One die for the whole fight: strength is multiplied by e^(luck x normal).
+    // Every percentage the player is shown is worked out from this number, so
+    // the fight and the forecast cannot drift apart. See outcomeOdds in battle.js.
+    luck: 0.5,
+    luckClamp: 2.5, // in units of `luck`: past about 3.3 to 1 a fight is safe
     leaderChaDivisor: 50,
     leaderCombatDivisor: 100,
     raiderFleeLossFraction: 0.4,
+    // `cas` is the share of them who go down, `dies` the chance that somebody
+    // who goes down is dead. The rest are carried home badly hurt.
     outcomes: [
-      { min: 2.0, key: 'decisive', name: 'Decisive victory', cas: [0.0, 0.05], loot: 1.3, win: true },
-      { min: 1.4, key: 'victory', name: 'Victory', cas: [0.08, 0.18], loot: 1.0, win: true },
-      { min: 1.1, key: 'costly', name: 'Costly victory', cas: [0.2, 0.35], loot: 0.8, win: true },
-      { min: 0.9, key: 'stalemate', name: 'Stalemate', cas: [0.15, 0.3], loot: 0.2, win: false },
-      { min: 0.6, key: 'defeat', name: 'Defeat', cas: [0.35, 0.6], loot: 0, win: false, gearLost: true },
-      { min: -Infinity, key: 'rout', name: 'Rout', cas: [0.6, 0.9], loot: 0, win: false, gearLost: true, captureRisk: 0.25 },
+      { min: 2.0, key: 'decisive', name: 'Decisive victory', cas: [0.0, 0.05], dies: 0.1, loot: 1.3, win: true },
+      { min: 1.35, key: 'victory', name: 'Victory', cas: [0.08, 0.18], dies: 0.12, loot: 1.0, win: true },
+      { min: 0.95, key: 'costly', name: 'Costly victory', cas: [0.2, 0.35], dies: 0.15, loot: 0.8, win: true },
+      { min: 0.75, key: 'stalemate', name: 'Stalemate', cas: [0.15, 0.3], dies: 0.15, loot: 0.2, win: false },
+      { min: 0.45, key: 'defeat', name: 'Defeat', cas: [0.35, 0.6], dies: 0.2, loot: 0, win: false, gearLost: true },
+      { min: -Infinity, key: 'rout', name: 'Rout', cas: [0.6, 0.9], dies: 0.35, loot: 0, win: false, gearLost: true },
     ],
     injury: {
-      survivorHealthLoss: [8, 34],
-      permanentTraitChance: 0.16,
-      permanentTraits: ['crippled', 'scarred', 'shellshocked'],
+      scratch: [3, 16], // health lost by somebody still standing at the end
+      wound: [35, 60], // and by somebody who went down and lived
+      // What stays with them for life. Only for those who went down, and never
+      // in a fight that was won easily.
+      permanentTraitChance: 0.25,
+      permanentTraits: { scarred: 5, shellshocked: 3, crippled: 2 },
     },
     casualtyWeightExponent: 1.6, // weak members die first, inversely to unitPower
   },
 
   // ------------------------------------------------------------ battle ---
-  // The player's half of a fight: sim/battle.js. None of it applies to a fight
-  // nobody planned.
+  // The player's half of a fight: sim/battle.js. A fight nobody planned is
+  // fought with the plan the screen would have opened with.
   battle: {
     frontShare: 0.5, // how much of a squad may stand in front
     frontPower: 1.12, // in front you are closer and you hit harder...
     frontRisk: 1.9, // ...and you are far likelier to be the one who falls
     backRisk: 0.55,
-    goodPower: 1.3, // the tactic suits this enemy
+    goodPower: 1.45, // the tactic suits this enemy
     goodLosses: 0.75,
-    badPower: 0.78, // the tactic plays into their hands
+    badPower: 0.72, // the tactic plays into their hands
     badLosses: 1.25,
     maxCarry: 3, // of each kind of kit, per fight
     grenadePower: 0.05,
     grenadePowerCrowd: 0.1,
     medkitSaveChance: 0.4,
-    withdrawSaveChance: 0.75,
-    withdrawWound: [18, 45],
+    withdrawSaveChance: 0.75, // for each of them who was still to go down
+    withdrawWound: [8, 20],
+    badlyHurt: 50, // health at which somebody counts as badly hurt in a report
     // ---- the forecast ----
-    forecastSpread: 0.2,
+    // Words by the real chance of winning.
     verdicts: [
-      { min: 1.9, tone: 'good', text: 'They should walk it.' },
-      { min: 1.35, tone: 'good', text: 'In your favour.' },
-      { min: 1.08, tone: 'warn', text: 'Close. You should just about do it.' },
-      { min: 0.88, tone: 'warn', text: 'Even. It could go either way.' },
-      { min: 0.6, tone: 'bad', text: 'Against you.' },
-      { min: -1, tone: 'bad', text: 'They will be cut to pieces.' },
+      { min: 0.97, tone: 'good', text: 'Your side should win easily.' },
+      { min: 0.75, tone: 'good', text: 'In your favour.' },
+      { min: 0.58, tone: 'warn', text: 'A little in your favour.' },
+      { min: 0.43, tone: 'warn', text: 'Even.' },
+      { min: 0.03, tone: 'bad', text: 'Against you.' },
+      { min: -1, tone: 'bad', text: 'Your side will lose this.' },
     ],
     // ---- the watching ----
     maxFoesShown: 14,
@@ -1423,7 +1481,7 @@ export const BAL = {
     maxSeconds: 24,
     shotEvery: [0.1, 0.34],
     fleeShare: 0.4, // of the last people standing on a losing human side
-    hurtShownAt: 14,
+    hurtShownAt: 10,
   },
 
   // ---------------------------------------------------------- arrivals ---
@@ -1448,6 +1506,27 @@ export const BAL = {
     call: { food: 150, scrap: 450, grows: 1.5, everyDays: 6, foodDaysKept: 4, parties: ['crew', 'caravan'] },
   },
 
+  // ------------------------------------------- crates: what a crew puts aside (sim/crates.js) ---
+  crates: {
+    share: 0.18, // taking every crate adds this much to what the rooms make
+    everyShifts: 2,
+    most: 4, // waiting at once; after that nobody packs another
+    fullAt: 0.95, // a store this full gets no crates
+    least: { scrap: 5, food: 6, water: 8, research: 2, other: 2 },
+    till: { cafeteria: 2 }, // rooms that sell rather than make: chits per bay a shift
+  },
+
+  // ------------------------------------- sleepers: people behind the seals (sim/sleepers.js) ---
+  sleepers: {
+    foodEach: 8,
+    waterEach: 8,
+    ages: [18, 44],
+    morale: 58,
+    // Below the first ten levels: the share of levels with anybody on them, and how many.
+    percent: 26,
+    count: [2, 4],
+  },
+
   // --------------------------------------------------------- city: refit rooms and neighbours ---
   city: {
     goodNeighbour: 0.2, // a good partner next door: this much more, each side
@@ -1465,6 +1544,7 @@ export const BAL = {
       research: 9,
       wear: 2.5, // each point of condition put back
     },
+    pointsPlenty: 900, // research waiting to be spent, past which another lab adds nothing
     sparePower: 12,
     worryDays: 12, // a store that runs out sooner than this counts for more
     shortMult: 2.5, // ...this much more
@@ -1501,14 +1581,17 @@ export const BAL = {
       bankOver: [1.15, 1.45], // of what is in the store
       bankCap: 0.85, // and never more than this share of what fits
       sendCap: 0.7, // never ask for more than this share of the store
-      payPerDay: 0.02, // jobs pay more as the silo gets older
-      payMax: 3,
+      payPerHead: 0.022, // jobs ask more and pay more as the silo grows
+      payFrom: 25, // people
+      payMax: 9,
+      payFull: 0.85, // nobody pays in what your stores have no room for
+      sendWorth: 1.5, // what goods sent to another silo are paid at, against what they are worth
       reputation: 7,
       order: 1,
       friendly: 0.65, // silos more aggressive than this do not ask
     },
   },
-  // Questions between the scripted crises. The deck is data/incidents.js.
+  // Questions between the scripted crises. The deck is data/incidents.js and data/callers.js.
   incidents: {
     firstDay: 2,
     chancePerDay: 0.9,
@@ -1522,6 +1605,18 @@ export const BAL = {
     roomFloor: 12,
     intelResearch: 30, // what a squad learns on the road is worth to the Laboratory
   },
+  // People at the mayor's door, data/callers.js. Chances are rounded to a tenth
+  // before they are rolled, so the card can say exactly what they are.
+  callers: {
+    least: 0.1,
+    most: 0.9,
+    // A run up the hatch: the quick come back, and the strong come back with more.
+    hatch: { base: 0.42, agility: 0.055, health: 0.003, healthFrom: 70, oldFrom: 40, perYear: 0.006, scrap: 18, strength: 5.5, partsPer: 6, dies: 0.5 },
+    walk: 0.7, // of the hatch chance, for somebody who only wants to look
+    fight: { base: 0.42, combat: 0.006, strength: 0.012, tollAgain: -0.1 },
+    vote: { base: 0.5, order: 0.02, orderFrom: 52 },
+    draughts: { base: 0.3, wits: 0.07 },
+  },
   // Multipliers read through sim/difficulty.js. 1 is Standard.
   //   raid      how strong the people who come for you are
   //   drain     what the silo eats and drinks
@@ -1529,9 +1624,9 @@ export const BAL = {
   //   arrivals  days between people at the door
   //   income    what rooms make
   difficulty: {
-    calm: { raid: 0.7, drain: 0.85, decay: 0.7, arrivals: 0.8, income: 1.15 },
-    standard: { raid: 1, drain: 1, decay: 1, arrivals: 1, income: 1 },
-    hard: { raid: 1.35, drain: 1.1, decay: 1.25, arrivals: 1.35, income: 0.92 },
+    calm: { start: 1.3, raid: 0.7, drain: 0.85, decay: 0.7, arrivals: 0.8, income: 1.15 },
+    standard: { start: 1, raid: 1, drain: 1, decay: 1, arrivals: 1, income: 1 },
+    hard: { start: 0.75, raid: 1.35, drain: 1.2, decay: 1.4, arrivals: 1.35, income: 0.88 },
   },
 
   // --------------------------------------------------------- rivals: the other silos as opponents ---
@@ -1566,7 +1661,7 @@ export const BAL = {
     gapDays: [10, 14],
     gapAfterLoss: 2.2, // they got what they came for
     gapAfterPaying: 1.4,
-    gapAfterCostly: 1.3, // you turned them back and buried somebody for it
+    gapAfterCostly: 1.15, // you turned them back and buried somebody for it
     gapAtWar: 0.65,
     gapEase: 1, // the more often they have hurt you, the longer they stay away
     gapPerEnemy: 0.08,
@@ -1578,27 +1673,33 @@ export const BAL = {
     // much you have worth taking, times the difficulty.
     // Nobody sends an army for twenty people: under `people` of yours the
     // party shrinks with you, down to `smallest`.
-    force: { base: 12, perDay: 1.7, military: [0.7, 0.6], wealth: [0.5, 1], people: 50, bySize: 1.5, smallest: 0.2, max: 4000 },
-    // How far above their own strength you may stand before they bring more:
-    // `early` on the first day, falling to `ratio`. `answer` is how much of the
-    // gap they make up; at 1 nothing you built would matter.
-    scouted: { early: 9, falls: 0.965, ratio: 1.25, answer: 0.87 },
+    force: { base: 12, perDay: 1.7, military: [0.7, 0.6], wealth: [0.5, 1], people: 50, bySize: 1.5, smallest: 0.2, max: 12000 },
+    // How hard a raid is once the door has been made ready. They want you to be
+    // this many times as strong as they are and no more: `early` on the first
+    // day, falling to `ratio`. `answer` is how much of the gap they make up; at
+    // 1 nothing you built would matter. `dial` is how far the difficulty moves
+    // it. To make every raid harder or easier, turn `ratio` first.
+    scouted: { early: 8, falls: 0.95, ratio: 0.8, answer: 0.9, dial: 1.7 },
+    storySize: 2, // a story's raid, as a share of an announced one: its strength times this
     leaveAloneUnder: 14, // people: a silo this empty has nothing left to rob
-    // They bring as many as they think they need. Fewer after an easy win, fewer
-    // after a fight that hurt you both, and more only once you have turned
-    // them away without losing anybody.
-    nerve: { afterWin: 0.65, afterCostly: 0.88, afterLoss: 0.1, min: 0.12, max: 2.2 },
+    // They bring as many as they think they need. A good deal fewer after a win,
+    // which is what stops one lost raid turning into three, and a little more
+    // each time you turn them away: least when it cost you somebody.
+    nerve: { afterWin: 0.7, afterCostly: 0.05, afterLoss: 0.12, min: 0.5, max: 1.1 },
     bandForce: [55, 190, 420], // which of the four raider bands that force is made of
-    maxCount: 32,
+    maxCount: 40, // past this they come better armed, not in greater numbers
     payPerForce: 6,
+    payMost: 0.34, // of the stores, for the first price: what they take from an empty door
     paySplit: { scrap: 0.6, food: 0.4 },
     paidAgain: 1.35, // each time you pay, the next price is higher
-    volunteers: [4, 8], // at least, at most; in between, two more than are coming
+    volunteers: [4, 8], // at least this many besides a squad; with nobody else there, two more than are coming
     volunteerAge: [16, 60],
     hurtUnder: 75, // people still mending are called after everybody who is not
     hurtPenalty: 60,
     postPenalty: 20, // how much better a hand at work must be to be called; double for power, air and water
-    bracedDoor: 0.1,
+    bracedDoor: 0.5, // on top of everything the rooms add
+    allyAtDoor: { defense: 0.12, alliance: 0.2 }, // likewise, for each silo sworn to come
+    allyMost: 0.4,
     restDays: 14, // a silo that has just fought is much less likely to come next
     heatPerSortie: 0.5, // how much likelier they are to come after you hit them
     heatDecay: 0.96,
@@ -1636,9 +1737,15 @@ export const BAL = {
     // has a garrison.
     force: { convoy: 0.7, outpost: 1.15, ambush: 0.85, aid: 1 },
     ambush: { convoy: 0.4, outpost: 0, ambush: 0.6, aid: 0.2 },
+    // How many times as strong as them your best squad is, at the hardest and
+    // the easiest: a convoy is a safe bet, an outpost has to be planned. They
+    // guard what they have as well as they have to, so a stronger squad finds
+    // stronger targets, and those carry more. `early` is how much kinder the
+    // first days are, and `falls` how fast that wears off.
+    match: { convoy: [2, 3.2], ambush: [1.4, 2.4], outpost: [1.05, 1.8], aid: [1.3, 2.2], answer: 0.9, early: 2.5, falls: 0.93 },
     // Loot, in stores worth about one scrap each.
-    loot: { base: 45, perForce: 2.4, convoy: 1, outpost: 1.7, ambush: 0.8, aid: 0.5 },
-    lootMax: 1400,
+    loot: { base: 60, perForce: 3, convoy: 1, outpost: 1.7, ambush: 0.8, aid: 0.5 },
+    lootMax: 4000,
     reputation: { convoy: -12, outpost: -20, ambush: -6, aid: 0 },
     enemyOfMyEnemy: 4,
     dose: { convoy: [3, 6], outpost: [4, 9], ambush: [2, 4], aid: [4, 8] },
@@ -1656,11 +1763,11 @@ export const BAL = {
     // Who, by depth. Weights; counts are the enemy's own range times `size`.
     depths: [
       { from: 5, size: 0.7, who: { squatters: 6, scrappers: 3, husks: 4 } },
-      { from: 12, size: 0.8, who: { squatters: 4, scrappers: 5, husks: 3, shamblers: 3 } },
-      { from: 21, size: 0.8, who: { squatters: 2, scrappers: 3, dust_runners: 4, shamblers: 4, rippers: 3 } },
-      { from: 49, size: 0.9, who: { dust_runners: 3, slag_crews: 4, rippers: 4, bloats: 4 } },
-      { from: 77, size: 1, who: { slag_crews: 4, bloats: 4, hulks: 3 } },
-      { from: 105, size: 1, who: { warband: 2, hulks: 4, bloats: 3, broodmother: 1 } },
+      { from: 12, size: 1.1, who: { squatters: 4, scrappers: 5, husks: 3, shamblers: 3 } },
+      { from: 21, size: 1.7, who: { squatters: 2, scrappers: 3, dust_runners: 4, shamblers: 4, rippers: 3 } },
+      { from: 49, size: 1.9, who: { dust_runners: 3, slag_crews: 4, rippers: 4, bloats: 4 } },
+      { from: 77, size: 2, who: { slag_crews: 4, bloats: 4, hulks: 3 } },
+      { from: 105, size: 2, who: { warband: 2, hulks: 4, bloats: 3, broodmother: 1 } },
     ],
     scratchSize: 4,
     scratchHealth: 45, // nobody below this is asked
@@ -1707,6 +1814,7 @@ export const BAL = {
     fearBonus: 25,
     aggressionPenaltyWeight: 40,
     honestyWeight: 8,
+    honestyDeals: 5, // how many kept deals count: after that they know you
     paranoiaWeight: 40,
     memoryDecayPer10Days: 1,
 
@@ -1731,18 +1839,20 @@ export const BAL = {
     },
     // A silo answers one message of a kind at a time.
     cooldownDays: {
-      hail: 1, gift: 3, trade: 1, share_intel: 3, trade_agreement: 6, nap: 6,
+      hail: 1, gift: 3, trade: 4, share_intel: 3, trade_agreement: 6, nap: 6,
       defense_pact: 6, alliance: 8, tribute: 8, threaten: 5, war: 0, peace: 3,
     },
     intelReputation: 6,
-    maxAskRatio: 1.5, // nobody sends more than this many times what you offer
+    maxAskRatio: { ally: 1.5, other: 1.1 }, // nobody sends more than this many times what you offer
     maxReputationPerDay: 12,
     callToArmsChance: 0.05, // per ally, every time the diplomacy day comes round
     allyCallToArmsRefusalRep: -40,
     allyCallToArmsBroadcastRep: -10,
     treatyBreakRep: -35,
     giftRepPerValue: 0.05,
+    giftsUpTo: 55, // standing a gift can still raise. Past it they want deeds: trades, jobs, help at their door
     tradeRepPerDeal: 2,
+    sweepPower: 8, // what turning the dish takes out of the battery
     radioRangeTiers: [6, 12, 19], // how many silos each radio tier can reach
   },
 
@@ -1810,29 +1920,8 @@ export const BAL = {
     // announced raid says which band and how many; one with only a strength
     // is read off this ladder and sized by `sizeScale`.
     bandByStrength: [0.25, 0.45, 0.7],
-    // A raiding party is a detachment, not an army. This started at 1.4 — on
-    // the reasoning that a raid is everything a silo can spare — and that was
-    // backwards twice over: the wasteland bands are already sized as roving
-    // forces met in the open (a Warband is sixteen bodies with vehicles and
-    // 960 power), and scaling one *up* produced a fight with no answer.
-    // Measured at 1.4, a Warband raid was 0 wins in 40 at every squad size
-    // and gear tier tested, losing five people each time. A raid that cannot
-    // be defended is the same failure as a raid that does nothing; it just
-    // fails in the other direction, and it makes a liar of the coaching line
-    // that says squads defend the silo.
-    //
-    // 0.5, measured the same way — 40 seeds a cell, defenders on home ground:
-    //
-    //                    4 def T1   6 def T1   8 def T3   6 def T3
-    //   Scrappers          40W        40W        40W        40W
-    //   Dust Runners       23W        36W        40W        40W
-    //   The Slag Crews      2W         9W        40W        38W
-    //   Warband             0W         0W        27W        17W
-    //
-    // Every band has an answer and none of them has the same answer. Pipe
-    // guns turn back scrappers and nothing else; the Slag Crews are what
-    // makes the Armory's tier-3 kit worth building; a Warband is survivable only
-    // by a silo that kept a full, well-armed squad at home on purpose.
+    // The bands are sized as roving forces met in the open. A raiding party is
+    // a detachment of one.
     sizeScale: 0.5,
     // What the silo itself adds to whoever is standing there, per level of each
     // room in service. A share of their strength, and the forecast lists it.
@@ -1855,7 +1944,14 @@ export const BAL = {
     // teaches the player to distrust the alert rather than to act on it.
     undefendedTheft: 0.34,
     // Beaten defenders slow them down even when they lose.
-    defendedTheftOnLoss: 0.18,
+    theftOnLoss: { stalemate: 0.08, withdrew: 0.15, defeat: 0.18, rout: 0.24 },
+    // And they break something on the way out: condition off one room near the
+    // door, but never enough to put it out of use. Not when they are held.
+    // The more of them there were, the more rooms.
+    damage: [45, 70],
+    damageEvery: 14,
+    damageFloor: 20,
+    damageDepth: 4, // how many of the top levels that are running they get to
     // A raid turned back costs no stores and leaves some behind: this much for
     // each of them who does not go home.
     leftBehind: { scrap: 6, ammo: 3, parts: 1 },
@@ -1909,49 +2005,29 @@ export const BAL = {
     // Garrison Rifle or a Rail-Carbine (pierce 4) from the surface. Salvage is
     // a route to the door, not just to a better damage number.
     breachPierce: 2.5,
-    holdCombats: 5,
+    holdCombats: 2,
     holdGarrisonDays: 30,
     // ---- how hard they fight back ----
     //
-    // `garrisonForce` used to scale with the target and nothing else, so the
-    // hardest silo in the game was a fixed ceiling of 95 x 6 x 0.75 = 428 —
-    // and a party's force has no ceiling at all. Measured, breach wins out of
-    // 25 against military 20 / 60 / 95:
+    // Taking a silo is meant to be the hardest thing in the game: harder than
+    // holding your own door on the same day. Everybody defends their own home,
+    // so even the weakest silo has `garrison[0]` to put on the door, and
+    // `garrison[1]` more for each point of its military rating. The difficulty
+    // setting moves it the same way it moves raids.
     //
-    //   4 green    (force 132)   21 /  2 /  0     <- a real curve
-    //   8 green    (force 203)   25 / 21 /  8
-    //   4 trained  (force 263)   25 / 25 / 17
-    //   8 trained  (force 582)   25 / 25 / 25     <- no curve at all
-    //
-    // Past about 430 of force the world table's military column stopped
-    // deciding anything, and it is the column the whole diplomacy screen is
-    // built around. Note what actually flattens it: not headcount — eight
-    // green troopers are 203 — but *training*. Four veterans out-fight eight
-    // recruits, which is correct, and then out-fight the game.
-    //
-    // So a garrison now answers the force at its door. That is not
-    // rubber-banding for its own sake, it is what a silo would do: they can
-    // see what is coming up the approach, and a duty shift meets four
-    // scavengers while everyone who can hold a rifle meets a company. It is
-    // deliberately sub-linear, so bringing more is still worth doing — at 0.5
-    // a party twice the force faces a garrison only 1.41x heavier, and nets a
-    // real advantage for it.
-    //
-    // Measured at 0.5, same cells:
-    //
-    //   4 green    21 /  0 /  0      a minimum squad cannot brute-force anything
-    //   8 green    25 / 12 /  0      numbers alone do not do it
-    //   4 trained  25 / 18 /  3      nor does quality alone
-    //   8 trained  25 / 25 / 19      the best party takes the worst silo ~76%
-    //
-    // and the breach is stage three of four — the hold is still five fights
-    // after it. Both dimensions decide something now, and neither is
-    // sufficient by itself.
+    // For scale, four ordinary soldiers of day 110 against defences already
+    // undermined, as your strength over theirs: about 1.5 at the softest silo,
+    // 1.2 in the middle of the table, 1 at the Anvil, and there are three
+    // fights to win. Their own door that day stands at about 1.5, once. To make every silo easier or harder to take,
+    // turn `garrison[0]`.
+    garrison: [380, 2.9],
+    // They answer the force at the door, and it is less than linear: a party
+    // twice as strong meets a garrison only 1.41 times as heavy, so bringing
+    // more and training them is always worth doing. The reference is a minimum
+    // squad in decent kit; below it the answer would weaken them, so it stops.
     garrisonResponse: 0.5,
-    // What "a party worth waking up for" is measured against: a minimum squad
-    // in decent kit, which is 132 of force. Below this the exponent would
-    // *weaken* the garrison, so it is clamped at 1.
     garrisonReferenceForce: 130,
+    garrisonEach: 45, // force to a head, for how many are seen at the door
 
     // ---- what taking a silo is actually worth ----
     //
@@ -2066,51 +2142,13 @@ export const BAL = {
     // one a small team does better, which is the only thing making the size
     // of a conquest party a decision rather than "always send everyone".
     approachSizePenalty: 0.09,
-    // The garrison. `silo.power.military` is a 0-100 rating, so this converts
-    // it into something `combat.resolve` can be handed, scaled by whatever
-    // undermining has already done to `conquest.defenseMult`.
-    //
-    // This was 1.15 first, which was picked by eye and was wrong by about a
-    // factor of five. The tell was not that fights were easy, it was that the
-    // *target did not matter*: a four-person squad in tier-4 gear took Selby
-    // (military 20) and The Anvil (military 95) with the same zero
-    // casualties, so the world table's military column — the one number that
-    // says which silos are dangerous — decided nothing. For scale, at 1.15
-    // the hardest silo in the game fielded 76 power against a Warband of 960
-    // that the same squad meets on an ordinary deep run.
-    //
-    // 6 was measured, not guessed. Forty seeds per cell, a full squad of
-    // `squadMax` in tier-4 suits and mag rifles, defences undermined to 0.75,
-    // *through the shipped path* — which now includes `garrisonResponse`, so
-    // these are what a player meets rather than what this constant does on
-    // its own:
-    //
-    //                 breach            hold (5 fights, one load-out)
-    //   military 20   40W /  0L         40/40 taken, 0.1 dead
-    //   military 40   39W /  1L         26/40 taken, 2.5 dead
-    //   military 60   20W / 20L          5/40 taken, 4.5 dead
-    //   military 88    4W / 36L          0/40 taken, 4.6 dead
-    //
-    // Note the crew: those are citizens at their default combat skill. The
-    // same eight *trained* to 45 breach military 95 twenty-one times in
-    // twenty-five and hold it eleven — see `garrisonResponse`, which is what
-    // makes training the axis rather than headcount. Untrained troops in the
-    // best kit in the game cannot take the hardest silo, and that is the
-    // intended reading.
-    //
-    // Measured without the response — this constant alone, as it shipped
-    // before that fix — the same cells read 40W/0L, 40W/0L, 34W/6L, 15W/25L
-    // with 40/40, 38/40, 21/40, 5/40 held. Recorded because the two tables
-    // are easy to confuse and only one of them is the game.
-    garrisonPowerPerMilitary: 6,
-    // The breach is one fight against everything they have at the door.
+    // The breach is one fight against everybody they can put at the door. Then
+    // two more inside, each against most of them, with what is left of the
+    // squad and of what it carried in: no resupply, which is the difficulty of
+    // the stage.
     breachGarrisonScale: 1,
-    // Then five floors, with what is left of what you carried in. Each fight
-    // is against a smaller share of the garrison and each one costs you
-    // ammunition you cannot replace, which is the whole difficulty of the
-    // stage: `holdCombats` fights on one load-out.
-    holdGarrisonScale: 0.45,
-    holdAmmoDecayPerFight: 0.15,
+    holdGarrisonScale: 0.8,
+    holdAmmoDecayPerFight: 0.25,
     // Losing the breach or the hold is not a reset to zero. The stage stands
     // and can be tried again; what it costs is the squad that tried it. There
     // is no `holdFailuresAllowed` — there was one, read by nothing, and a
@@ -2167,6 +2205,21 @@ export const BAL = {
   },
 
   // ---------------------------------------------------------- render ---
+  // ---------------------------------------------- feel: how the silo sits in the hand ---
+  feel: {
+    bayWidth: 138, // css pixels across one bay when standing close
+    signScale: 1.35, // css pixels per art pixel above which rooms get words on them
+    tapBox: 44,
+    zoomMs: 300, // stepping back or in
+    holdMs: 280, // a finger held on somebody this long picks them up
+    carryEdge: 64, // holding them this near an edge scrolls the silo
+    carryScroll: 0.16, // world units per ms
+    goodFit: 70, // percent at a post; under okFit is a waste of them
+    okFit: 50,
+    focusAt: 0.42, // how far down the glass a floor it is sent to ends up: over the middle, room for a card under
+    peek: 38, // world pixels of sky left showing above floor 1
+  },
+
   render: {
     // Below this health a citizen is drawn limping rather than walking. It is
     // a rendering threshold, not a simulation one, but it decides what the
@@ -2404,6 +2457,9 @@ export const BAL = {
   // ------------------------------------------------------- endings ---
   endings: {
     compactAlliesRequired: 8,
+    registry: 9, // the silo that keeps the Record
+    registryTrust: 60,
+    apartDays: 6, // from one ending to the next
     // Held at once, not taken over a campaign — `events.js` reads
     // `world.satellites.length`, and a holding that revolts or collapses
     // leaves that list.
@@ -2470,6 +2526,8 @@ export const BAL = {
     // How long the line over the dock stands before it gets out of the way.
     // Everything it says is also in the Log, under Changes.
     changeShowMs: 6000,
+    // How long a card that opened by itself takes no notice of taps.
+    cardSettleMs: 600,
     // A store this many days from empty turns amber on the strip.
     lowStockDays: 3,
     // A resource whose net flow crosses zero is the single most useful thing
@@ -2477,7 +2535,7 @@ export const BAL = {
     // during a brownout rooms shed and pick back up cycle by cycle and the
     // sign chatters. The deadband ignores rounding noise; the quiet period
     // stops the same resource being reported twice in a day.
-    flowFlipDeadband: 0.05,
+    flowFlipDeadband: 0.25,
     changeQuietCycles: 8,
     // How long a counter that moved stays marked, and how far a stockpile
     // has to move in one shift before it counts as having moved at all —

@@ -30,6 +30,8 @@
   box-shadow: 0 0 0 2px var(--ink);
   animation: goal-card-in .32s cubic-bezier(.2, 1.4, .4, 1);
 }
+/* It needs the room, and what waits in the corner can wait a moment longer. */
+body:has(.goal-card) .inbox { visibility: hidden; }
 .goal-card.chapter { border-color: var(--bone); background: var(--concrete); }
 .goal-card-x { position: absolute; right: 0; top: 0; width: 48px; height: 48px; color: var(--bone-dim); font-size: 16px; }
 .goal-card-head {

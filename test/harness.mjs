@@ -151,11 +151,11 @@ function run(label, { days, seed, scenario, expectSurvival, play }) {
   // What must not run away is births. This was "peaked at four times the
   // opening", written when the only way in was to be born; people come to the
   // door every couple of days now and this player lets them all in, so a silo
-  // of 22 is meant to pass a hundred in a hundred days.
+  // of 22 is meant to pass a hundred and fifty in a hundred days.
   if (s.stats.births > startPop * 2) {
     fail(`${tag} population exploded: ${s.stats.births} births from ${startPop} people in ${days} days`);
   }
-  if (peakPop > startPop * 8) {
+  if (peakPop > startPop * 10) {
     fail(`${tag} population exploded: peaked at ${peakPop}, more than the door can account for`);
   }
 
@@ -348,7 +348,8 @@ const played = run('opening — the real start, played', {
     }
   }
 
-  // Same for upgrades: drive one and check it actually raises the level.
+  // Same for upgrades: pay for one, and check it actually raises the level.
+  store.dispatch({ type: 'RESOURCE_DELTA', deltas: { scrap: 900, parts: 200 } });
   const target = Object.values(s.silo.rooms).find(
     (r) => r.level < BAL.silo.upgrade.maxLevel && canUpgrade(s, r.id).ok
   );

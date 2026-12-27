@@ -3,56 +3,15 @@
  * look.mjs — what the player sees and touches: the lit rooms, the camera, the
  * order card, the top bar, the messages, and whether the words can be read.
  *
- * Plain node. The DOM here is a stand-in just big enough to hold text, classes
- * and clicks; layout and real taps are test/browser.mjs and test/mobile.mjs.
+ * Plain node, on the stand-in page in fakepage.mjs. Layout and real taps are
+ * test/browser.mjs and test/mobile.mjs.
  *
  * Run: node test/look.mjs
  */
 
 import { readFileSync } from 'node:fs';
 
-// ---- a stand-in page -------------------------------------------------------
-class Classes {
-  constructor(n) { this.n = n; }
-  get list() { return this.n.className.split(' ').filter(Boolean); }
-  contains(c) { return this.list.includes(c); }
-  add(...c) { this.n.className = [...new Set([...this.list, ...c])].join(' '); }
-  remove(...c) { this.n.className = this.list.filter((x) => !c.includes(x)).join(' '); }
-  toggle(c, on = !this.contains(c)) { on ? this.add(c) : this.remove(c); return on; }
-}
-class FakeNode {
-  constructor(tag = '') {
-    this.tag = tag; this.className = ''; this.childNodes = []; this.hidden = false;
-    this.dataset = {}; this.style = {}; this.attrs = {}; this.on = {}; this.own = '';
-    this.classList = new Classes(this);
-  }
-  get firstChild() { return this.childNodes[0] || null; }
-  get textContent() { return this.own + this.childNodes.map((c) => c.textContent).join(''); }
-  set textContent(t) { this.childNodes = []; this.own = String(t); }
-  appendChild(c) { this.childNodes.push(c); c.parent = this; return c; }
-  append(...cs) { for (const c of cs) this.appendChild(c instanceof FakeNode ? c : document.createTextNode(c)); }
-  removeChild(c) { this.childNodes = this.childNodes.filter((x) => x !== c); }
-  setAttribute(k, v) { this.attrs[k] = v; }
-  addEventListener(k, f) { (this.on[k] ||= []).push(f); }
-  click() { for (const f of this.on.click || []) f({ target: this }); }
-  all() { return this.childNodes.flatMap((c) => [c, ...c.all()]); }
-  querySelectorAll(sel) {
-    const want = sel.match(/^\[data-(\w+)\]$/)?.[1];
-    return this.all().filter((n) => (want ? n.dataset[want] != null : n.classList.contains(sel.slice(1))));
-  }
-  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
-}
-const byId = {};
-globalThis.Node = FakeNode;
-globalThis.document = {
-  body: new FakeNode('body'),
-  createElement: (t) => new FakeNode(t),
-  createTextNode: (t) => { const n = new FakeNode(); n.own = String(t); return n; },
-  getElementById: (id) => (byId[id] ||= new FakeNode('div')),
-};
-globalThis.window = { devicePixelRatio: 2, addEventListener() {} };
-globalThis.ResizeObserver = class { constructor(f) { this.f = f; } observe() { sized = this.f; } };
-let sized = null;
+import { FakeNode, byId, canvas, resized } from './fakepage.mjs';
 
 const { BAL } = await import('../src/config/balance.js');
 const { Store } = await import('../src/core/store.js');
@@ -85,12 +44,6 @@ const silo = (seed = 0x51102024) => {
   return { store, game, s: store.state };
 };
 const rooms = (s) => Object.values(s.silo.rooms);
-const canvas = (rect) => ({
-  width: 0, height: 0, rect,
-  getContext: () => new Proxy({}, { get: (o, k) => (k in o ? o[k] : () => ({ addColorStop() {} })), set: (o, k, v) => ((o[k] = v), true) }),
-  getBoundingClientRect() { return this.rect; },
-  addEventListener() {},
-});
 
 // ---- 1. one answer to "is it lit" ------------------------------------------
 {
@@ -162,19 +115,28 @@ const canvas = (rect) => ({
   const r = new SiloRenderer(glass, store);
   r.frameLit();
   const range = r.visibleFloorRange();
-  check(r.camY < -40 && range.from === 1 && range.to >= 4, 'opens on the lit levels with sky above them', `opened at ${r.camY}, floors ${range.from}-${range.to}`);
+  check(r.camY < -20 && r.isClose && range.from === 1 && range.to >= 6, 'opens close, on the lit levels, with sky above them', `opened at ${r.camY}, close ${r.isClose}, floors ${range.from}-${range.to}`);
 
-  let blurred = 0, blank = 0, steps = 0;
-  r.focusFloor(100, true);
-  while (r.canZoom(-1)) r.stepZoom(-1);
-  for (let i = 0; i < 40 && r.canZoom(1); i++) {
-    r.stepZoom(1); steps++;
+  let blurred = 0, steps = 0;
+  for (let z = 1; z <= BAL.render.maxZoom; z += 0.2, steps++) {
+    r.setZoom(z);
     const k = r.scale * r.dpr;
     if (Math.abs(k - Math.round(k)) > 1e-6) blurred++;
-    if (r.visibleFloorRange().from > r.deepest()) blank++;
   }
-  check(steps >= 3 && !blurred, `${steps} zoom steps, every one a whole number of pixels`, `${blurred} of ${steps} zoom steps blur the art`);
-  check(!blank, 'zooming in from deep rock ends on an open level', `${blank} zoom steps showed nothing but rock`);
+  check(steps >= 5 && !blurred, 'every zoom is a whole number of pixels', `${blurred} of ${steps} zooms blur the art`);
+  const glide = () => { r.toggleView(); for (let i = 0; i < 40 && r.glide; i++) r.stepGlide(16); return r.scale; };
+  r.setZoom(1);
+  r.focusFloor(100, true);
+  const near = glide();
+  check(r.isClose && r.visibleFloorRange().from <= r.deepest(), 'stepping in from deep rock ends on an open level', `it ended on floor ${r.visibleFloorRange().from}`);
+  check(glide() < near && Math.abs(glide() - near) < 1e-6, 'one button steps back and in again');
+  // The room it is sent to is on the glass, across as well as down.
+  const lost = rooms(s).filter((room) => {
+    r.focusRoom(room, true);
+    const x = (room.slot + room.width / 2) * SLOT_W, y = (room.floor - 0.5) * FLOOR_H;
+    return Math.abs(x - r.camX) * r.scale > r.w / 2 || (y - r.camY) * r.scale < 0 || (y - r.camY) * r.scale > r.h;
+  });
+  check(!lost.length, 'a room it is sent to is on the glass', `${lost.length} are not`);
   r.camX = r.clampX(1e6);
   const right = r.camX + r.w / 2 / r.scale;
   check(right < WORLD_W + 40 && right >= WORLD_W, 'panning sideways stops at the wall', `the view runs to ${Math.round(right)} of ${WORLD_W}`);
@@ -187,7 +149,7 @@ const canvas = (rect) => ({
   const lands = () => [[1, 2], [2, 3], [3, 2]].every(([n, sl]) => { r.focusFloor(n, true); const h = tap(n, sl); return h?.floor === n && h.slot === sl; });
   const before = lands();
   glass.rect = { left: 16, top: 280, width: 374, height: 460 };
-  sized();
+  resized();
   check(r.h === 460 && glass.height === 920, 'the glass is measured again when the layout moves', `the canvas is still ${r.h} tall`);
   check(before && lands(), 'and a tap lands on the bay under it both times');
 }
@@ -204,7 +166,7 @@ const canvas = (rect) => ({
   const act = (d) => { shell.did = []; const x = shell.directiveAction(d); x?.run(); return { label: x?.label, did: shell.did[0] }; };
 
   const gone = act({ id: 'crowding', verb: 'demolish', roomId: a.id, text: 'x' });
-  check(gone.did?.[0] === 'doDemolish', 'an order to strip a room out strips it out', `it did ${gone.did} under "${gone.label}"`);
+  check(gone.did?.[0] === 'doDemolish', 'an order to strip a room out goes through the question that asks first', `it did ${gone.did} under "${gone.label}"`);
   const lit1 = act({ id: 'restore', verb: 'restore', roomId: a.id, text: 'x' }), lit2 = act({ id: 'laboratory', verb: 'restore', roomId: b.id, text: 'x' });
   check(lit1.did?.[1] === a.id && lit2.did?.[1] === b.id && lit2.label === 'Restore', 'restore orders act on their own room');
   const table = shell.verbAction({ verb: 'upgrade', label: 'Upgrade', roomId: b.id }, {});
@@ -218,13 +180,31 @@ const canvas = (rect) => ({
   shell.renderDirective(s, order(a));
   shell.renderDirective(s, order(far));
   shell.did = []; shell.directiveAct.querySelector('.act-btn').click();
-  check(shell.did[0]?.[1] === b.id && shell.directiveFloor.textContent === 'Fl 9', 'an order that moves on takes its button with it',
+  check(shell.did[0]?.[1] === b.id && shell.directiveFloor.textContent === 'Level 9', 'an order that moves on takes its button with it',
     `the button still did ${shell.did[0]} on ${shell.directiveFloor.textContent}`);
   s.silo.rooms[b.id] = b;
-  shell.renderDirective(s, { id: 'excavate', text: 'Open floor 4', why: '', floor: 4, weight: 50 });
+  shell.renderDirective(s, { id: 'excavate', text: 'Open level 4', why: '', floor: 4, weight: 50 });
   const once = shell.directiveFloor.hidden;
-  shell.renderDirective(s, { id: 'repair', text: 'Repair the Workshop on floor 3', why: '', floor: 3, weight: 50 });
+  shell.renderDirective(s, { id: 'repair', text: 'Repair the Workshop on level 3', why: '', floor: 3, weight: 50 });
   check(once && !shell.directiveFloor.hidden && shell.directiveText.textContent === 'Repair the Workshop', 'the floor is said once, in the title or on the chip');
+
+  // Two bays on one level, one after the other: same words, another place.
+  const went = [];
+  shell.doRefit = (v) => went.push(v.slot);
+  const bay = (slot, scrap) => ({ id: 'refit', verb: 'refit', text: 'Build Residences', why: 'Same words.', floor: 4, slot, room: 'residences', cost: { scrap }, weight: 50 });
+  for (const slot of [1, 4]) {
+    shell.renderDirective(s, bay(slot, 70));
+    shell.directiveAct.querySelector('.act-btn').click();
+  }
+  check(went.join() === '1,4', 'an order for the next bay along opens that bay', `it opened ${went}`);
+  const price = () => shell.directiveAct.querySelector('.act-cost')?.textContent;
+  const asked = price();
+  shell.renderDirective(s, bay(4, 90));
+  check(/70\sscrap/.test(asked) && /90\sscrap/.test(price()), 'what it costs is beside the button, and stays right', `${asked}, then ${price()}`);
+  // Nothing to press, but somewhere to look.
+  const look = act({ id: 'power', verb: 'open', panel: 'resources', wait: true, look: true, text: 'x' });
+  const none = act({ id: 'steady', verb: 'open', panel: 'log', wait: true, text: 'x' });
+  check(look.label === 'Show me' && !none.label, 'an order with no action still shows the way, and only when there is one', `${look.label}, ${none.label}`);
 
   // The real card, over a week of orders: what is on it is always the order it
   // was drawn for, target included.

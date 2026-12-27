@@ -15,10 +15,10 @@ import { pathToFileURL } from 'node:url';
 export const GROUPS = {
   // Longest first, so the slow ones are not left running alone at the end.
   sim: [
-    'campaign', 'harness', 'pacing', 'obedient', 'unlocks', 'wiring', 'flow', 'rivals', 'incidents', 'city', 'bugs',
-    'battle', 'look', 'levels', 'deep', 'expedition', 'conquest', 'world', 'order', 'atlas', 'reachability',
+    'campaign', 'harness', 'pacing', 'obedient', 'unlocks', 'wiring', 'flow', 'rivals', 'incidents', 'callers', 'city', 'bugs',
+    'battle', 'look', 'hands', 'levels', 'deep', 'expedition', 'conquest', 'world', 'order', 'atlas', 'reachability',
   ],
-  browser: ['browser', 'mobile', 'goals'],
+  browser: ['browser', 'mobile', 'goals', 'saves', 'update'],
 };
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) await main();

@@ -347,6 +347,25 @@ export function powerPicture(state) {
   };
 }
 
+/** What the last shift made and used, or on paper until the first one has run. */
+export function powerLedger(state) {
+  if (state.power) return state.power;
+  const { capacity, demand } = powerPicture(state);
+  return { generation: capacity, demand };
+}
+
+/**
+ * Will the plant carry this room as well as what it has? For one that comes on
+ * between two shifts; the next shift settles it properly.
+ */
+export function reaches(state, room) {
+  const want = roomDraw(state, { ...room, found: false, buildingUntilCycle: 0 }, 1);
+  if (!want) return true;
+  const plant = powerPicture(state);
+  const battery = Math.min(state.resources.power, BAL.power.batteryDischargePerCycle + (researchEffects(state).batteryThroughput || 0));
+  return want <= plant.capacity + battery - plant.demand + (plant.draw[room.id] || 0);
+}
+
 // ----------------------------------------------------------------- cycle ---
 
 /**
@@ -573,6 +592,19 @@ const YIELD_KEY = { food: 'foodYield', water: 'waterYield', alloy: 'alloyYield' 
 function yieldMultiplier(research, resourceKey) {
   const key = YIELD_KEY[resourceKey];
   return key ? 1 + (research[key] || 0) : 1;
+}
+
+/** Condition the running rooms lose in a shift, and what the maintenance crews put back. */
+export function wearAndMend(state) {
+  const C = BAL.silo.condition;
+  let wear = 0;
+  let mend = 0;
+  for (const room of Object.values(state.silo.rooms)) {
+    if (!inService(room)) continue;
+    wear += C.decayPerCycleWorking * room.width * dial(state, 'decay');
+    if (getRoom(room.type)?.provides?.maintenance) mend += C.maintenanceRestorePerCyclePerCrew * roomCapability(state, room);
+  }
+  return { wear, mend };
 }
 
 function crewWearFactor(state, room) {

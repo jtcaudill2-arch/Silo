@@ -204,7 +204,10 @@ export const UNLOCKS = [
       (state.order.policies || []).length > 0 ||
       (state.order.investigations || []).length > 0 ||
       (state.order.crimes || []).length >= BAL.wayfinding.orderCrimesBefore ||
-      (state.stats?.deaths || 0) >= BAL.wayfinding.orderDeathsBefore,
+      (state.stats?.deaths || 0) >= BAL.wayfinding.orderDeathsBefore ||
+      // Set once, when Order first falls low, and never cleared: a gate that
+      // read the figure itself would shut again as soon as it recovered.
+      state.flags?.unrestDay != null,
     why: 'Restore a Sheriff’s Office first. A crime or a few deaths open this too.',
   },
 ];
@@ -252,7 +255,7 @@ export function lockReason(state, id) {
  * @param {string} where  how to describe the bar, which differs by surface
  */
 export function announce(u, where = 'below') {
-  return `${u.label} is open. Its button is on the bar ${where}.${u.opened ? ` ${u.opened}` : ''}`;
+  return `New: ${u.label}. The button is on the bar ${where}.${u.opened ? ` ${u.opened}` : ''}`;
 }
 
 /** Ids of everything currently open, in list order. */

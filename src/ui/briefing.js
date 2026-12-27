@@ -1,25 +1,17 @@
 /**
- * briefing.js — a document the player reads with the clock stopped: one screen
- * for a new silo, or the last mayor's note from Settings. Both live in
- * data/briefing.js.
+ * briefing.js — the last mayor's note, opened from Settings and read with the
+ * clock stopped. The words are in data/briefing.js.
  */
 
 import { el, button } from './dom.js';
 import { BRIEFING, PREDECESSOR } from '../data/briefing.js';
-import { face } from './goalsView.js';
-
-const FACES = 7; // as many as a phone fits on one line
 
 /**
- * Show the handover. Resolves when the player finishes or skips it.
+ * Show the note. Resolves when the player finishes or skips it.
  * @param {object} opts
- * @param {object[]} [opts.sections] which document to show; the full note by
- *        default, so the Settings entry needs to know nothing about this.
- * @param {object[]} [opts.people] citizens whose faces go under the heading
  * @param {function} [opts.onDone] called once, whichever way it ends.
  */
-export function showBriefing({ sections = BRIEFING, people = [], onDone } = {}) {
-  const PAGES = sections.length ? sections : BRIEFING;
+export function showBriefing({ onDone } = {}) {
   return new Promise((resolve) => {
     // document.body, not #modal-root: that is a stacking context at z 60, and
     // this has to sit above the toasts at 70.
@@ -37,10 +29,10 @@ export function showBriefing({ sections = BRIEFING, people = [], onDone } = {}) 
     const skipBtn = button('Skip', { class: 'ghost', onclick: () => finish() });
 
     const panel = el(
-      'div.report.briefing' + (PAGES.length > 1 ? '' : '.opening'),
+      'div.report.briefing',
       el('div.report-head', eyebrow, title, headline),
       body,
-      el('div.report-foot', PAGES.length > 1 ? [skipBtn, backBtn] : null, nextBtn)
+      el('div.report-foot', skipBtn, backBtn, nextBtn)
     );
     const wrap = el('div.report-wrap', scrim, panel);
     root.appendChild(wrap);
@@ -49,27 +41,21 @@ export function showBriefing({ sections = BRIEFING, people = [], onDone } = {}) 
 
     function go(n) {
       if (n < 0) return;
-      if (n >= PAGES.length) return finish();
+      if (n >= BRIEFING.length) return finish();
       page = n;
-      const section = PAGES[page];
+      const section = BRIEFING[page];
 
-      eyebrow.textContent =
-        section.eyebrow || `Handover · ${PREDECESSOR.name} · ${page + 1} of ${PAGES.length}`;
+      eyebrow.textContent = `Handover · ${PREDECESSOR.name} · ${page + 1} of ${BRIEFING.length}`;
       title.textContent = section.heading;
       headline.textContent = `${PREDECESSOR.title}, ${PREDECESSOR.years}`;
-      headline.hidden = page !== 0 || !!section.eyebrow;
+      headline.hidden = page !== 0;
 
       body.replaceChildren();
-      if (people.length) body.appendChild(el('div.briefing-faces', people.slice(0, FACES).map((c) => face(c, 48))));
       for (const para of section.body) body.appendChild(el('div.briefing-para', para));
-      if (PAGES.length > 1) {
-        body.appendChild(
-          el('div.briefing-dots', ...PAGES.map((_, i) => el('i' + (i === page ? '.on' : ''))))
-        );
-      }
+      body.appendChild(el('div.briefing-dots', ...BRIEFING.map((_, i) => el('i' + (i === page ? '.on' : '')))));
 
       backBtn.disabled = page === 0;
-      nextBtn.textContent = page < PAGES.length - 1 ? 'Next' : 'Take the desk';
+      nextBtn.textContent = page < BRIEFING.length - 1 ? 'Next' : 'Close the note';
       body.scrollTop = 0;
       nextBtn.focus();
     }

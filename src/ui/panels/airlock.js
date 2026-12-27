@@ -10,12 +10,17 @@
 import { BAL } from '../../config/balance.js';
 import { BANDS, canLaunch, launch, riskPreview, homeCost, airlockCapacity } from '../../sim/expedition.js';
 import { squadMembers, readiness } from '../../sim/military.js';
-import { effects as researchEffects } from '../../sim/research.js';
+import { getItem, itemsOfKind, LOOT } from '../../data/items.js';
+import { ARTIFACTS } from '../../data/research.js';
+import { isComplete } from '../../sim/research.js';
 import { lockReason } from '../../sim/unlocks.js';
 import { KINDS, targets, canSend, send, chances, squadsToSend, strikeTarget, doseOf } from '../../sim/sorties.js';
 import { attackOn, raiseWatch, bestSquad } from '../../sim/rivals.js';
 import * as sprites from '../../render/sprites.js';
 import { el, button, row, sectionLabel, chip, toast, modal, humanise } from '../dom.js';
+
+/** A range, or the one number when both ends are the same. */
+const span = ([lo, hi]) => (lo === hi ? `${lo}` : `${lo}–${hi}`);
 
 /** Which squad the sortie buttons send. */
 let going = null;
@@ -38,6 +43,17 @@ export const airlockPanel = {
     return lockReason(state, 'airlock');
   },
 
+  /** Where a standing order leads: the sheet for that trip, or the card for that target. */
+  show(order, state, shell) {
+    if (order.target != null) {
+      going = order.squadId;
+      return `[data-target="${order.target}"]`;
+    }
+    const band = BANDS.find((b) => b.key === order.band);
+    if (band && order.squadId != null) openLaunch(state, shell, band, order.squadId);
+    return band ? `[data-band="${band.key}"]` : null;
+  },
+
   render(state, shell) {
     const body = el('div.panel-body');
 
@@ -53,7 +69,7 @@ export const airlockPanel = {
     body.appendChild(sortieSection(state, shell));
 
     const cap = airlockCapacity(state);
-    const suitTier = researchEffects(state).suitTier || 0;
+    const suitTier = bestSuit(state);
 
     body.appendChild(
       el(
@@ -148,13 +164,13 @@ function sortieSection(state, shell) {
         'div.rv-going.warn',
         el('span', can.reason),
         can.need === 'squad'
-          ? button('Form a watch', {
+          ? button('Form a squad', {
               class: 'primary',
               onclick: () => {
                 const acts = raiseWatch(shell.store.state);
                 if (!acts.length) { toast('Nobody free to stand a watch.'); return; }
                 shell.store.dispatchAll(acts);
-                toast('Four people taken off their jobs. They are your watch.');
+                toast('Four people are your watch now.');
                 shell.renderPanel(true);
               },
             })
@@ -185,6 +201,7 @@ function targetCard(state, shell, t, ready) {
 
   return el(
     'div.rv-target' + (t.strike ? '.strike' : ''),
+    { dataset: { target: t.id } },
     el('div.rv-art', art),
     el(
       'div.rv-t-main',
@@ -192,6 +209,8 @@ function targetCard(state, shell, t, ready) {
       el('div.rv-t-sub', `${t.count} ${kind.who}${t.strike ? '' : `, ${days} day${days === 1 ? '' : 's'} left`}`),
       luck ? el('div.rv-t-odds.' + luck.tone, luck.verdict) : null,
       luck ? el('div.rv-t-sub', `Costs each of them ${doseOf(state, t, going).join(' to ')} rad.`) : null,
+      t.kind === 'aid' || t.strike ? null
+        : el('div.rv-t-sub', `Costs you ${-BAL.sorties.reputation[t.kind]} standing with ${silo.name}.`),
       el('div.rv-t-loot', loot.join(' · '))
     ),
     button('Send', {
@@ -208,6 +227,18 @@ function targetCard(state, shell, t, ready) {
   );
 }
 
+/** How far out the best suit in the silo goes, on somebody or on the rack. */
+function bestSuit(state) {
+  return Math.max(0, ...Object.values(state.military.gear).map((g) => getItem(g.item)).filter((i) => i?.kind === 'suit').map((i) => i.stats.band));
+}
+
+/** What to do about not having the suits for a band. */
+function suitWanted(state, tier) {
+  const suit = itemsOfKind('suit').find((i) => !i.loot && i.stats.band === tier);
+  const known = !suit.unlock || isComplete(state, suit.unlock);
+  return `Needs the ${suit.name}. ${known ? 'Make them in the Armory tab under Squads.' : 'Research it first.'}`;
+}
+
 function bandRow(state, shell, band, suitTier) {
   const locked = suitTier < band.suitTier;
   const squads = state.military.squadIds
@@ -218,6 +249,7 @@ function bandRow(state, shell, band, suitTier) {
     'button.band-row' + (locked ? '.locked' : ''),
     {
       type: 'button',
+      dataset: { band: band.key },
       disabled: locked || !squads.length,
       onclick: () => openLaunch(state, shell, band),
     },
@@ -226,13 +258,13 @@ function bandRow(state, shell, band, suitTier) {
       el('div.band-name', band.name),
       el(
         'div.band-meta',
-        chip(`${band.travelDays} days`),
+        chip(`${band.travelDays} day${band.travelDays === 1 ? '' : 's'}`),
         chip(`suit T${band.suitTier}`, locked ? 'bad' : 'good'),
         chip(`${band.radPerHour} rad/hr`, 'rad'),
-        chip(`reward tier ${band.rewardTier}`)
+        LOOT[band.rewardTier]?.artifacts[state.expeditions.lead] ? chip(`${ARTIFACTS[state.expeditions.lead].name} is here`, 'good') : chip(`reward tier ${band.rewardTier}`)
       ),
       locked
-        ? el('div.band-why', `Needs a tier-${band.suitTier} env-suit. Research it, then build it in the Suit Bay.`)
+        ? el('div.band-why', suitWanted(state, band.suitTier))
         : !squads.length
         ? el('div.band-why', `No squad of ${BAL.military.squadMin}+ is standing by.`)
         : null
@@ -241,13 +273,13 @@ function bandRow(state, shell, band, suitTier) {
   );
 }
 
-function openLaunch(state, shell, band) {
+function openLaunch(state, shell, band, squadId = null) {
   const squads = state.military.squadIds
     .map((id) => state.military.squads[id])
     .filter((sq) => !sq.deployed && squadMembers(state, sq.id).length >= BAL.military.squadMin);
 
   const body = el('div');
-  let selected = squads[0]?.id;
+  let selected = squadId ?? squads[0]?.id;
 
   const render = () => {
     body.replaceChildren();
@@ -297,7 +329,8 @@ function openLaunch(state, shell, band) {
           el(
             'div.risk-lines',
             el('div', `Expect ${preview.encounters} encounter${preview.encounters === 1 ? '' : 's'} on the way.`),
-            el('div', `Dose on return: roughly ${preview.radRange[0]}–${preview.radRange[1]}, before decontamination.`),
+            el('div', `Dose on return: about ${span(preview.radRange)} out of ${BAL.citizens.radiation.max}.`),
+            el('div', `About ${span(preview.radAfterDecon)} each after decontamination. They can go again under ${BAL.directives.doseLimit}.`),
             el(
               'div',
               `Supplies: ${Object.entries(preview.supplies).map(([k, v]) => `${v} ${k}`).join(', ')}.`
@@ -327,39 +360,41 @@ function openLaunch(state, shell, band) {
           cost.stopping.length
             ? `${cost.posts} post${cost.posts === 1 ? '' : 's'} go with them, and ` +
               `${cost.stopping.length === 1 ? 'one room stops' : `${cost.stopping.length} rooms stop`} ` +
-              `for the ${days} days they are out: ` +
-              cost.stopping.map((r) => `${r.name} (floor ${r.floor})`).join(', ') +
+              `for the ${days} day${days === 1 ? '' : 's'} they are out: ` +
+              cost.stopping.map((r) => `${r.name} (level ${r.floor})`).join(', ') +
               '. Their seats are held, so nobody else can take them.'
             : `${cost.posts} post${cost.posts === 1 ? '' : 's'} go with them and every room they ` +
-              `leave keeps working. Their seats are held for the ${days} days they are out.`
+              `leave keeps working. Their seats are held for the ${days} day${days === 1 ? '' : 's'} they are out.`
         )
       );
     }
 
+    // An empty door is found out about too late to call them back.
+    const due = attackOn(state);
+    const others = state.military.squadIds.some((id) => id !== selected && !state.military.squads[id].deployed && squadMembers(state, id).length >= BAL.military.squadMin);
+    if (!others && (state.world.pendingRaid || (due && due.days <= band.travelDays))) {
+      body.appendChild(el('div.note.warn', `${due ? `${due.name} attacks ${due.when}` : 'Raiders are on their way'}, and there is no other squad to meet them at the door.`));
+    }
+
     if (!check.ok) body.appendChild(el('div.note.warn', check.reason));
 
-    body.appendChild(
-      el(
-        'div.pad',
-        button('Authorize expedition', {
-          class: 'primary wide',
-          disabled: !check.ok,
-          onclick: () => {
-            shell.store.dispatchAll(launch(shell.store.state, selected, band.key));
-            h.close();
-            toast('The airlock is cycling.');
-            shell.renderPanel(true);
-          },
-        })
-      )
-    );
+    go.disabled = !check.ok;
   };
 
+  const go = button('Send them', {
+    class: 'primary',
+    onclick: () => {
+      shell.store.dispatchAll(launch(shell.store.state, selected, band.key));
+      h.close();
+      toast('The airlock is cycling.');
+      shell.renderPanel(true);
+    },
+  });
   render();
   const h = modal({
     title: band.name,
     body,
-    actions: [button('Cancel', { onclick: () => h.close() })],
+    actions: [button('Cancel', { onclick: () => h.close() }), go],
   });
 }
 

@@ -18,7 +18,7 @@ import { getResearch } from '../data/research.js';
 import { maxWidthOn } from '../data/sections.js';
 import { roomUnlocked, tierUnlocked, tierForFloor, effects } from './research.js';
 import { fullName, workFactor } from './population.js';
-import { inService, staffSlots, underWork } from './economy.js';
+import { inService, reaches, staffSlots, underWork } from './economy.js';
 import { employableCitizens } from './jobs.js';
 import { besides, counts, pairRule } from './layout.js';
 import { occupantsOf } from './occupied.js';
@@ -53,6 +53,7 @@ export function excavationCost(state) {
     scrap: Math.round((X.baseScrap + X.scrapByDepth * Math.pow(next - 1, X.scrapDepthPower)) * Math.pow(X.scrapTierStep, tierIdx)),
     labor: Math.round(BAL.silo.excavation.baseLabor * growth),
   };
+  if (next >= X.partsFromFloor) cost.parts = Math.round(cost.scrap * X.partsShare);
   if (next && next >= BAL.silo.excavation.shoringRequiredBelowFloor) {
     const e = effects(state);
     const discount = 1 + (e.shoringCost || 0);
@@ -95,11 +96,11 @@ export function canExcavate(state) {
       return {
         ok: false,
         reason:
-          `The stair ends at floor ${BAL.silo.reachableFloors}. Whatever is below it was ` +
+          `The stair ends at level ${BAL.silo.reachableFloors}. Whatever is below it was ` +
           'sealed from the other side, and nothing the silo currently has will open it.',
       };
     }
-    return { ok: false, reason: 'Every floor is already open.' };
+    return { ok: false, reason: 'Every level is already open.' };
   }
 
   const tier = tierForFloor(n);
@@ -110,19 +111,19 @@ export function canExcavate(state) {
       // Named, not just described: callers that want to *act* on this — the
       // standing order, for one — need the node id, not prose about it.
       needsResearch: gate || null,
-      reason: `Floor ${n} is in the ${tier.name}. Research ${gate ? gate.replace(/_/g, ' ') : 'the next excavation tier'} first.`,
+      reason: `Level ${n} is in the ${tier.name}. Research ${gate ? gate.replace(/_/g, ' ') : 'the next excavation tier'} first.`,
     };
   }
 
   const need = peopleNeeded(n);
   const here = state.citizenIds.length;
   if (here < need) {
-    return { ok: false, needsPeople: need, reason: `Floor ${n} opens once ${need} people live here. You have ${here}.` };
+    return { ok: false, needsPeople: need, reason: `Level ${n} opens once ${need} people live here. You have ${here}.` };
   }
 
   const cost = excavationCost(state);
   const short = shortfall(state, cost);
-  if (short) return { ok: false, reason: `Not enough ${short}. Digging floor ${n} needs ${describeCost(cost)}.` };
+  if (short) return { ok: false, reason: `Not enough ${short}. Digging level ${n} needs ${describeCost(cost)}.` };
 
   return { ok: true, floor: n, cost };
 }
@@ -151,7 +152,7 @@ export function startExcavation(state) {
     },
     {
       type: 'LOG',
-      entry: { kind: 'alert', text: `Excavation of floor ${check.floor} has begun. Expected: ${cycles} shifts.` },
+      entry: { kind: 'alert', text: `Excavation of level ${check.floor} has begun. Expected: ${cycles} shifts.` },
     },
   ];
 }
@@ -205,7 +206,7 @@ export function siteAt(state, target) {
 /** Why nothing can be done with this site right now, or null. */
 export function siteBlocked(state, site) {
   if (!site) return 'There is nothing here to work on.';
-  if (occupantsOf(state, site.floor)) return `Floor ${site.floor} is not ours yet. Clear it first.`;
+  if (occupantsOf(state, site.floor)) return `Level ${site.floor} is not ours yet. Clear it first.`;
   const room = site.room;
   if (!room) return null;
   if (underWork(state, room)) return 'It is still being fitted out.';
@@ -225,6 +226,12 @@ export function wideHelps(def) {
   return Object.keys(def.produces || {}).length > 0 ||
     !!(p.airCapacity || p.housing || p.depot || p.maintenance || p.research || p.training ||
       p.healing || p.moraleBonusPerCycle || p.militaryHousing);
+}
+
+/** Does a higher rank do anything? A school, a suit bench and a radio only have to be there. */
+export function rankHelps(def) {
+  const p = def.provides || {};
+  return !(p.school || p.suitCraft || p.radio);
 }
 
 /** Widest this room could be on this site. */
@@ -274,7 +281,7 @@ function crewFor(state, def, posts, released = []) {
   const mine = new Set(released);
   return employableCitizens(state)
     .filter((c) => !c.job || mine.has(c.id))
-    .map((c) => ({ c, score: workFactor(c, skill) * (c.skills[skill] || 0) }))
+    .map((c) => ({ c, score: workFactor(c, skill) }))
     .sort((a, b) => b.score - a.score || a.c.id - b.c.id)
     .slice(0, posts)
     .map((x) => x.c.id);
@@ -374,8 +381,8 @@ export function refit(state, target, typeId, opts = {}) {
       entry: {
         kind: 'alert',
         text: was
-          ? `${plan.keep ? 'Part of the' : 'The'} ${was} on floor ${plan.floor} is being ripped out for a ${plan.def.name}.`
-          : `A ${plan.def.name} is being fitted out on floor ${plan.floor}.`,
+          ? `${plan.keep ? 'Part of the' : 'The'} ${was} on level ${plan.floor} is being ripped out for a ${plan.def.name}.`
+          : `A ${plan.def.name} is being fitted out on level ${plan.floor}.`,
         data: { floor: plan.floor },
       },
     },
@@ -412,7 +419,7 @@ export function joinNeighbours(state, roomId) {
       type: 'LOG',
       entry: {
         kind: 'alert',
-        text: `The ${getRoom(room.type).name} on floor ${room.floor} is now ${width} bays wide.`,
+        text: `The ${getRoom(room.type).name} on level ${room.floor} is now ${width} bays wide.`,
         data: { floor: room.floor, roomId: room.id },
       },
     });
@@ -456,7 +463,7 @@ export function allPlacements(state, typeId) {
 /** One bay of a room in an empty bay. */
 export function canBuild(state, floorN, slot, typeId) {
   const floor = state.silo.floors[floorN - 1];
-  if (!floor?.excavated) return { ok: false, reason: `Floor ${floorN} is not open.` };
+  if (!floor?.excavated) return { ok: false, reason: `Level ${floorN} is not open.` };
   if (floor.slots[slot] != null) return { ok: false, reason: 'That bay is taken.' };
   return refitPlan(state, { floor: floorN, slot }, typeId, { width: 1, crew: [] });
 }
@@ -488,6 +495,7 @@ export function canUpgrade(state, roomId) {
   if (room.level >= BAL.silo.upgrade.maxLevel) {
     return { ok: false, reason: 'Already at maximum level.' };
   }
+  if (!rankHelps(getRoom(room.type))) return { ok: false, reason: 'A higher rank would add nothing here.' };
   if (room.upgradingUntilCycle > state.clock.cycle) {
     return { ok: false, reason: 'Already being upgraded.' };
   }
@@ -516,7 +524,7 @@ export function upgrade(state, roomId) {
       type: 'LOG',
       entry: {
         kind: 'alert',
-        text: `The ${def.name} on floor ${room.floor} is being raised to rank ${room.level + 1}. It keeps running while they work.`,
+        text: `The ${def.name} on level ${room.floor} is being raised to rank ${room.level + 1}. It keeps running while they work.`,
       },
     },
   ];
@@ -575,11 +583,8 @@ export function repairCost(room, points) {
   // A full restore is `fractionOfBuildCost` of a rebuild; a partial one is that
   // scaled by the damage.
   //
-  // Demolish-and-rebuild is never cheaper, at any condition: repair costs
-  // F x BC x (1 - c/100) and stripping and replacing nets BC x (1 - 0.4 x
-  // c/100), and at F = 0.40 those never meet inside 0..100. An earlier note
-  // here claimed the opposite, on the same mistaken 900-instead-of-2,700
-  // denominator this file was corrected for.
+  // Demolish-and-rebuild is never cheaper, at any condition: what stripping
+  // gives back is a smaller share than this one (`stripShare`).
   for (const [k, v] of Object.entries(buildCostFor(def, room.width))) {
     // Patching a running room takes scrap only, and so does lighting one the
     // silo cannot live without. Parts come from a Workshop, a Workshop needs
@@ -607,7 +612,8 @@ export function affordableRepairPoints(state, room) {
   let ratio = 1;
   for (const [k, v] of Object.entries(full)) {
     if (v <= 0) continue;
-    ratio = Math.min(ratio, (state.resources[k] || 0) / v);
+    // Whole units: prices are, and 9.3 scrap does not buy a patch priced at 10.
+    ratio = Math.min(ratio, Math.floor(state.resources[k] || 0) / v);
   }
   // Wear is fractional. Rounding down is only for a store that cannot cover the
   // lot; rounding a full repair down stops every room at 99.
@@ -617,7 +623,7 @@ export function affordableRepairPoints(state, room) {
 /** Nothing on a level can be touched while somebody else lives there. See sim/occupied.js. */
 export function floorHeld(state, floorN) {
   return state.silo.floors[floorN - 1]?.occupied
-    ? { ok: false, held: true, reason: `Floor ${floorN} belongs to somebody else. Clear it first.` }
+    ? { ok: false, held: true, reason: `Level ${floorN} belongs to somebody else. Clear it first.` }
     : null;
 }
 
@@ -662,7 +668,7 @@ export function repair(state, roomId, requestedPoints) {
   const deltas = {};
   for (const [k, v] of Object.entries(cost)) deltas[k] = -v;
   const next = whole ? BAL.silo.condition.start : Math.min(BAL.silo.condition.start, room.condition + points);
-  const fixed = { condition: next, breached: false, ...(whole ? { found: false } : {}) };
+  const fixed = { condition: next, breached: false, ...(whole && room.found ? { found: false, locked: false, powered: reaches(state, room) } : {}) };
   // A dark room coming on may join its own kind next door.
   const joins = whole && room.found
     ? joinNeighbours({ ...state, silo: { ...state.silo, rooms: { ...state.silo.rooms, [roomId]: { ...room, ...fixed } } } }, roomId)
@@ -684,9 +690,9 @@ export function repair(state, roomId, requestedPoints) {
         text:
           whole
             ? room.found
-              ? `The ${def?.name || room.type} on floor ${room.floor} is running again.`
-              : `${def?.name || room.type} on floor ${room.floor} has been repaired back to full condition.`
-            : `${def?.name || room.type} on floor ${room.floor} patched up to ${Math.round(next)}. It needs more than you could spare.`,
+              ? `The ${def?.name || room.type} on level ${room.floor} is running again.`
+              : `${def?.name || room.type} on level ${room.floor} has been repaired back to full condition.`
+            : `${def?.name || room.type} on level ${room.floor} patched up to ${Math.round(next)}. It needs more than you could spare.`,
       },
     },
     ...joins,
@@ -704,7 +710,7 @@ export function canRestore(state, roomId) {
   const def = getRoom(room.type);
   const crew = crewFor(state, def, staffSlots(def, room));
   if (occupantsOf(state, room.floor)) {
-    return { ok: false, cost, crew, reason: `Floor ${room.floor} is not ours yet. Clear it first.` };
+    return { ok: false, cost, crew, reason: `Level ${room.floor} is not ours yet. Clear it first.` };
   }
   const short = shortfall(state, cost);
   if (short) return { ok: false, cost, crew, short, reason: `Not enough ${short}. It needs ${cost[short]}.` };
@@ -732,17 +738,16 @@ export function canDemolish(state, roomId) {
   return { ok: true, refund: refundFor(getRoom(room.type), room.width, room.condition) };
 }
 
+/**
+ * Salvage: a share of the scrap in a room, scaled by what is left standing.
+ * Salvage used to ignore condition, which made demolition a way to *earn*: a
+ * level the dig turned up at twelve per cent had cost the player nothing at all
+ * and paid out as if it were new.
+ */
 function refundFor(def, width, condition) {
-  const out = {};
-  // A share of what was spent, scaled by what is left standing. Salvage used to
-  // ignore condition entirely, which made demolition a way to *earn*: a level
-  // the dig turned up at twelve per cent had cost the player nothing at all and
-  // paid out 40% of a three-wide Reactor. Across the eighteen named levels that
-  // was a little over 2,000 scrap of free money for never restoring one — the
-  // exact opposite of what those levels are for.
   const left = Math.max(0, Math.min(1, (condition ?? BAL.silo.condition.start) / BAL.silo.condition.start));
-  for (const [k, v] of Object.entries(buildCostFor(def, width))) out[k] = Math.round(v * 0.4 * left);
-  return out;
+  const scrap = Math.floor(buildCostFor(def, width).scrap * BAL.silo.repair.stripShare * left);
+  return scrap ? { scrap } : {};
 }
 
 export function demolish(state, roomId) {
@@ -755,8 +760,32 @@ export function demolish(state, roomId) {
     { type: 'ROOM_REMOVE', id: roomId },
     {
       type: 'LOG',
-      entry: { kind: 'alert', text: `${def.name} on floor ${room.floor} has been stripped out. Salvage recovered.` },
+      entry: { kind: 'alert', text: `${def.name} on level ${room.floor} has been stripped out. Salvage recovered.` },
     },
+  ];
+}
+
+/**
+ * A dark room can be locked: nobody hides behind a barred door, and the room is
+ * still there for the day it is wanted. It costs, so a silo that opens more
+ * than it can use still pays for it.
+ */
+export function canLock(state, roomIds) {
+  const rooms = roomIds.map((id) => state.silo.rooms[id]).filter((r) => r?.found && !r.locked && !floorHeld(state, r.floor));
+  const cost = { scrap: rooms.reduce((n, r) => n + r.width, 0) * BAL.silo.lockPerBay };
+  if (!rooms.length) return { ok: false, rooms, cost, reason: 'There is nothing to lock.' };
+  const have = Math.floor(state.resources.scrap || 0);
+  return have < cost.scrap ? { ok: false, rooms, cost, reason: `Needs ${cost.scrap - have} more scrap.` } : { ok: true, rooms, cost };
+}
+
+export function lock(state, roomIds) {
+  const { ok, rooms, cost } = canLock(state, roomIds);
+  if (!ok) return [];
+  const where = rooms.length === 1 ? `The dark ${getRoom(rooms[0].type).name} on level ${rooms[0].floor} is` : `${rooms.length} dark rooms are`;
+  return [
+    { type: 'RESOURCE_DELTA', deltas: { scrap: -cost.scrap } },
+    ...rooms.map((r) => ({ type: 'ROOM_PATCH', id: r.id, patch: { locked: true } })),
+    { type: 'LOG', entry: { kind: 'plain', text: `${where} barred and padlocked. Nobody hides there now.` } },
   ];
 }
 
@@ -807,7 +836,7 @@ function collapse(state, floor, rng) {
       entry: {
         kind: 'warn',
         text:
-          `The shoring on floor ${floor.n} has failed and the floor has come down on itself. ` +
+          `The shoring on level ${floor.n} has failed and the floor has come down on itself. ` +
           'Everything on it is wrecked, and it will hold nothing until it is shored again.',
       },
     },
@@ -818,7 +847,7 @@ function collapse(state, floor, rng) {
     actions.push({ type: 'ROOM_PATCH', id: room.id, patch: { condition: 0, breached: true } });
     actions.push({
       type: 'LOG',
-      entry: { kind: 'alert', text: `${def?.name || room.type} on floor ${floor.n} was crushed. It can be rebuilt from what is left.` },
+      entry: { kind: 'alert', text: `${def?.name || room.type} on level ${floor.n} was crushed. It can be rebuilt from what is left.` },
     });
     // Every death in this game is named and has a cause, so this rolls per
     // person rather than taking a shift wholesale.
@@ -828,16 +857,16 @@ function collapse(state, floor, rng) {
       if (!rng.chance(S.crewLostChance)) continue;
       // The cause is the bucket `stats.causes` counts, so it stays generic —
       // one key per floor would shatter the tally into "the collapse of floor
-      // 110", "…of floor 136" and so on. The floor goes in the sentence
+      // 110", "…of level 136" and so on. The floor goes in the sentence
       // instead, which is also the only place it reads properly: the reducer
       // writes "<name>, <age>, died of <cause>." and a participle there gives
-      // "died of crushed in the collapse of floor 110".
+      // "died of crushed in the collapse of level 110".
       actions.push({
         type: 'CITIZEN_DIE',
         id: cid,
         cause: 'a collapse',
         day: state.clock.day,
-        text: `${fullName(c)}, ${Math.floor(c.age)}, was on floor ${floor.n} when it came down.`,
+        text: `${fullName(c)}, ${Math.floor(c.age)}, was on level ${floor.n} when it came down.`,
       });
     }
   }
@@ -858,17 +887,17 @@ export function shoreCost(state, n) {
 
 export function canShore(state, n) {
   const floor = state.silo.floors[n - 1];
-  if (!floor) return { ok: false, reason: 'No such floor.' };
-  if (!floor.excavated) return { ok: false, reason: `Floor ${n} has not been opened.` };
+  if (!floor) return { ok: false, reason: 'No such level.' };
+  if (!floor.excavated) return { ok: false, reason: `Level ${n} has not been opened.` };
   if (!strains(floor)) {
-    return { ok: false, reason: `Floor ${n} is above the shoring line. The rock holds itself up here.` };
+    return { ok: false, reason: `Level ${n} is above the shoring line. The rock holds itself up here.` };
   }
   if (floor.shored && (floor.integrity ?? 100) >= BAL.silo.condition.start) {
-    return { ok: false, reason: `The shoring on floor ${n} is sound.` };
+    return { ok: false, reason: `The shoring on level ${n} is sound.` };
   }
   const cost = shoreCost(state, n);
   const short = shortfall(state, cost);
-  if (short) return { ok: false, reason: `Not enough ${short}. Shoring floor ${n} needs ${describeCost(cost)}.`, cost };
+  if (short) return { ok: false, reason: `Not enough ${short}. Shoring level ${n} needs ${describeCost(cost)}.`, cost };
   return { ok: true, cost };
 }
 
@@ -882,7 +911,7 @@ export function shoreFloor(state, n) {
     { type: 'FLOOR_PATCH', n, patch: { shored: true, integrity: BAL.silo.condition.start } },
     {
       type: 'LOG',
-      entry: { kind: 'alert', text: `Floor ${n} has been shored again. The supports are new and the floor is sound.` },
+      entry: { kind: 'alert', text: `Level ${n} has been shored again. The supports are new and the floor is sound.` },
     },
   ];
 }
@@ -951,9 +980,9 @@ export function simulateDay(state, rng) {
             kind: 'warn',
             text:
               line === S.warnBelow
-                ? `The shoring on floor ${floor.n} is working. It is carrying ${load} bays and the rock is taking them back — ` +
+                ? `The shoring on level ${floor.n} is working. It is carrying ${load} bays and the rock is taking them back — ` +
                   'shore it again before it starts pulling the rooms apart.'
-                : `Floor ${floor.n} is coming apart around its own machinery. Everything on it is taking damage every day ` +
+                : `Level ${floor.n} is coming apart around its own machinery. Everything on it is taking damage every day ` +
                   'until it is shored.',
           },
         });
@@ -970,7 +999,7 @@ export function simulateDay(state, rng) {
       type: 'LOG',
       entry: {
         kind: 'alert',
-        text: `${def?.name || room.type} on floor ${room.floor} has failed completely. It will need rebuilding.`,
+        text: `${def?.name || room.type} on level ${room.floor} has failed completely. It will need rebuilding.`,
       },
     });
     actions.push({ type: 'ROOM_PATCH', id: room.id, patch: { condition: 0, breached: true } });
@@ -991,11 +1020,14 @@ export function shortfall(state, cost) {
 }
 
 export function describeCost(cost) {
-  return Object.entries(cost)
+  return Object.entries(cost || {})
     .filter(([k]) => k !== 'labor')
-    .map(([k, v]) => `${v} ${k}`)
+    .map(([k, v]) => some(v, k))
     .join(', ');
 }
+
+/** "12 parts", and "1 part". */
+export const some = (n, key) => `${n} ${n === 1 && (key === 'parts' || key === 'chits') ? key.slice(0, -1) : key}`;
 
 export function affordable(state, cost) {
   return !shortfall(state, cost);

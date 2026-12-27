@@ -7,6 +7,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { freePort } from '../tools/port.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -29,13 +30,14 @@ import * as build from '../src/sim/build.js';
 import { autoAssign, bestCandidateFor, employableCitizens } from '../src/sim/jobs.js';
 import { directives, topDirective } from '../src/sim/directives.js';
 import { followOrder } from './autopilot.mjs';
-import { manifestFor } from '../src/data/sections.js';
+import { manifestFor, sleepersOn } from '../src/data/sections.js';
+import { takeTheDesk } from './opening.mjs';
 import { getRoom } from '../src/data/rooms.js';
 import { available, canStart } from '../src/sim/research.js';
 import { inService } from '../src/sim/economy.js';
 import { formSquad, equipGroup, squadMembers } from '../src/sim/military.js';
 import { canLaunch, launch } from '../src/sim/expedition.js';
-import { perform } from '../src/sim/diplomacy.js';
+import { perform, bundleValue } from '../src/sim/diplomacy.js';
 import { unlocked } from '../src/sim/unlocks.js';
 
 registerCoreReducers();
@@ -171,7 +173,8 @@ function play(seed, days, opts = {}) {
   const words = [
     ...CHAPTERS.flatMap((c) => [c.title, c.text, c.bonus.text, ...c.goals.flatMap((g) => [g.title, g.hint])]),
     ...JOBS.map((j) => j.text),
-    ...[...COLD_OPEN, ...BRIEFING].flatMap((p) => [p.heading, ...p.body]),
+    ...COLD_OPEN.dark, ...COLD_OPEN.lit, COLD_OPEN.button, COLD_OPEN.heading, COLD_OPEN.begin,
+    ...BRIEFING.flatMap((p) => [p.heading, ...p.body]),
     ...DIFFICULTIES.flatMap((d) => [d.name, d.line]),
     ...TUTORIAL.map((t) => t.copy).filter((c) => typeof c === 'string'),
   ];
@@ -189,8 +192,8 @@ function play(seed, days, opts = {}) {
     Object.entries(r).every(([k, v]) => typeof v !== 'number' || k in s.resources) &&
     (r.gear || []).every((id) => lootGear(id)) &&
     (!r.people || PARTIES.some((p) => p.id === r.people))), 'and in things that exist');
-  const spoken = COLD_OPEN.flatMap((p) => p.body).join(' ').split(/\s+/).length;
-  ok(COLD_OPEN.length === 1 && spoken <= 50, 'the opening is one short screen', `${spoken} words`);
+  const count = (list) => list.join(' ').split(/\s+/).length;
+  ok(COLD_OPEN.dark.length === 3 && count(COLD_OPEN.dark) <= 50 && count(COLD_OPEN.lit) <= 20, 'the opening is three short lines and one more', `${count(COLD_OPEN.dark)} and ${count(COLD_OPEN.lit)} words`);
 }
 
 // -------------------------------------------------------------- the ladder ---
@@ -214,6 +217,20 @@ function play(seed, days, opts = {}) {
   store.dispatchAll(goals.claim(s, 'fight1'));
   ok(Math.abs(s.resources[k] - before - v) < 1e-6, 'once');
   ok(goals.claim(s, 'light6').length === 0, 'and never for something not done');
+
+  // Full stores do not eat a reward, and nothing else is stacked on top of it.
+  const full = fresh();
+  full.game.runCycles(1);
+  const cap = full.s.caps[k];
+  full.s.resources[k] = cap;
+  full.store.dispatch({ type: 'GOAL_DONE', id: 'fight1' });
+  full.store.dispatchAll(goals.claim(full.s, 'fight1'));
+  const over = full.s.resources[k];
+  full.store.dispatch({ type: 'RESOURCE_DELTA', deltas: { [k]: 5 } });
+  const topped = full.s.resources[k];
+  full.store.dispatch({ type: 'RESOURCE_DELTA', deltas: { [k]: -5 } });
+  ok(over === cap + v && topped === over && full.s.resources[k] === over - 5, 'a reward is paid in full into a full store', `${cap} and ${v} made ${over}`);
+  ok(goals.rewardText({ gear: ['plate_harness', 'plate_harness', 'suit_1'] }) === '2 × Plate Harness and an Env-Suit I', 'kit is named in good English', goals.rewardText({ gear: ['plate_harness', 'plate_harness', 'suit_1'] }));
 
   for (const g of first.goals.slice(0, first.goals.length - 1)) store.dispatch({ type: 'GOAL_DONE', id: g.id });
   ok(goals.openChapters(s).length === 2, 'the next chapter opens with one goal still to do');
@@ -275,6 +292,21 @@ function play(seed, days, opts = {}) {
   store.dispatchAll(goals.send(s, 'jobY'));
   store.dispatchAll(goals.claim(s, 'jobY'));
   ok(s.resources.food === 50 && (friend.reputation || 0) > rep, 'sending it costs the food and earns the friend');
+
+  // Goods sent are paid for in something else, at a little over their worth.
+  const deals = [];
+  for (const k of Object.keys(s.resources)) s.resources[k] = 2000;
+  s.goals.claimed[goals.chapterKey(CHAPTERS[1])] = 1;
+  for (let n = 100; n < 400; n++) {
+    s.goals.nextJob = n;
+    s.clock.day = n % 150;
+    s.goals.jobs = [];
+    const j = goals.nextJob(s);
+    if (j?.send) deals.push({ ...j, rate: bundleValue(j.pay) / bundleValue({ [j.stock]: j.need }) });
+  }
+  const odd = deals.filter((j) => j.stock in j.pay || j.rate < 1 || j.rate > 2.2);
+  ok(deals.length > 20 && !odd.length, 'goods sent are never paid for in the same goods, nor at three times the price',
+    odd.slice(0, 3).map((j) => `${j.need} ${j.stock} for ${JSON.stringify(j.pay)}`).join(' | ') || `${deals.length} jobs, x${Math.min(...deals.map((j) => j.rate)).toFixed(2)} to x${Math.max(...deals.map((j) => j.rate)).toFixed(2)}`);
 
   s.goals.claimed[goals.chapterKey(CHAPTERS[1])] = 1;
   s.goals.jobs = [];
@@ -393,7 +425,7 @@ for (const seed of SEEDS) {
 if (!process.env.NO_BROWSER) await byHand();
 
 async function byHand() {
-  const PORT = 8193;
+  const PORT = Number(process.env.PORT || await freePort());
   const root = join(fileURLToPath(new URL('.', import.meta.url)), '..');
   const server = spawn(process.execPath, [join(root, 'tools/serve.mjs'), '--root', root], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((r) => server.stdout.once('data', r));
@@ -418,9 +450,9 @@ async function byHand() {
     ok(await page.locator('#title').count() === 1, 'and a stray tap does not answer for them');
     await page.tap('[data-difficulty="hard"]');
     await page.tap('#title-primary');
-    await page.waitForSelector('.report.opening');
+    await page.waitForSelector('.cold-open');
     ok(await ask(() => window.DEEPWATER.store.state.meta.difficulty) === 'hard', 'the silo starts on the difficulty picked');
-    await page.tap('.report-foot .btn.primary');
+    await takeTheDesk(page, (sel) => page.tap(sel));
 
     const at = await guide(page);
     ok(TUTORIAL.every((t, i) => at.steps.includes(i)), 'the guide goes through every step on real taps', at.steps.join(' '));
@@ -432,12 +464,14 @@ async function byHand() {
         cycle: s.clock.cycle, held: [...game.loop.holders], speed: game.loop.speed, people: s.citizenIds.length,
         lit: Object.values(s.silo.rooms).filter((r) => r.floor === 4 && !r.found).length,
         idle: Object.values(s.silo.rooms).filter((r) => r.type === 'recycling' && !r.staff.length && !r.found).length,
+        on: Object.values(s.silo.rooms).some((r) => r.floor === 4 && r.powered),
+        crates: s.stats.crates || 0,
         chip: document.getElementById('goal-chip').getBoundingClientRect().height,
         saving: window.DEEPWATER.autosave.timer != null,
       };
     });
-    ok(after.lit === 1 && after.idle === 0 && after.people === BAL.citizens.startPopulation + 2, 'a level is lit, a room is crewed and two people came in');
-    ok(after.cycle <= 3 && !after.held.length && after.speed === 1, 'the clock stood still for the reading and runs now', `shift ${after.cycle}`);
+    ok(after.lit === 1 && after.idle === 0 && after.people === BAL.citizens.startPopulation + sleepersOn(4) && after.on && after.crates === 1, 'a level is lit, a room is crewed, whoever slept there is up and a crate is in the stores', JSON.stringify(after));
+    ok(after.cycle <= 4 && !after.held.length && after.speed === 1, 'the clock stood still for the reading and runs now', `shift ${after.cycle}`);
     ok(after.chip >= 40, 'the goal chip is big enough to hit', `${after.chip}px`);
     ok(after.saving, 'and the silo is being saved');
 
@@ -458,7 +492,7 @@ async function byHand() {
     await page.tap('#title-new');
     await page.tap('[data-difficulty="calm"]');
     await page.getByText('Replace it').tap();
-    await page.waitForSelector('.report.opening');
+    await page.waitForSelector('.cold-open');
     const clean = await ask(() => {
       const { store, game, shell } = window.DEEPWATER;
       const before = { tick: game.loop.tick, changes: shell.changes.length, open: store.state.decisions.open.length, cards: document.getElementById('inbox').children.length };
@@ -472,14 +506,17 @@ async function byHand() {
 
     // Look into a room while the dig is being sped up. The clock used to go on
     // at twelve times behind the window, with the guide hidden.
-    await page.tap('.report-foot .btn.primary');
+    await takeTheDesk(page, (sel) => page.tap(sel));
     await guide(page, 2);
     const fast = await ask(() => window.DEEPWATER.game.loop.speed);
+    await page.waitForTimeout(450); // the view is still on its way to the dig
     const room = await ask(() => {
       const { renderer: r, store } = window.DEEPWATER;
-      const room = Object.values(store.state.silo.rooms).find((x) => x.floor === 3 && !x.found);
       const c = r.canvas.getBoundingClientRect();
-      return { x: c.left + r.w / 2 + ((room.slot + 0.5) * 64 - r.camX) * r.scale, y: c.top + (2.5 * 40 - r.camY) * r.scale };
+      // Any lit room with a bay of it on the screen and nothing over it.
+      return Object.values(store.state.silo.rooms).filter((x) => !x.found)
+        .flatMap((x) => Array.from({ length: x.width }, (_, i) => ({ x: c.left + r.screenX((x.slot + i + 0.5) * 64), y: c.top + r.screenY((x.floor - 0.5) * 40) })))
+        .find((q) => q.x > c.left + 16 && q.y > c.top + 16 && document.elementFromPoint(q.x, q.y) === r.canvas);
     });
     await page.touchscreen.tap(room.x, room.y);
     await page.waitForSelector('.modal');
@@ -502,7 +539,11 @@ async function guide(page, stopAt = -1) {
   const look = () => page.evaluate(() => {
     const step = window.DEEPWATER.store.state.flags.tutorialStep;
     const answer = [...document.querySelectorAll('.decision-option')].find((b) => !b.disabled);
-    const target = answer || document.querySelector('.goal-board .goal-close') || document.querySelector('.tut-spot:not(.off)');
+    // A ring round a whole sheet or the whole order bar is about the button on it.
+    const ring = document.querySelector('.tut-spot:not(.off)');
+    const button = document.querySelector('.modal-foot .primary') || document.querySelector('.modal-foot .btn') ||
+      (ring?.getBoundingClientRect().bottom < 130 && document.querySelector('#directive .act-btn'));
+    const target = answer || document.querySelector('.goal-board .goal-close') || button || ring;
     const box = document.getElementById('tutorial-root').hidden && !answer && !document.querySelector('.goal-board') ? null : target?.getBoundingClientRect();
     return { step, box: box && box.width ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null };
   });

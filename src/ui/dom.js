@@ -77,11 +77,6 @@ export function fmtPct(n) {
   return Math.round(n) + '%';
 }
 
-/** Game clock as the silo would write it. */
-export function fmtClock(clock) {
-  return `Y${clock.year} D${clock.day % 12}`;
-}
-
 /** "3 days", "2 shifts" — used for build times and travel. */
 export function fmtDuration(cycles) {
   if (cycles < 8) return `${Math.max(1, Math.round(cycles))} shift${cycles === 1 ? '' : 's'}`;

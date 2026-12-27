@@ -183,7 +183,7 @@ function whereabouts(state, c) {
   const room = c.job ? state.silo.rooms[c.job.roomId] : null;
   if (c.status === 'expedition') return 'Outside';
   if (c.status === 'imprisoned') return 'In holding';
-  if (room) return `${getRoom(room.type)?.name || 'Room'}, floor ${room.floor}`;
+  if (room) return `${getRoom(room.type)?.name || 'Room'}, level ${room.floor}`;
   if (c.squadId != null) return state.military.squads[c.squadId]?.name || 'On guard';
   if (c.status === 'school') return 'In school';
   return c.age < BAL.citizens.workingAgeMin ? 'Child' : 'No post';

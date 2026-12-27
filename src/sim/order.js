@@ -20,7 +20,7 @@ import { inService, runningRooms } from './economy.js';
 import { layoutFactor } from './layout.js';
 import { RESEARCH } from '../data/research.js';
 import { raise } from './decisions.js';
-import { fullName, isDissident } from './population.js';
+import { fullName, isDissident, readEnvironment } from './population.js';
 import { idleDissent } from './jobs.js';
 import { resolve as resolveCombat, applyResolution } from './combat.js';
 import { traitMod } from '../data/traits.js';
@@ -63,6 +63,44 @@ export function canTogglePolicy(state, id) {
     };
   }
   return { ok: true };
+}
+
+// --------------------------------------------------------------- the feast ---
+
+/** Can the mayor open the stores for a night? Costs days of food, and not every week. */
+export function canFeast(state) {
+  const F = O.feast;
+  const cost = { food: Math.ceil(state.citizenIds.length * F.foodEach) };
+  const wait = (state.flags.feastDay ?? -Infinity) + F.everyDays - state.clock.day;
+  if (wait > 0) return { ok: false, cost, reason: `The last one is not cleared up yet. ${wait} day${wait === 1 ? '' : 's'} to go.` };
+  const have = Math.floor(state.resources.food || 0);
+  if (have < cost.food) return { ok: false, cost, reason: `Needs ${cost.food} food, and there is ${have}.` };
+  return { ok: true, cost };
+}
+
+export function feast(state) {
+  const { ok, cost } = canFeast(state);
+  if (!ok) return [];
+  const patches = state.citizenIds.map((id) => state.citizens[id]).filter((c) => c && c.status !== 'dead' && c.status !== 'expedition')
+    .map((c) => ({ id: c.id, morale: clamp(c.morale + O.feast.morale, 0, 100) }));
+  return [
+    { type: 'RESOURCE_DELTA', deltas: { food: -cost.food } },
+    { type: 'ORDER_DELTA', amount: O.feast.order, reason: 'a feast' },
+    { type: 'CITIZENS_PATCH', patches },
+    { type: 'FLAG_SET', flags: { feastDay: state.clock.day } },
+    { type: 'LOG', entry: { kind: 'good', text: `The canteen stayed open all night and nobody counted portions. ${cost.food} food gone, and people were singing on the stairs.` } },
+  ];
+}
+
+/** What is making people angry today, worst first, in a sentence. */
+export function unrestCause(state) {
+  const env = readEnvironment(state);
+  const idle = state.citizenIds.filter((id) => state.citizens[id]?.status === 'idle' && state.citizens[id].age >= BAL.citizens.workingAgeMin).length;
+  if (env.starving) return 'There is not enough to eat.';
+  if (env.dehydrated) return 'There is not enough to drink.';
+  if (env.overcrowdedBy > 0) return `${env.overcrowdedBy} ${env.overcrowdedBy === 1 ? 'person has' : 'people have'} nowhere to sleep.`;
+  if (idle * BAL.jobs.idleDissentPerCitizenPerDay > 2) return `${idle} people have nothing to do all day.`;
+  return 'People have not forgiven what has happened here lately.';
 }
 
 // ------------------------------------------------------------------- daily ---
@@ -167,7 +205,8 @@ function dissentPressure(state, pe) {
 
   const net = policing - pressure;
   return [
-    { type: 'DISSENT_SET', value: pressure, emit: false },
+    // What an incident stirred up dies down over a few days, not overnight.
+    { type: 'DISSENT_SET', value: Math.max(pressure, (state.order.dissentPressure || 0) * O.dissentKept), emit: false },
     net !== 0 ? { type: 'ORDER_DELTA', amount: net * 0.4, reason: 'policing', emit: false } : null,
   ].filter(Boolean);
 }
@@ -212,7 +251,7 @@ function isInside(c) {
  * no crew for.
  */
 export function hideouts(state) {
-  return Object.values(state.silo.rooms).filter((r) => !inService(r));
+  return Object.values(state.silo.rooms).filter((r) => !inService(r) && !r.locked);
 }
 
 /**
@@ -238,7 +277,7 @@ export function crimeOdds(state, pe = policyEffects(state)) {
 function denNote(den) {
   if (!den) return '';
   const def = getRoom(den.type);
-  return ` Somebody has been living in the ${def?.name || den.type} on floor ${den.floor}. ` +
+  return ` Somebody has been living in the ${def?.name || den.type} on level ${den.floor}. ` +
     'It has never been switched on and nobody is posted to it.';
 }
 
@@ -320,7 +359,7 @@ function rollCrime(state, rng, pe) {
           type: 'CRIME_ADD',
           crime: {
             id: crime.id, day, roomId: target.id,
-            text: `Somebody has been inside the ${def?.name || target.type} on floor ${target.floor} who had no business being inside it.${where}`,
+            text: `Somebody has been inside the ${def?.name || target.type} on level ${target.floor} who had no business being inside it.${where}`,
           },
         });
         actions.push({ type: 'ORDER_DELTA', amount: -4, reason: 'sabotage' });
@@ -345,8 +384,8 @@ function rollCrime(state, rng, pe) {
       // printed; see the den stream above for why that matters.
       const anywhere = rng.int(1, 14);
       const found = den
-        ? `in the ${getRoom(den.type)?.name || den.type} on floor ${den.floor}, a room the silo has never switched on`
-        : `on floor ${anywhere}`;
+        ? `in the ${getRoom(den.type)?.name || den.type} on level ${den.floor}, a room the silo has never switched on`
+        : `on level ${anywhere}`;
       actions.push({
         type: 'CITIZEN_DIE',
         id: victim.id,

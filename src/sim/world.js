@@ -511,6 +511,17 @@ export function inRange(state, silo) {
   return Math.abs(silo.id - PLAYER_SILO_ID) <= Math.ceil(limit / 2);
 }
 
+/** Turn the dish until somebody new answers, past any that never will. `would` says who that is. */
+export function sweepBand(state, would = (s) => s.status !== 'collapsed') {
+  const heard = Object.values(state.world.silos).filter((s) => !s.known && s.id !== PLAYER_SILO_ID && inRange(state, s));
+  const first = heard.findIndex(would);
+  const found = first < 0 ? heard : heard.slice(0, first + 1);
+  return found.length ? [
+    ...found.map((s) => ({ type: 'SILO_DISCOVER', siloId: s.id })),
+    { type: 'RESOURCE_DELTA', deltas: { power: -BAL.diplomacy.sweepPower } },
+  ] : [];
+}
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }

@@ -236,8 +236,8 @@ export function simulateDay(state, ctx) {
     let health = c.health;
     let hDelta = 0;
 
-    if (env.starving) hDelta += BAL.resources.shortage.starvation.healthPerDay;
-    if (env.dehydrated) hDelta += BAL.resources.shortage.dehydration.healthPerDay;
+    if (env.starving) hDelta += BAL.resources.shortage.starvation.healthPerDay * (env.hunger ?? 1);
+    if (env.dehydrated) hDelta += BAL.resources.shortage.dehydration.healthPerDay * (env.thirst ?? 1);
     if (env.airQuality < BAL.air.healthDecayBelow) {
       const resist = traitMod(c.traits, 'airResist');
       const severity = (BAL.air.healthDecayBelow - env.airQuality) / BAL.air.healthDecayBelow;
@@ -247,10 +247,7 @@ export function simulateDay(state, ctx) {
       hDelta += C.radiation.sicknessHealthPerDay * (p.radiation / C.radiation.max);
     }
     if (hDelta >= 0 && health < C.health.max && !env.starving && !env.dehydrated) {
-      const regen =
-        C.health.regenPerDayFed * traitMod(c.traits, 'healthRegen') +
-        (env.meds > 0 ? C.health.regenClinicPerLevel * env.clinicLevel * env.clinicCapacityShare : 0);
-      hDelta += regen;
+      hDelta += healsPerDay(c, env);
     }
     health = clamp(health + hDelta, 0, C.health.max);
     p.health = health;
@@ -482,6 +479,7 @@ function simulateBirths(state, env) {
   const actions = [];
   const day = state.clock.day;
   const B = C.birth;
+  let names = null; // everybody's, so two people never answer to the same one
 
   // Deliver anyone whose term is up first — freeing the housing check below.
   for (const id of state.citizenIds) {
@@ -491,15 +489,21 @@ function simulateBirths(state, env) {
     if (c.status === 'expedition') continue; // it waits until they are home
     const rng = streamFor(state.meta.seed, 'birth', id, day);
     const partner = c.partnerId != null ? state.citizens[c.partnerId] : null;
+    names ??= new Set(state.citizenIds.map((x) => fullName(state.citizens[x])));
+    const name = {
+      firstName: makeName(rng, pickGender(rng)).firstName,
+      lastName: (partner && rng.chance(0.5) ? partner.lastName : c.lastName),
+    };
+    for (let n = 0; n < B.nameTries && names.has(fullName(name)); n++) {
+      name.firstName = makeName(rng, pickGender(rng)).firstName;
+    }
+    names.add(fullName(name));
     const child = makeCitizen(rng, {
       age: 0,
       birthTick: state.clock.tick,
       lastNameFrom: null,
       origin: 'born',
-      name: {
-        firstName: makeName(rng, pickGender(rng)).firstName,
-        lastName: (partner && rng.chance(0.5) ? partner.lastName : c.lastName),
-      },
+      name,
       statBonus: rng.chance(0.12) ? 1 : 0,
     });
     child.parents = partner ? [id, partner.id] : [id];
@@ -612,6 +616,19 @@ export function areKin(a, b) {
 
 // ------------------------------------------------------------ environment --
 
+/** Health somebody fed and watered gets back in a day. */
+export function healsPerDay(c, env) {
+  return C.health.regenPerDayFed * traitMod(c.traits, 'healthRegen') +
+    (env.meds > 0 ? C.health.regenClinicPerLevel * env.clinicLevel * env.clinicCapacityShare : 0);
+}
+
+/** With the stores empty: the share of what people need that nobody is making. */
+function shortOf(flow, perDay) {
+  if (!flow || perDay <= 0) return 1;
+  const share = 1 - (flow.in * TIME.cyclesPerDay) / perDay;
+  return Math.max(BAL.resources.shortage.least, Math.min(1, share));
+}
+
 /** Snapshot of everything the population sim needs from the rest of state. */
 export function readEnvironment(state) {
   const pop = state.citizenIds.length;
@@ -653,6 +670,14 @@ export function readEnvironment(state) {
     if (def.provides.moralePenaltyPerCycle) moraleAura -= def.provides.moralePenaltyPerCycle;
   }
 
+  // The clinic's hands go to the people who need them. Shared over everybody, a
+  // big silo's clinic treated nobody, and a squad's dose stayed on it for good.
+  let patients = 0;
+  for (const id of state.citizenIds) {
+    const c = state.citizens[id];
+    if (c && (c.radiation > 0 || c.health < BAL.citizens.health.unwellBelow)) patients++;
+  }
+
   const foodPerDay = pop * BAL.resources.perCitizen.foodPerDay;
   const waterPerDay = pop * BAL.resources.perCitizen.waterPerDay;
 
@@ -660,11 +685,13 @@ export function readEnvironment(state) {
     pop,
     starving: res.food <= 0,
     dehydrated: res.water <= 0,
+    hunger: shortOf(state.flows?.food, foodPerDay),
+    thirst: shortOf(state.flows?.water, waterPerDay),
     brownout: !!state.flags.brownout,
     meds: res.meds,
     airQuality: state.air.quality,
     clinicLevel,
-    clinicCapacityShare: pop > 0 ? Math.min(1, clinicSlots / pop) : 0,
+    clinicCapacityShare: Math.min(1, clinicSlots / Math.max(1, patients)),
     cafeteriaMorale,
     hasCafeteria,
     housing: Math.floor(housing),

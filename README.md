@@ -1,7 +1,12 @@
 # Deepwater
 
-Real-time colony management in **Silo 12** — a hundred and forty-four floors,
-forty-four named people, and a sky that kills in under an hour.
+A city builder in **Silo 12** — a hundred and forty-four levels, about twenty
+named people to start with, nineteen other silos that want what you have, and a
+sky that kills in under an hour.
+
+Nobody built it for you. You inherit it: three levels lit, the rest furnished
+and dark. Open levels, light the rooms you can staff, refit the ones you do not
+need, wake whoever is asleep behind the seals, and hold the door.
 
 An installable PWA. Vanilla ES modules, no framework, no build step, no server,
 no network. Canvas for the silo, DOM for everything you read.
@@ -23,8 +28,10 @@ service workers both refuse to load from `file://`, so it does need to be
 served over http, and `tools/serve.mjs` is a fifty-line static server that
 does nothing else. Any other static server works just as well.
 
-Progress autosaves to IndexedDB continuously and on tab close. Settings ⚙ has
-export/import if you want the save as a file.
+Progress autosaves to IndexedDB continuously, and a page being closed leaves its
+last moment in localStorage as well. A save this version cannot open is kept and
+offered as a file on the title screen. Settings ⚙ has export/import if you want
+the save as a file.
 
 ## Playing it on a phone
 
@@ -67,37 +74,31 @@ URL. Settings ⚙ → *Export save* moves one across.
 
 ## Your first ten minutes
 
-The game opens on two screens of handover note from the previous mayor — who
-is handing over, and that time only passes while you play — and then a guided first
-session that spotlights a real control, says one sentence about it, and waits
-for you to use it (the steps are `TUTORIAL` in `src/data/tutorial.js`). Both
-are reopenable from Settings ⚙, along with the full note, which is worth
-reading. The short version:
+The game opens in the dark. Throw the breaker, and a short guide walks through
+the first shift on the real controls (the steps are `TUTORIAL` in
+`src/data/tutorial.js`). It can be reopened from Settings ⚙, and so can the last
+mayor's note. The short version:
 
-1. **Build Recycling, then a Workshop, then a Laboratory.** Scrap and parts
-   are what every other room is made of, and nothing but a Laboratory makes
-   research points. The starting stores buy about five buildings.
-2. **Staff everything you build.** A new room has no crew and produces
-   nothing until it does — tap the room, or use *Auto-assign* on the **People**
-   panel. The room view says "Unstaffed. This room is producing nothing."
-3. **Watch flows, not stockpiles.** The resource strip shows a per-cycle
-   delta under each figure. A tank that reads full and is falling is a worse
-   position than one that reads low and is rising; the silo will warn you in
-   days-of-runway when something turns negative.
-4. **Repair before things fail.** Rooms lose condition every shift. A
-   generator hall that hits zero takes every other room with it. Build a
-   Maintenance Bay early and order repairs when the condition figure is in
-   the thirties.
-5. **Open the airlock as soon as you can.** Research is gated on artifacts
-   and artifacts only come from the surface. The chain is Env-Suit I →
-   Airlock → Suit Bay → Armory → Foundry → Chem Lab, and the near ruins drop
-   nothing worth having, so keep climbing the suit tiers.
+1. **Follow the card at the top.** It says the one thing worth doing now, what
+   it costs, and has a button that does it. When there is nothing to do it says
+   what the silo is saving for.
+2. **Open a level, then light its rooms.** The plan of a level is on its door
+   before you pay. Light what you can staff, and lock the rest:
+   thieves hide in dark rooms.
+3. **Refit what you do not need.** Any room can be ripped out for another kind.
+   Rooms that help each other are better side by side, and the sheet says by how
+   much before you spend anything.
+4. **Get a squad.** Other silos raid the door. Pick a tactic, a front line and a
+   kit, watch the fight, and pull out if it goes wrong. Then go and take
+   something back.
+5. **Go outside.** Research needs parts that are only on the surface, and better
+   suits reach further.
 
 Time runs at one shift per fifteen real seconds — eight shifts to the day, so a
 game day is two minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
 `src/config/balance.js`, and the two places the game states it out loud derive
-it from there rather than repeating it. `1×/2×/4×` is top right, space bar
-pauses, and closing the tab stops the clock: the silo waits exactly as you left it.
+it from there rather than repeating it. `1×/2×/4×` is over the bar at the bottom,
+the space bar pauses, and closing the tab stops the clock: the silo waits exactly as you left it.
 
 ## Importing artwork
 
@@ -139,11 +140,13 @@ node test/pacing.mjs --days=800
 node test/harness.mjs --days=300 --verbose
 node test/browser.mjs --shots   # real browser, incl. offline boot; writes .shots/
 node test/mobile.mjs            # a phone, by finger, served from /Silo/
+node test/update.mjs            # installing and updating as the connection comes and goes
+node test/saves.mjs             # closing, reloading, and saves that will not open
 node test/campaign.mjs --days=900     # two whole campaigns, checked every day
 ```
 
-`test/browser.mjs`, `test/mobile.mjs` and the last part of `test/goals.mjs` are the
-only ones that need anything installed (`npm i -D playwright`); the rest are pure Node.
+`test/browser.mjs`, `test/mobile.mjs`, `test/update.mjs`, `test/saves.mjs` and the last
+part of `test/goals.mjs` are the only ones that need anything installed (`npm i -D playwright`); the rest are pure Node.
 
 `mobile.mjs` covers what the desktop test structurally cannot: it builds
 `dist/`, serves it from a subpath the way GitHub Pages does, and drives it as
@@ -173,10 +176,8 @@ made all three endings unreachable forever, and eight hundred days of played
 simulation could not tell you that.
 
 The headless harness runs two silos: a *sufficient* one that must survive 100
-days without diverging, and the real opening position — five rooms and
-forty-four people, per `STARTING_ROOMS` in `core/newgame.js` — left to run with
-nobody touching it. That one used to be six rooms in a food deficit that killed
-everybody by day twenty-five; it was cut down twice, and now it holds. Both
+days without diverging, and the real opening position, played by following the
+orders. Both
 assert the same invariants — no NaNs, caps hold, no citizen dies without a named
 cause in the log, no action dispatched without a reducer.
 
@@ -199,8 +200,10 @@ module is missing from the precache list, or if a root-absolute path crept
 into the HTML, manifest or worker. Each of those produces a game that works
 locally and breaks on a host, or works online and dies offline.
 
-Run `gen-precache` after adding any file under `src/` or `assets/`, or it won't
-be available offline.
+Run `gen-precache` after changing or adding any file under `src/` or `assets/`.
+The list carries a hash of every file, and the worker refuses to install a
+version whose files do not match it, so with a stale list nobody gets the new
+version or can play offline.
 
 ---
 
@@ -212,8 +215,9 @@ src/
   config/balance.js    EVERY tunable number. No exceptions.
   core/                loop, store, reducers, save, rng, events, game
   sim/                 pure (state, ctx) -> actions. No DOM, no mutation.
-                       economy, jobs, build, dig, research, expedition,
-                       combat, raid, conquest, diplomacy, world, order
+                       economy, jobs, build, layout, dig, research, goals,
+                       battle, rivals, raid, sorties, expedition, conquest,
+                       diplomacy, world, order, directives
   render/              canvas, floors, citizens, depth gauge
   ui/                  plain DOM panels
   data/                rooms, research, silos, encounters, items, names, traits
@@ -239,12 +243,10 @@ src/
 
 ## Design
 
-The full specification lives in `docs/DESIGN.md`. Four pillars:
-
 1. Every decision costs somebody something.
 2. The world outside is real and mostly hostile.
 3. You are the mayor, not the hand of god.
-4. Progress is legible and slow.
+4. Time passes while you play, and stops when you stop.
 
 ---
 

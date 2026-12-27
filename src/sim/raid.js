@@ -22,11 +22,13 @@ import { streamFor } from '../core/rng.js';
 import { doctrineFlag, doctrineMod } from './doctrine.js';
 import { RAIDERS } from '../data/encounters.js';
 import { rollEnemyForce, resolve as resolveCombat, applyResolution, odds } from './combat.js';
-import { lootGear } from './military.js';
+import { forecast as oddsInWords } from './battle.js';
+import { fromTheRack, lootGear } from './military.js';
 import { fullName } from './population.js';
 import { inService } from './economy.js';
 import { getRoom } from '../data/rooms.js';
-import { afterRaid } from './rivals.js';
+import { PLAYER_SILO_ID } from '../data/silos.js';
+import { afterRaid, allies } from './rivals.js';
 
 const R = BAL.raid;
 
@@ -68,12 +70,23 @@ export function siloDefence(state) {
     const levels = Math.min(D.maxLevels, levelsOf(state, type));
     parts.push({ id: type, label: getRoom(type)?.name || type, levels, share: levels * D[type] });
   }
-  if (state.rivals?.attack?.ready) {
-    parts.push({ id: 'braced', label: 'Door braced', levels: 1, share: BAL.rivals.bracedDoor });
-  }
   const share = parts.reduce((a, p) => a + p.share, 0);
+  // Work done for this one attack, and friends who come for it, multiply
+  // whatever the rooms make of the door. Otherwise bracing would be worth less
+  // the better the silo is built, and it is the one thing asked of the player.
+  const attack = state.rivals?.attack;
+  const V = BAL.rivals;
+  const friends = attack?.unseen ? [] : allies(state);
+  const sent = Math.min(V.allyMost, friends.reduce((a, s) =>
+    a + V.allyAtDoor[(s.treaties || []).some((t) => t.kind === 'alliance' && t.with === PLAYER_SILO_ID) ? 'alliance' : 'defense'], 0));
+  parts.push({ id: 'allies', label: friends.length ? friends.map((s) => s.name).join(', ') : 'Allies', levels: friends.length, share: sent });
+  const braced = attack?.ready ? V.bracedDoor : 0;
+  if (braced) parts.push({ id: 'braced', label: 'Door braced', levels: 1, share: braced });
   const swing = BAL.combat.terrainSwing;
-  return { parts, share, reserves: reserveSeats(state), terrain: ((1 + R.homeTerrain * swing) * (1 + share) - 1) / swing };
+  return {
+    parts, share, allies: friends, reserves: reserveSeats(state),
+    terrain: ((1 + R.homeTerrain * swing) * (1 + share) * (1 + sent) * (1 + braced) - 1) / swing,
+  };
 }
 
 /**
@@ -100,7 +113,7 @@ export function doorReport(state) {
     { id: 'volunteers', label: 'Volunteers', on: others > 0, value: others ? n(others) : 'when you make ready' },
     ...parts.map((p) => ({
       id: p.id, label: p.label, on: p.share > 0,
-      value: p.share > 0 ? pct(p.share) : `${pct(D[p.id])} a level`,
+      value: p.share > 0 ? pct(p.share) : p.id === 'allies' ? 'with a defence pact' : `${pct(D[p.id])} a level`,
     })),
   ];
 }
@@ -109,6 +122,9 @@ export function doorReport(state) {
 function reserveSeats(state) {
   return Math.min(R.defence.maxReserves, levelsOf(state, 'barracks') * R.defence.reservesPerBarracksLevel);
 }
+
+/** Not somebody who can be asked to stand at the door. */
+const AWAY = new Set(['dead', 'expedition', 'imprisoned']);
 
 /** How much this person is needed where they are. A dark room needs nobody. */
 function postOf(state, c) {
@@ -129,17 +145,16 @@ function bestHands(state, n, taken) {
   return state.citizenIds
     .map((id) => state.citizens[id])
     .filter((c) => c && !taken.has(c.id) && c.squadId == null && c.age >= lo && c.age <= hi &&
-      c.status !== 'dead' && c.status !== 'expedition' && c.health > 40)
+      !AWAY.has(c.status) && c.health > 40)
     .sort((a, b) => worth(b) - worth(a) || a.id - b.id)
     .slice(0, n)
     .map((c) => c.id);
 }
 
 /**
- * What standing here is likely to cost, before it is paid. Consumes no rng:
- * a preview that drew from the raid's own stream would change the raid. It is
- * the resolver's own arithmetic with the two dice left out, so it cannot say
- * something the fight does not.
+ * What standing here is likely to cost, before it is paid: the words and the
+ * numbers of battle.js:forecast, for the plan the screen opens with. Consumes
+ * no rng: a preview that drew from the raid's own stream would change the raid.
  *
  * Takes an attack ({strength, count}) or a bare strength.
  */
@@ -151,24 +166,14 @@ export function forecast(state, what) {
   const count = raid.count ?? ((band.count[0] + band.count[1]) / 2) * R.sizeScale;
   const ours = defenders(state);
   if (!ours.length) return { ratio: 0, band, count, defenders: 0, verdict: null };
-  const ratio = odds(state, ours, { def: band, count, power: band.power * count, human: true },
-    { terrain: siloDefence(state).terrain });
-  return { ratio, band, count, defenders: ours.length, verdict: raidVerdict(ratio) };
+  const enemy = { id: band.id, def: band, count, power: band.power * count * (raid.arms ?? 1), human: true };
+  const ratio = odds(state, ours, enemy, doorTerms(state, ours));
+  return { ratio, band, count, defenders: ours.length, ...oddsInWords(ratio, ours.length, null, enemy) };
 }
 
-/**
- * The same vocabulary `verdictFor` uses at the airlock, against the outcome
- * thresholds this fight will actually be scored on rather than against numbers
- * picked to sound right.
- */
-function raidVerdict(ratio) {
-  const win = BAL.combat.outcomes.find((o) => o.win && o.min <= ratio);
-  if (ratio >= 2.0) return 'They will not get through this.';
-  if (ratio >= 1.4) return 'The door should hold.';
-  if (win) return 'It should hold, and it will cost people.';
-  if (ratio >= 0.9) return 'Too close. Expect to lose some of them and some of the stores.';
-  if (ratio >= 0.6) return 'This is a defeat. More bodies or better weapons, or let them have it.';
-  return 'Standing here kills the squad and loses the stores anyway.';
+/** What the resolver is told about a fight at the door. */
+function doorTerms(state, ours) {
+  return { terrain: siloDefence(state).terrain, loan: fromTheRack(state, ours) };
 }
 
 /**
@@ -187,17 +192,19 @@ export function defenders(state) {
     if (!sq || sq.deployed) continue;
     for (const cid of sq.members || []) {
       const c = state.citizens[cid];
-      if (c && c.status !== 'dead' && c.status !== 'expedition' && !seen.has(cid)) {
+      if (c && !AWAY.has(c.status) && !seen.has(cid)) {
         seen.add(cid);
         out.push(cid);
       }
     }
   }
   // Whoever a barracks has drilled, and whoever volunteered for this one.
+  // Volunteers come on top of a squad: calling them has to be worth something
+  // to a silo that already has one.
   const attack = state.rivals?.attack;
   const [least, most] = BAL.rivals.volunteers;
-  const called = attack?.ready ? Math.max(least, Math.min(most, attack.count + 2)) : 0;
-  for (const seats of [reserveSeats(state), Math.max(0, called - out.length)]) {
+  const called = attack?.ready ? Math.max(least, Math.min(most, (attack.count || 0) + 2) - out.length) : 0;
+  for (const seats of [reserveSeats(state), called]) {
     for (const id of bestHands(state, seats, seen)) {
       seen.add(id);
       out.push(id);
@@ -209,8 +216,7 @@ export function defenders(state) {
   if (doctrineFlag(state, 'musterVeterans')) {
     for (const cid of state.citizenIds) {
       const c = state.citizens[cid];
-      if (!c || seen.has(cid)) continue;
-      if (c.status === 'dead' || c.status === 'expedition') continue;
+      if (!c || seen.has(cid) || AWAY.has(c.status)) continue;
       if (c.age < BAL.citizens.workingAgeMin) continue;
       const trained = (c.skills?.combat || 0) >= BAL.military.trainedEnough;
       if (!c.traits.includes('veteran') && !trained) continue;
@@ -222,7 +228,8 @@ export function defenders(state) {
 }
 
 /** What a raid carries off: a share of the portable stores, rounded down. */
-function theft(state, fraction) {
+function theft(state, share) {
+  const fraction = share * doctrineMod(state, 'raidTheft');
   const deltas = {};
   const taken = [];
   for (const k of R.theftKeys) {
@@ -234,6 +241,38 @@ function theft(state, fraction) {
     }
   }
   return { deltas, taken };
+}
+
+/** What losing at the door costs, for the plan screen to say beforehand. */
+export function atStake(state, count = 0) {
+  const pct = Math.round(100 * R.theftOnLoss.defeat * doctrineMod(state, 'raidTheft'));
+  return `If you lose, they take about ${pct}% of your stores and break ${count >= R.damageEvery ? `up to ${1 + Math.floor(count / R.damageEvery)} rooms` : 'a room'}.`;
+}
+
+/** One running room near the door, broken but never put out of use. */
+function wreck(state, rng, count = 0) {
+  const rooms = Object.values(state.silo.rooms).filter((r) =>
+    inService(r) && (r.buildingUntilCycle || 0) <= state.clock.cycle && r.condition > R.damageFloor);
+  const near = [...new Set(rooms.map((r) => r.floor))].sort((a, b) => a - b).slice(0, R.damageDepth);
+  const reach = rooms.filter((r) => near.includes(r.floor));
+  const hit = [];
+  for (let n = 1 + Math.floor(count / R.damageEvery); n > 0 && reach.length; n--) {
+    hit.push(...reach.splice(reach.indexOf(rng.pick(reach)), 1));
+  }
+  return hit.flatMap((room) => smash(room, Math.max(R.damageFloor, Math.round(room.condition - rng.int(R.damage[0], R.damage[1])))));
+}
+
+function smash(room, condition) {
+  return [
+    { type: 'ROOM_PATCH', id: room.id, patch: { condition } },
+    {
+      type: 'LOG',
+      entry: {
+        kind: 'bad', data: { floor: room.floor },
+        text: `They broke what they could not carry. The ${getRoom(room.type)?.name || room.type} on level ${room.floor} is down to ${condition} of 100.`,
+      },
+    },
+  ];
 }
 
 /** What a beaten party leaves in the corridor. */
@@ -289,10 +328,13 @@ function civilianLosses(state, rng, siloName) {
   return actions;
 }
 
-/** The raid at the door, if its grace has run out. */
+/**
+ * The raid at the door, if its grace has run out. One that a story sent has no
+ * count until sim/rivals.js has sized it, later the same day or the next.
+ */
 export function dueRaid(state) {
   const pending = state.world.pendingRaid;
-  if (!pending || state.clock.day < pending.day + R.graceDays) return null;
+  if (!pending?.count || state.clock.day < pending.day + R.graceDays) return null;
   return pending;
 }
 
@@ -307,17 +349,18 @@ export function raidFight(state) {
   const attacker = state.world.silos[pending.siloId];
   const rng = streamFor(state.meta.seed, 'raid', pending.siloId, pending.day);
   const def = raiderBandFor(pending.strength);
+  const armed = { ...def, power: def.power * (pending.arms ?? 1) };
   const enemy = pending.count
-    ? rollEnemyForce(rng, { ...def, count: [pending.count, pending.count] })
-    : rollEnemyForce(rng, def, { sizeScale: R.sizeScale });
+    ? rollEnemyForce(rng, { ...armed, count: [pending.count, pending.count] })
+    : rollEnemyForce(rng, armed, { sizeScale: R.sizeScale });
+  const memberIds = defenders(state);
   return {
     battleId: `raid:${pending.siloId}:${pending.day}`,
-    memberIds: defenders(state),
+    memberIds,
     enemy,
-    opts: { terrain: siloDefence(state).terrain },
+    opts: doorTerms(state, memberIds),
     attacker: attacker?.name || 'Somebody',
-    spoils: (res) => (res?.outcome.win ? leftBehind(res).taken.join(', ') : ''),
-    rng, // already past the force roll; `settleRaid` draws the rest from it
+    stake: atStake(state, pending.count),
   };
 }
 
@@ -331,22 +374,26 @@ export function simulateDay(state) {
   return settleRaid(state, fight, res);
 }
 
-/** What a finished raid costs and leaves behind. `res` is null if nobody stood. */
+/**
+ * What a finished raid costs and leaves behind. `res` is null if nobody stood.
+ * The same answer every time it is asked, so the report can ask first.
+ */
 export function settleRaid(state, fight, res) {
   const pending = state.world.pendingRaid;
   const actions = [];
   const attacker = state.world.silos[pending.siloId];
   const siloName = fight.attacker;
-  const { rng, enemy, memberIds: ours } = fight;
+  const { enemy, memberIds: ours } = fight;
+  const rng = streamFor(state.meta.seed, 'raid-home', pending.siloId, pending.day);
   const def = enemy.def;
 
   if (!ours.length) {
     // Nobody home. This is the branch the coaching line promised and the game
     // never had.
-    const { deltas, taken } = theft(state, R.undefendedTheft * doctrineMod(state, 'raidTheft'));
+    const { deltas, taken } = theft(state, R.undefendedTheft);
     const what = theftText(taken);
     if (Object.keys(deltas).length) actions.push({ type: 'RESOURCE_DELTA', deltas });
-    actions.push(...civilianLosses(state, rng, siloName));
+    actions.push(...civilianLosses(state, rng, siloName), ...wreck(state, rng, pending.count));
     actions.push({
       type: 'ORDER_DELTA',
       amount: R.orderOnSacked,
@@ -357,7 +404,7 @@ export function settleRaid(state, fight, res) {
       entry: {
         kind: 'alert',
         text:
-          `${enemy.count} of ${siloName}'s people came through the airlock and nobody was standing there. ` +
+          `${attacker ? `${enemy.count} of ${siloName}'s people` : `${enemy.count} raiders`} came through the airlock and nobody was standing there. ` +
           (what ? `They took ${what}.` : 'They found nothing worth carrying.'),
       },
     });
@@ -372,7 +419,7 @@ export function settleRaid(state, fight, res) {
 
   const { deltas, taken } = res.outcome.win
     ? leftBehind(res)
-    : theft(state, R.defendedTheftOnLoss * doctrineMod(state, 'raidTheft'));
+    : theft(state, R.theftOnLoss[res.outcome.key]);
   const what = theftText(taken);
   if (Object.keys(deltas).length) actions.push({ type: 'RESOURCE_DELTA', deltas });
 
@@ -399,19 +446,23 @@ export function settleRaid(state, fight, res) {
     }
   } else {
     actions.push({ type: 'STAT_BUMP', stats: { raidsLost: 1 } });
+    // Held to a standstill or left the door open, they take what they can and go.
+    if (res.outcome.gearLost) actions.push(...wreck(state, rng, pending.count));
   }
 
   // The round-by-round goes into the log as its own lines. `pushLog` keeps
   // `text` and `data` and drops anything else, and a raid has no return
   // report to carry a journal the way an expedition does — so the fight is
   // only readable if it is written here.
+  const { allies: friends } = siloDefence(state);
   actions.push({
     type: 'LOG_MANY',
     entries: [
       {
         kind: 'alert',
         text:
-          `${enemy.count} of ${siloName}'s people at the airlock, met by ${ours.length}. ` +
+          `${attacker ? `${enemy.count} of ${siloName}'s people` : `${enemy.count} raiders`} at the airlock, met by ${ours.length}` +
+          `${friends.length ? ` and people from ${theftText(friends.map((s) => s.name))}` : ''}. ` +
           `${res.outcome.name}.` +
           (what ? (res.outcome.win ? ` They left ${what} behind.` : ` They got away with ${what}.`) : ''),
       },
@@ -439,7 +490,7 @@ export function settleRaid(state, fight, res) {
     });
   }
 
-  actions.push({ type: 'RAID_RESOLVED' }, ...afterRaid(state, pending.siloId, res.outcome.win, res.casualties.length));
+  actions.push({ type: 'RAID_RESOLVED' }, ...afterRaid(state, pending.siloId, res.outcome.win, res.fell.length));
   return actions;
 }
 

@@ -9,11 +9,18 @@
  * Three slots plus one rolling backup per slot (spec §3.1). The backup is
  * written *before* each save overwrites the primary, so a save that corrupts
  * mid-write still leaves the previous state recoverable.
+ *
+ * A write to IndexedDB dies with the page that started it, so a page on its way
+ * out also puts a copy in localStorage, which is done before it returns. The
+ * copy only counts while nothing newer has landed. A save this version cannot
+ * open is set aside under a key nothing writes to again.
  */
 
 import { BAL } from '../config/balance.js';
+import { on } from './events.js';
 import { MIGRATIONS, latestVersion } from './migrations.js';
 import { rehydrate } from './newgame.js';
+import { simulateCycle } from '../sim/economy.js';
 
 const DB_NAME = 'deepwater';
 const DB_VERSION = 1;
@@ -56,6 +63,17 @@ function wrap(request) {
 
 const primaryKey = (slot) => `slot:${slot}`;
 const backupKey = (slot) => `slot:${slot}:backup`;
+const keptKey = (slot, savedAt = '') => `slot:${slot}:kept:${savedAt}`;
+const lastKey = (slot) => `deepwater:last:${slot}`; // in localStorage
+const SETTINGS_KEY = 'deepwater:settings'; // likewise
+
+/**
+ * When a save was made, and never earlier than one this page has already seen
+ * or written, so the later of two is the later even if the phone's clock has
+ * been put back in between.
+ */
+let newest = 0;
+const stamp = () => (newest = Math.max(Date.now(), newest + 1));
 
 // ------------------------------------------------------------------ save ---
 
@@ -63,9 +81,9 @@ const backupKey = (slot) => `slot:${slot}:backup`;
  * Write a save. Rolls the previous primary into the backup slot first, so a
  * failed or corrupt write never costs the player both copies.
  */
-export async function saveGame(state, slot = state.meta.slot ?? 0, opts = {}) {
+export async function saveGame(state, slot = state.meta.slot ?? 0) {
   const db = await openDB();
-  const now = opts.now ?? Date.now();
+  const now = stamp();
 
   state.meta.lastSaveTs = now;
   state.meta.slot = slot;
@@ -87,36 +105,107 @@ export async function saveGame(state, slot = state.meta.slot ?? 0, opts = {}) {
   const prev = await wrap(store.get(primaryKey(slot)));
   if (prev) store.put({ ...prev, key: backupKey(slot) });
   await wrap(store.put(record));
+  const last = readLast(slot);
+  if (last && last.savedAt < now) dropLast(slot);
   return record.summary;
 }
 
+/** The whole silo, written before this returns. For a page about to go away. */
+export function saveLast(state, slot = state.meta.slot ?? 0) {
+  try {
+    state.meta.lastSaveTs = stamp();
+    localStorage.setItem(lastKey(slot), `${state.meta.lastSaveTs}\n${exportSave(state)}`);
+  } catch (err) {
+    // No room. An older copy may still be there, and its stamp says so.
+    console.warn('[save] no copy left behind:', err);
+  }
+}
+
+function readLast(slot) {
+  try {
+    const text = localStorage.getItem(lastKey(slot));
+    const cut = text ? text.indexOf('\n') : -1;
+    return cut > 0 ? { savedAt: Number(text.slice(0, cut)), text: text.slice(cut + 1) } : null;
+  } catch {
+    return null;
+  }
+}
+
+function dropLast(slot) {
+  try {
+    localStorage.removeItem(lastKey(slot));
+  } catch {
+    /* no storage, so nothing in it */
+  }
+}
+
 /**
- * Load a slot, migrating forward if it was written by an older build. Falls
- * back to the rolling backup if the primary is unreadable.
+ * Load a slot, migrating forward if it was written by an older build. The copy
+ * a closing page left comes first if it is the newest, then the save, then the
+ * backup. The newest of them that cannot be opened is set aside, and null means
+ * that nothing could be. `usedBackup` is whether something newer was passed over.
  */
 export async function loadGame(slot = 0) {
+  const last = readLast(slot);
+  const db = await openDB().catch((err) => {
+    if (!last) throw err;
+    return null;
+  });
+  const read = async (key) => (db ? wrap(tx(db, STORE, 'readonly').get(key)) : null);
+  const primary = await read(primaryKey(slot)).catch(() => null);
+  newest = Math.max(newest, last?.savedAt || 0, primary?.savedAt || 0);
+
+  const tries = [() => read(primaryKey(slot)), () => read(backupKey(slot))];
+  if (last && !(primary?.savedAt >= last.savedAt)) tries.unshift(async () => ({ ...decode(last.text), slot, savedAt: last.savedAt }));
+
+  let failed = false;
+  for (const get of tries) {
+    try {
+      const record = await get();
+      if (!record?.state) continue;
+      const state = openRecord(record);
+      // Set aside by an earlier version, and it opens after all.
+      if (db) await wrap(tx(db, STORE, 'readwrite').delete(keptKey(slot, record.savedAt))).catch(() => {});
+      return { state, savedAt: record.savedAt, usedBackup: failed };
+    } catch (err) {
+      console.error('[save] could not be opened:', err);
+      if (!failed && db) await setAside(db, slot, get).catch((e) => console.error('[save] nor set aside:', e));
+      failed = true;
+    }
+  }
+  return null;
+}
+
+/** A stored record as a silo that can be played. Throws if this version cannot. */
+function openRecord(record) {
+  const state = rehydrate(migrate(record.state, record.schemaVersion ?? 0));
+  // Older saves left the last shift's flows out, and an empty one reads as no income.
+  if (!state.flows?.scrap) state.flows = simulateCycle(state).find((a) => a.type === 'FLOWS_SET').flows;
+  summarise(state); // the title reads these before anything else does
+  return state;
+}
+
+/** Read afresh: a migration that fails half way has already changed the one it was given. */
+async function setAside(db, slot, get) {
+  const record = await get();
+  const key = keptKey(slot, record.savedAt);
+  const store = tx(db, STORE, 'readwrite');
+  if (!(await wrap(store.get(key)))) await wrap(store.put({ ...record, key }));
+}
+
+/** The newest save set aside here that the player has no copy of, or null. */
+export async function keptSave(slot = 0) {
   const db = await openDB();
-  let record = await wrap(tx(db, STORE, 'readonly').get(primaryKey(slot))).catch(() => null);
-  let usedBackup = false;
+  const range = IDBKeyRange.bound(keptKey(slot), keptKey(slot, '\uffff'));
+  const kept = await wrap(tx(db, STORE, 'readonly').getAll(range));
+  return kept.filter((r) => !r.exported).sort((a, b) => b.savedAt - a.savedAt)[0] || null;
+}
 
-  if (!record || !record.state) {
-    record = await wrap(tx(db, STORE, 'readonly').get(backupKey(slot))).catch(() => null);
-    usedBackup = !!record;
-  }
-  if (!record || !record.state) return null;
-
-  let state;
-  try {
-    state = migrate(record.state, record.schemaVersion ?? 0);
-  } catch (err) {
-    console.error('[save] migration failed, trying the backup:', err);
-    const backup = await wrap(tx(db, STORE, 'readonly').get(backupKey(slot))).catch(() => null);
-    if (!backup?.state) throw err;
-    state = migrate(backup.state, backup.schemaVersion ?? 0);
-    usedBackup = true;
-  }
-
-  return { state: rehydrate(state), savedAt: record.savedAt, usedBackup, summary: record.summary };
+/** That save as a file, exactly as it was stored. Not offered again after this. */
+export async function exportKept(record) {
+  const db = await openDB();
+  await wrap(tx(db, STORE, 'readwrite').put({ ...record, exported: true }));
+  return encode(record);
 }
 
 export async function listSlots() {
@@ -135,6 +224,7 @@ export async function listSlots() {
 }
 
 export async function deleteSlot(slot) {
+  dropLast(slot);
   const db = await openDB();
   await wrap(tx(db, STORE, 'readwrite').delete(primaryKey(slot)));
   await wrap(tx(db, STORE, 'readwrite').delete(backupKey(slot)));
@@ -195,9 +285,29 @@ function strip(state) {
     if (k.startsWith('__')) continue;
     out[k] = v;
   }
-  // `flows` is recomputed on the first cycle after load.
-  out.flows = {};
   return out;
+}
+
+// -------------------------------------------------------------- settings ---
+
+/**
+ * Sound, motion and text size belong to the player, so they are kept outside
+ * any silo and laid over whichever one is opened. The speed is the silo's own.
+ */
+export function readSettings() {
+  try {
+    return JSON.parse(localStorage.getItem(SETTINGS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function keepSettings({ speed, ...settings }) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...readSettings(), ...settings }));
+  } catch {
+    /* no storage; the save still has them */
+  }
 }
 
 // -------------------------------------------------------- export / import --
@@ -205,13 +315,18 @@ function strip(state) {
 const INF = '__Infinity__';
 const NEG_INF = '__-Infinity__';
 
-/** A save as portable JSON text. Infinity is encoded, not lost. */
+/** A save as portable JSON text. */
 export function exportSave(state) {
+  return encode({ schemaVersion: latestVersion(), state: strip(state) });
+}
+
+/** Infinity is encoded, not lost. */
+function encode({ schemaVersion, state }) {
   const payload = {
     format: 'deepwater-save',
-    schemaVersion: latestVersion(),
+    schemaVersion,
     exportedAt: Date.now(),
-    state: strip(state),
+    state,
   };
   return JSON.stringify(payload, (key, value) => {
     if (value === Infinity) return INF;
@@ -221,25 +336,51 @@ export function exportSave(state) {
   });
 }
 
-export function importSave(text) {
-  const payload = JSON.parse(text, (key, value) => {
+function decode(text) {
+  return JSON.parse(text, (key, value) => {
     if (value === INF) return Infinity;
     if (value === NEG_INF) return -Infinity;
     return value;
   });
-  if (payload?.format !== 'deepwater-save') {
-    throw new Error('That file is not a Deepwater save.');
+}
+
+/** Throws a sentence for the player. What really went wrong is its `cause`. */
+export function importSave(text) {
+  const refuse = (words, cause) => {
+    throw new Error(words, { cause });
+  };
+  const damaged = 'That save is damaged.';
+  const stranger = 'That is not a Deepwater save.';
+  let payload;
+  try {
+    payload = decode(text);
+  } catch (err) {
+    refuse(text.includes('"deepwater-save"') ? damaged : stranger, err);
   }
-  return rehydrate(migrate(payload.state, payload.schemaVersion ?? 0));
+  if (payload?.format !== 'deepwater-save') refuse(stranger);
+  if (payload.schemaVersion > latestVersion()) refuse('That save is from a newer version. Update the game first.');
+  try {
+    return openRecord(payload);
+  } catch (err) {
+    return refuse(damaged, err);
+  }
 }
 
 // ---------------------------------------------------------------- autosave --
+
+/**
+ * A fight settled, a question answered, something paid for or won. The shift's
+ * own arithmetic moves stores too, but does not announce it.
+ */
+const WORTH_SAVING = ['RESOURCE_DELTA', 'DECISION_DONE', 'RAID_RESOLVED', 'SORTIE_DONE', 'EXPEDITION_FOUGHT'];
 
 export class Autosave {
   constructor(store, { intervalMs = BAL.meta.autosaveEveryTicks * BAL.time.TICK_MS } = {}) {
     this.store = store;
     this.intervalMs = intervalMs;
     this.timer = null;
+    this.soonTimer = null;
+    this.listening = [];
     this.saving = false;
     this.again = false;
     this.lastError = null;
@@ -247,22 +388,41 @@ export class Autosave {
     this._onHide = (e) => {
       // A backgrounded tab may never get another timer, so save now. On
       // pagehide some browsers still report the page as visible.
-      if (e?.type === 'pagehide' || document.visibilityState === 'hidden') this.saveNow('visibility');
+      if (e?.type !== 'pagehide' && document.visibilityState !== 'hidden') return;
+      saveLast(this.store.state); // done, even if the page is gone before the next line is
+      this.saveNow('visibility');
     };
   }
 
   start() {
     this.stop();
     this.timer = setInterval(() => this.saveNow('interval'), this.intervalMs);
+    this.listening = WORTH_SAVING.map((type) => on(`action:${type}`, () => this.saveSoon()));
     document.addEventListener('visibilitychange', this._onHide);
     window.addEventListener('pagehide', this._onHide);
+    // A fight is written down the moment it is decided: closing the app on a
+    // lost one must not bring it back to be fought again.
+    this._offBattle = on('action:BATTLE_SET', () => this.saveNow('battle'));
   }
 
   stop() {
+    this._offBattle?.();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    clearTimeout(this.soonTimer);
+    this.soonTimer = null;
+    this.again = false;
+    for (const off of this.listening.splice(0)) off();
     document.removeEventListener('visibilitychange', this._onHide);
     window.removeEventListener('pagehide', this._onHide);
+  }
+
+  /** In a moment, so everything that goes with it is written too. */
+  saveSoon() {
+    this.soonTimer ??= setTimeout(() => {
+      this.soonTimer = null;
+      this.saveNow('soon');
+    }, BAL.meta.saveSoonMs);
   }
 
   async saveNow(reason = 'manual') {
@@ -293,4 +453,4 @@ export class Autosave {
   }
 }
 
-export default { saveGame, loadGame, listSlots, deleteSlot, Autosave, exportSave, importSave };
+export default { saveGame, saveLast, loadGame, listSlots, deleteSlot, Autosave, exportSave, importSave };

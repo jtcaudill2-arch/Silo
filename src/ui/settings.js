@@ -10,7 +10,7 @@
 import { BAL } from '../config/balance.js';
 import { TUTORIAL } from '../data/tutorial.js';
 import * as audio from '../audio/audio.js';
-import { exportSave, importSave, saveGame, deleteSlot } from '../core/save.js';
+import { exportSave, exportKept, importSave, saveGame, deleteSlot } from '../core/save.js';
 import { el, button, row, sectionLabel, modal, toast } from './dom.js';
 
 export function openSettings(store, game, shell) {
@@ -79,7 +79,7 @@ export function openSettings(store, game, shell) {
     body.appendChild(sectionLabel('This silo'));
     body.appendChild(
       row({
-        title: `${s.meta.siloName}, year ${s.clock.year}, day ${s.clock.day % 12}`,
+        title: `${s.meta.siloName}, day ${s.clock.day}`,
         sub:
           `${s.citizenIds.length} residents · ${s.stats.deaths} dead · ` +
           `${Math.round(s.meta.playedMs / 60000)} minutes played`,
@@ -96,7 +96,7 @@ export function openSettings(store, game, shell) {
           },
         }),
         button('Export to a file', {
-          onclick: () => downloadSave(store.state),
+          onclick: () => downloadSave(exportSave(store.state), store.state.clock.day),
         }),
         button('Import a file', {
           onclick: () => uploadSave(store, game, shell, handle),
@@ -168,7 +168,7 @@ export function openSettings(store, game, shell) {
     body.appendChild(
       el(
         'div.note',
-        `Deepwater. ${BAL.silo.totalFloors} floors, and a sky that kills in under an hour. ` +
+        `Deepwater. ${BAL.silo.totalFloors} levels, and a sky that kills in under an hour. ` +
           'Runs entirely on your device: no network, no account, no ads.'
       )
     );
@@ -193,13 +193,17 @@ function toggleRow(label, on, desc, onclick) {
   );
 }
 
-function downloadSave(state) {
-  const text = exportSave(state);
+/** A save this version could not open, taken away as a file. */
+export async function saveKept(record) {
+  downloadSave(await exportKept(record), record.summary?.day ?? 0);
+}
+
+function downloadSave(text, day) {
   const blob = new Blob([text], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `deepwater-y${state.clock.year}d${state.clock.day % 12}.json`;
+  a.download = `deepwater-day${day}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
@@ -223,7 +227,8 @@ function uploadSave(store, game, shell, parent) {
         toast('Imported. Reloading…');
         setTimeout(() => location.reload(), 500);
       } catch (err) {
-        toast(`That file did not load: ${err.message}`, 'bad');
+        console.error('[save] import failed:', err);
+        toast(err.message, 'bad');
       }
     },
   });

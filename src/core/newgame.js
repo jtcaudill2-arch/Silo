@@ -21,6 +21,7 @@
  */
 
 import { BAL, TIME } from '../config/balance.js';
+import { dial } from '../sim/difficulty.js';
 import { Rng, freshSeed, streamFor } from './rng.js';
 import { makeCitizen, resetIdCounter, vitalityForAge } from '../sim/population.js';
 import { getRoom } from '../data/rooms.js';
@@ -134,6 +135,7 @@ export function createNewGame(opts = {}) {
       mayorName: opts.mayorName || 'you',
       gameOver: null,
       ending: null,
+      endings: [], // the ones read and played on from
       difficulty: opts.difficulty ?? 'standard',
     },
 
@@ -170,7 +172,9 @@ export function createNewGame(opts = {}) {
 
     military: { squads: {}, squadIds: [], nextSquadId: 1, gear: {}, nextGearId: 1 },
 
-    expeditions: { active: [], history: [], nextId: 1 },
+    // `dry` counts trips home since the last of each thing in BAL.expedition.sure.
+    // `lead` is the part the labs have traced, waiting for a squad to fetch it.
+    expeditions: { active: [], history: [], nextId: 1, dry: {}, lead: null },
 
     world: {
       silos: {},
@@ -209,20 +213,21 @@ export function createNewGame(opts = {}) {
     // nowhere has no frontier to fall short of.
     doctrine: { points: 0, earned: 0, taken: [], frontier: 0 },
 
+    battle: null, // the fight on screen once it is decided: {id, plan, res}
     decisions: { open: [], nextId: 1 },
     goals: { done: {}, claimed: {}, jobs: [], nextJob: 1, nextJobDay: 0, jobsDone: 0, guests: [], lastFight: null },
     // When each incident last came round, and what earlier answers have coming.
     incidents: { last: {}, later: [] },
     // The attack being planned, when the next one is due, and the league table
     // as it stood yesterday. See sim/rivals.js and sim/sorties.js.
-    rivals: { attack: null, count: 0, nextRaidDay: null, paid: 0, nerve: 1, ahead: null, news: {}, titheDay: null },
+    rivals: { attack: null, count: 0, nextRaidDay: null, paid: 0, nerve: 1, ahead: null, news: {}, titheDay: null, quietUntil: null, waiting: null },
     sorties: { targets: [], order: null, nextId: 1, refreshDay: 0, sent: {} },
 
     flags: { brownout: false, crises: {}, firstContact: false, tutorialSeen: false },
 
     settings: {
       reducedMotion: false,
-      muted: true,
+      muted: false, // a phone has its own switch for this
       speed: 1,
       showTooltips: true,
     },
@@ -232,7 +237,7 @@ export function createNewGame(opts = {}) {
   };
 
   // ---- resources ----------------------------------------------------------
-  for (const k of RES_KEYS) state.resources[k] = BAL.resources.start[k] ?? 0;
+  for (const k of RES_KEYS) state.resources[k] = Math.round((BAL.resources.start[k] ?? 0) * dial(state, 'start'));
 
   // ---- rooms --------------------------------------------------------------
   //
@@ -268,7 +273,7 @@ export function createNewGame(opts = {}) {
           // divergence against, the one the expedition and conquest fixtures
           // are built on, and the one whose whole job is to have already
           // solved its opening problems. It had not solved the first one. The
-          // builders' plan puts a Generator Hall on floors 3, 9 and 15 and
+          // builders' plan puts a Generator Hall on levels 3, 9 and 15 and
           // nowhere between, so a silo standing on floors 1 to 9 has five bays
           // of generation for thirty-five rooms and a hundred and twenty
           // people: measured at 91 generated against 153 drawn on day two,
@@ -400,7 +405,7 @@ export function placeRoom(state, spec) {
   // complete, and the game only tells you about it fifty game days later when
   // the air runs out. `strict` is set for those, and only those.
   const reject = (why) => {
-    if (spec.strict) throw new Error(`placeRoom: ${spec.type} on floor ${spec.floor} slot ${spec.slot} — ${why}`);
+    if (spec.strict) throw new Error(`placeRoom: ${spec.type} on level ${spec.floor} slot ${spec.slot} — ${why}`);
     return null;
   };
 

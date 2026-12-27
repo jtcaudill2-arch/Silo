@@ -44,13 +44,15 @@ import {
   canUpgrade,
   upgrade,
   canDemolish,
-  demolish,
 } from '../sim/build.js';
 import { openRefit } from './refitView.js';
-import { autoAssign } from '../sim/jobs.js';
-import { powerPicture } from '../sim/economy.js';
+import { confirmStrip } from './roomView.js';
+import { openWakeSheet } from './levelSheet.js';
+import { assignAll } from '../sim/jobs.js';
+import { powerLedger } from '../sim/economy.js';
 import { canStart as canStartResearch } from '../sim/research.js';
 import { getResearch } from '../data/research.js';
+import { canPost } from '../sim/people.js';
 import { liveResourceKeys, newlyUnlocked, unlockedIds, lockReason, announce } from '../sim/unlocks.js';
 
 /** Resources shown in the top strip, in this order. */
@@ -117,7 +119,6 @@ export class Shell {
     this.game = game;
     this.panels = new Map();
     this.activePanel = null;
-    this.dirty = true;
     this.rafPending = false;
 
     this.topbar = document.getElementById('topbar');
@@ -270,7 +271,11 @@ export class Shell {
     }
   }
 
-  open(id) {
+  /**
+   * `order` is the standing order that led here, if one did: a panel that has a
+   * `show` goes to the tab, the sheet or the card the order is about.
+   */
+  open(id, order = null) {
     const panel = this.panels.get(id);
     if (!panel) {
       console.error(`[shell] no panel called "${id}"`);
@@ -281,9 +286,15 @@ export class Shell {
     this.activePanel = id;
     this.store.dispatch({ type: 'UI_SET', ui: { view: id } });
     panel.onOpen?.(this.state);
+    const place = order && panel.show?.(order, this.state, this);
     this.host.hidden = false;
     this.renderPanel(true);
     this.syncNav();
+    const at = place && this.host.querySelector(place);
+    if (at) {
+      at.scrollIntoView({ block: 'center' });
+      at.animate?.([{ boxShadow: 'inset 0 0 0 2px var(--sodium)' }, { boxShadow: 'inset 0 0 0 2px transparent' }], 1600);
+    }
   }
 
   close() {
@@ -312,11 +323,18 @@ export class Shell {
 
     const now = performance.now();
     if (!force) {
-      if (this.pointerDown) return;
-      if (now - this.lastScrollAt < PANEL_SCROLL_QUIET_MS) return;
-      if (now - this.lastPanelRender < PANEL_REFRESH_MS) return;
-      // Don't yank a control the player is typing in or tabbing through.
-      if (this.host.contains(document.activeElement) && document.activeElement !== document.body) {
+      const busy =
+        this.pointerDown ||
+        now - this.lastScrollAt < PANEL_SCROLL_QUIET_MS ||
+        now - this.lastPanelRender < PANEL_REFRESH_MS ||
+        // Don't yank a control the player is typing in or tabbing through.
+        (this.host.contains(document.activeElement) && document.activeElement !== document.body);
+      if (busy) {
+        // Later, then. With the clock stopped nothing else would ask again.
+        this._panelTimer ??= setTimeout(() => {
+          this._panelTimer = null;
+          this.renderPanel();
+        }, PANEL_REFRESH_MS);
         return;
       }
     }
@@ -422,13 +440,11 @@ export class Shell {
   // ------------------------------------------------------------- chrome ---
 
   markDirty() {
-    this.dirty = true;
     if (this.rafPending) return;
     this.rafPending = true;
     requestAnimationFrame(() => {
-      this.rafPending = false;
-      if (this.dirty) this.renderChrome();
-      this.dirty = false;
+      this.rafPending = false; // first, because a rolling counter asks again from in there
+      this.renderChrome();
     });
   }
 
@@ -472,9 +488,11 @@ export class Shell {
       return;
     }
     const act = this.directiveAction(d);
+    this.onAdvise?.(act?.roomId ?? null);
     const room = d.roomId ? state.silo.rooms[d.roomId] : null;
     const floor = room?.floor ?? act?.floor ?? d.floor ?? null;
-    const key = [d.id, d.text, d.why, d.roomId, floor, d.research, d.panel, d.blocked, !!d.wait, act?.label].join('|');
+    const urgent = d.weight >= 85;
+    const key = JSON.stringify([{ ...d, weight: 0, baseWeight: 0 }, floor, act?.label, urgent]);
     if (this._directiveKey === key) return;
     const moved = this._directiveKey != null && this._directiveText !== d.text;
     this._directiveKey = key;
@@ -482,17 +500,19 @@ export class Shell {
 
     this.directiveText.textContent = shortOrder(d.text, floor);
     this.directiveWhy.textContent = d.why;
-    this.directiveFloor.textContent = floor == null ? '' : `Fl ${floor}`;
-    // Not twice: an order called "Open floor 4" is its own chip.
-    this.directiveFloor.hidden = floor == null || new RegExp(`floor ${floor}\\b`, 'i').test(this.directiveText.textContent);
-    this.directive.classList.toggle('urgent', d.weight >= 85);
+    this.directiveFloor.textContent = floor == null ? '' : `Level ${floor}`;
+    // Not twice: an order called "Open level 4" is its own chip.
+    this.directiveFloor.hidden = floor == null || new RegExp(`level ${floor}\\b`, 'i').test(this.directiveText.textContent);
+    this.directive.classList.toggle('urgent', urgent);
     this.directive.classList.toggle('holding', !!d.wait);
     if (moved) this.expandDirective(false);
 
     // ---- opened: what it costs, and the way to the panel behind it --------
     clear(this.directiveMeta);
-    const cost = !d.blocked && d.room ? getRoom(d.room)?.buildCost : null;
-    if (cost) this.directiveMeta.append(chip(describeCost(cost)));
+    // Beside the button when that is what spends it, in here when it is not.
+    const price = d.cost ? describeCost(d.cost) : '';
+    const spends = price && act && d.verb !== 'open';
+    if (price && !spends) this.directiveMeta.append(chip(`Costs ${price}`));
     const panel = this.panels.get(d.panel);
     if (panel && !panel.locked?.(state)) {
       this.directiveMeta.append(button(`See ${panel.nav || panel.title}`, { class: 'sm', onclick: () => this.openDirective() }));
@@ -502,12 +522,16 @@ export class Shell {
     clear(this.directiveAct);
     if (act) {
       this.directiveAct.append(el('button.act-btn', {
-        type: 'button', 'aria-label': `${act.label}: ${d.text}`, onclick: () => act.run(),
+        type: 'button', 'aria-label': `${act.label}: ${d.text}${spends ? `, ${price}` : ''}`, onclick: () => act.run(),
       }, act.label));
+      if (spends) this.directiveAct.append(el('span.act-cost', price.replace(/(\d) /g, '$1\u00a0')));
     } else if (d.blocked) {
       this.directiveAct.append(el('span.act-short', el('b', 'Short'), d.blocked));
     } else if (d.wait) {
-      this.directiveAct.append(el('span.act-short.wait', 'No action'));
+      const { saving } = d;
+      this.directiveAct.append(saving
+        ? el('span.act-short.wait', el('b', saving.key), `${saving.have} of ${saving.need}`)
+        : el('span.act-short.wait', 'No action'));
     }
   }
 
@@ -528,13 +552,15 @@ export class Shell {
       refit: () => this.doRefit(v),
       demolish: () => this.doDemolish(v.roomId),
       call: () => this.doCall(),
+      wake: () => openWakeSheet(this.store, v.floor),
       clear: () => emit('open-level', v.floor),
       shore: () => this.doShore(v.floor),
       assign: () => this.doAutoAssign(),
       research: () => this.doResearch(v.research ?? d.research),
+      do: () => this.doOrder(d),
       open: () => this.openDirective(),
     }[v.verb];
-    return run ? { label: v.label, floor: v.floor, run } : null;
+    return run ? { label: v.label, floor: v.floor, roomId: v.roomId, run } : null;
   }
 
   /**
@@ -543,7 +569,7 @@ export class Shell {
    * order the treasury cannot cover.
    */
   directiveAction(d) {
-    if (d.wait || d.blocked) return null;
+    if ((d.wait && !d.look) || d.blocked) return null;
     const v = orders.directiveVerb(this.state, d);
     if (v?.verb !== 'open' || !this.panels.get(d.panel)?.locked?.(this.state)) return v && this.verbAction(v, d);
     // The panel is shut. What opens it is the answer, so say that.
@@ -555,12 +581,24 @@ export class Shell {
   openDirective() {
     const d = this._directive;
     const room = d?.roomId ? this.state.silo.rooms[d.roomId] : null;
-    if (room) this.focusFloor(room.floor);
+    if (room) this.focusRoom(room);
     // An order about a floor rather than a room still names a place, and the
-    // cross-section should go there — "Shore floor 136" is a search task
+    // cross-section should go there — "Shore level 136" is a search task
     // otherwise, and the silo is a hundred and forty-four levels deep.
     else if (d?.floor) this.focusFloor(d.floor);
-    if (d?.panel) this.open(d.panel);
+    if (d?.panel) this.open(d.panel, d);
+  }
+
+  /** An order with nothing left to choose: done on the spot, and said. */
+  doOrder(d) {
+    const actions = orders.carryOut(this.state, d);
+    if (!actions.length) {
+      toast('That cannot be done right now.', 'bad');
+      return;
+    }
+    this.store.dispatchAll(actions);
+    toast(d.said);
+    this.renderPanel(true);
   }
 
   doRepair(roomId) {
@@ -573,8 +611,11 @@ export class Shell {
         return;
       }
       this.store.dispatchAll(restore(state, roomId));
-      toast(`The ${getRoom(room.type)?.name} on floor ${room.floor} is back on.`);
-      this.focusFloor(room.floor);
+      // It may have joined the one next door, and gone by that room's number.
+      const now = state.silo.rooms[roomId];
+      const name = getRoom(room.type)?.name;
+      toast(!now || now.powered ? `The ${name} is lit.` : `The ${name} is ready. There is no power for it yet.`);
+      this.focusRoom(room);
       return;
     }
     const check = canRepair(state, roomId);
@@ -582,15 +623,14 @@ export class Shell {
       toast(check.reason, 'bad');
       return;
     }
-    const wasDark = room?.found;
     this.store.dispatchAll(repair(state, roomId));
     const name = getRoom(room?.type)?.name || 'The room';
     toast(
       check.partial
         ? `${name}: patched as far as the stores allow.`
-        : wasDark ? `${name}: lights on next shift.` : `${name} on floor ${room.floor} repaired.`
+        : `${name} on level ${room.floor} repaired.`
     );
-    if (room) this.focusFloor(room.floor);
+    if (room) this.focusRoom(room);
   }
 
   /**
@@ -611,8 +651,8 @@ export class Shell {
     }
     this.store.dispatchAll(upgrade(state, roomId));
     const name = getRoom(room?.type)?.name || 'The room';
-    toast(`${name} on floor ${room.floor} is going to rank ${room.level + 1}.`);
-    if (room) this.focusFloor(room.floor);
+    toast(`${name} on level ${room.floor} is going to rank ${room.level + 1}.`);
+    if (room) this.focusRoom(room);
   }
 
   doCall() {
@@ -633,9 +673,8 @@ export class Shell {
       toast(check.reason, 'bad');
       return;
     }
-    this.store.dispatchAll(demolish(this.state, roomId));
-    toast(`${getRoom(room.type)?.name || 'The room'} on floor ${room.floor} stripped out.`);
     this.focusFloor(room.floor);
+    confirmStrip(this.store, room, getRoom(room.type));
   }
 
   /** The sheet for that room or bay, with the kind the order is about picked out. */
@@ -645,13 +684,14 @@ export class Shell {
   }
 
   doAutoAssign() {
-    const actions = autoAssign(this.state);
-    if (!actions.length) {
+    const actions = assignAll(this.state);
+    const people = new Set(actions.map((a) => a.citizenId)).size;
+    if (!people) {
       toast('Nobody is spare. Every working resident already has a post.', 'bad');
       return;
     }
     this.store.dispatchAll(actions);
-    toast(`${actions.length} resident${actions.length === 1 ? '' : 's'} posted.`);
+    toast(`${people} resident${people === 1 ? '' : 's'} posted.`);
   }
 
   doShore(n) {
@@ -661,7 +701,7 @@ export class Shell {
       return;
     }
     this.store.dispatchAll(shoreFloor(this.state, n));
-    toast(`Floor ${n} shored. The supports are new.`);
+    toast(`Level ${n} shored. The supports are new.`);
     this.focusFloor(n);
   }
 
@@ -705,7 +745,7 @@ export class Shell {
     }
     const floor = check.floor;
     this.store.dispatchAll(startExcavation(this.state));
-    toast(`The crew is opening floor ${floor}.`);
+    toast(`The crew is opening level ${floor}.`);
     if (floor) this.focusFloor(floor);
   }
 
@@ -714,7 +754,8 @@ export class Shell {
   /** How many grown people are inside, and how many of them have work. */
   renderCrew(state) {
     if (!this.crewReadout) return;
-    let grown = 0;
+    // Counted as the People page counts: whoever could take a post and has none.
+    let idle = 0;
     let atPosts = 0;
     let outside = 0;
     let children = 0;
@@ -722,10 +763,11 @@ export class Shell {
       const c = state.citizens[id];
       if (!c || c.status === 'dead') continue;
       if (c.status === 'expedition') outside++;
-      else if (c.status === 'working' || c.status === 'training') { atPosts++; grown++; }
-      else if (c.age < BAL.citizens.workingAgeMin) children++;
-      else grown++;
+      else if (c.status === 'working' || c.status === 'training') atPosts++;
+      else if (c.status === 'idle' && canPost(c).ok) idle++;
+      else if (c.age < BAL.citizens.workingAgeMin || c.status === 'school') children++;
     }
+    const grown = atPosts + idle;
     this.crewReadout.hidden = !grown;
     if (!this._crewNodes) {
       const n = el('span.crew-n.mono');
@@ -736,9 +778,9 @@ export class Shell {
       this.crewReadout.append(el('span.crew-text', n, label));
       this._crewNodes = { n, label };
     }
-    const idle = grown - atPosts;
     const { n, label } = this._crewNodes;
     setText(n, `${atPosts}/${grown}`);
+    n.classList.toggle('long', grown > 99);
     setText(label, idle ? `${idle} idle` : 'at work');
     this.crewReadout.setAttribute('aria-label',
       `${atPosts} of ${grown} adults at work, ${idle} idle, ${children} children` +
@@ -857,7 +899,7 @@ export class Shell {
 
     const live = liveResourceKeys(state);
     // The ledger is empty until the first shift has run, so work it out until then.
-    const power = state.power || powerOnPaper(state);
+    const power = powerLedger(state);
     for (const def of STRIP) {
       const ref = this._stripNodes.get(def.key);
       const amount = state.resources[def.key] || 0;
@@ -1105,7 +1147,7 @@ export class Shell {
         'Fix it with another Generator Hall, or by reordering the list.'
       );
     }
-    if (/^Floor \d+ is open$/i.test(a.text)) {
+    if (/^Level \d+ is open$/i.test(a.text)) {
       return 'Every room on it is dark. Restore the ones you can crew.';
     }
     if (/^Investigation/i.test(a.text)) {
@@ -1144,6 +1186,11 @@ export class Shell {
    * made from a line of text can be followed by eye. Both hooks are wired in
    * main.js; neither is required for the shell to work.
    */
+  focusRoom(room) {
+    this.onFocusRoom?.(room);
+    this.onAlertFloor?.(room.floor, 'focus');
+  }
+
   focusFloor(floor) {
     if (floor == null) return;
     this.onFocusFloor?.(floor);
@@ -1240,7 +1287,7 @@ export class Shell {
           res: key,
           text:
             `The silo has started ${flow.in > 0 ? 'making' : 'using'} ${def.name.toLowerCase()}. ` +
-            'It is at the top of the screen now.',
+            'Slide the stores at the top of the screen to find it.',
         });
         continue;
       }
@@ -1295,28 +1342,28 @@ export class Shell {
           kind: 'online',
           floor: r.floor,
           roomId: id,
-          text: `${name} on floor ${r.floor} is lit and running again.`,
+          text: `${name} on level ${r.floor} is lit and running again.`,
         });
       } else if (!before) {
         this.recordChange({
           kind: 'started',
           floor: r.floor,
           roomId: id,
-          text: `${name} started on floor ${r.floor}.`,
+          text: `${name} started on level ${r.floor}.`,
         });
       } else if (before.building && !r.building) {
         this.recordChange({
           kind: 'online',
           floor: r.floor,
           roomId: id,
-          text: `${name} on floor ${r.floor} is finished and online.`,
+          text: `${name} on level ${r.floor} is finished and online.`,
         });
       } else if (r.width > before.width) {
         this.recordChange({
           kind: 'online',
           floor: r.floor,
           roomId: id,
-          text: `${name} on floor ${r.floor} is ${r.width} bays wide now.`,
+          text: `${name} on level ${r.floor} is ${r.width} bays wide now.`,
         });
       }
     }
@@ -1326,7 +1373,7 @@ export class Shell {
       this.recordChange({
         kind: 'lost',
         floor: r.floor,
-        text: `${name} on floor ${r.floor} is gone.`,
+        text: `${name} on level ${r.floor} is gone.`,
       });
     }
 
@@ -1506,14 +1553,9 @@ function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
 }
 
-function powerOnPaper(state) {
-  const { capacity, demand } = powerPicture(state);
-  return { generation: capacity, demand };
-}
-
 /** The floor is on its own chip, so the title does not say it twice. */
 function shortOrder(text, floor) {
-  return floor == null ? text : text.replace(new RegExp(` on floor ${floor}\\b`, 'i'), '');
+  return floor == null ? text : text.replace(new RegExp(` on level ${floor}\\b`, 'i'), '');
 }
 
 /** up / down / flat, with a deadband so rounding noise is not a direction. */
@@ -1550,7 +1592,7 @@ function toneOfChange(c) {
 /** Where a log entry happened: what it was written with, or what it says. */
 export function floorOfEntry(entry) {
   if (entry?.data?.floor != null) return entry.data.floor;
-  const m = /\bfloor (\d{1,3})\b/i.exec(entry?.text || '');
+  const m = /\b(?:level|floor) (\d{1,3})\b/i.exec(entry?.text || '');
   return m ? Number(m[1]) : null;
 }
 

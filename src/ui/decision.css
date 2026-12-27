@@ -46,5 +46,7 @@
 .decision-option.bad { border-color: var(--rust); }
 .decision-option[disabled] { opacity: .55; }
 .decision-option:active { background: var(--ink); }
+.decision-options { transition: opacity .15s; }
+.settling .decision-options { opacity: .45; }
 .decision-label { font: 500 16px/1.25 var(--font-prose); }
 .decision-detail { font: 400 13px/1.35 var(--font-prose); color: var(--bone-dim); }

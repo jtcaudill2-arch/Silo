@@ -17,13 +17,15 @@ import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { poolFor, getEnemy } from '../data/encounters.js';
 import { LOOT, getItem } from '../data/items.js';
+import { ARTIFACTS } from '../data/research.js';
 import { getRoom } from '../data/rooms.js';
 import { fullName, makeCitizen } from './population.js';
 import { effects as researchEffects } from './research.js';
 import { rollEnemyForce, resolve as resolveCombat, applyResolution, ammoAppetite, averageSuitStat, odds } from './combat.js';
+import { forecast as oddsInWords, inWords } from './battle.js';
 import { squadMembers, readiness, lootGear } from './military.js';
 import { isConquestRun, resolveRun as resolveConquestRun, canLaunchRun, accumulate } from './conquest.js';
-import { doctrineMod } from './doctrine.js';
+import { doctrineMod, deconLeaves } from './doctrine.js';
 
 export const BANDS = BAL.expedition.bands;
 
@@ -73,6 +75,16 @@ function rosterCitizens(state, ids) {
   return ids.map((id) => state.citizens[id]).filter(Boolean);
 }
 
+/**
+ * How far out a squad's worst suit will take it. The suit's own `stats.band`,
+ * not its rank: they agree for the crafted four, and part company for the
+ * Registry Skin, a tier-5 suit that opens the Scar and not some ground past it.
+ */
+export function suitBand(state, squadId) {
+  const members = squadMembers(state, squadId);
+  return members.length ? Math.min(...members.map((c) => getItem(state.military.gear[c.gear?.suit]?.item)?.stats?.band ?? 0)) : 0;
+}
+
 export function canLaunch(state, squadId, bandKey) {
   const sq = state.military.squads[squadId];
   if (!sq) return { ok: false, reason: 'No such squad.' };
@@ -98,10 +110,7 @@ export function canLaunch(state, squadId, bandKey) {
   if (missing) {
     return { ok: false, reason: `${missing} of the squad have no env-suit. Nobody goes out without one.` };
   }
-  // The suit's own `stats.band`, not its rank. They agree for the crafted
-  // four; they part company for the Registry Skin, which is a tier-5 suit
-  // that opens the Scar and not some band above it that does not exist.
-  const worstTier = Math.min(...suits.map((s) => getItem(s.item)?.stats?.band ?? 0));
+  const worstTier = suitBand(state, squadId);
   if (worstTier < band.suitTier) {
     return {
       ok: false,
@@ -284,6 +293,7 @@ export function resolveExpedition(state, expedition, { results = {} } = {}) {
   // a squad that should be at 40 health going into the last fight goes in at
   // 75, and lives through fights it should not.
   const hurt = new Map();
+  const outOfIt = new Set();
 
   // ---- one encounter per travel day ---------------------------------------
   // Days on which somebody actually shot at them. Counted because the rounds
@@ -302,7 +312,7 @@ export function resolveExpedition(state, expedition, { results = {} } = {}) {
 
     const ctx = {
       state, rng, expedition, band, bi, roster, journal, loot, artifacts,
-      recruits, actions, casualties, day, hurt, results, fights, mood,
+      recruits, actions, casualties, day, hurt, outOfIt, results, fights, mood,
     };
     // Something the player can be asked about: see questionsDue below.
     if (enc.choices) asks.push({ day, on: clockDay(expedition, day), enc: enc.id });
@@ -410,6 +420,27 @@ export function resolveExpedition(state, expedition, { results = {} } = {}) {
   }
   const radEach = Math.round(radAccrued);
 
+  // What the next suits are waiting on cannot be left to the dice for ever: so
+  // many trips home without one, and the next brings one.
+  const dry = { ...state.expeditions.dry };
+  for (const [aid, { from, every }] of Object.entries(BAL.expedition.sure)) {
+    if (!survivors.length || band.rewardTier < from) continue;
+    const waited = (dry[aid] || 0) + 1;
+    if (!artifacts[aid] && waited >= every) {
+      artifacts[aid] = 1;
+      journal.push(`Recovered: a ${aid.replace(/_/g, ' ')}, at the bottom of the pile.`);
+    }
+    dry[aid] = artifacts[aid] ? 0 : waited;
+  }
+
+  // The labs worked out where one lies, and this was the right ground.
+  const { lead } = state.expeditions;
+  const found = !!lead && survivors.length > 0 && LOOT[band.rewardTier]?.artifacts[lead] > 0;
+  if (found) {
+    artifacts[lead] = (artifacts[lead] || 0) + 1;
+    journal.push(`Recovered: ${/^[AEIOU]/.test(ARTIFACTS[lead].name) ? 'an' : 'a'} ${ARTIFACTS[lead].name}, exactly where the labs said it would be.`);
+  }
+
   // Nobody left to carry it: what they had picked up stays where they fell.
   if (!survivors.length) {
     for (const bag of [loot, artifacts]) for (const k of Object.keys(bag)) delete bag[k];
@@ -484,6 +515,8 @@ export function resolveExpedition(state, expedition, { results = {} } = {}) {
     suitIntegrity,
     recruits,
     journal,
+    dry,
+    found,
   });
 
   return { actions, journal, survivors, casualties, loot, artifacts, radiation: radEach, fights, asks };
@@ -499,13 +532,16 @@ const told = (ctx, enc) => enc.choices?.find((c) => c.id === ctx.expedition.choi
 
 /** One battle on the run: played already, or resolved here. Recorded either way. */
 function fight(ctx, battleId, enemy, opts, intro) {
-  const memberIds = ctx.roster.slice();
+  // Whoever went down earlier on this run is being carried, not fighting.
+  const fit = ctx.roster.filter((id) => !ctx.outOfIt.has(id));
+  const memberIds = fit.length ? fit : ctx.roster.slice();
   // On the day it happens, not the day it is worked out: the same fight has to
   // come out the same whether it is resolved as it lands or on the way home.
   const day = clockDay(ctx.expedition, ctx.day);
-  opts = { ...opts, day };
+  opts = { ...opts, day, away: true };
   const res = ctx.results[battleId] ||
     resolveCombat(ctx.state, memberIds, enemy, { battleId, ...opts });
+  for (const id of res.fell) ctx.outOfIt.add(id);
   const health = Object.fromEntries([...ctx.hurt].map(([id, v]) => [id, v.health]));
   ctx.fights.push({ battleId, memberIds, enemy, opts, res, intro, day, health, place: ctx.band.key });
   return res;
@@ -837,8 +873,8 @@ function avg(arr) {
 }
 
 /**
- * Risk preview for the launch screen. Shown as a *range*, never a single
- * percentage — the player should never feel lied to by a number (spec §15).
+ * Risk preview for the launch screen: the strength as a range, and how many of
+ * the fights out there they would win.
  */
 export function riskPreview(state, squadId, bandKey) {
   const band = getBand(bandKey);
@@ -853,25 +889,32 @@ export function riskPreview(state, squadId, bandKey) {
   const pool = poolFor(bandKey, state.clock.day).filter((e) => e.type === 'combat' && getEnemy(e.enemy));
   const totalW = pool.reduce((a, e) => a + e.weight, 0) || 1;
   const ids = members.map((c) => c.id);
-  const ratio = pool.reduce((a, e) => {
+  let ratio = 0;
+  let chance = 0;
+  for (const e of pool) {
     const def = getEnemy(e.enemy);
     const count = Math.max(1, Math.round(((def.count[0] + def.count[1]) / 2) * (0.6 + ids.length / 12)));
     const enemy = { def, count, power: def.power * count, human: def.human };
-    return a + (e.weight / totalW) * odds(state, ids, enemy, { leaderId: state.military.squads[squadId]?.leaderId ?? ids[0] });
-  }, 0);
-  const lo = ratio * BAL.combat.rollClamp[0];
-  const hi = ratio * BAL.combat.rollClamp[1];
+    const r = odds(state, ids, enemy, { leaderId: state.military.squads[squadId]?.leaderId ?? ids[0] });
+    ratio += (e.weight / totalW) * r;
+    chance += (e.weight / totalW) * oddsInWords(r, ids.length, null, enemy).chance;
+  }
+  const luck = Math.exp(BAL.combat.luck); // two fights in three land inside this
+
+  // On top of what they carry already, and on the scale a person is measured
+  // on: past the maximum a dose is only the maximum.
+  const carried = members.reduce((a, c) => a + (c.radiation || 0), 0) / members.length;
+  const outside = band.radPerHour * band.travelDays * BAL.expedition.hoursPerDay;
+  const dose = [0.2, 0.6].map((part) => Math.min(BAL.citizens.radiation.max, carried + outside * part));
 
   return {
     band,
     members: members.length,
     readiness: ready,
-    ratioRange: [lo, hi],
-    verdict: verdictFor(lo, hi),
-    radRange: [
-      Math.round(band.radPerHour * band.travelDays * BAL.expedition.hoursPerDay * 0.2),
-      Math.round(band.radPerHour * band.travelDays * BAL.expedition.hoursPerDay * 0.6),
-    ],
+    ratioRange: [ratio / luck, ratio * luck],
+    verdict: inWords(chance, (n) => `They win about ${n} fights in 10 out there.`).verdict,
+    radRange: dose.map(Math.round),
+    radAfterDecon: dose.map((d) => Math.round(d * deconLeaves(state))),
     supplies: supplyCost(band, members.length, ammoAppetite(state, members)),
     encounters: Math.max(1, Math.round(band.travelDays)),
     bandIndex: bi,
@@ -928,14 +971,6 @@ export function homeCost(state, squadId) {
   }
   out.stopping.sort((a, b) => a.floor - b.floor);
   return out;
-}
-
-function verdictFor(lo, hi) {
-  if (lo >= 1.4) return 'Comfortable. They should all come home.';
-  if (lo >= 1.0) return 'Favourable, but the wasteland does not read forecasts.';
-  if (hi >= 1.4) return 'It could go either way. Expect to lose somebody.';
-  if (hi >= 1.0) return 'Poor odds. This is how squads stop existing.';
-  return 'They are not coming back. Do not send them.';
 }
 
 export default { launch, canLaunch, resolveExpedition, simulateDay, questionsDue, riskPreview, homeCost, airlockCapacity };

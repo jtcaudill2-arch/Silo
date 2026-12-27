@@ -250,6 +250,13 @@
   color: var(--bone-dim);
 }
 
+/* A save that would not open. */
+.title-kept {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px;
+  border-left: 2px solid var(--rust); background: rgba(0, 0, 0, 0.55);
+}
+.title-kept[hidden] { display: none; }
+
 /* How hard: three rows, one line each. */
 .title-diff { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
 .title-diff-q {

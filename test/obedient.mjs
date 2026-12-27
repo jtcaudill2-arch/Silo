@@ -28,9 +28,11 @@ import { createStore } from '../src/core/store.js';
 import { registerCoreReducers } from '../src/core/reducers.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { Game } from '../src/core/game.js';
-import { autoAssign } from '../src/sim/jobs.js';
+import { autoAssign, LIFE } from '../src/sim/jobs.js';
 import { topDirective } from '../src/sim/directives.js';
-import { inService } from '../src/sim/economy.js';
+import { inService, powerPicture } from '../src/sim/economy.js';
+import * as goals from '../src/sim/goals.js';
+import { GOALS } from '../src/data/goals.js';
 import { BAL } from '../src/config/balance.js';
 import { followOrder, answerAll } from './autopilot.mjs';
 
@@ -50,23 +52,27 @@ const ok = (m) => console.log(`  ok    ${m}`);
 
 registerCoreReducers();
 
-/** One silo, one player who looks in `perDay` times and presses up to twice. */
-function play(seed, perDay = SHIFTS, days = DAYS) {
+const spare = (s) => { const p = powerPicture(s); return p.capacity - p.demand; };
+
+/** One silo, one player who looks in `perDay` times and presses up to `presses`. */
+function play(seed, perDay = SHIFTS, days = DAYS, { presses = 2, claim = false } = {}) {
   const store = createStore(createNewGame({ seed, now: 1_700_000_000_000 }));
   store.silent = true;
   const game = new Game(store);
   const s = store.state;
   store.dispatchAll(autoAssign(s));
 
-  const run = { seed, s, first: {}, rows: [], dead: new Map(), dry: 0, driest: 0, idle: 0, looks: 0, presses: 0, peak: 0, fell: 0 };
+  const run = { seed, s, first: {}, rows: [], dead: new Map(), dry: 0, driest: 0, idle: 0, looks: 0, presses: 0, peak: 0, fell: 0, red: [], plants: 0, twice: [] };
   const mark = (key) => { run.first[key] ??= s.clock.day; };
   const every = SHIFTS / perDay;
 
   for (let shift = 0; shift < days * SHIFTS; shift++) {
     if (shift % every === 0) {
       store.dispatchAll(answerAll(s));
+      if (claim) for (const c of goals.claimable(s)) store.dispatchAll(goals.claim(s, c.key));
       let pressed = 0;
-      for (let press = 0; press < 2; press++) {
+      let last = null;
+      for (let press = 0; press < presses; press++) {
         const order = topDirective(s);
         const actions = followOrder(s, order);
         if (!actions) {
@@ -74,9 +80,18 @@ function play(seed, perDay = SHIFTS, days = DAYS) {
           if (!order.blocked && !order.wait) run.dead.set(order.id, (run.dead.get(order.id) || 0) + 1);
           break;
         }
+        const type = order.room || s.silo.rooms[order.roomId]?.type;
+        const had = spare(s);
         store.dispatchAll(actions);
         pressed++;
         if (order.id === 'launch') mark('trip outside');
+        // What a silo dies without is worth running short for. Nothing else is.
+        const when = `day ${s.clock.day}, ${order.text}`;
+        if (spare(s) < 0 && spare(s) < had - 0.01 && !LIFE.has(type)) run.red.push(when);
+        if (s.clock.day < 2 && type === 'recycling' && ['upgrade', 'refit', 'build'].includes(order.verb)) run.plants++;
+        const same = JSON.stringify([order.id, order.text, order.roomId, order.floor, order.slot, order.squadId]);
+        if (same === last) run.twice.push(when);
+        last = same;
       }
       run.looks++;
       run.presses += pressed;
@@ -85,6 +100,7 @@ function play(seed, perDay = SHIFTS, days = DAYS) {
       if (!pressed) run.idle++;
     }
     game.runCycles(1);
+    if (s.meta.ending && s.meta.gameOver) store.dispatch({ type: 'KEEP_PLAYING' });
     if (!s.citizenIds.length) break;
     if ((shift + 1) % SHIFTS) continue;
 
@@ -160,23 +176,37 @@ each('every system turns up on time, the first trip outside by day 15', (r) => {
 each('no order has a button that does nothing', (r) =>
   (r.dead.size ? `pressing did nothing: ${[...r.dead].map(([id, n]) => `${id} x${n}`).join(', ')}` : null));
 
+each('no order puts the lights out', (r) => (r.red.length ? `more power wanted than made after: ${r.red.join('; ')}` : null));
+each('no order comes straight back after it was carried out', (r) => (r.twice.length ? r.twice.join('; ') : null));
+each('the first two days are not spent on Recycling Plants', (r) => (r.plants > 2 ? `${r.plants} of them` : null));
+
 each('there is usually something to press, and never a long wait', (r) => {
   if (r.idle > r.looks * 0.6) return `nothing to press on ${Math.round((r.idle / r.looks) * 100)}% of looks`;
   return r.driest > 5 * SHIFTS ? `${(r.driest / SHIFTS).toFixed(1)} days in a row with nothing to press` : null;
 });
 
 // Looking in more often has to be at worst neutral. It once was not: the order
-// spent the salvage that kept the salvage coming.
-const calm = play(SEEDS[0], 2);
-const keen = runs[0];
-if (keen.lit < calm.lit - 5 || keen.floors < calm.floors - 3 || keen.research < calm.research - 1) {
-  fail(`looking in every shift did worse than twice a day: ${keen.lit} rooms, ${keen.floors} levels, ${keen.research} research ` +
-    `against ${calm.lit}, ${calm.floors} and ${calm.research}`);
+// spent the salvage that kept the salvage coming. Averaged over the seeds: one
+// silo against itself swings by five projects either way.
+const calm = SEEDS.map((seed) => play(seed, 2));
+const mean = (rs, key) => rs.reduce((n, r) => n + r[key], 0) / rs.length;
+const [keen, slow] = [runs, calm].map((rs) => ({ lit: mean(rs, 'lit'), floors: mean(rs, 'floors'), research: mean(rs, 'research') }));
+const said = (x) => `${x.lit.toFixed(0)} rooms, ${x.floors.toFixed(0)} levels, ${x.research.toFixed(0)} research`;
+if (keen.lit < slow.lit - 5 || keen.floors < slow.floors - 3 || keen.research < slow.research - 1) {
+  fail(`looking in every shift did worse than twice a day: ${said(keen)} against ${said(slow)}`);
 } else {
-  ok(`looking in every shift beats twice a day (${keen.lit} rooms lit against ${calm.lit}, level ${keen.floors} against ${calm.floors})`);
+  ok(`looking in every shift beats twice a day (${said(keen)} against ${said(slow)})`);
 }
-if (!calm.s.citizenIds.length || calm.fell > 0.15) fail('a player who looks in twice a day loses the silo');
-else ok(`and twice a day is enough to live on (${calm.s.citizenIds.length} people)`);
+if (calm.some((r) => !r.s.citizenIds.length || r.fell > 0.15)) fail('a player who looks in twice a day loses the silo');
+else ok(`and twice a day is enough to live on (${calm.map((r) => r.s.citizenIds.length).join(', ')} people)`);
+
+// A goal is never far off, all the way to the last road.
+const DRY = 25;
+const long = play(SEEDS[0], SHIFTS, 180, { presses: 3, claim: true });
+const done = GOALS.map((g) => long.s.goals.done[g.id]).filter((d) => d > 65).concat(180).sort((a, b) => a - b);
+const gap = Math.max(...done.map((d, i) => d - (done[i - 1] ?? 65)));
+if (gap > DRY) fail(`${gap} days with no goal finished, between day 65 and day 180`);
+else ok(`a goal is finished at least every ${gap} days from day 65 to day 180`);
 
 console.log('');
 if (failures.length) {

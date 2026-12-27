@@ -217,7 +217,7 @@ console.log('');
     if (named.length !== died) {
       fail(`${died} people died in the collapse and ${named.length} were named in the log`);
     }
-    if (Object.keys(s.stats.causes || {}).some((k) => /floor \d/.test(k))) {
+    if (Object.keys(s.stats.causes || {}).some((k) => /level \d/.test(k))) {
       fail('a death cause carries a floor number, which shatters the causes tally one key per floor');
     }
   }
@@ -227,7 +227,7 @@ console.log('');
   if (on.some((r) => !r.breached)) {
     fail(`floor 110 came down on day ${day} and ${on.filter((r) => !r.breached).length} rooms are unmarked`);
   }
-  const said = (s.log || []).some((e) => /floor 110/.test(e.text || '') && /come down|failed/.test(e.text || ''));
+  const said = (s.log || []).some((e) => /level 110/.test(e.text || '') && /come down|failed/.test(e.text || ''));
   if (!said) fail('the floor came down and the log does not say so');
 
   // Recoverable: shoring it again is possible and is what makes it worth anything.

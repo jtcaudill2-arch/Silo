@@ -71,7 +71,8 @@ export class Store {
     }
     fn(this.state, action);
     this.actionCount++;
-    this.dirty = true;
+    // `quiet` is for a write that changes nothing on screen.
+    if (!action.quiet) this.dirty = true;
     if (this.recordActions) {
       this.recentActions.push(action);
       if (this.recentActions.length > 500) this.recentActions.shift();

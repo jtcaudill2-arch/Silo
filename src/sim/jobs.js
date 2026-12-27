@@ -134,10 +134,15 @@ function crewingRank(state, type) {
  * at zero spare labour from about day 30 onward, so depth-first never reached
  * the second half of the list at all. `staffingDepthPenalty` slides a room
  * down the order for each post it has already filled, so the fill spreads.
+ *
+ * An empty room the lights cannot carry is left empty: crewed, it draws four
+ * times as much, and something else goes dark for it. The ones that `mustRun`
+ * are crewed all the same. `opts.leave` holds the ones already ruled out.
  */
 export function autoAssign(state, opts = {}) {
   const actions = [];
-  const slots = openSlots(state);
+  const leave = opts.leave || new Set();
+  const slots = openSlots(state).filter((s) => !leave.has(s.roomId));
   if (!slots.length) return actions;
 
   const pool = employableCitizens(state).filter((c) => (opts.reassignAll ? true : !c.job));
@@ -157,13 +162,14 @@ export function autoAssign(state, opts = {}) {
   posts.sort((a, b) => a.score - b.score || compareRoomIds(a.slot.roomId, b.slot.roomId));
 
   const taken = new Set();
+  const suits = (c, slot) => workFactor(c, slot.skill) * (c.skills[slot.skill] || 0) * (calledOut(c, slot.room.type) ? BAL.jobs.calledOut : 1);
+  const put = [];
   for (const post of posts) {
-    const { skill, roomId } = post.slot;
     let best = null;
     let bestScore = -1;
     for (const c of pool) {
       if (taken.has(c.id)) continue;
-      const score = workFactor(c, skill) * (c.skills[skill] || 0);
+      const score = suits(c, post.slot);
       if (score > bestScore) {
         bestScore = score;
         best = c;
@@ -171,9 +177,24 @@ export function autoAssign(state, opts = {}) {
     }
     if (!best) break;
     taken.add(best.id);
-    actions.push({ type: 'CITIZEN_ASSIGN', citizenId: best.id, roomId });
+    put.push({ who: best, slot: post.slot });
     post.filled = true;
   }
+  // Post by post, the best mechanic goes to the farm if the farm is asked
+  // first. Where two of them do more the other way round, they change places.
+  for (let again = put.length > 1, n = 0; again && n < 6; n++) {
+    again = false;
+    for (let i = 0; i < put.length; i++) {
+      for (let j = i + 1; j < put.length; j++) {
+        const [a, b] = [put[i], put[j]];
+        if (a.slot.skill === b.slot.skill) continue;
+        if (suits(a.who, b.slot) + suits(b.who, a.slot) <= suits(a.who, a.slot) + suits(b.who, b.slot) + 1) continue;
+        [a.who, b.who] = [b.who, a.who];
+        again = true;
+      }
+    }
+  }
+  for (const { who, slot } of put) actions.push({ type: 'CITIZEN_ASSIGN', citizenId: who.id, roomId: slot.roomId });
 
   // Nobody spare, and a room the silo ranks higher is still standing short.
   //
@@ -202,15 +223,92 @@ export function autoAssign(state, opts = {}) {
     const move = promoteOne(state, post, actions, lending);
     if (move.length) { actions.push(...move); break; }
   }
+
+  const lit = actions.map((a) => state.silo.rooms[a.roomId])
+    .filter((r) => !liveCrew(state, r).length && !mustRun(state, r.type, lending.urgent));
+  if (lit.length) {
+    const plant = powerPicture(withMoves(state, actions));
+    if (plant.capacity > 0 && plant.capacity < plant.demand) {
+      return autoAssign(state, { ...opts, leave: new Set([...leave, lit[lit.length - 1].id]) });
+    }
+  }
   return actions;
 }
 
-/** Never emptied to fill another: the last person stays. */
-const VITAL = new Set(['water_reclaimer', 'hydroponics', 'generator_hall', 'recycling', 'air_filtration', 'laboratory']);
+/** What a silo dies without, and the salvage that pays for all of it. */
+export const LIFE = new Set(['water_reclaimer', 'hydroponics', 'generator_hall', 'recycling', 'air_filtration']);
 
-/** The rooms the silo is short of right now: a brownout, or a store nearly gone. */
+/** Never emptied to fill another: the last person stays. */
+const VITAL = new Set([...LIFE, 'laboratory']);
+
+/** Whoever is in a squad goes outside with it, so the rooms in LIFE ask others first. */
+const calledOut = (c, type) => c.squadId != null && LIFE.has(type);
+
+/** Worth something else going dark: the silo is running short of it, or has no other at work. */
+export function mustRun(state, type, urgent) {
+  return LIFE.has(type) && (type === 'generator_hall' || urgent.has(type)
+    || !Object.values(state.silo.rooms).some((r) => r.type === type && liveCrew(state, r).length));
+}
+
+/** The silo with these CITIZEN_ASSIGN moves made. The rest of it is shared, not copied. */
+export function withMoves(state, moves) {
+  const rooms = { ...state.silo.rooms };
+  const citizens = { ...state.citizens };
+  const staff = (id, change) => { if (rooms[id]) rooms[id] = { ...rooms[id], staff: change(rooms[id].staff) }; };
+  for (const { citizenId, roomId } of moves) {
+    const c = citizens[citizenId];
+    if (c.job) staff(c.job.roomId, (crew) => crew.filter((id) => id !== citizenId));
+    if (roomId != null) staff(roomId, (crew) => [...crew, citizenId]);
+    citizens[citizenId] = { ...c, job: roomId == null ? null : { roomId }, status: roomId == null ? 'idle' : 'working' };
+  }
+  return { ...state, citizens, silo: { ...state.silo, rooms } };
+}
+
+/** Everything auto-assign would do if it were pressed until it had nothing left. */
+export function assignAll(state) {
+  const moves = [];
+  for (let round = 0; round < BAL.jobs.assignRounds; round++) {
+    const next = autoAssign(moves.length ? withMoves(state, moves) : state);
+    if (!next.length) break;
+    moves.push(...next);
+  }
+  return moves;
+}
+
+/** Can the lights spare these people from their posts? */
+export function lightsSpare(state, people) {
+  const leaving = people.filter((c) => c.job).map((c) => ({ citizenId: c.id, roomId: null }));
+  if (!leaving.length) return true;
+  const now = powerPicture(state);
+  const then = powerPicture(withMoves(state, leaving));
+  return then.capacity - then.demand >= Math.min(0, now.capacity - now.demand);
+}
+
+/**
+ * The moves that keep the lights on while these people are outside: whoever is
+ * on the power crew changes places with somebody from a room that matters less.
+ * None when even that would not do it.
+ */
+export function relief(state, going) {
+  const typeOf = (c) => state.silo.rooms[c.job?.roomId]?.type;
+  const others = employableCitizens(state).filter((c) => c.squadId == null && !going.includes(c) && !LIFE.has(typeOf(c)));
+  const moves = [];
+  for (const c of going.filter((x) => typeOf(x) === 'generator_hall')) {
+    const { skill } = getRoom('generator_hall').staff;
+    const good = (o) => workFactor(o, skill) * (o.skills[skill] || 0);
+    const best = others.sort((a, b) => good(b) - good(a) || a.id - b.id).shift();
+    if (!best) break;
+    moves.push({ type: 'CITIZEN_ASSIGN', citizenId: best.id, roomId: c.job.roomId });
+    moves.push({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId: best.job?.roomId ?? null });
+  }
+  const after = withMoves(state, moves);
+  return moves.length && lightsSpare(after, going.map((c) => after.citizens[c.id])) ? moves : [];
+}
+
+/** The rooms the silo is short of right now: a brownout, bad air, or a store nearly gone. */
 function shortTypes(state, plant) {
   const out = new Set();
+  if (state.air?.capacity > 0 && state.air.load > state.air.capacity) out.add('air_filtration');
   if (plant.demand > plant.capacity) out.add('generator_hall');
   for (const [key, type] of [
     ['water', 'water_reclaimer'], ['food', 'hydroponics'], ['fuel', 'recycling'], ['filters', 'chem_lab'],
@@ -282,7 +380,9 @@ export function lender(state, type, { moving, not, pool = lendingPool(state) } =
     let worstScore = Infinity;
     for (const cid of crew) {
       const c = state.citizens[cid];
-      const s = workFactor(c, skill) * (c.skills[skill] || 0);
+      // Their post is held for them, but nobody can call them to another one.
+      if (c.status === 'expedition' || c.status === 'imprisoned') continue;
+      const s = workFactor(c, skill) * (c.skills[skill] || 0) + (calledOut(c, type) ? 100 : 0);
       if (s < worstScore) { worstScore = s; worst = c; }
     }
     if (worst) { bestScore = score; best = worst; }

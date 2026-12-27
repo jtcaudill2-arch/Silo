@@ -284,6 +284,20 @@ export const SFX = {
     setTimeout(() => tone(523, 0.22, 0.05, 'triangle'), 170);
   },
   collect: () => click(2200, 0.025, 0.04),
+  crate: () => {
+    thud(150, 0.1, 0.1);
+    setTimeout(() => tone(620, 0.07, 0.05, 'triangle', 930), 50);
+  },
+  lift: () => tone(380, 0.08, 0.05, 'sine', 560),
+  drop: () => {
+    thud(150, 0.12, 0.12);
+    tone(560, 0.07, 0.04, 'sine', 420);
+  },
+  breaker: () => {
+    thud(60, 0.5, 0.36);
+    click(1400, 0.04, 0.14);
+    setTimeout(() => tone(48, 1.6, 0.14, 'triangle', 60), 120);
+  },
   decision: () => {
     tone(587, 0.07, 0.05, 'triangle');
     setTimeout(() => tone(440, 0.12, 0.05, 'triangle'), 90);

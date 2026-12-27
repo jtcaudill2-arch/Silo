@@ -12,7 +12,7 @@ import { Store } from '../src/core/store.js';
 import { registerCoreReducers } from '../src/core/reducers.js';
 import { createNewGame, rehydrate } from '../src/core/newgame.js';
 import { MIGRATIONS } from '../src/core/migrations.js';
-import { Autosave } from '../src/core/save.js';
+import { Autosave, exportSave, importSave } from '../src/core/save.js';
 import { Game } from '../src/core/game.js';
 import { BAL } from '../src/config/balance.js';
 import { CRISIS_LIST, FLAVOUR } from '../src/data/events.js';
@@ -22,10 +22,11 @@ import * as build from '../src/sim/build.js';
 import * as economy from '../src/sim/economy.js';
 import * as order from '../src/sim/order.js';
 import * as decisions from '../src/sim/decisions.js';
-import { directives } from '../src/sim/directives.js';
+import { directives, topDirective } from '../src/sim/directives.js';
 import * as people from '../src/sim/people.js';
-import { resolveExpedition } from '../src/sim/expedition.js';
-import { makeCitizen, simulateDay as peopleDay } from '../src/sim/population.js';
+import { resolveExpedition, riskPreview } from '../src/sim/expedition.js';
+import { checkEndings } from '../src/sim/events.js';
+import { makeCitizen, fullName, readEnvironment, simulateDay as peopleDay } from '../src/sim/population.js';
 import { streamFor } from '../src/core/rng.js';
 import { citizensInView } from '../src/render/citizens.js';
 import { readable } from '../src/ui/panels/log.js';
@@ -341,7 +342,8 @@ group('the school order', () => {
   const g = fresh();
   g.s.research.completed.push('deep_excavation_1');
   for (const k of ['scrap', 'parts', 'alloy']) g.s.resources[k] = 5000;
-  g.s.power = { generation: 200, demand: 20 };
+  g.store.dispatchAll(autoAssign(g.s));
+  roomsOf(g.s).find((r) => r.type === 'generator_hall').level = 4; // lights to spare
   adults(g.s)[0].age = BAL.citizens.schoolMinAge + 1;
   open(g, floorWith('schoolhouse'));
   const school = roomsOf(g.s).find((r) => r.type === 'schoolhouse');
@@ -429,10 +431,23 @@ group('the story', () => {
   kid.parents = [c.id];
   g.store.dispatch({ type: 'CITIZEN_ADD', citizen: kid });
   const text = people.storyOf(g.s, c);
-  check('it says where they work', text.includes(`floor ${room.floor}`), text);
+  check('it says where they work', text.includes(`level ${room.floor}`), text);
   check('it says who they have', /one child/.test(text), text);
   check('it says how they feel', /Close to breaking: /.test(text), text);
   check('a child belongs to somebody', people.storyOf(g.s, kid).includes(`Child of ${c.firstName}`));
+});
+
+group('hunger', () => {
+  const g = fresh();
+  const n = g.s.citizenIds.length;
+  g.s.resources.food = 0;
+  const share = (fed) => {
+    g.s.flows = { food: { in: (n * fed * BAL.resources.perCitizen.foodPerDay) / BAL.time.CYCLES_PER_DAY, out: 0 } };
+    return readEnvironment(g.s).hunger;
+  };
+  check('nobody fed, everybody loses health', share(0) === 1, String(share(0)));
+  check('half of them fed, half as fast', Math.abs(share(0.5) - 0.5) < 1e-9, String(share(0.5)));
+  check('nearly all of them fed, slowly but not for nothing', share(0.95) === BAL.resources.shortage.least, String(share(0.95)));
 });
 
 group('open posts', () => {
@@ -502,6 +517,87 @@ group('mending an old save', () => {
   check('old log entries are numbered', s.log.every((e) => e.seq > 0) && s.stats.logSeq === s.log.length);
 });
 
+group('a save as a file', () => {
+  const g = crewed();
+  g.game.runDays(2);
+  const text = exportSave(g.s);
+  const back = importSave(text);
+  check('a silo comes back with the stores it was earning', JSON.stringify(back.flows) === JSON.stringify(g.s.flows) && !!back.flows.scrap);
+  const old = JSON.parse(text);
+  old.state.flows = {};
+  check('and one saved without them has them worked out', importSave(JSON.stringify(old)).flows.scrap?.in >= 0);
+
+  const said = (t) => {
+    try {
+      importSave(t);
+      return 'loaded';
+    } catch (err) {
+      return err.message;
+    }
+  };
+  const with_ = (change) => JSON.stringify({ ...JSON.parse(text), ...change });
+  const wrong = [
+    ['not json at all', 'That is not a Deepwater save.'],
+    ['{"a":1}', 'That is not a Deepwater save.'],
+    ['null', 'That is not a Deepwater save.'],
+    [text.slice(0, text.length / 2), 'That save is damaged.'],
+    [with_({ state: null }), 'That save is damaged.'],
+    [with_({ state: { meta: {} } }), 'That save is damaged.'],
+    [with_({ schemaVersion: 999 }), 'That save is from a newer version. Update the game first.'],
+  ].filter(([t, want]) => said(t) !== want);
+  check('a file that will not load says why in words', !wrong.length, wrong.map(([t, want]) => `"${said(t)}" for "${want}"`).join('; '));
+});
+
+group('playing on after an ending', () => {
+  const g = crewed();
+  const s = g.s;
+  const won = () => checkEndings(s).map((a) => a.ending);
+  s.research.completed.push('origin_record', 'env_suit_4');
+  s.map.discovered.push('scar');
+  check('the road ends', won()[0] === 'surface');
+  g.store.dispatchAll(checkEndings(s));
+  check('and nothing is asked for while it is on the screen', !topDirective(s) && !won().length);
+  g.store.dispatch({ type: 'KEEP_PLAYING' });
+  check('a silo that plays on gets its orders back', !!topDirective(s));
+  check('and does not end the same way twice', !won().length);
+  s.world.satellites = Array.from({ length: BAL.endings.dominionSilosRequired }, (_, i) => ({ siloId: i + 1 }));
+  check('and not another way the next morning', !won().length);
+  s.clock.day += BAL.endings.apartDays;
+  check('but can still end another way', won()[0] === 'dominion');
+});
+
+group('the dose forecast', () => {
+  const g = crewed();
+  const s = g.s;
+  const members = s.citizenIds.slice(0, 4);
+  s.military.squads.a = { id: 'a', name: 'A', members, leaderId: members[0] };
+  const max = BAL.citizens.radiation.max;
+  const seen = BAL.expedition.bands.map((b) => riskPreview(s, 'a', b.key));
+  check('never leaves the scale a person is measured on', seen.every((r) => r.radRange[1] <= max && r.radRange[0] <= r.radRange[1]));
+  for (const id of members) s.citizens[id].radiation = max;
+  g.store.dispatch({ type: 'DECON', members });
+  check('and says what decontamination will leave', seen.at(-1).radAfterDecon[1] === Math.round(s.citizens[members[0]].radiation),
+    `${seen.at(-1).radAfterDecon[1]} against ${s.citizens[members[0]].radiation}`);
+});
+
+group('newborns', () => {
+  const g = fresh();
+  const s = g.s;
+  let shared = 0;
+  let born = 0;
+  for (let day = 1; day <= 60; day++) {
+    s.clock.day = day;
+    for (const id of s.citizenIds.slice(0, 20)) s.citizens[id].pregnantUntilDay = day;
+    const taken = new Set(s.citizenIds.map((id) => fullName(s.citizens[id])));
+    for (const a of peopleDay(s).filter((x) => x.type === 'CITIZEN_ADD' && x.citizen.origin === 'born')) {
+      born++;
+      if (taken.has(fullName(a.citizen))) shared++;
+      taken.add(fullName(a.citizen));
+    }
+  }
+  check('nobody is born with a living person\'s name', born > 500 && !shared, `${shared} of ${born}`);
+});
+
 // A save asked for while another is being written. IndexedDB is stood in for
 // by the smallest thing that answers in order.
 await (async () => {
@@ -513,6 +609,9 @@ await (async () => {
   };
   const os = { get: () => later(null), put: (r) => (puts.push(r.state?.clock?.day), later(1)), delete: () => later(1) };
   globalThis.indexedDB = { open: () => later({ transaction: () => ({ objectStore: () => os }), objectStoreNames: { contains: () => true } }) };
+  const left = new Map();
+  globalThis.localStorage = { getItem: (k) => left.get(k) ?? null, setItem: (k, v) => left.set(k, v), removeItem: (k) => left.delete(k) };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
   const g = fresh();
   const auto = new Autosave(g.store, { intervalMs: 1e9 });
   const first = auto.saveNow('interval');
@@ -524,8 +623,17 @@ await (async () => {
 
   globalThis.document = { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} };
   auto._onHide({ type: 'pagehide' });
+  check('closing the page leaves a copy before anything is waited for', left.size === 1);
   await new Promise((r) => setTimeout(r, 60));
   check('closing the page saves even if it still counts as visible', puts.length === 3, `${puts.length} writes`);
+  check('and the copy goes once the save has landed', left.size === 0);
+
+  g.store.silent = false;
+  auto.start();
+  g.store.dispatch({ type: 'RESOURCE_DELTA', deltas: { scrap: -1 } });
+  await new Promise((r) => setTimeout(r, BAL.meta.saveSoonMs + 100));
+  auto.stop();
+  check('something paid for is saved within a moment', puts.length === 4, `${puts.length} writes`);
 })().catch((err) => fail(`saving: ${err.message}`));
 
 function src(path) {

@@ -24,6 +24,7 @@ import * as sorties from '../src/sim/sorties.js';
 import * as decisions from '../src/sim/decisions.js';
 import * as diplomacy from '../src/sim/diplomacy.js';
 import { resolveExpedition, riskPreview } from '../src/sim/expedition.js';
+import { siegeForecast } from '../src/sim/conquest.js';
 
 const failures = [];
 const check = (pass, text, detail = '') => {
@@ -88,7 +89,7 @@ console.log('\nrivals grow and fight each other');
 }
 
 console.log('\nthe first attack');
-for (const seed of SEEDS) {
+for (const seed of SEEDS) for (const answer of ['ready', null]) {
   const store = fresh(seed);
   const s = store.state;
   const game = new Game(store);
@@ -97,13 +98,18 @@ for (const seed of SEEDS) {
     const had = s.rivals.attack;
     day(game);
     if (s.rivals.attack && !told) told = { on: d, ...s.rivals.attack };
+    const q = s.decisions.open.find((x) => x.kind === 'raid_warning');
+    if (q && answer) store.dispatchAll(decisions.answer(s, q.id, answer));
     if (had && !s.rivals.attack) fought = { on: d, won: (s.stats.raidsRepelled || 0) > 0 };
   }
-  const asked = s.decisions.answered?.raid_warning || s.decisions.open.some((x) => x.kind === 'raid_warning') || told;
-  check(asked && told?.day - told?.on >= 2, `seed ${seed}: announced on day ${told?.on} for day ${told?.day}`);
+  if (!answer) {
+    check(fought && !fought.won && s.citizenIds.length > 15, `seed ${seed}: with nothing pressed nobody meets them, and the silo is still there`);
+    continue;
+  }
+  check(told?.day - told?.on >= 2, `seed ${seed}: announced on day ${told?.on} for day ${told?.day}`);
   check(fought && fought.on >= 5 && fought.on <= 6 && told.count >= 2 && told.count <= 3,
     `seed ${seed}: ${told?.count} people on day ${fought?.on}`);
-  check(fought?.won, `seed ${seed}: untrained volunteers turn them back, with nothing pressed`);
+  check(fought?.won, `seed ${seed}: making ready is enough, with untrained volunteers`);
 }
 
 console.log('\nhow many come');
@@ -132,6 +138,81 @@ console.log('\nhow many come');
   const [first] = who(s);
   s.world.silos[first].treaties.push({ kind: 'nap', with: PLAYER_SILO_ID, since: 0 });
   check(!who(s).includes(first), 'but never one you have a pact with');
+  const big = rivals.partyOf(5000);
+  check(big.count === BAL.rivals.maxCount && Math.abs(rivals.powerOf(big) - 5000) < 100, `past ${big.count} people they come better armed instead`);
+}
+
+console.log('\nstrong doors, stories, promises');
+{
+  const store = fresh(7);
+  const s = store.state;
+  s.clock.day = 60;
+  const hollis = s.world.silos[10];
+  const soft = rivals.powerOf(rivals.couldSend(s, hollis));
+  const sq = withDoor(store);
+  for (const id of s.military.squads[sq].members) s.citizens[id].skills.combat = 90;
+  for (const type of ['armory', 'training_yard', 'sheriffs_office']) room(s, type, 3);
+  const hard = rivals.powerOf(rivals.couldSend(s, hollis));
+  check(hard > soft * 1.3, `a strong door is sized up and draws more: ${Math.round(hard)} against ${Math.round(soft)}`);
+  const plan = rivals.couldSend(s, hollis);
+  const lit = (ready) => raid.forecast({ ...s, rivals: { ...s.rivals, attack: { siloId: 10, ready } } }, plan).ratio;
+  check(lit(true) > lit(false) * 1.25, `making ready is clearly better than not: ${lit(true).toFixed(2)} against ${lit(false).toFixed(2)}`);
+
+  // The same squad at somebody else's door, with their defences already cut.
+  const sieges = Object.values(s.world.silos).filter((x) => x.id !== PLAYER_SILO_ID && x.status !== 'collapsed').map((x) => {
+    x.conquest = { stage: 'breach', scoutRuns: 2, undermined: true, defenseMult: 0.75 };
+    const f = siegeForecast(s, x.id, sq);
+    x.conquest = undefined;
+    return { arms: x.power.military, ...f };
+  }).sort((a, b) => a.arms - b.arms);
+  check(sieges.every((x) => x.ratio < lit(true)) && sieges.at(-1).ratio < sieges[0].ratio * 0.8,
+    `taking any silo is harder than holding your own door: ${sieges[0].ratio.toFixed(2)} at the softest, ${sieges.at(-1).ratio.toFixed(2)} at the hardest`);
+  check(siegeForecast(s, 10, sq) === null && sieges[0].verdict && sieges[0].count >= 4, 'and it says how it should go before anybody sets out');
+
+  // A story sends somebody while another party is on its way.
+  store.dispatchAll(rivals.announce(s, hollis, { band: 0, count: 3, strength: 0.125 }, 62));
+  s.rivals.count = 4;
+  s.decisions.open = [];
+  store.dispatch({ type: 'PENDING_RAID', siloId: 5, strength: 0.4 });
+  check(!raid.raidFight(s), 'a story raid is not fought before it has been sized');
+  store.dispatchAll(rivals.simulateDay(s));
+  const story = rivals.powerOf(s.rivals.attack);
+  check(s.rivals.attack.story && s.world.pendingRaid.count === s.rivals.attack.count && story > rivals.powerOf(rivals.partyOf(rivals.forceOf(s, hollis, { day: 5 }))), `it is sized to the silo: ${s.rivals.attack.count} people`);
+  check(s.decisions.open.some((q) => q.kind === 'raid_warning' && q.data.siloId === 5), 'with a warning you can answer');
+  check(s.rivals.waiting?.siloId === 10, 'and whoever was coming waits');
+  store.dispatchAll([{ type: 'RAID_RESOLVED' }, ...rivals.afterRaid(s, 5, true, 0)]);
+  check(s.rivals.attack?.siloId === 10 && s.rivals.count === 4, 'then comes after all, and the story does not count as theirs');
+
+  // Promises.
+  s.rivals = { ...s.rivals, attack: null, waiting: null, quietUntil: 80 };
+  const comes = () => rivals.enemies(s).some((e) => e.silo.id === 5);
+  check(!comes(), 'a tithe paid keeps the Anvil at home');
+  s.world.silos[5].treaties.push({ kind: 'war', with: PLAYER_SILO_ID, since: 60 });
+  check(comes(), 'until there is a war');
+  s.world.silos[5].treaties = [];
+  s.rivals.quietUntil = null;
+  s.world.silos[5].status = 'collapsed';
+  check(!comes() && !rivals.mayCome(s, s.world.silos[5]), 'a fallen silo sends nobody');
+
+  const friend = s.world.silos[6];
+  store.dispatch({ type: 'RADIO_TIER', tier: 4 });
+  Object.assign(friend, { contact: 'trade', known: true, reputation: 95, treaties: [] });
+  store.dispatchAll(rivals.announce(s, friend, { band: 0, count: 3, strength: 0.125 }, 61));
+  store.dispatch({ type: 'PENDING_RAID', siloId: 6, strength: 0.125, count: 3 });
+  let signed = null;
+  for (let i = 0; i < 40 && !signed; i++) {
+    s.clock.day += 6;
+    s.rivals.attack.day = s.clock.day + 1;
+    const acts = diplomacy.perform(s, 6, 'defense_pact');
+    store.dispatchAll(acts);
+    signed = diplomacy.hasTreaty(friend, 'defense', PLAYER_SILO_ID) && acts;
+    friend.reputation = 95;
+  }
+  check(signed && !s.rivals.attack && !s.world.pendingRaid, 'a pact signed on the last day turns them back');
+  check(signed?.some((a) => /turned back/.test(a.entry?.text || '')), 'and says so');
+  const line = raid.doorReport(s).find((r) => r.id === 'allies');
+  const without = raid.siloDefence({ ...s, world: { ...s.world, silos: {} } }).terrain;
+  check(line?.on && raid.siloDefence(s).terrain > without, `whoever signed a defence pact is at the door: ${line?.value}`);
 }
 
 console.log('\nwhat to do about it');
@@ -179,7 +260,7 @@ console.log('\nwhat to do about it');
     const fight = sorties.nextFight(s);
     check(fight?.enemy.count === 3 && fight.battleId, 'and it is a fight against that same party');
     const lost = structuredClone(s);
-    const win = { outcome: { key: 'victory', win: true, loot: 1 }, loot: 1, casualties: [], injuries: [], gearLost: [], log: [], captured: [], enemyKilled: 2 };
+    const win = { outcome: { key: 'victory', win: true, loot: 1 }, loot: 1, casualties: [], fell: [], injuries: [], gearLost: [], log: [], enemyKilled: 2 };
     store.dispatchAll(sorties.settleFight(s, fight, win));
     check(!s.rivals.attack && !sorties.nextFight(s), 'winning it calls the attack off');
     const st2 = new Store(lost); st2.silent = true;
@@ -191,7 +272,7 @@ console.log('\nwhat to do about it');
 console.log('\nafterwards');
 {
   // The same raid settled three ways, straight through the reducers.
-  const settle = (win, dead, scrap = 500) => {
+  const settle = (win, down, scrap = 500) => {
     const store = fresh(7);
     const s = store.state;
     s.clock.day = 20;
@@ -200,18 +281,19 @@ console.log('\nafterwards');
     s.world.pendingRaid = { siloId: 10, strength: 0.125, count: 4, day: 19 };
     const fight = raid.raidFight(s);
     store.dispatchAll(raid.settleRaid(s, fight, {
-      outcome: { key: win ? 'victory' : 'defeat', name: win ? 'Victory' : 'Defeat', win }, loot: win ? 1 : 0, log: [], captured: [], gearLost: [],
-      casualties: s.citizenIds.slice(-dead || s.citizenIds.length), injuries: [], enemyKilled: 3,
+      outcome: { key: win ? 'victory' : 'defeat', name: win ? 'Victory' : 'Defeat', win }, loot: win ? 1 : 0, log: [], gearLost: [],
+      casualties: [], fell: s.citizenIds.slice(0, down), injuries: [], enemyKilled: 3,
     }));
     return s;
   };
   const clean = settle(true, 0);
   const costly = settle(true, 1);
   const lost = settle(false, 1);
+  const was = createNewGame({ seed: 7 }).rivals.nerve ?? 1;
   check(clean.resources.scrap > 500 && !clean.world.pendingRaid && !clean.rivals.attack, `a raid turned back leaves scrap behind: +${clean.resources.scrap - 500}`);
   check(lost.resources.scrap < 450, `and one that gets in takes it: ${lost.resources.scrap - 500}`);
   check(settle(false, 1, 40).resources.scrap === 40, 'but never the last of the repair stock');
-  check(clean.rivals.nerve > 1 && costly.rivals.nerve < 1 && lost.rivals.nerve < costly.rivals.nerve, 'they come stronger only after a clean win, and weaker after a loss');
+  check(clean.rivals.nerve > costly.rivals.nerve && costly.rivals.nerve > was && lost.rivals.nerve < was, 'they come stronger when they were beaten easily, and weaker once they have been in');
   check(lost.rivals.nextRaidDay > clean.rivals.nextRaidDay + 3, `and stay away longer once they have been in: day ${lost.rivals.nextRaidDay} against ${clean.rivals.nextRaidDay}`);
   const s = fresh(7).state;
   s.citizenIds.length = BAL.rivals.leaveAloneUnder - 1;
@@ -318,15 +400,37 @@ console.log('\ndiplomacy');
   const rep = silo.reputation;
   for (let i = 0; i < 30; i++) store.dispatchAll(diplomacy.perform(s, 6, 'share_intel'));
   check(silo.reputation === rep, 'nothing found, nothing to share');
+  silo.contact = 'allied';
+  store.dispatchAll(diplomacy.perform(s, 6, 'hail'));
+  check(silo.contact === 'allied' && !diplomacy.availableActions(s, silo).some((a) => a.id === 'hail'), 'saying hello again never makes an ally less of one');
+  silo.contact = 'radio';
   s.stats.intel = 20;
   for (let i = 0; i < 30; i++) store.dispatchAll(diplomacy.perform(s, 6, 'share_intel'));
   check(s.stats.intel === 19 && silo.reputation - rep <= BAL.diplomacy.maxReputationPerDay, 'one piece of intel, one answer a day');
-  check(/answered/.test(diplomacy.refusal(s, silo, 'share_intel') || ''), 'and the panel is told why');
+  check(/answer/.test(diplomacy.refusal(s, silo, 'share_intel') || ''), 'and the panel is told why');
   s.resources.scrap = 5000;
   for (let i = 0; i < 20; i++) store.dispatchAll(diplomacy.perform(s, 6, 'gift', { give: { scrap: 200 } }));
   for (let i = 0; i < 5; i++) store.dispatchAll(diplomacy.perform(s, 6, 'alliance'));
   check(!diplomacy.hasTreaty(silo, 'alliance', PLAYER_SILO_ID), 'no alliance on the first day, whatever you send');
-  check(diplomacy.perform(s, 2, 'trade', { give: { scrap: 10 }, want: { meds: 90 } }).length === 0, 'nobody hands over far more than they get');
+  const goods = (n) => ({ give: { food: 100 }, want: { chits: Math.floor((diplomacy.bundleValue({ food: 100 }) * n) / diplomacy.bundleValue({ chits: 1 })) } });
+  check(!diplomacy.refusal(s, silo, 'trade', goods(1)) && diplomacy.refusal(s, silo, 'trade', goods(1.3)), 'nobody but an ally hands over more than they get');
+  silo.treaties = [{ kind: 'alliance', with: PLAYER_SILO_ID, since: 0 }];
+  check(!diplomacy.refusal(s, silo, 'trade', goods(1.3)), 'an ally does, a little');
+  silo.treaties = [];
+  let carts = 0;
+  s.resources.food = 5000;
+  silo.reputation = 80;
+  const from = s.clock.day;
+  for (let d = 0; d < 12; d++) {
+    s.clock.day = from + d;
+    const acts = diplomacy.perform(s, 6, 'trade', goods(0.2));
+    carts += acts.length > 0;
+    store.dispatchAll(acts);
+  }
+  check(carts === Math.ceil(12 / BAL.diplomacy.cooldownDays.trade), `one cart every ${BAL.diplomacy.cooldownDays.trade} days: ${carts} in twelve`);
+  s.clock.day = from;
+  const trust = (n) => { silo.memory = Array.from({ length: n }, () => ({ kind: 'honored', weight: 0 })); return diplomacy.evaluate(s, silo, { action: 'nap' }).score; };
+  check(trust(BAL.diplomacy.honestyDeals) > trust(0) && trust(40) === trust(BAL.diplomacy.honestyDeals), 'forty small trades are worth no more trust than a few');
 
   silo.treaties = [{ kind: 'nap', with: PLAYER_SILO_ID, since: 0 }, { kind: 'trade_agreement', with: PLAYER_SILO_ID, since: 0 }];
   store.dispatchAll(diplomacy.perform(s, 6, 'war'));

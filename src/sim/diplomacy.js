@@ -13,6 +13,7 @@ import { streamFor } from '../core/rng.js';
 import { siloDef, ARCHETYPES, PLAYER_SILO_ID } from '../data/silos.js';
 import { playerPower, specialtyResource } from './world.js';
 import { readySquads } from './military.js';
+import { callOff } from './rivals.js';
 
 const D = BAL.diplomacy;
 
@@ -103,7 +104,7 @@ export function evaluate(state, silo, offer) {
     theirs.military < mine.military
       ? D.fearBonus * (1 - theirs.military / Math.max(1, mine.military))
       : -D.aggressionPenaltyWeight * silo.disposition.aggression;
-  terms.honesty = silo.disposition.honesty * dealsHonored(silo) * D.honestyWeight;
+  terms.honesty = silo.disposition.honesty * Math.min(D.honestyDeals, dealsHonored(silo)) * D.honestyWeight;
   terms.memory = memoryScore(silo);
 
   // Paranoid silos hate watching you arm up.
@@ -148,13 +149,22 @@ export const ACTIONS = [
   { id: 'share_intel', label: 'Share intel', desc: 'Hand over one piece of survey data your expeditions found.', needs: 'radio' },
   { id: 'trade_agreement', label: 'Trade agreement', desc: 'A recurring exchange, every few days.', needs: 'trade', give: true, want: true },
   { id: 'nap', label: 'Non-aggression pact', desc: 'Neither silo raids the other.', needs: 'radio' },
-  { id: 'defense_pact', label: 'Defence pact', desc: 'If either is attacked, the other comes. Both ways.', needs: 'trade' },
-  { id: 'alliance', label: 'Full alliance', desc: 'Everything, including being called in.', needs: 'trade' },
+  { id: 'defense_pact', label: 'Defence pact', desc: 'Neither silo raids the other, and they send people to your door when you are attacked.', needs: 'trade' },
+  { id: 'alliance', label: 'Full alliance', desc: 'A defence pact, and more of them come. They will call on you too, and saying no ends it.', needs: 'trade' },
   { id: 'tribute', label: 'Demand tribute', desc: 'Only works if they are afraid of you.', needs: 'radio', hostile: true },
   { id: 'threaten', label: 'Threaten', desc: 'Lower their disposition, raise their fear.', needs: 'radio', hostile: true },
-  { id: 'war', label: 'Declare war', desc: 'Ends every treaty and every trade route.', needs: 'radio', hostile: true },
+  { id: 'war', label: 'Declare war', desc: 'Ends every pact and trade with them. They come for you more often.', needs: 'radio', hostile: true },
   { id: 'peace', label: 'Sue for peace', desc: 'Ask them to stop.', needs: 'war' },
 ];
+
+/** Pacts that make another one pointless: it is signed, or a stronger one is. */
+const COVERS = {
+  nap: ['nap', 'defense', 'alliance'],
+  defense_pact: ['defense', 'alliance'],
+  alliance: ['alliance'],
+  trade_agreement: ['trade_agreement'],
+};
+const signed = (silo, action) => (COVERS[action] || []).some((k) => hasTreaty(silo, k, PLAYER_SILO_ID));
 
 export function availableActions(state, silo) {
   // At war *with you*, not at war with anybody.
@@ -170,6 +180,8 @@ export function availableActions(state, silo) {
   return ACTIONS.filter((a) => {
     if (a.needs === 'war') return atWar;
     if (atWar && a.id !== 'peace' && a.id !== 'threaten') return false;
+    if (a.id === 'hail') return silo.contact === 'none';
+    if (signed(silo, a.id)) return false;
     if (a.needs === 'trade') return silo.contact === 'trade' || silo.contact === 'allied';
     if (a.needs === 'radio') return silo.contact !== 'none';
     return true;
@@ -188,8 +200,16 @@ export function hasTreaty(silo, kind, withId) {
  */
 export function refusal(state, silo, action, offer = {}) {
   if (silo.status === 'collapsed') return 'Nobody answers there.';
-  const wait = (silo.asked?.[action] ?? -Infinity) + (D.cooldownDays[action] ?? 0) - state.clock.day;
-  if (wait > 0) return `They have not answered your last message. Try in ${wait} day${wait === 1 ? '' : 's'}.`;
+  if (action === 'hail' && silo.contact !== 'none') return 'You are already talking to them.';
+  if (signed(silo, action)) return 'That is already signed.';
+  if (action === 'gift' && silo.reputation >= D.giftsUpTo) return 'They have had enough presents. Trade with them, or do them a favour.';
+  const wait = waitFor(state, silo, action);
+  if (wait > 0) {
+    const days = `${wait} day${wait === 1 ? '' : 's'}`;
+    return action === 'trade' ? `Their next cart is ready in ${days}.`
+      : action === 'gift' ? `It is too soon for another gift. Try in ${days}.`
+      : `They have given you their answer. Ask again in ${days}.`;
+  }
   if (action === 'share_intel' && (state.stats?.intel || 0) < 1) {
     return 'You have nothing to tell them. Expeditions bring back survey data.';
   }
@@ -197,9 +217,30 @@ export function refusal(state, silo, action, offer = {}) {
     if ((state.resources[k] || 0) < v) return `You do not have ${v} ${k}.`;
   }
   const ask = bundleValue(offer.want);
-  if (ask > 0 && ask > bundleValue(offer.give) * D.maxAskRatio) return 'You are asking for far more than you are offering.';
+  const most = D.maxAskRatio[hasTreaty(silo, 'alliance', PLAYER_SILO_ID) ? 'ally' : 'other'];
+  if (ask > 0 && ask > bundleValue(offer.give) * most) return 'You are asking for more than your offer is worth.';
   return null;
 }
+
+/** Days until a silo will listen to this again, or 0. */
+export function waitFor(state, silo, action) {
+  return Math.max(0, (silo.asked?.[action] ?? -Infinity) + (D.cooldownDays[action] ?? 0) - state.clock.day);
+}
+
+/** How a silo talks to you, from least to most. An offer never takes it down a step. */
+const CLOSER = ['none', 'radio', 'trade', 'allied'];
+const closer = (silo, to) => (CLOSER.indexOf(to) > CLOSER.indexOf(silo.contact) ? to : silo.contact);
+
+/** "40 food and 10 meds" */
+const listed = (bundle) => {
+  const words = Object.entries(bundle).map(([k, v]) => `${Math.round(v)} ${k}`);
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`;
+};
+
+/** A promise not to fight turns round anybody they had already sent. */
+const turnBack = (state, silo) => (state.rivals?.attack?.siloId === silo.id
+  ? { actions: callOff(state), text: ' The party they had sent has turned back.' }
+  : { actions: [], text: '' });
 
 /** Good standing earned today, held to what one day can earn. */
 function earn(state, silo, amount) {
@@ -273,9 +314,9 @@ export function perform(state, siloId, action, offer = {}) {
       for (const [k, v] of Object.entries(full.give)) deltas[k] = -v;
       const value = bundleValue(full.give);
       out.push({ type: 'RESOURCE_DELTA', deltas });
-      out.push(...earn(state, silo, value * D.giftRepPerValue));
+      out.push(...earn(state, silo, Math.min(value * D.giftRepPerValue, D.giftsUpTo - silo.reputation)));
       out.push(remember(silo, { day, kind: 'gift', weight: value * 0.02, text: 'Silo 12 sent us something for nothing.' }));
-      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} accepted the gift.` } });
+      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} accepted the gift: ${listed(full.give)}.` } });
       break;
     }
 
@@ -285,11 +326,11 @@ export function perform(state, siloId, action, offer = {}) {
       for (const [k, v] of Object.entries(full.want)) deltas[k] = (deltas[k] || 0) + v;
       out.push({ type: 'RESOURCE_DELTA', deltas });
       out.push(...earn(state, silo, D.tradeRepPerDeal));
-      out.push({ type: 'SILO_PATCH', siloId, patch: { contact: silo.contact === 'radio' ? 'trade' : silo.contact } });
+      out.push({ type: 'SILO_PATCH', siloId, patch: { contact: closer(silo, 'trade') } });
       out.push(remember(silo, { day, kind: 'honored', weight: 2, text: 'We traded with Silo 12 and it went fine.' }));
       out.push({ type: 'STAT_BUMP', stats: { tradesCompleted: 1 } });
       out.push({ type: 'ORDER_DELTA', amount: BAL.order.tradeBonus, reason: 'a successful trade' });
-      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `Trade with ${silo.name} completed.` } });
+      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `Trade with ${silo.name} done: ${listed(full.give)} sent${Object.keys(full.want).length ? `, ${listed(full.want)} received` : ''}.` } });
       break;
     }
 
@@ -307,8 +348,8 @@ export function perform(state, siloId, action, offer = {}) {
         add: true,
         treaty: { kind: 'trade_agreement', with: PLAYER_SILO_ID, since: day, give: full.give, want: full.want, everyDays: 4 },
       });
-      out.push({ type: 'SILO_PATCH', siloId, patch: { contact: 'trade' } });
-      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} signed a standing trade agreement.` } });
+      out.push({ type: 'SILO_PATCH', siloId, patch: { contact: closer(silo, 'trade') } });
+      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} signed a trade agreement: every 4 days, ${listed(full.give)} for ${listed(full.want) || 'nothing'}.` } });
       break;
 
     case 'nap':
@@ -316,16 +357,18 @@ export function perform(state, siloId, action, offer = {}) {
     case 'alliance': {
       const kind = action === 'nap' ? 'nap' : action === 'defense_pact' ? 'defense' : 'alliance';
       out.push({ type: 'SILO_TREATY', siloId, add: true, treaty: { kind, with: PLAYER_SILO_ID, since: day } });
-      out.push({ type: 'SILO_PATCH', siloId, patch: { contact: kind === 'alliance' ? 'allied' : 'trade' } });
+      out.push({ type: 'SILO_PATCH', siloId, patch: { contact: closer(silo, kind === 'alliance' ? 'allied' : 'trade') } });
       out.push(...earn(state, silo, 10));
+      const back = turnBack(state, silo);
+      out.push(...back.actions);
       out.push({
         type: 'LOG',
         entry: {
           kind: 'diplomacy',
           text:
-            kind === 'alliance'
-              ? `${silo.name} has allied with Silo 12. They will call on you, and refusing will cost you everything.`
-              : `${silo.name} signed a ${kind === 'nap' ? 'non-aggression pact' : 'defence pact'}.`,
+            (kind === 'alliance'
+              ? `${silo.name} has allied with Silo 12. They will call on you, and refusing ends it.`
+              : `${silo.name} signed a ${kind === 'nap' ? 'non-aggression pact' : 'defence pact'}.`) + back.text,
         },
       });
       break;
@@ -353,11 +396,14 @@ export function perform(state, siloId, action, offer = {}) {
       out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} backed down. They will remember who made them.` } });
       break;
 
-    case 'peace':
+    case 'peace': {
+      const back = turnBack(state, silo);
+      out.push(...back.actions);
       out.push({ type: 'SILO_TREATY', siloId, remove: 'war', with: PLAYER_SILO_ID });
       out.push({ type: 'SILO_PATCH', siloId, patch: { contact: 'radio' } });
-      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} has agreed to stop. For now.` } });
+      out.push({ type: 'LOG', entry: { kind: 'diplomacy', text: `${silo.name} has agreed to stop. For now.${back.text}` } });
       break;
+    }
   }
 
   out.push({ type: 'SILO_PATCH', siloId, patch: { asked, lastOffer: { day, action, accepted: true } } });
@@ -500,7 +546,7 @@ export const CONQUEST_STAGES = [
   {
     id: 'hold',
     name: 'Hold',
-    desc: `${BAL.conquest.holdCombats} floor fights on one load-out, no resupply. Winning them all takes the silo, the rest of its stores and whatever is in its archive. Then ${BAL.conquest.holdGarrisonDays} days of garrison, or they throw you out.`,
+    desc: `${BAL.conquest.holdCombats} more fights inside with what they carried in. Winning them all takes the silo, the rest of its stores and whatever is in its archive. Then ${BAL.conquest.holdGarrisonDays} days of garrison, or they throw you out.`,
   },
 ];
 

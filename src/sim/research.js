@@ -9,6 +9,7 @@
 
 import { BAL } from '../config/balance.js';
 import { RESEARCH, getResearch, RESEARCH_LIST } from '../data/research.js';
+import { LOOT } from '../data/items.js';
 
 /** Additive modifier keys; everything else is a max() or a set-union. */
 const ADDITIVE = new Set([
@@ -115,6 +116,43 @@ export function canStart(state, id) {
 export function available(state) {
   return RESEARCH_LIST.filter((n) => !isComplete(state, n.id) && !missingRequirements(state, n.id).length);
 }
+
+// ------------------------------------------------------------------ parts ---
+
+/** The nearest ground a part can be found on. */
+export const groundFor = (artifact) => BAL.expedition.bands.find((b) => LOOT[b.rewardTier]?.artifacts[artifact] > 0);
+
+/** The parts that open projects are waiting on, nearest ground first. */
+export function partsWanted(state) {
+  const out = new Map();
+  for (const node of available(state)) {
+    for (const m of missingArtifacts(state, node.id)) {
+      const old = out.get(m.artifact);
+      if (!old || m.need - m.have < old.need - old.have) out.set(m.artifact, { ...m, node: node.id, band: groundFor(m.artifact) });
+    }
+  }
+  return [...out.values()].filter((p) => p.band)
+    .sort((a, b) => a.band.rewardTier - b.band.rewardTier || (a.need - a.have) - (b.need - b.have));
+}
+
+/** Can the labs work out where one of these is? One at a time: which first is the choice. */
+export function canTrace(state, artifact) {
+  const band = groundFor(artifact);
+  const cost = BAL.research.traceCost[band?.rewardTier];
+  if (!cost) return { ok: false, reason: 'Nobody knows where to start looking.' };
+  const { lead } = state.expeditions;
+  if (lead === artifact) return { ok: false, cost, band, reason: `Traced. The next trip to the ${ground(band)} brings it back.` };
+  // One that turned up some other way no longer holds the next one back.
+  if (lead && partsWanted(state).some((p) => p.artifact === lead)) return { ok: false, cost, band, reason: 'The labs have already traced one part. Fetch that first.' };
+  if (state.research.points < cost) return { ok: false, cost, band, reason: `Needs ${cost - Math.floor(state.research.points)} more points.` };
+  return { ok: true, cost, band };
+}
+
+export const trace = (state, artifact) => (canTrace(state, artifact).ok
+  ? [{ type: 'RESEARCH_TRACE', artifact, cost: canTrace(state, artifact).cost }] : []);
+
+/** "mid waste", "Scar": the name of a trip inside a sentence. */
+export const ground = (band) => (band.name.startsWith('The ') ? band.name.slice(4) : band.name.toLowerCase());
 
 // ------------------------------------------------------------------ cycle ---
 

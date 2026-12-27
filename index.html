@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="./src/ui/rivals.css">
 <link rel="stylesheet" href="./src/ui/incidents.css">
 <link rel="stylesheet" href="./src/ui/people.css">
+<link rel="stylesheet" href="./src/ui/hands.css">
 <title>Deepwater — Silo 12</title>
 </head>
 <body>
@@ -80,10 +81,9 @@
     <!-- Everything a thumb needs while watching, off the picture itself. -->
     <div id="dock" class="dock">
       <button id="crew-readout" class="crew-readout" type="button" hidden></button>
-      <div class="zoom-pad">
-        <button id="zoom-out" class="zoom-btn" type="button" aria-label="Zoom out">−</button>
-        <button id="zoom-in" class="zoom-btn" type="button" aria-label="Zoom in">+</button>
-      </div>
+      <button id="btn-view" class="view-btn" type="button" aria-label="See the whole silo">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15.5 15.5 21 21M7 10h6"/><path class="in" d="M10 7v6"/></svg>
+      </button>
       <div id="btn-speed" class="speed-pad" role="group" aria-label="Game speed">
         <button class="speed-btn pause" type="button" data-speed="0" aria-label="Pause"><i></i></button>
         <button class="speed-btn" type="button" data-speed="1" aria-label="Normal speed">1×</button>

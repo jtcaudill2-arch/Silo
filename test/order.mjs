@@ -25,7 +25,11 @@ import {
 } from '../src/sim/order.js';
 import { POLICY_LIST, policyEffects } from '../src/data/policies.js';
 import { fullName } from '../src/sim/population.js';
-import { canRepair, repair } from '../src/sim/build.js';
+import { canLock, canRepair, canRestore, lock, repair } from '../src/sim/build.js';
+import { manifestFor } from '../src/data/sections.js';
+import { canFeast, feast, hideouts } from '../src/sim/order.js';
+import { carryOut, directives } from '../src/sim/directives.js';
+import { unlocked } from '../src/sim/unlocks.js';
 import { BAL } from '../src/config/balance.js';
 
 const failures = [];
@@ -207,6 +211,74 @@ function silo(seed = SEED, scenario = 'sufficient') {
     else console.log(`      ${aftermath.text}`);
 
     if (s.citizenIds.length >= popBefore) fail('the uprising cost the silo nothing');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Order falling is said out loud, and there is something to do about it
+// ---------------------------------------------------------------------------
+{
+  const store = new Store(createNewGame({ seed: 77, now: 1_700_000_000_000 }));
+  store.silent = true;
+  const game = new Game(store);
+  const s = store.state;
+  store.dispatchAll(autoAssign(s));
+  game.runCycles(8);
+  if (unlocked(s, 'policy') || directives(s).some((d) => /^unrest/.test(d.id))) fail('a calm silo is told it is angry');
+
+  s.order.value = 20;
+  game.checkRunway();
+  game.checkRunway();
+  const said = s.log.filter((l) => l.kind === 'alert' && /Order is down to 20/.test(l.text)).length;
+  if (said !== 1) fail(`Order falling to 20 was logged ${said} times, not once`);
+  if (!unlocked(s, 'policy')) fail('the Order page is still shut with an uprising on the way');
+  const top = directives(s)[0];
+  if (top.id !== 'unrest') fail(`with an uprising on the way the first order is "${top.text}"`);
+  const food = s.resources.food;
+  store.dispatchAll(carryOut(s, top));
+  if (s.order.value !== 20 + BAL.order.feast.order || s.resources.food !== food - top.cost.food) fail(`a feast took Order to ${s.order.value} and food from ${food} to ${s.resources.food}`);
+  else ok(`a feast takes Order from 20 to ${s.order.value} for ${top.cost.food} food`);
+  if (canFeast(s).ok || feast(s).length) fail('there can be a second feast the same night');
+  const next = directives(s).find((d) => /^unrest/.test(d.id));
+  if (!next || next.id === 'unrest') fail('after the feast an angry silo has no other answer');
+
+  s.order.value = 60;
+  game.checkRunway();
+  if (!unlocked(s, 'policy')) fail('the Order page shut again when people calmed down');
+  s.clock.day += BAL.order.feast.everyDays;
+  s.order.value = 20;
+  s.resources.food = canFeast(s).cost.food + 1;
+  if (directives(s).some((d) => d.id === 'unrest')) fail('the orders would spend the last of the food on a feast');
+  else ok('and never with the last of the food');
+}
+
+// ---------------------------------------------------------------------------
+// 3c. A locked room hides nobody, costs something, and can still be restored
+// ---------------------------------------------------------------------------
+{
+  const store = new Store(createNewGame({ seed: 77, now: 1_700_000_000_000 }));
+  store.silent = true;
+  const s = store.state;
+  for (let n = 4; n <= 7; n++) store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: n, outcome: {}, manifest: manifestFor(n) });
+  const dens = hideouts(s);
+  const ids = dens.map((r) => r.id);
+  s.resources.scrap = 0;
+  if (canLock(s, ids).ok || lock(s, ids).length) fail('rooms are locked for nothing');
+  s.resources.scrap = 5000;
+  const { cost } = canLock(s, ids);
+  const before = Object.keys(s.silo.rooms).length;
+  store.dispatchAll(lock(s, ids));
+  if (hideouts(s).length) fail(`${hideouts(s).length} locked rooms still hide somebody`);
+  if (s.resources.scrap !== 5000 - cost.scrap) fail(`locking took ${5000 - s.resources.scrap} scrap, not ${cost.scrap}`);
+  if (Object.keys(s.silo.rooms).length !== before) fail('locking a room took it away');
+  if (canLock(s, ids).ok) fail('a locked room can be locked again');
+  s.resources.parts = 500;
+  const back = ids.find((id) => canRestore(s, id).ok);
+  if (!back) fail('no locked room can be restored');
+  else {
+    store.dispatchAll(repair(s, back));
+    if (s.silo.rooms[back]?.locked) fail('a restored room is still locked');
+    else ok(`${ids.length} dark rooms locked for ${cost.scrap} scrap, and one of them restored`);
   }
 }
 

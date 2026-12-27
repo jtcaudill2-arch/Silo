@@ -321,7 +321,7 @@ export const ROOMS = {
     buildCost: { scrap: 170, parts: 10 },
     provides: { militaryHousing: 12 },
     tierGate: 'lowers',
-    desc: 'Housing for a standing army. A standing army eats.',
+    desc: 'Bunks and a drill roster. It sends trained people to the door beside your squads.',
   }),
 
   training_yard: R({
@@ -358,7 +358,7 @@ export const ROOMS = {
     staff: { skill: 'admin', slotsPerLevel: [1, 2, 2, 3, 3] },
     buildCost: { scrap: 140, parts: 10 },
     provides: { cells: 6 },
-    desc: 'Six cells. You will fill them faster than you expect.',
+    desc: 'Six cells and a heavy door. Whoever breaks in has to get past it.',
   }),
 
   laboratory: R({

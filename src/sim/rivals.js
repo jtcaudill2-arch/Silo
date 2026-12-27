@@ -12,17 +12,21 @@ import { streamFor } from '../core/rng.js';
 import { PLAYER_SILO_ID } from '../data/silos.js';
 import { RAIDERS } from '../data/encounters.js';
 import { raise } from './decisions.js';
-import { raiderBandFor, forecast as raidForecast } from './raid.js';
+import { forecast as raidForecast } from './raid.js';
 import { dial } from './difficulty.js';
 import { league, playerPower } from './world.js';
 import { hasTreaty } from './diplomacy.js';
-import { formSquad, squadMembers, unassignedGear } from './military.js';
+import { enlist, formSquad, squadMembers, unassignedGear, volunteers } from './military.js';
 
 const V = BAL.rivals;
 
 const of = (state) => state.rivals || {};
 const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 const pact = (silo) => ['nap', 'defense', 'alliance'].some((k) => hasTreaty(silo, k, PLAYER_SILO_ID));
+const ANVIL = 5;
+/** She has been paid to stay at home, and nobody has gone to war since. */
+const quiet = (state, silo, day = state.clock.day) =>
+  silo.id === ANVIL && day < (of(state).quietUntil ?? 0) && !hasTreaty(silo, 'war', PLAYER_SILO_ID);
 
 // ------------------------------------------------------------- who comes ---
 
@@ -33,6 +37,18 @@ export function inReach(silo, day) {
   return distance(silo) <= V.reach + day * V.reachPerDay;
 }
 
+/** Could this silo send anybody at all: standing, its own master, and not sworn or paid to leave you alone. */
+export function mayCome(state, silo, day = state.clock.day) {
+  return !!silo && silo.status !== 'collapsed' && silo.status !== 'unknown' && silo.contact !== 'satellite' &&
+    !pact(silo) && !quiet(state, silo, day);
+}
+
+/** Silos sworn to come when you are attacked, and still able to. */
+export function allies(state) {
+  return Object.values(state.world.silos).filter((s) => s.status !== 'collapsed' && s.contact !== 'satellite' &&
+    ['defense', 'alliance'].some((k) => hasTreaty(s, k, PLAYER_SILO_ID)));
+}
+
 /**
  * Every silo that might attack you, and how badly each wants to. Aggression is
  * the rate, not the gate: a peaceful silo you have wronged comes too.
@@ -40,8 +56,7 @@ export function inReach(silo, day) {
 export function enemies(state, day = state.clock.day) {
   const out = [];
   for (const silo of Object.values(state.world.silos)) {
-    if (silo.status === 'collapsed' || silo.status === 'unknown') continue;
-    if (silo.contact === 'satellite' || pact(silo) || !inReach(silo, day)) continue;
+    if (!mayCome(state, silo, day) || !inReach(silo, day)) continue;
     const aggression = silo.disposition?.aggression || 0;
     const war = hasTreaty(silo, 'war', PLAYER_SILO_ID);
     const grudge = silo.reputation < V.grudgeReputation;
@@ -58,19 +73,26 @@ export function enemies(state, day = state.clock.day) {
   return out;
 }
 
+/** How well armed a silo is, around 1. */
+const armsOf = (silo) => V.force.military[0] + V.force.military[1] * ((silo?.power?.military ?? 40) / 100);
+
 /**
  * What a silo can send, as points of force. It follows the day, their arms,
  * what you have worth taking, and the difficulty.
  */
 export function forceOf(state, silo, { day = state.clock.day, wealth = true } = {}) {
   const F = V.force;
-  const theirs = F.military[0] + F.military[1] * ((silo?.power?.military ?? 40) / 100);
+  const theirs = armsOf(silo);
   const size = Math.max(F.smallest, Math.min(1, state.citizenIds.length / F.people) ** F.bySize);
   const yours = wealth ? size * (F.wealth[0] + F.wealth[1] * (playerPower(state).economy / 100)) : 1;
-  return Math.min(F.max, (F.base + F.perDay * day) * theirs * yours * (of(state).nerve ?? 1) * dial(state, 'raid'));
+  return Math.min(F.max, (F.base + F.perDay * day) * theirs * yours * dial(state, 'raid'));
 }
 
-/** That force as people: which of the raider bands, and how many of them. */
+/**
+ * That force as people: which of the raider bands, and how many of them. Past
+ * `maxCount` they come better armed instead: `arms` is how much stronger each
+ * of them is than the usual one.
+ */
 export function partyOf(force) {
   let band = 0;
   while (band < V.bandForce.length && force > V.bandForce[band]) band++;
@@ -78,21 +100,36 @@ export function partyOf(force) {
   // The strength raid.raiderBandFor reads back as this same band.
   const B = BAL.raid.bandByStrength;
   const strength = ((B[band - 1] ?? 0) + (B[band] ?? 1)) / 2;
-  return { band, count, strength };
+  const arms = Math.round((force / (RAIDERS[band].power * count)) * 100) / 100;
+  return { band, count, strength, ...(arms > 1.05 && count === V.maxCount ? { arms } : {}) };
 }
 
+/** A party as points of force again. */
+export const powerOf = (party) => RAIDERS[party.band ?? 0].power * party.count * (party.arms ?? 1);
+
 /**
- * They have had a look at the door. A silo that would be beaten easily brings
- * more, though never as many more as it would take: a stronger door is always
- * worth having, it just does not end the war.
+ * What a silo sends at your door. They have had a look at it, and they plan for
+ * the most people you could put on it: braced, volunteers and all. A silo that
+ * would be beaten easily brings more, though never as many more as it would
+ * take: a stronger door is always worth having, it just does not end the war.
+ * Allies are not counted, because nobody sees them until they come.
  */
-export function sizedUp(state, force, day = state.clock.day) {
+export function raidForce(state, silo, day = state.clock.day) {
   const S = V.scouted;
-  const { ratio, defenders } = raidForecast(state, partyOf(force));
-  if (!defenders || !(ratio > 0)) return force;
-  const wanted = Math.max(S.ratio, S.early * Math.pow(S.falls, day)) / dial(state, 'raid');
-  return ratio <= wanted ? force : Math.min(V.force.max, force * Math.pow(ratio / wanted, S.answer));
+  const force = forceOf(state, silo, { day });
+  const party = partyOf(force);
+  const { ratio, defenders } = raidForecast(madeReady(state, { ...party, unseen: true }), party);
+  const wanted = Math.max(S.ratio, S.early * Math.pow(S.falls, day)) / (armsOf(silo) * Math.pow(dial(state, 'raid'), S.dial));
+  const sized = !defenders || ratio <= wanted ? force : force * Math.pow(ratio / wanted, S.answer);
+  return Math.min(V.force.max, sized * (of(state).nerve ?? 1));
 }
+
+/** The state as it would be with the door braced and the volunteers out, for this attack or the one on its way. */
+export const madeReady = (state, attack = of(state).attack) =>
+  ({ ...state, rivals: { ...of(state), attack: { ...attack, ready: true } } });
+
+/** The party this silo would send at you if it came now. */
+export const couldSend = (state, silo) => partyOf(raidForce(state, silo));
 
 // -------------------------------------------------------------- the attack ---
 
@@ -118,16 +155,25 @@ export function announce(state, silo, party, day) {
     { type: 'RIVALS_PATCH', patch: { attack } }, // ui/rivalsView.js counts it down
     { type: 'WORLD_PATCH', patches: [{ id: silo.id, known: true }] },
     { type: 'LOG', entry: { kind: 'alert', text: `${text}.` } },
-    ...raise(state, 'raid_warning', { siloId: silo.id, count: party.count, strength: party.strength, day },
-      { days: Math.max(1, days - 1) }),
+    ...ask(state, attack),
   ];
 }
 
-/** What going away costs them, in scrap and food. It rises every time. */
+/** What to do about it: open until they are at the door. */
+const ask = (state, attack) => raise(state, 'raid_warning', { siloId: attack.siloId, count: attack.count },
+  { days: Math.max(1, attack.day - state.clock.day) });
+
+/**
+ * What going away costs you, in scrap and food. It rises every time, and it
+ * starts at no more than they would have carried off.
+ */
 export function priceOf(state, attack) {
-  const force = RAIDERS[attack.band ?? 0].power * attack.count;
-  const total = force * V.payPerForce * Math.pow(V.paidAgain, of(state).paid || 0);
-  return Object.fromEntries(Object.entries(V.paySplit).map(([k, share]) => [k, Math.max(5, Math.round((total * share) / 5) * 5)]));
+  const total = powerOf(attack) * V.payPerForce;
+  const again = Math.pow(V.paidAgain, of(state).paid || 0);
+  return Object.fromEntries(Object.entries(V.paySplit).map(([k, share]) => {
+    const n = Math.min(total * share, (state.resources[k] || 0) * V.payMost) * again;
+    return [k, Math.max(5, Math.round(n / 5) * 5)];
+  }));
 }
 
 /** When the next one is due. */
@@ -145,23 +191,18 @@ function nextRaid(state, { factor = 1, siloId, nerve = of(state).nerve ?? 1 } = 
 export function afterRaid(state, siloId, win, dead = 0) {
   const R = of(state);
   const silo = state.world.silos[siloId];
-  // A scripted party at the door is not the one that was announced.
-  const announced = !!state.world.pendingRaid?.count || !R.attack;
   const N = V.nerve;
   const was = R.nerve ?? 1;
   const nerve = Math.max(N.min, Math.min(N.max,
-    win && !dead ? was + N.afterLoss : was * (win ? N.afterCostly : N.afterWin)));
-  const actions = [];
-  if (announced) actions.push({
+    win ? was + (dead ? N.afterCostly : N.afterLoss) : was * N.afterWin));
+  const actions = [{
     type: 'RIVALS_PATCH',
     patch: {
-      attack: null,
-      count: (R.count || 0) + 1,
+      ...over(state, { siloId, nerve, factor: !win ? V.gapAfterLoss : dead ? V.gapAfterCostly : 1 }),
       paid: win ? Math.max(0, (R.paid || 0) - 1) : R.paid || 0,
       nerve,
-      nextRaidDay: nextRaid(state, { siloId, nerve, factor: !win ? V.gapAfterLoss : dead ? V.gapAfterCostly : 1 }),
     },
-  });
+  }];
   if (silo) {
     const patch = { lastClash: state.clock.day, heat: (silo.heat || 0) * 0.5 };
     if (win) patch.power = { ...silo.power, military: Math.max(0, silo.power.military - V.lossOnRepelled) };
@@ -170,18 +211,29 @@ export function afterRaid(state, siloId, win, dead = 0) {
   return actions;
 }
 
-/** Called off: paid, or beaten before they got here. */
+/**
+ * An attack is finished with. One that a story sent changes nothing about the
+ * attacks the other silos had planned: whoever it held up is next.
+ */
+function over(state, next) {
+  const R = of(state);
+  if (R.attack?.story) return { attack: R.waiting ? { ...R.waiting, ask: !R.waiting.ready } : null, waiting: null };
+  return { attack: null, count: (R.count || 0) + 1, nextRaidDay: nextRaid(state, next) };
+}
+
+/** Called off: paid, beaten before they got here, or bound by a promise since. */
 export function callOff(state, { paid = false } = {}) {
   const R = of(state);
-  return [{
-    type: 'RIVALS_PATCH',
-    patch: {
-      attack: null,
-      count: (R.count || 0) + 1,
-      paid: (R.paid || 0) + (paid ? 1 : 0),
-      nextRaidDay: nextRaid(state, { siloId: R.attack?.siloId, factor: paid ? V.gapAfterPaying : 1 }),
+  return [
+    ...(state.world.pendingRaid ? [{ type: 'RAID_RESOLVED' }] : []),
+    {
+      type: 'RIVALS_PATCH',
+      patch: {
+        ...over(state, { siloId: R.attack?.siloId, factor: paid ? V.gapAfterPaying : 1 }),
+        paid: (R.paid || 0) + (paid ? 1 : 0),
+      },
     },
-  }];
+  ];
 }
 
 // --------------------------------------------------------------- the watch ---
@@ -194,18 +246,12 @@ export function raiseWatch(state) {
   const make = formSquad(state);
   if (!make.length) return [];
   const squadId = String(state.military.nextSquadId);
-  const worth = (c) => (c.skills.combat || 0) + (c.stats.str + c.stats.agi) * 4 + c.health * 0.3 - (c.job ? 25 : 0);
-  const people = state.citizenIds
-    .map((id) => state.citizens[id])
-    .filter((c) => c && c.status !== 'dead' && c.status !== 'expedition' && c.squadId == null &&
-      c.age >= BAL.citizens.workingAgeMin && c.age <= V.volunteerAge[1] && c.health > 40)
-    .sort((a, b) => worth(b) - worth(a) || a.id - b.id)
-    .slice(0, BAL.military.squadMin);
+  const people = volunteers(state, BAL.military.squadMin);
   if (people.length < BAL.military.squadMin) return [];
   const rack = { weapon: unassignedGear(state, 'weapon'), armor: unassignedGear(state, 'armor') };
   return [
     ...make,
-    ...people.map((c) => ({ type: 'SQUAD_MEMBER', squadId, citizenId: c.id })),
+    ...enlist(squadId, people),
     ...people.flatMap((c, i) => Object.entries(rack)
       .filter(([, pool]) => pool[i])
       .map(([slot, pool]) => ({ type: 'GEAR_ASSIGN', gearId: pool[i].id, citizenId: c.id, slot }))),
@@ -220,36 +266,24 @@ function planAttack(state) {
   const day = state.clock.day;
   const actions = [];
   const attack = R.attack;
+  const door = state.world.pendingRaid;
 
+  if (door && !door.count) return atTheDoor(state, door);
   if (attack) {
-    const silo = state.world.silos[attack.siloId];
-    const waiting = state.world.pendingRaid;
-    if (!silo || silo.status === 'collapsed' || silo.contact === 'satellite') {
+    // `siloId` 0 is nobody in particular, and nobody in particular turns back.
+    if (attack.siloId && !mayCome(state, state.world.silos[attack.siloId])) {
       return [...callOff(state), { type: 'LOG', entry: { kind: 'plain', text: 'The party that was coming for you has turned back.' } }];
     }
-    if (waiting) return waiting.count ? [] : [{ type: 'RIVALS_PATCH', patch: { attack: { ...attack, day: attack.day + 2 } } }];
+    if (door) return [];
+    if (attack.ask) {
+      const { ask: _, ...kept } = attack;
+      actions.push({ type: 'RIVALS_PATCH', patch: { attack: kept } }, ...ask(state, attack));
+    }
     // On the road a day out: from here it is a raid.
     if (day >= attack.day - BAL.raid.graceDays) {
-      actions.push({ type: 'PENDING_RAID', siloId: attack.siloId, strength: attack.strength, count: attack.count });
+      actions.push({ type: 'PENDING_RAID', siloId: attack.siloId, strength: attack.strength, count: attack.count, arms: attack.arms });
     }
     return actions;
-  }
-  const door = state.world.pendingRaid;
-  if (door) {
-    // A story event put them at the door directly. They get the same countdown.
-    if (door.count) return [];
-    const band = raiderBandFor(door.strength);
-    const count = Math.max(2, Math.round(((band.count[0] + band.count[1]) / 2) * BAL.raid.sizeScale));
-    return [
-      { type: 'PENDING_RAID', siloId: door.siloId, strength: door.strength, count },
-      {
-        type: 'RIVALS_PATCH',
-        patch: { attack: {
-          siloId: door.siloId, day: day + BAL.raid.graceDays, made: day, ready: true,
-          band: RAIDERS.indexOf(band), count, strength: door.strength,
-        } },
-      },
-    ];
   }
 
   const rng = streamFor(state.meta.seed, 'raid-plan', day);
@@ -266,7 +300,7 @@ function planAttack(state) {
     return actions;
   }
   const when = Math.max(due, day + 2);
-  let party = partyOf(sizedUp(state, forceOf(state, who.silo, { day: when }), when) * rng.float(0.85, 1.15));
+  let party = partyOf(raidForce(state, who.silo, when) * rng.float(0.85, 1.15));
   if (first) {
     // The first one is a scouting party: a few people come to look.
     const [lo, hi] = V.firstRaidCount;
@@ -274,6 +308,25 @@ function planAttack(state) {
     party = { ...partyOf(RAIDERS[0].power * count), count };
   }
   return [...actions, ...announce(state, who.silo, party, when)];
+}
+
+/**
+ * A story event put somebody at the door with only a strength to go by. They
+ * are sized like any other attack, get the same warning, and anybody who was
+ * already on the way lets them go first.
+ */
+function atTheDoor(state, door) {
+  const day = state.clock.day;
+  const silo = state.world.silos[door.siloId];
+  const siloId = mayCome(state, silo) ? silo.id : 0; // raiders, and nobody's in particular
+  const party = partyOf(raidForce(state, silo) * Math.min(1, door.strength * V.storySize));
+  const attack = { siloId, day: day + BAL.raid.graceDays, made: day, ready: false, story: true, ...party };
+  const next = of(state).attack;
+  return [
+    { type: 'PENDING_RAID', siloId, strength: party.strength, count: party.count, arms: party.arms },
+    { type: 'RIVALS_PATCH', patch: { attack, waiting: next ? { ...next, day: Math.max(next.day, day + 3) } : null } },
+    ...ask(state, attack),
+  ];
 }
 
 /** Wars with you: some start by themselves, and all of them burn out. */
@@ -293,7 +346,7 @@ function wars(state) {
       );
       continue;
     }
-    if (silo.contact === 'satellite' || silo.reputation > V.declareWarReputation) continue;
+    if (silo.contact === 'satellite' || silo.reputation > V.declareWarReputation || quiet(state, silo)) continue;
     if ((silo.disposition?.aggression || 0) < V.warlike || !inReach(silo, day)) continue;
     if (!streamFor(state.meta.seed, 'their-war', silo.id, day).chance(V.declareWarChance)) continue;
     actions.push(
@@ -348,12 +401,12 @@ function standings(state) {
 /** The Anvil said every twenty days, and meant it. */
 function tithe(state) {
   const day = state.clock.day;
-  const anvil = state.world.silos[5];
+  const anvil = state.world.silos[ANVIL];
   if (!state.flags.crises?.anvil_ultimatum || !anvil) return [];
   const due = of(state).titheDay;
   if (due == null) return [{ type: 'RIVALS_PATCH', patch: { titheDay: day + 3 } }];
   if (day < due || of(state).attack) return [];
-  if (anvil.status === 'collapsed' || anvil.contact === 'satellite' || pact(anvil) || hasTreaty(anvil, 'war', PLAYER_SILO_ID)) return [];
+  if (!mayCome(state, anvil) || hasTreaty(anvil, 'war', PLAYER_SILO_ID)) return [];
   const total = forceOf(state, anvil) * V.titheForce;
   const cost = Object.fromEntries(Object.entries(V.paySplit).map(([k, s]) => [k, Math.max(10, Math.round((total * s) / 10) * 10)]));
   return raise(state, 'tithe', { siloId: anvil.id, cost });

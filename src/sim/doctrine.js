@@ -71,6 +71,17 @@ export function doctrineMod(state, key) {
   return acc;
 }
 
+/**
+ * The part of a dose decontamination does not take off. Clean Room works on
+ * this, not on the fraction removed: scaling `radRemovedFraction` directly would
+ * run past 1.0 at any meaningful rate and start handing people negative dose.
+ * Removing 75% becomes removing 83%, and a hypothetical rate of 10 still only
+ * approaches removing all of it.
+ */
+export function deconLeaves(state) {
+  return (1 - BAL.expedition.decon.radRemovedFraction) / doctrineMod(state, 'deconRate');
+}
+
 /** Boolean effects — `succession` is a switch, not a multiplier. */
 export function doctrineFlag(state, key) {
   const taken = state?.doctrine?.taken;

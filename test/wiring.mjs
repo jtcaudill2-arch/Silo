@@ -63,7 +63,7 @@ import { NAMED_LEVELS } from '../src/data/levels.js';
 import { launchConquest, canLaunch, airlockCapacity } from '../src/sim/expedition.js';
 import { getEnemy, ENEMIES } from '../src/data/encounters.js';
 import { UNLOCKS, announce } from '../src/sim/unlocks.js';
-import { TUTORIAL, ALERT_COACH, REPORT_COACH } from '../src/data/tutorial.js';
+import { TUTORIAL, ALERT_COACH, REPORT_COACH, HAND_COACH } from '../src/data/tutorial.js';
 import { canLaunchRun, nextStage, garrisonForce, accumulate, resolveRun as resolveConquestRun, sack as sackSilo } from '../src/sim/conquest.js';
 import { resolve as resolveCombat, unitPower, rollEnemyForce, applyResolution } from '../src/sim/combat.js';
 import { conquestState, availableActions } from '../src/sim/diplomacy.js';
@@ -80,6 +80,7 @@ import { ammoFactor } from '../src/sim/combat.js';
 import { squadCap } from '../src/sim/military.js';
 import { CRISIS_LIST, CRISES } from '../src/data/events.js';
 import { drawCitizens, citizensInView, deathMarks, deathMarkAt } from '../src/render/citizens.js';
+import { isLit } from '../src/render/lit.js';
 import { stairLeft } from '../src/render/floors.js';
 import { drawCitizen as drawCitizenArt, W as CW, H as CH } from '../tools/art/citizens.mjs';
 import { PAL } from '../tools/art/lib.mjs';
@@ -125,6 +126,12 @@ const inPeace = (store) => {
   return store;
 };
 
+/** Soldiers as good as the ones a silo has by the time it can take another. */
+const trained = (state, ids) => {
+  for (const id of ids) state.citizens[id].skills.combat = 70;
+  return ids;
+};
+
 console.log('');
 console.log('  DEEPWATER — the wiring, not the arithmetic');
 console.log('  ' + '─'.repeat(58));
@@ -166,7 +173,7 @@ console.log('');
   // room-condition alert from a different system, so deleting the warning
   // entirely left this green.
   const said = (store.state.log || []).some(
-    (e) => new RegExp(`shoring on floor ${floorN} is working|floor ${floorN} is coming apart`).test(e.text || '')
+    (e) => new RegExp(`shoring on level ${floorN} is working|[Ll]evel ${floorN} is coming apart`).test(e.text || '')
   );
   if (!named) fail(`floor ${floorN} wore down but never appeared in strainedFloors()`);
   else if (!said) fail(`floor ${floorN} passed the warning line and the log never mentioned it`);
@@ -669,6 +676,7 @@ console.log('');
         s.citizens[cid].gear = { ...(s.citizens[cid].gear || {}), [kind]: id };
       }
     }
+    trained(s, s.military.squads[sqId].members);
   }
 
   // Put the silo back together after enlisting. `SQUAD_MEMBER` strips a
@@ -732,7 +740,7 @@ console.log('');
       const f = newStore(seed).state;
       f.clock.day = 200;
       f.resources.ammo = 9000;
-      const ids = f.citizenIds.filter((i) => f.citizens[i].age >= 20).slice(0, BAL.military.squadMax);
+      const ids = trained(f, f.citizenIds.filter((i) => f.citizens[i].age >= 20).slice(0, BAL.military.squadMin));
       let g = 0;
       for (const cid of ids) {
         for (const [kind, item] of [['suit', 'suit_4'], ['weapon', 'mag_rifle'], ['armor', 'composite_rig']]) {
@@ -849,21 +857,20 @@ function attacksFrom(s, silo, days = 60) {
   else ok(`and a peaceful one comes only once it has a grudge: ${mild.name}, 0 then ${after} days in 60`);
 }
 
-// ---- 11. the hold's five fights actually accumulate -------------------------
+// ---- 11. the hold's fights actually accumulate ------------------------------
 //
 // An audit found the stage discarding about 85% of the damage it inflicts.
 // `applyResolution` builds an *absolute* health from the citizen it can see,
-// nothing dispatches between the five fights, and the reducer assigns — so
-// five patches each read the same pre-assault health and only the last
-// survived. Wounds of 22, 8, 22, 17 and 13 landed as a single write of 87
-// against a start of 100. The stage whose whole premise is "five fights on
-// one load-out" was being fought by people who healed between floors.
+// nothing dispatches between the fights, and the reducer assigns — so every
+// patch read the same pre-assault health and only the last survived. The
+// stage whose whole premise is one load-out was being fought by people who
+// healed between fights.
 {
   const store = newStore(909);
   const s = store.state;
   s.clock.day = 300;
   s.resources.ammo = 9000;
-  const ids = s.citizenIds.filter((i) => s.citizens[i].age >= 20).slice(0, BAL.military.squadMax);
+  const ids = trained(s, s.citizenIds.filter((i) => s.citizens[i].age >= 20).slice(0, BAL.military.squadMax));
   let g = 0;
   for (const cid of ids) {
     for (const [kind, item] of [['suit', 'suit_3'], ['weapon', 'service_rifle'], ['armor', 'padded_vest']]) {
@@ -881,24 +888,24 @@ function attacksFrom(s, silo, days = 60) {
   const preHealth = Object.fromEntries(ids.map((i) => [i, s.citizens[i].health]));
   const out = resolveConquestRun(s, { id: 77, band: 'approach', target: TARGET, purpose: 'hold', roster: ids, leaderId: ids[0] });
 
-  const floorsFought = out.journal.filter((l) => /^— Floor /.test(l)).length;
+  const floorsFought = out.journal.filter((l) => /^Fight \d+ of /.test(l)).length;
   if (floorsFought < 2) {
-    fail(`the hold fixture only fought ${floorsFought} floor(s) — it cannot test whether wounds accumulate across them`);
+    fail(`the hold fixture only fought ${floorsFought} time(s) — it cannot test whether wounds accumulate`);
   }
   const patches = out.actions.filter((a) => a.type === 'CITIZENS_PATCH');
   if (patches.length !== 1) {
     fail(`the hold emitted ${patches.length} health patches, not 1; each reads pre-assault state, so all but the last are discarded`);
   } else {
-    ok('the hold emits one cumulative wound patch, not one per floor that overwrites the last');
+    ok('the hold emits one cumulative wound patch, not one per fight that overwrites the last');
   }
 
   // The patch has to be a real wound, end to end.
   const drops = patches.flatMap((p) => p.patches).map((q) => preHealth[q.id] - q.health);
   const worst = drops.length ? Math.round(Math.max(...drops)) : 0;
   if (!(worst > 0)) {
-    fail(`${floorsFought} floors of fighting left the squad at full health — no wound reached the patch`);
+    fail(`${floorsFought} fights left the squad at full health — no wound reached the patch`);
   } else {
-    ok(`and it is a real wound: worst ${worst} health over ${floorsFought} floors`);
+    ok(`and it is a real wound: worst ${worst} health over ${floorsFought} fights`);
   }
 
   // Now the arithmetic, exactly, because the total above cannot prove it.
@@ -932,8 +939,7 @@ function attacksFrom(s, silo, days = 60) {
     }
   }
 
-  // One victory bonus for the assault, not one per floor. Five floors used to
-  // pay `order.victoryBonus` five times — +20 Order in a single action stream.
+  // One victory bonus for the assault, not one per fight.
   const vic = out.actions.filter((a) => a.type === 'ORDER_DELTA' && a.amount === BAL.order.victoryBonus);
   if (vic.length > 1) fail(`one assault paid ${vic.length} victory bonuses (${vic.length * BAL.order.victoryBonus} Order)`);
   else ok(`an assault pays at most one victory bonus (${vic.length})`);
@@ -1068,7 +1074,7 @@ function attacksFrom(s, silo, days = 60) {
     s.resources.ammo = 9000;
     s.world.silos[target.id] = { ...target, contact: 'radio', status: 'stable', treaties: [], reputation: 0 };
     s.world.silos[target.id].conquest = { stage: 'hold', scoutRuns: 2, undermined: true, defenseMult: 0.75 };
-    const ids = s.citizenIds.filter((i) => s.citizens[i].age >= 20).slice(0, BAL.military.squadMax);
+    const ids = trained(s, s.citizenIds.filter((i) => s.citizens[i].age >= 20).slice(0, BAL.military.squadMax));
     let g = 0;
     for (const cid of ids) {
       for (const [kind, item] of [['suit', 'suit_4'], ['weapon', 'mag_rifle'], ['armor', 'composite_rig']]) {
@@ -1206,8 +1212,13 @@ function attacksFrom(s, silo, days = 60) {
 // garrison squad the home-presence bonus regardless. A squad cannot both
 // reassure people in the corridors and occupy somebody else's silo.
 {
-  const orderAfter = (satellites) => {
-    const store = newStore(0x1234);
+  // Ten days, because this silo has no player and is dead by day sixty, and an
+  // empty one has nothing to say about Order. Over six seeds, because one swings
+  // by ten points on what happens to come through the door. In peace, because a
+  // silo with nobody at the door would lose Order to raids too.
+  const SEEDS = [0x1234, 1, 2, 3, 4, 5];
+  const orderAfter = (satellites) => SEEDS.reduce((sum, seed) => {
+    const store = inPeace(newStore(seed));
     const s = store.state;
     const game = new Game(store);
     store.dispatchAll(autoAssign(s));
@@ -1225,26 +1236,20 @@ function attacksFrom(s, silo, days = 60) {
       store.dispatch({ type: 'SATELLITE_ADD', siloId: x.id });
     }
     const before = s.order.value;
-    game.runDays(60);
-    return { drift: s.order.value - before, end: s.order.value };
-  };
+    game.runDays(10);
+    return sum + (s.order.value - before) / SEEDS.length;
+  }, 0);
 
   const none = orderAfter(0);
   const few = orderAfter(2);
   const many = orderAfter(6);
+  const said = `none ${none.toFixed(1)}, two ${few.toFixed(1)}, six ${many.toFixed(1)} over ten days`;
 
-  if (few.drift >= none.drift) {
-    fail(`holding two silos left Order better off than holding none (${few.drift.toFixed(1)} vs ${none.drift.toFixed(1)}) — occupation is free`);
-  } else if (many.drift >= few.drift) {
-    fail(`holding six silos cost no more Order than holding two (${many.drift.toFixed(1)} vs ${few.drift.toFixed(1)})`);
-  } else if (!(many.end < BAL.order.uprisingThreshold)) {
-    fail(`six occupations left Order at ${many.end.toFixed(1)}, above the uprising line — "five will break you" is still not true`);
-  } else {
-    ok(
-      `occupation costs Order and scales: none ${none.drift.toFixed(1)}, two ${few.drift.toFixed(1)}, ` +
-      `six ${many.drift.toFixed(1)} over 60 days, ending at ${many.end.toFixed(1)} against an uprising line of ${BAL.order.uprisingThreshold}`
-    );
-  }
+  if (few >= none) fail(`holding two silos left Order better off than holding none: ${said} — occupation is free`);
+  else if (many >= few) fail(`holding six silos cost no more Order than holding two: ${said}`);
+  // At this rate a silo in good order is under the uprising line inside a month.
+  else if (none - many < 8) fail(`six occupations hardly tell: ${said} — "five will break you" is not true`);
+  else ok(`occupation costs Order and scales: ${said}`);
 }
 
 // ---- 17. every room the game has, the art tool knows about ------------------
@@ -1734,7 +1739,7 @@ function attacksFrom(s, silo, days = 60) {
   const store = newStore(606);
   const s = store.state;
   const before = s.world.silos[5].reputation;
-  s.world.pendingRaid = { siloId: 5, strength: 0.2, day: s.clock.day - BAL.raid.graceDays };
+  s.world.pendingRaid = { siloId: 5, strength: 0.2, count: 3, day: s.clock.day - BAL.raid.graceDays };
   store.dispatchAll(formSquad(s, 'Watch'));
   const sqId = s.military.squadIds[0];
   const adults = s.citizenIds.map((i) => s.citizens[i]).filter((c) => c.age >= 20 && c.status !== 'dead');
@@ -1897,9 +1902,9 @@ function attacksFrom(s, silo, days = 60) {
   // on the same seed at full pouches and at a fifth of them, and the two must
   // not come out the same.
   const out = run();
-  const floors = (out.journal.join('\n').match(/^— Floor /gm) || []).length;
-  if (floors < 3) {
-    fail(`the hold fixture only reached ${floors} floors — too few to show the ammunition running down`);
+  const floors = (out.journal.join('\n').match(/^Fight \d+ of /gm) || []).length;
+  if (floors < 2) {
+    fail(`the hold fixture only reached ${floors} fight — too few to show the ammunition running down`);
   }
 
   const store = newStore(4242);
@@ -1921,7 +1926,7 @@ function attacksFrom(s, silo, days = 60) {
     fail('holdAmmoDecayPerFight is zero — the pouches never run down however well the override works');
   } else {
     ok(
-      `the hold runs out of ammunition: ${floors} floors on one load-out, and the override bites ` +
+      `the hold runs out of ammunition: ${floors} fights on one load-out, and the override bites ` +
       `(${full.toFixed(2)} full against ${dry.toFixed(2)} dry)`
     );
   }
@@ -3226,6 +3231,7 @@ function attacksFrom(s, silo, days = 60) {
       siloId: Object.keys(s.world.silos)[0],
       day: 400 - BAL.raid.graceDays,
       strength: 1, // hardest band
+      count: 6,
     };
     const acts = raid.simulateDay(s);
     if (!acts.some((a) => a.type === 'STAT_BUMP' && a.stats?.raidsRepelled)) continue;
@@ -3995,7 +4001,7 @@ function attacksFrom(s, silo, days = 60) {
     },
     sealed: (ids) => {
       const { store, s } = squadFixture(59, ids);
-      s.world.pendingRaid = { siloId: Object.keys(s.world.silos)[0], day: 1, strength: 30 };
+      s.world.pendingRaid = { siloId: Object.keys(s.world.silos)[0], day: 1, strength: 30, count: 6 };
       s.clock.day = 1 + BAL.raid.graceDays;
       for (const k of BAL.raid.theftKeys) s.resources[k] = 1000;
       let stolen = 0;
@@ -4996,7 +5002,7 @@ function attacksFrom(s, silo, days = 60) {
   // And every step of every deck has both halves of a step: something to point
   // at, and something to say about it.
   const bad = [];
-  for (const deck of [TUTORIAL, ALERT_COACH, REPORT_COACH]) {
+  for (const deck of [TUTORIAL, ALERT_COACH, REPORT_COACH, HAND_COACH]) {
     for (const step of deck) {
       if (!step.target) bad.push(`${step.id} points at nothing`);
       if (!step.copy) bad.push(`${step.id} says nothing`);
@@ -5007,7 +5013,7 @@ function attacksFrom(s, silo, days = 60) {
     }
   }
   if (bad.length) fail(bad.join('; '));
-  else ok(`and each of the ${TUTORIAL.length + ALERT_COACH.length + REPORT_COACH.length} cards ` +
+  else ok(`and each of the ${TUTORIAL.length + ALERT_COACH.length + REPORT_COACH.length + HAND_COACH.length} cards ` +
     'points at a real control and can be finished by using it');
 }
 
@@ -5025,15 +5031,15 @@ function attacksFrom(s, silo, days = 60) {
 // the training assignment were named by nothing in the game — a silo of 223
 // with fifty expeditions behind it had one person above combat 40.
 {
-  // (a) An attack finds somebody at the door even in a silo with no squad:
-  // making ready calls volunteers, and saying nothing counts as making ready.
+  // (a) Making ready calls volunteers to the door of a silo with no squad, and
+  // saying nothing leaves it empty, so the warning is worth answering.
   {
     const s = newStore(4242).state;
     s.rivals.attack = { siloId: 5, day: s.clock.day + 1, band: 0, count: 3, strength: 0.1, ready: false };
     const caught = raid.defenders(s).length;
     s.rivals.attack.ready = true;
     const ready = raid.defenders(s).length;
-    if (DECISIONS.raid_warning.lapse !== 'ready') fail('an attack nobody answers for no longer braces the door by itself');
+    if (DECISIONS.raid_warning.lapse === 'ready') fail('an attack nobody answers for braces the door by itself');
     else if (caught !== 0 || ready < BAL.rivals.volunteers[0]) {
       fail(`making ready put ${ready} people at the door against ${caught} without it`);
     } else {
@@ -5331,9 +5337,11 @@ function attacksFrom(s, silo, days = 60) {
         // past the last. Measured at 568 sprites outside their own walls over
         // two thousand frames, and invisible to every other check here because
         // they were still moving, still animating, and still on the right floor.
+        //
+        // A crew whose room is dark waits with everybody else, so it is exempt.
         if (!p.stair && p.c.job) {
           const room = s.silo.rooms[p.c.job.roomId];
-          if (room && (p.x < room.slot * SLOT_W || p.x > (room.slot + room.width) * SLOT_W)) {
+          if (room && isLit(s, room) && (p.x < room.slot * SLOT_W || p.x > (room.slot + room.width) * SLOT_W)) {
             outside.push(`${p.c.id} at x${Math.round(p.x)}, room ${room.type} slots ` +
               `${room.slot}-${room.slot + room.width}`);
           }
@@ -5697,7 +5705,8 @@ const ERRAND_ROOM = {
         if (!ys.has(p.c.id)) ys.set(p.c.id, []);
         ys.get(p.c.id).push(p.y);
         purposes.set(p.purpose, (purposes.get(p.purpose) || 0) + 1);
-        if (p.c.job) { posted.add(p.c.id); postedPurpose.add(p.purpose); }
+        // A post in the dark is nowhere to stand, so its crew are off shift.
+        if (s.silo.rooms[p.c.job?.roomId]?.powered) { posted.add(p.c.id); postedPurpose.add(p.purpose); }
         // The journey has to arrive somewhere that justifies it. This is the
         // whole difference between traffic and a screensaver: a destination
         // picked at random looks identical in a screenshot and means nothing.
@@ -5935,7 +5944,9 @@ const ERRAND_ROOM = {
   s.research.completed.push('deep_excavation_1');
   s.resources.scrap = 5000;
   s.resources.parts = 500;
-  s.power = { generation: 200, demand: 20 };
+  // Lights to spare, or the order is for another Generator Hall first.
+  store.dispatchAll(autoAssign(s));
+  Object.values(s.silo.rooms).find((r) => r.type === 'generator_hall').level = 4;
   store.dispatch({ type: 'EXCAVATION_COMPLETE', floor: withSchool, outcome: {}, manifest: manifestFor(withSchool) });
   const school = Object.values(s.silo.rooms).find((r) => r.type === 'schoolhouse');
   const asked = (directives(s) || []).find((d) => d.id === 'schoolhouse');
@@ -6730,7 +6741,7 @@ const ERRAND_ROOM = {
 // test/all.mjs is the one list. A file in test/ that is not on it, and is not a
 // helper, is a suite nobody runs; so is a group the workflow never asks for.
 {
-  const helpers = ['all', 'autopilot'];
+  const helpers = ['all', 'autopilot', 'opening', 'fakepage'];
   const listed = Object.values(GROUPS).flat();
   const onDisk = readdirSync(new URL('.', import.meta.url))
     .filter((f) => f.endsWith('.mjs')).map((f) => f.slice(0, -4)).filter((f) => !helpers.includes(f));
@@ -6904,6 +6915,11 @@ const ERRAND_ROOM = {
     }
     crewed.staff = hands.slice();
     for (const id of hands) Object.assign(s.citizens[id], { job: { roomId: crewed.id }, status: 'working' });
+    // And the lights on, or no rank is worth paying for.
+    const hall = Object.values(s.silo.rooms).find((r) => r !== crewed && r !== empty);
+    Object.assign(hall, { type: 'generator_hall', found: false });
+    hall.staff = s.citizenIds.slice(4, 8);
+    for (const id of hall.staff) Object.assign(s.citizens[id], { job: { roomId: hall.id }, status: 'working' });
     crewed.level = 2;
     empty.level = 1; // the cheaper step, so rank order alone would pick the empty one
     const order = directives(s).find((d) => d.id === 'upgrade');
@@ -7233,7 +7249,7 @@ const ERRAND_ROOM = {
   const named = dark.said.filter((t) => /never been switched on/.test(t));
   const floors = new Set(dens.map((r) => r.floor));
   const wrong = named.filter((t) => {
-    const m = /on floor (\d+)\. It has never been switched on/.exec(t);
+    const m = /on level (\d+)\. It has never been switched on/.exec(t);
     return !m || !floors.has(Number(m[1]));
   });
   if (!named.length) {

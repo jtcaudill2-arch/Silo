@@ -44,7 +44,7 @@ import { drawShaft, drawFloor, drawRoom, drawFloorLabel } from '../render/floors
 import { drawCitizens } from '../render/citizens.js';
 import { isLoaded as spritesLoaded } from '../render/sprites.js';
 import { DIFFICULTIES } from '../data/briefing.js';
-import { el } from './dom.js';
+import { el, button } from './dom.js';
 
 const TOTAL = BAL.silo.totalFloors;
 
@@ -114,6 +114,7 @@ export function openTitle({ onFirstPaint } = {}) {
   let settled = false;
   let onSettings = null;
   let save = undefined; // undefined = still asking; null = nothing there
+  const kept = el('div.title-kept', { hidden: true }); // about a save that would not open
 
   const primary = el('button.title-btn.primary', { id: 'title-primary', type: 'button', disabled: true });
   const primaryLabel = el('span.title-btn-label', 'Loading…');
@@ -191,8 +192,8 @@ export function openTitle({ onFirstPaint } = {}) {
   }
 
   function restoreMenu() {
-    if (save) menu.replaceChildren(primary, fresh, settingsBtn);
-    else menu.replaceChildren(hardness, primary, settingsBtn);
+    if (save) menu.replaceChildren(kept, primary, fresh, settingsBtn);
+    else menu.replaceChildren(kept, hardness, primary, settingsBtn);
   }
 
   // A tap anywhere that is not a control carries on with the silo there is. A
@@ -438,10 +439,12 @@ export function openTitle({ onFirstPaint } = {}) {
     setSave(summary) {
       save = summary || null;
       if (save) {
-        primaryLabel.textContent = 'Continue';
-        primarySub.textContent =
-          `${save.siloName || 'Silo 12'} · Day ${save.day} · ` +
-          `${save.population} resident${save.population === 1 ? '' : 's'}`;
+        // `gameOver` is also set by an ending that was won, until it is seen.
+        const lost = save.gameOver === 'deposed' || save.gameOver === 'extinction';
+        primaryLabel.textContent = lost ? 'Read the last log' : 'Continue';
+        primarySub.textContent = lost ? `${save.siloName || 'Silo 12'} was lost on day ${save.day}`
+          : `${save.siloName || 'Silo 12'} · Day ${save.day} · ` +
+            `${save.population} resident${save.population === 1 ? '' : 's'}`;
         primarySub.hidden = false;
         fresh.hidden = false;
         fresh.disabled = false;
@@ -455,6 +458,15 @@ export function openTitle({ onFirstPaint } = {}) {
       restoreMenu();
       primary.disabled = false;
       primary.focus?.();
+    },
+
+    /** There is a save here this version cannot open. `another` is whether it could open one. */
+    setKept(onExport, another) {
+      kept.replaceChildren(
+        el('div.title-confirm-a', `${another ? 'Another save' : 'Your silo'} could not be opened by this version. It has been kept.`),
+        button('Export', { onclick: onExport })
+      );
+      kept.hidden = false;
     },
 
     setReducedMotion(on) {
@@ -575,8 +587,8 @@ function buildSilo() {
         staff: [],
         powered: lit,
         contaminated: false,
-        buildingUntilCycle: 0,
-        upgradingUntilCycle: 0,
+        buildingUntilCycle: -1, // this screen's clock stands at -1
+        upgradingUntilCycle: -1,
       };
       rooms[id] = room;
       for (let s = slot; s < slot + width; s++) floor.slots[s] = id;

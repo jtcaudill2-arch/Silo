@@ -13,6 +13,7 @@
  */
 
 import { BAL } from '../config/balance.js';
+import { isOver } from './callers.js';
 import { newcomers, takeIn } from '../sim/newcomers.js';
 import { readEnvironment } from '../sim/population.js';
 import {
@@ -20,6 +21,13 @@ import {
 } from './outcomes.js';
 
 const ANVIL = 5;
+/** Still there and still its own master: a silo that has fallen or been taken sends no letters. */
+const alive = (s, id) => !!s.world.silos[id] && s.world.silos[id].status !== 'collapsed' && s.world.silos[id].contact !== 'satellite';
+/** The Anvil opens the channel, unless there is more than a channel already. */
+const anvilCalls = (s) => [{
+  type: 'SILO_PATCH', siloId: ANVIL,
+  patch: { known: true, ...(s.world.silos[ANVIL].contact === 'none' ? { contact: 'radio' } : {}) },
+}];
 const openFloors = (s) => s.silo.floors.filter((f) => f.excavated).length;
 const crewed = (s) => (s.military?.squadIds || []).some((id) => (s.military.squads[id]?.members || []).length > 0);
 /** Held back for the right moment, but not for ever. */
@@ -65,7 +73,7 @@ export const CRISES = {
     options: (s) => {
       const n = squadHands(s);
       return [
-        { id: 'meet', label: 'Let them try it', detail: n ? `They come tomorrow. ${n} of your squad are at home to meet them.` : 'They come tomorrow, and you have no squad to meet them.', tone: n ? 'good' : 'bad' },
+        { id: 'meet', label: 'Let them try it', detail: n ? `They come in two days. ${n} of your squad are at home to meet them.` : 'They come in two days, and you have no squad to meet them.', tone: n ? 'good' : 'bad' },
         { id: 'pay', label: 'Pass some scrap out', detail: 'They go. They may well be back for more.', cost: { scrap: sized(s, 70) } },
         { id: 'weld', label: 'Weld the outer door', detail: 'They give up by morning. The airlock takes the damage, and everybody knows you hid.' },
       ];
@@ -76,7 +84,7 @@ export const CRISES = {
           log('plain', 'The scrap went out through the hatch. They counted it and left.'));
       }
       if (id === 'weld') return all(working(s, ['airlock']).map((r) => wear(s, r.id, -30)), order(-3, 'hiding behind a door'), log('plain', 'The outer door was welded shut and cut open again two days later. They had gone.'));
-      return all({ type: 'PENDING_RAID', siloId: ANVIL, strength: 0.25 }, order(-3, 'raiders at the door'), log('alert', 'The torch is still going. Whoever is standing at that door tomorrow is the answer.'));
+      return all({ type: 'PENDING_RAID', siloId: ANVIL, strength: 0.25 }, order(-3, 'raiders at the door'), log('alert', 'The torch is still going. They will be through in two days, and whoever is standing there is the answer.'));
     },
     lapse: 'weld',
   },
@@ -116,10 +124,11 @@ export const CRISES = {
     name: 'The Anvil is calling',
     atDay: 30,
     art: 'cutaway_radio_room',
+    requires: (s) => alive(s, ANVIL),
     text: () =>
       'Marshal Guro Sayen, on an open channel, unhurried: "Silo Twelve. We have your position, your headcount and ' +
       'a fair estimate of your armoury. I am told you are new. Tell me what sort of neighbour you are."',
-    onRaise: () => [{ type: 'SILO_PATCH', siloId: ANVIL, patch: { known: true, contact: 'radio' } }],
+    onRaise: anvilCalls,
     options: (s) => [
       { id: 'gift', label: 'Send a gift', detail: 'She likes you better, and expects another.', cost: { scrap: sized(s, 90), food: sized(s, 60) } },
       { id: 'defy', label: 'Tell her to come and look', detail: 'Your people will love it. Risky: she may take you at your word.', tone: 'bad' },
@@ -177,7 +186,7 @@ export const CRISES = {
       return { room: r.id, floor: r.floor };
     },
     text: (s, d) =>
-      `A bearing on floor ${d.floor}, maintenance thinks. It has been getting louder for two shifts. They can keep it ` +
+      `A bearing on level ${d.floor}, maintenance thinks. It has been getting louder for two shifts. They can keep it ` +
       'turning. They cannot keep it turning and quiet, and they would like it in writing which of those you want.',
     options: (s) => [
       { id: 'stop', label: 'Stop it and fix it', detail: 'A new bearing, and better than it was.', cost: { parts: sized(s, 18) }, tone: 'good' },
@@ -186,10 +195,10 @@ export const CRISES = {
     ],
     answer: (s, d, id, roll) => {
       if (id === 'stop') return all(wear(s, d.room, 20), log('good', 'The lights went out for an hour and came back steadier than they have been all year.'));
-      if (id === 'grease') return all(wear(s, d.room, -30), log('alert', `The generator on floor ${d.floor} is still turning, and you can hear it from the canteen.`, d.floor));
+      if (id === 'grease') return all(wear(s, d.room, -30), log('alert', `The generator on level ${d.floor} is still turning, and you can hear it from the canteen.`, d.floor));
       if (roll.chance(0.6)) return all(order(2, 'the generator'), log('good', 'The noise stopped by itself. Maintenance do not like that either.'));
       const crew = s.silo.rooms[d.room]?.staff || [];
-      return all(wear(s, d.room, -80), touch(s, crew, { health: -40 }), order(-5, 'the generator'), log('bad', `The bearing let go. The hall on floor ${d.floor} is wrecked and the crew are in bandages.`, d.floor));
+      return all(wear(s, d.room, -80), touch(s, crew, { health: -40 }), order(-5, 'the generator'), log('bad', `The bearing let go. The hall on level ${d.floor} is wrecked and the crew are in bandages.`, d.floor));
     },
     lapse: 'grease',
   },
@@ -226,7 +235,7 @@ export const CRISES = {
     id: 'hollowing',
     name: 'Seventeen has gone quiet',
     atDay: 112,
-    requires: orBy(170, (s) => (s.world.radioTier || 0) > 0),
+    requires: (s) => alive(s, 17) && orBy(170, () => (s.world.radioTier || 0) > 0)(s),
     art: 'cutaway_radio_room',
     text: () =>
       'Silo Seventeen has missed nine days of traffic. The operator kept calling on the hour because she knew the ' +
@@ -275,12 +284,12 @@ export const CRISES = {
     name: 'Somebody is counting us',
     atDay: 220,
     art: 'cutaway_radio_room',
-    requires: (s) => !!s.world.silos[ANVIL],
+    requires: (s) => alive(s, ANVIL),
     text: () =>
       'A letter from the Anvil: tonnages, a delivery window, and a line at the bottom putting a number on your ' +
       'garrison. It is close enough to correct that somebody in here has been counting. Sayen adds, in her own ' +
       'hand: "You have been reasonable so far."',
-    onRaise: () => [{ type: 'SILO_PATCH', siloId: ANVIL, patch: { known: true, contact: 'radio' } }],
+    onRaise: anvilCalls,
     options: (s) => [
       { id: 'hunt', label: 'Find whoever it is', detail: 'You will get a name. Everybody on the stair gets searched first.' },
       { id: 'lie', label: 'Give them a better number', detail: 'Risky. Drill on the stair, loudly. Two in three she believes it.', cost: { ammo: sized(s, 30) } },
@@ -392,6 +401,8 @@ export const LATER = {
   ),
   repaid: (s, d) => [res(d.deltas), order(1, 'a debt paid'), log('good', d.text)],
   bill: (s, d) => [res(d.deltas), order(d.order || 0, 'a debt called in'), log('bad', d.text)],
+  // Waits to be asked, in place of that day's incident. See sim/events.js.
+  caller: (s, d) => (isOver(s, d.id, d) ? [] : null),
 };
 
 export const CRISIS_LIST = Object.values(CRISES).sort((a, b) => a.atDay - b.atDay);
@@ -476,8 +487,8 @@ export const FLAVOUR = [
 // ------------------------------------------------------------------ endings --
 
 /**
- * Three endings, mutually exclusive (spec §16). Each one is checked against
- * state; the first that qualifies fires. They are deliberately hard and
+ * Three endings (spec §16). Each one is checked against state; the first that
+ * qualifies fires, and a silo that plays on can still reach the others. They are deliberately hard and
  * deliberately different — the Compact is patient, Dominion is expensive,
  * and Surface is the only one that answers the actual question.
  */
@@ -489,11 +500,11 @@ export const ENDINGS = [
       const allies = Object.values(s.world.silos).filter((x) =>
         (x.treaties || []).some((t) => t.kind === 'alliance')
       ).length;
-      const registry = s.world.silos[9];
+      const registry = s.world.silos[BAL.endings.registry];
       return (
         allies >= BAL.endings.compactAlliesRequired &&
         registry &&
-        registry.reputation > 60 &&
+        registry.reputation > BAL.endings.registryTrust &&
         s.research.completed.includes('origin_record')
       );
     },
@@ -512,12 +523,12 @@ export const ENDINGS = [
       s.world.satellites.length >= BAL.endings.dominionSilosRequired &&
       s.research.completed.includes('origin_record'),
     text:
-      'You take the Registry the way you took the other five: charges on the outer door and ' +
-      'five floors of people who did not want you. The Custodian is eighty-one and does not ' +
-      'run. She hands you the Record and asks, without any particular edge, whether you ' +
-      'intend to read it or only to own it. It says the silos were an experiment in who ' +
-      'would still be governable after everything else was gone. You are the result they ' +
-      'were looking for.',
+      'You hold more doors than anybody ever has, and every one of them was opened the same ' +
+      'way: charges on the outer lock and level after level of people who did not want you. ' +
+      'The last pages of the Record come over the radio without your asking. The voice reading ' +
+      'them is old, and wants to know, without any particular edge, whether you intend to use ' +
+      'it or only to own it. It says the silos were an experiment in who would still be ' +
+      'governable after everything else was gone. You are the result they were looking for.',
   },
   {
     id: 'surface',

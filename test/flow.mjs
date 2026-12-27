@@ -14,10 +14,12 @@ import { Game } from '../src/core/game.js';
 import { BAL } from '../src/config/balance.js';
 import { manifestFor } from '../src/data/sections.js';
 import { getItem } from '../src/data/items.js';
-import { canBuild, build, canRepair, repair, repairCost, siteAt } from '../src/sim/build.js';
+import { affordable, canBuild, build, canRepair, repair, repairCost, siteAt } from '../src/sim/build.js';
 import { inService } from '../src/sim/economy.js';
 import { autoAssign } from '../src/sim/jobs.js';
-import { directives, topDirective, directiveVerb } from '../src/sim/directives.js';
+import { carryOut, directives, topDirective, directiveVerb } from '../src/sim/directives.js';
+import { targets } from '../src/sim/sorties.js';
+import { exportSave, importSave } from '../src/core/save.js';
 import { unlocked, lockReason, UNLOCKS } from '../src/sim/unlocks.js';
 import { followOrder, answerAll } from './autopilot.mjs';
 
@@ -117,7 +119,7 @@ const firstOn = (...types) => plan.findIndex((m) => m.some((r) => types.includes
 {
   const problems = new Map();
   const note = (d, what) => problems.set(`${d.id}: ${what}`, `"${d.text}" / "${d.why}"`);
-  const PLAIN = new Set(['excavate', 'restore', 'repair', 'upgrade', 'refit', 'demolish', 'call', 'clear', 'shore', 'assign', 'research', 'open']);
+  const PLAIN = new Set(['excavate', 'restore', 'repair', 'upgrade', 'refit', 'demolish', 'call', 'clear', 'shore', 'assign', 'research', 'open', 'wake', 'do']);
   const seen = new Set();
   let moves = 0;
   let days = 0;
@@ -149,6 +151,8 @@ const firstOn = (...types) => plan.findIndex((m) => m.some((r) => types.includes
       else if (v.verb === 'refit' && !siteAt(s, v)) note(d, 'points at nothing to refit');
       else if (v.verb === 'shore' && !v.floor) note(d, 'points at no floor');
       else if (v.verb === 'research' && !v.research) note(d, 'names no research');
+      else if (v.verb === 'do' && !carryOut(s, d).length) note(d, 'has a button that does nothing');
+      else if (d.cost && !d.wait && !affordable(s, d.cost) && !d.blocked) note(d, 'costs more than there is and does not say so');
       else if (v.verb === 'open' && !unlocked(s, v.panel)) note(d, `opens ${v.panel}, which is still shut`);
       if (d.id === 'hideouts' && deep < 20) note(d, `rips a room out on level ${deep}`);
     }
@@ -177,6 +181,12 @@ const firstOn = (...types) => plan.findIndex((m) => m.some((r) => types.includes
 
   // Some orders take a rare silo to meet, so read their words as well.
   const source = readFileSync(new URL('../src/sim/directives.js', import.meta.url), 'utf8');
+  // An order whose verb the shell does not know is an order with no button.
+  const shell = readFileSync(new URL('../src/ui/shell.js', import.meta.url), 'utf8');
+  const wired = shell.slice(shell.indexOf('  verbAction(v, d) {'), shell.indexOf('}[v.verb]'));
+  const verbs = [...new Set([...source.matchAll(/verb: '([a-z]+)'/g)].map((m) => m[1]))];
+  const dead = verbs.filter((v) => !new RegExp(`^\\s+${v}: \\(\\) =>`, 'm').test(wired));
+  check(`all ${verbs.length} kinds of order have a button that does something`, verbs.length < 10 ? 'too few found, so the pattern is stale' : dead.join(', '));
   const said = [...source.matchAll(/text: '([^']+)'/g), ...source.matchAll(/open\('\w+', '([^']+)'/g)].map((m) => m[1]);
   const long = said.filter((t) => t.length >= 40);
   check(`all ${said.length} fixed titles fit the card`, said.length < 15 ? 'too few found, so the pattern is stale' : long.join(' / '));
@@ -251,6 +261,31 @@ const firstOn = (...types) => plan.findIndex((m) => m.some((r) => types.includes
     : !warned ? `${days.toFixed(1)} days left and no order says so`
       : days < 2 ? `only ${days.toFixed(1)} days ahead` : topDirective(s).id !== 'runway_water' ? `the top order is ${topDirective(s).id}`
         : !followOrder(s, warned) ? 'and it has nothing to press' : null);
+}
+
+{
+  // Loading a save must not lose what the stores were doing.
+  const { s, game } = silo();
+  game.runDays(1);
+  const back = importSave(exportSave(s));
+  check('the flows are still there after a save is loaded', JSON.stringify(back.flows) === JSON.stringify(s.flows) && s.flows.scrap ? null : JSON.stringify(back.flows));
+}
+{
+  // The bar may name a target to rob. Never one of the silos on good terms.
+  const wrong = [];
+  let named = 0;
+  for (const seed of [1, 2, 3]) {
+    const run = silo(seed);
+    obey(run, 25, (s, actions) => {
+      const d = actions && topDirective(s);
+      if (d?.id !== 'sortie') return;
+      const t = targets(s).find((x) => x.id === d.target);
+      const them = s.world.silos[t.siloId];
+      named++;
+      if (t.kind !== 'aid' && ['radio', 'trade', 'allied'].includes(them.contact) && (them.reputation || 0) >= 0) wrong.push(`seed ${seed} day ${s.clock.day}: ${t.kind} of ${them.name}`);
+    });
+  }
+  check('no order robs a silo on good terms', named < 3 ? `only ${named} sorties were ordered` : wrong.join('; '));
 }
 
 console.log(failed ? `\n${failed} FAILED` : '\nall ok');

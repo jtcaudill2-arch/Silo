@@ -7,6 +7,7 @@ import { manifestFor } from '../data/sections.js';
 import { PALETTE, SLOT_W, FLOOR_H, WORLD_W } from './canvas.js';
 import { withAlpha, lastExcavatedFloor, drawProgress } from './floors.js';
 import { digProgress } from './lit.js';
+import * as fx from './fx.js';
 import * as sprites from './sprites.js';
 import { threatFrame } from './battleScene.js';
 
@@ -288,6 +289,18 @@ function paintSealed(ctx, n, below) {
   ctx.fillRect(0, y + FLOOR_H - 3, WORLD_W, 3);
 
 }
+/** The torch, working its way down the join. */
+function drawCutter(ctx, x, y, time) {
+  const flame = 0.55 + 0.45 * Math.sin(time * 0.05) * Math.sin(time * 0.013);
+  const pool = fx.glow(PALETTE.sodium);
+  if (pool) {
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.35 + 0.4 * flame;
+    ctx.drawImage(pool, x - 34, y - 26, 68, 52);
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+  }
+  ctx.fillStyle = '#fff3d6'; ctx.fillRect(x - 1, Math.round(y) - 1, 3, 3);
+  if (Math.random() < 0.55) fx.emit(x, y, Math.random() * 60 - 30, -8 - Math.random() * 26, 460, Math.random() < 0.4 ? '#fff3d6' : PALETTE.sodium, 1, 130);
+}
 /** The seal: two blast leaves meeting in the middle, on the frontier only. */
 function paintSeal(ctx, state, n, y, cam) {
   const mid = WORLD_W / 2;
@@ -302,7 +315,11 @@ function paintSeal(ctx, state, n, y, cam) {
     ctx.fillStyle = PALETTE.concreteLit; ctx.fillRect(x, y + 2, w - 1, 1);
     for (let i = 0; i < 4; i++) { ctx.fillStyle = i % 2 ? '#121416' : PALETTE.sodium; ctx.fillRect(x + 2 + i * 6, y + FLOOR_H - 9, 5, 3); }
   }
-  if (job) { drawProgress(ctx, 0, y + 4, WORLD_W, job); return; }
+  if (job) {
+    drawProgress(ctx, 0, y + 4, WORLD_W, job);
+    if (!state.settings.reducedMotion) drawCutter(ctx, mid, y + 5 + job.k * (FLOOR_H - 14), cam.time);
+    return;
+  }
   const pulse = state.settings.reducedMotion ? 0.8 : 0.5 + 0.5 * Math.sin(cam.time * 0.003);
   ctx.fillStyle = withAlpha(PALETTE.sodium, 0.35 + 0.5 * pulse);
   ctx.fillRect(mid - 3, y + 14, 6, 6);

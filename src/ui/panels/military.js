@@ -16,13 +16,13 @@ import {
 import { employableCitizens } from '../../sim/jobs.js';
 import { lockReason } from '../../sim/unlocks.js';
 import { doorReport, forecast } from '../../sim/raid.js';
-import { forecast as oddsInWords } from '../../sim/battle.js';
-import { attackOn, enemies, forceOf, partyOf, raiseWatch } from '../../sim/rivals.js';
+import { costInWords } from '../../sim/battle.js';
+import { attackOn, enemies, couldSend, powerOf, raiseWatch } from '../../sim/rivals.js';
 import { open as openQuestions } from '../../sim/decisions.js';
 import { openDecision } from '../decisionView.js';
 import { DOCTRINES, NODE_LIST as DOCTRINE_NODES } from '../../data/doctrine.js';
 import { ledger, spent as doctrineSpent, has as doctrineHas } from '../../sim/doctrine.js';
-import { facePortrait } from '../../render/portraits.js';
+import { face } from '../face.js';
 import { frameCanvas } from '../../render/sprites.js';
 import { openCitizen } from '../citizenCard.js';
 import { el, button, row, sectionLabel, emptyState, meter, chip, toast, modal, humanise } from '../dom.js';
@@ -54,6 +54,13 @@ export const militaryPanel = {
     return lockReason(state, 'military');
   },
 
+  /** The tab a standing order is about, and the question it wants answered. */
+  show(order, state, shell) {
+    tab = order.tab || 'squads';
+    const node = DOCTRINE_NODES.find((n) => n.id === order.node);
+    if (node) confirmDoctrine(node, shell);
+  },
+
   render(state, shell) {
     const body = el('div.panel-body');
     const sum = militarySummary(state);
@@ -70,9 +77,8 @@ export const militaryPanel = {
       body.appendChild(
         el(
           'div.note',
-          `A standing army eats: ${sum.foodPerDay.toFixed(1)} food and ` +
-            `${sum.chitsPerDay.toFixed(1)} chits a day, and ${sum.soldiers} ` +
-            `${sum.soldiers === 1 ? 'body is' : 'bodies are'} not in hydroponics.`
+          `${sum.soldiers === 1 ? 'A soldier keeps their post and costs' : `${sum.soldiers} soldiers keep their posts, and cost`} ` +
+            `${sum.foodPerDay.toFixed(1)} food and ${sum.chitsPerDay.toFixed(1)} chits a day on top.`
         )
       );
     }
@@ -122,12 +128,11 @@ function doorSection(state, shell) {
   const attack = attackOn(state);
   // With nobody announced, the strongest of those who might come.
   const threat = attack ? null : enemies(state)
-    .map((e) => ({ silo: e.silo, party: partyOf(forceOf(state, e.silo)) }))
-    .sort((a, b) => b.party.count * (b.party.band + 1) - a.party.count * (a.party.band + 1))[0];
+    .map((e) => ({ silo: e.silo, party: couldSend(state, e.silo) }))
+    .sort((a, b) => powerOf(b.party) - powerOf(a.party))[0];
   const party = attack || threat?.party;
   const f = party ? forecast(state, party) : null;
-  const say = f && f.defenders ? oddsInWords(f.ratio, f.defenders, null, { human: true })
-    : { verdict: 'Nobody is at the door yet.', tone: 'bad' };
+  const say = f && f.defenders ? f : { verdict: 'Nobody is at the door yet.', tone: 'bad' };
   const question = openQuestions(state).find((d) => d.kind === 'raid_warning');
 
   return el(
@@ -136,7 +141,7 @@ function doorSection(state, shell) {
     party
       ? el('div.rv-door-say',
           el('span.rv-t-odds.' + say.tone, say.verdict),
-          f.defenders ? el('span', ` ${f.defenders} of yours at the door${say.losses[1] ? `, up to ${say.losses[1]} lost` : ''}.`) : null)
+          f.defenders ? el('span', ` ${f.defenders} of yours at the door. ${costInWords(f, f.defenders)}`) : null)
       : null,
     el('div.rv-lines', doorReport(state).map((r) =>
       el('div.rv-line' + (r.on ? '.on' : ''), el('span', r.label), el('span.mono', r.value)))),
@@ -155,13 +160,13 @@ function renderSquads(state, body, shell) {
       el(
         'div.rv-going',
         el('span', 'No squads yet. A watch of four can stand at the door and go on sorties.'),
-        button('Form a watch', {
+        button('Form a squad', {
           class: 'primary',
           onclick: () => {
             const acts = raiseWatch(shell.store.state);
             if (!acts.length) { toast('Nobody free to stand a watch.'); return; }
             shell.store.dispatchAll(acts);
-            toast('Four people taken off their jobs. They are your watch.');
+            toast('Four people are your watch now.');
             shell.renderPanel(true);
           },
         })
@@ -204,12 +209,10 @@ function renderSquads(state, body, shell) {
         el(
           'div.squad-members',
           ...members.map((c) => {
-            const p = facePortrait(c, 32, state);
-            p.className = 'portrait-sm';
             return el(
               'button.squad-member',
               { type: 'button', onclick: () => openLoadout(shell, c.id) },
-              p,
+              face(c, state, 'tiny'),
               el('span.squad-member-name', c.firstName),
               el('span.squad-member-gear.mono', gearGlyphs(state, c))
             );

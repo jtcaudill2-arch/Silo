@@ -16,17 +16,19 @@
  *   node tools/shots.mjs --sheet        # ...and a single labelled contact sheet
  */
 
+import { takeTheDesk } from '../test/opening.mjs';
 import { chromium } from 'playwright';
 import { browserPath } from './chromium.mjs';
 import { spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { freePort } from './port.mjs';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const OUT = join(ROOT, '.shots');
 const EXEC = browserPath();
-const PORT = 8794;
+const PORT = await freePort();
 const SHEET = process.argv.includes('--sheet');
 
 await mkdir(OUT, { recursive: true });
@@ -67,14 +69,10 @@ const shot = async (name, note) => {
 await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'load' });
 await page.waitForFunction(() => !document.getElementById('boot'), { timeout: 25000 });
 
-// The handover opens first on a new silo.
-await page.waitForSelector('.report.briefing', { timeout: 8000 }).catch(() => {});
-if (await page.$('.report.briefing')) {
-  await shot('01-handover', 'the previous mayor’s note');
-  for (let i = 0; i < 10 && (await page.$('.report.briefing')); i++) {
-    await page.click('.report-foot .btn.primary').catch(() => {});
-  }
-  await page.waitForSelector('.report.briefing', { state: 'detached' }).catch(() => {});
+// A new silo opens in the dark.
+if (await page.waitForSelector('.cold-go.in', { timeout: 9000 }).catch(() => null)) {
+  await shot('01-dark', 'before the breaker');
+  await takeTheDesk(page);
 }
 
 // ...and the guided session opens behind it, which is a card over the chrome

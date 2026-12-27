@@ -26,13 +26,13 @@ export const RAIDERS = [
   },
   {
     id: 'slag_crews', name: 'The Slag Crews', tier: 3, power: 35, human: true,
-    flee: 0.4, count: [5, 10], armored: 0.2, takesPrisoners: true,
+    flee: 0.4, count: [5, 10], armored: 0.2,
     // What is left on the ground after you beat them. Rolled once on a won
     // fight, wherever the fight happened — the wasteland or your own airlock.
     // Only the two organised bands drop anything: Scrappers are carrying
     // whatever they found, which is the point of them.
     drops: { slag_plate: 0.14, slag_autogun: 0.10 },
-    desc: 'Organised, armoured, and they do not kill everybody. That is worse.',
+    desc: 'Organised, armoured, and in no hurry.',
   },
   {
     id: 'warband', name: 'Warband', tier: 4, power: 60, human: true,

@@ -19,9 +19,9 @@ import {
 } from './outcomes.js';
 import { inService } from '../sim/economy.js';
 
-const roomName = (s, id) => getRoom(s.silo.rooms[id]?.type)?.name || 'the room';
+export const roomName = (s, id) => getRoom(s.silo.rooms[id]?.type)?.name || 'the room';
 const cutaway = (s, d) => `cutaway_${s.silo.rooms[d.room]?.type || d.type || 'storage_depot'}`;
-const on = (s, d) => `Floor ${d.floor}`;
+const on = (s, d) => `Level ${d.floor}`;
 const place = (r) => ({ room: r.id, floor: r.floor });
 
 /** Two adults with no family tie, or null. */
@@ -35,7 +35,7 @@ const pair = (s, d) => [s.citizens[d.a], s.citizens[d.b]].filter(Boolean);
 const one = (s, d) => [s.citizens[d.who]].filter(Boolean);
 
 /** What a producing room makes, and a few shifts' worth of it. */
-function output(s, r, shifts) {
+export function output(s, r, shifts) {
   const [key, per] = Object.entries(getRoom(r.type)?.produces || {}).find(([k]) => k in s.resources) || [];
   return key && key !== 'power' ? { key, n: Math.max(4, Math.round(per * r.width * shifts)) } : null;
 }
@@ -50,19 +50,19 @@ export const INCIDENTS = {
     where: on,
     art: cutaway,
     title: 'Fire',
-    text: (s, d) => `Smoke on floor ${d.floor}. Somebody hung washing over a heater in the ${roomName(s, d.room)}, and it has reached the ceiling.`,
+    text: (s, d) => `Smoke on level ${d.floor}. Somebody hung washing over a heater in the ${roomName(s, d.room)}, and it has reached the ceiling.`,
     options: (s) => [
       { id: 'flood', label: 'Open the sprinklers', detail: 'Out in a minute. Everything in there gets wet.', cost: { water: sized(s, 50) } },
       { id: 'beat', label: 'Send people in with blankets', detail: 'Saves the room. Two of them get burned.' },
       { id: 'shut', label: 'Shut the door on it', detail: 'Nobody is hurt. The room is gutted.', tone: 'bad' },
     ],
     answer: (s, d, id, roll) => {
-      if (id === 'flood') return all(wear(s, d.room, -12), log('plain', `The fire on floor ${d.floor} went out under a foot of water.`, d.floor));
+      if (id === 'flood') return all(wear(s, d.room, -12), log('plain', `The fire on level ${d.floor} went out under a foot of water.`, d.floor));
       if (id === 'beat') {
         const two = [roll.pick(present(s, 18, 60)), roll.pick(present(s, 18, 60))].filter(Boolean);
-        return all(touch(s, two.map((c) => c.id), { health: -22, morale: 6 }), order(2, 'a fire put out'), log('good', `${two[0] ? first(s, two[0].id) : 'Somebody'} went in first. The fire on floor ${d.floor} is out and the room is fine.`, d.floor));
+        return all(touch(s, two.map((c) => c.id), { health: -22, morale: 6 }), order(2, 'a fire put out'), log('good', `${two[0] ? first(s, two[0].id) : 'Somebody'} went in first. The fire on level ${d.floor} is out and the room is fine.`, d.floor));
       }
-      return all(wear(s, d.room, -45), log('bad', `The ${roomName(s, d.room)} on floor ${d.floor} burned until there was nothing left in it to burn.`, d.floor));
+      return all(wear(s, d.room, -45), log('bad', `The ${roomName(s, d.room)} on level ${d.floor} burned until there was nothing left in it to burn.`, d.floor));
     },
     lapse: 'beat',
   },
@@ -158,8 +158,8 @@ export const INCIDENTS = {
       { id: 'back', label: 'Put the governor back', detail: 'It lasts longer. They will sulk.' },
     ],
     answer: (s, d, id, roll) => {
-      if (id === 'bearings') return all(res({ [d.key]: Math.round(d.n * 0.7) }), log('good', `${Math.round(d.n * 0.7)} extra ${d.key} from floor ${d.floor}, and it is running quieter than it did.`, d.floor));
-      if (id === 'back') return all(wear(s, d.room, 8), touch(s, s.silo.rooms[d.room]?.staff || [], { morale: -4 }), log('plain', `The governor is back on. Floor ${d.floor} is sulking and in good repair.`, d.floor));
+      if (id === 'bearings') return all(res({ [d.key]: Math.round(d.n * 0.7) }), log('good', `${Math.round(d.n * 0.7)} extra ${d.key} from level ${d.floor}, and it is running quieter than it did.`, d.floor));
+      if (id === 'back') return all(wear(s, d.room, 8), touch(s, s.silo.rooms[d.room]?.staff || [], { morale: -4 }), log('plain', `The governor is back on. Level ${d.floor} is sulking and in good repair.`, d.floor));
       const hurt = roll.chance(1 / 3) ? roll.pick(s.silo.rooms[d.room]?.staff || []) : null;
       return all(res({ [d.key]: d.n }), wear(s, d.room, -22), hurt ? touch(s, hurt, { health: -35 }) : null,
         log(hurt ? 'bad' : 'good', hurt ? `${d.n} extra ${d.key}, and ${who(s, hurt)} caught a drive belt across the ribs.` : `${d.n} extra ${d.key} in one day. It smells of burning and everybody is very pleased.`, d.floor));
@@ -234,9 +234,9 @@ export const INCIDENTS = {
       { id: 'bucket', label: 'More buckets', detail: 'The room takes it instead.' },
     ],
     answer: (s, d, id) => {
-      if (id === 'fix') return all(log('good', `The line on floor ${d.floor} is mended and the buckets have gone back to being buckets.`, d.floor));
+      if (id === 'fix') return all(log('good', `The line on level ${d.floor} is mended and the buckets have gone back to being buckets.`, d.floor));
       if (id === 'shut') return all(res({ water: -sized(s, 45) }), log('plain', 'The riser was drained to get at the joint. It is dry now, in both senses.', d.floor));
-      return all(wear(s, d.room, -8), log('alert', `The ${roomName(s, d.room)} on floor ${d.floor} is ankle deep and starting to smell.`, d.floor));
+      return all(wear(s, d.room, -8), log('alert', `The ${roomName(s, d.room)} on level ${d.floor} is ankle deep and starting to smell.`, d.floor));
     },
     lapse: 'bucket',
   },
@@ -273,12 +273,12 @@ export const INCIDENTS = {
     text: (s, d) => `Copper pipe, a stolen pressure pot, and forty bottles with no labels. ${who(s, d.who)} says it is for cleaning parts.`,
     options: (s) => [
       { id: 'smash', label: 'Smash it', detail: 'Order likes it. Nobody else does.' },
-      { id: 'tax', label: 'Take a share', detail: `${sized(s, 35)} chits a month, starting now. People notice what you allow.` },
+      { id: 'tax', label: 'Take a share', detail: `${sized(s, 35)} chits, today. People notice what you allow.` },
       { id: 'open', label: 'Open the bottles', detail: 'Risky. The best night in a year. One time in four somebody is badly hurt.' },
     ],
     answer: (s, d, id, roll) => {
       if (id === 'smash') return all(order(3, 'the still'), morale(-4), log('plain', 'It went down the drain in front of everybody. Several people had to leave the room.'));
-      if (id === 'tax') return all(res({ chits: sized(s, 35) }), order(-2, 'the still'), log('plain', `${first(s, d.who)} pays on the first of the month, in full, without being asked.`));
+      if (id === 'tax') return all(res({ chits: sized(s, 35) }), order(-2, 'the still'), log('plain', `${first(s, d.who)} counted it out on the spot, in full, and offered a bottle on top.`));
       const hurt = roll.chance(0.25) ? roll.pick(present(s, 18, 60)) : null;
       return all(morale(7), hurt ? touch(s, hurt.id, { health: -35 }) : null, order(hurt ? -3 : 0, 'a long night'),
         log(hurt ? 'bad' : 'good', hurt ? `A very good night until ${who(s, hurt.id)} took the stairs all at once.` : 'Nobody remembers all of it. Everybody remembers some of it, and smiles.'));
@@ -303,9 +303,9 @@ export const INCIDENTS = {
     ],
     answer: (s, d, id) => {
       const crew = s.silo.rooms[d.room]?.staff || [];
-      if (id === 'rest') return all(res({ [d.key]: -d.n }), touch(s, crew, { health: 12, morale: 14 }), log('good', `Floor ${d.floor} slept for eleven hours and came back whistling.`, d.floor));
-      if (id === 'pay') return all(touch(s, crew, { morale: 9 }), log('plain', `Floor ${d.floor} worked through. The chits were counted twice.`, d.floor));
-      return all(touch(s, crew, { health: -5, morale: -9 }), log('alert', `Floor ${d.floor} went back to work without a word, which was worse than a word.`, d.floor));
+      if (id === 'rest') return all(res({ [d.key]: -d.n }), touch(s, crew, { health: 12, morale: 14 }), log('good', `Level ${d.floor} slept for eleven hours and came back whistling.`, d.floor));
+      if (id === 'pay') return all(touch(s, crew, { morale: 9 }), log('plain', `Level ${d.floor} worked through. The chits were counted twice.`, d.floor));
+      return all(touch(s, crew, { health: -5, morale: -9 }), log('alert', `Level ${d.floor} went back to work without a word, which was worse than a word.`, d.floor));
     },
     lapse: 'push',
   },
@@ -394,15 +394,15 @@ export const INCIDENTS = {
     where: on,
     art: cutaway,
     title: 'A light where there is none',
-    text: (s, d) => `Somebody has seen a candle in the ${roomName(s, d.room)} on floor ${d.floor}. That room has never been switched on.`,
+    text: (s, d) => `Somebody has seen a candle in the ${roomName(s, d.room)} on level ${d.floor}. That room has never been switched on.`,
     options: (s, d) => [
       { id: 'go', label: 'Send two people to look', detail: 'Risky. Two in three they catch a thief and the loot. Otherwise somebody gets a knife.' },
       { id: 'lamps', label: 'Burn lamps all night', detail: 'Whoever it is moves out.', cost: { fuel: sized(s, 20) } },
       { id: 'leave', label: 'Stay out of there', detail: `They will keep taking things. About ${d.food} food.`, tone: 'bad' },
     ],
     answer: (s, d, id, roll) => {
-      if (id === 'lamps') return all(order(1, 'lit corridors'), log('plain', `Floor ${d.floor} was lit all night. In the morning there was a bedroll and a warm kettle.`, d.floor));
-      if (id === 'leave') return all(res({ food: -d.food }), crime(`${d.food} food has gone down to floor ${d.floor} and not come back.`));
+      if (id === 'lamps') return all(order(1, 'lit corridors'), log('plain', `Level ${d.floor} was lit all night. In the morning there was a bedroll and a warm kettle.`, d.floor));
+      if (id === 'leave') return all(res({ food: -d.food }), crime(`${d.food} food has gone down to level ${d.floor} and not come back.`));
       if (roll.chance(2 / 3)) return all(res({ food: d.food, scrap: sized(s, 20) }), order(3, 'a thief caught'), log('good', `A thief, a bedroll, ${d.food} of your food and every spoon that has gone missing this year.`, d.floor));
       const c = roll.pick(present(s, 18, 55));
       return all(c ? touch(s, c.id, { health: -32 }) : null, order(-2, 'a knife in the dark'), log('bad', `${c ? who(s, c.id) : 'Somebody'} came back up with a hole in their coat and in themselves.`, d.floor));
@@ -461,17 +461,17 @@ export const INCIDENTS = {
     where: on,
     art: cutaway,
     title: 'Fuel on the floor',
-    text: (s, d) => `A seal has gone in the generator hall on floor ${d.floor}. There is a rainbow across the whole deck and somebody has already asked who is smoking.`,
+    text: (s, d) => `A seal has gone in the generator hall on level ${d.floor}. There is a rainbow across the whole deck and somebody has already asked who is smoking.`,
     options: (s) => [
       { id: 'mop', label: 'Shut off the tank and mop', detail: `Lose ${sized(s, 15)} fuel. Safe.`, tone: 'good' },
       { id: 'vent', label: 'Blow it out through the vents', detail: 'The hall is clear in an hour. The rest of the silo breathes it.' },
       { id: 'sand', label: 'Throw sand on it', detail: 'Risky. One time in three it finds a spark.', tone: 'bad' },
     ],
     answer: (s, d, id, roll) => {
-      if (id === 'mop') return all(res({ fuel: -sized(s, 15) }), log('plain', `Floor ${d.floor} has never been so clean.`, d.floor));
+      if (id === 'mop') return all(res({ fuel: -sized(s, 15) }), log('plain', `Level ${d.floor} has never been so clean.`, d.floor));
       if (id === 'vent') return all(air(s, -12), morale(-2), log('plain', 'The whole silo smelled of diesel for a day and had a headache for two.'));
       if (roll.chance(2 / 3)) return all(log('good', 'Sand, brooms, and no spark. Nobody has told the generator crew how close that was.', d.floor));
-      return all(wear(s, d.room, -40), touch(s, s.silo.rooms[d.room]?.staff || [], { health: -25 }), log('bad', `It found a spark. The hall on floor ${d.floor} is black to the ceiling.`, d.floor));
+      return all(wear(s, d.room, -40), touch(s, s.silo.rooms[d.room]?.staff || [], { health: -25 }), log('bad', `It found a spark. The hall on level ${d.floor} is black to the ceiling.`, d.floor));
     },
     lapse: 'mop',
   },
@@ -486,7 +486,7 @@ export const INCIDENTS = {
     where: on,
     people: one,
     title: 'Past the tape',
-    text: (s, d) => `${who(s, d.who)}, ${Math.floor(s.citizens[d.who]?.age || 0)}, went under the tape on floor ${d.floor} on a dare and has not come back. You can hear singing.`,
+    text: (s, d) => `${who(s, d.who)}, ${Math.floor(s.citizens[d.who]?.age || 0)}, went under the tape on level ${d.floor} on a dare and has not come back. You can hear singing.`,
     options: (s) => [
       { id: 'climb', label: 'Go in after them', detail: 'Quick. Somebody will get cut to pieces on the wreckage.' },
       { id: 'cable', label: 'Run lights and a line in', detail: 'They walk out by themselves.', cost: { fuel: sized(s, 15), parts: 3 }, tone: 'good' },
@@ -555,7 +555,7 @@ export const INCIDENTS = {
     where: on,
     art: cutaway,
     title: 'The filters are black',
-    text: (s, d) => `They came out of the housing on floor ${d.floor} like wet soot. They were changed three weeks ago.`,
+    text: (s, d) => `They came out of the housing on level ${d.floor} like wet soot. They were changed three weeks ago.`,
     options: (s) => [
       { id: 'change', label: 'Change the lot', detail: 'Clean air, better than before.', cost: { filters: sized(s, 5) }, tone: 'good' },
       { id: 'wash', label: 'Wash them and put them back', detail: 'It costs water and it mostly works.', cost: { water: sized(s, 35) } },

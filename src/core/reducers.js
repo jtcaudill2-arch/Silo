@@ -15,7 +15,7 @@ import { registerReducers } from './store.js';
 import { fullName } from '../sim/population.js';
 import { getRoom } from '../data/rooms.js';
 import { emit } from './events.js';
-import { commendationsFor, frontierAfter, doctrineMod, doctrineFlag, canTake } from '../sim/doctrine.js';
+import { commendationsFor, frontierAfter, doctrineMod, deconLeaves, doctrineFlag, canTake } from '../sim/doctrine.js';
 import { NODES } from '../data/doctrine.js';
 import { PLAYER_SILO_ID } from '../data/silos.js';
 import { squadCap } from '../sim/military.js';
@@ -56,14 +56,22 @@ const clockReducers = {
 
 // ------------------------------------------------------------ resources ---
 
+/**
+ * Put some in the stores or take some out. What does not fit is lost, except
+ * when it was promised (`over`): that is stacked in the corridor until it is
+ * used, and nothing else goes in before then.
+ */
+function stock(state, key, amount, over = false) {
+  const now = state.resources[key] || 0;
+  const cap = over ? Infinity : (state.caps || BAL.resources.baseCaps)[key] ?? Infinity;
+  state.resources[key] = clamp(now + amount, 0, Math.max(cap, amount > 0 ? now : Infinity));
+}
+
 const resourceReducers = {
   RESOURCE_DELTA(state, a) {
     if (a.caps) state.caps = a.caps;
-    const caps = state.caps || BAL.resources.baseCaps;
     for (const [k, v] of Object.entries(a.deltas || {})) {
-      if (!Number.isFinite(v)) continue;
-      const cap = caps[k] ?? Infinity;
-      state.resources[k] = clamp((state.resources[k] || 0) + v, 0, cap);
+      if (Number.isFinite(v)) stock(state, k, v, a.over);
     }
   },
 
@@ -109,7 +117,7 @@ const resourceReducers = {
 
 // ----------------------------------------------------------------- silo ---
 
-const siloReducers = {
+export const siloReducers = {
   CONDITION_DELTA(state, a) {
     for (const w of a.wear) {
       const room = state.silo.rooms[w.id];
@@ -120,7 +128,7 @@ const siloReducers = {
         const def = getRoom(room.type);
         pushLog(state, {
           kind: 'alert',
-          text: `${def?.name || room.type} on floor ${room.floor} has dropped below safe condition. Output is falling.`,
+          text: `${def?.name || room.type} on level ${room.floor} has dropped below safe condition. Output is falling.`,
         });
       }
     }
@@ -190,6 +198,7 @@ const siloReducers = {
       floor.shored = a.shored ?? true;
       floor.integrity = 100;
       if (a.occupied) floor.occupied = a.occupied;
+      if (a.sleepers) floor.sleepers = a.sleepers;
     }
     state.silo.excavating = null;
 
@@ -272,10 +281,10 @@ const siloReducers = {
     }
     pushLog(state, {
       kind: o?.kind || 'alert',
-      text: o?.text || `Floor ${a.floor} is open. Every room on it is dark and seized. Restore the ones you can crew.`,
+      text: o?.text || `Level ${a.floor} is open. Every room on it is dark and seized. Restore the ones you can crew.`,
       data: { floor: a.floor },
     });
-    emit('alert', { kind: 'good', glyph: '⌗', text: `Floor ${a.floor} is open`, floor: a.floor });
+    emit('alert', { kind: 'good', glyph: '⌗', text: `Level ${a.floor} is open`, floor: a.floor });
   },
 };
 
@@ -709,6 +718,10 @@ const researchReducers = {
       state.research.active.cycles = a.cycles;
     }
   },
+  RESEARCH_TRACE(state, a) {
+    state.research.points = Math.max(0, state.research.points - a.cost);
+    state.expeditions.lead = a.artifact;
+  },
   RESEARCH_SET_ACTIVE(state, a) {
     state.research.active = a.active;
   },
@@ -762,9 +775,15 @@ const logReducers = {
     Object.assign(state.ui, a.ui);
   },
 
+  /** The ending has been read and the silo goes on. The other endings are still out there. */
+  KEEP_PLAYING(state) {
+    (state.meta.endings ??= []).push(state.meta.ending);
+    state.meta.gameOver = null;
+  },
   GAME_OVER(state, a) {
     state.meta.gameOver = a.reason;
     state.meta.ending = a.ending || null;
+    if (a.ending) state.flags.endingDay = state.clock.day;
     pushLog(state, { kind: 'alert', text: a.text || a.reason });
     emit('game-over', { reason: a.reason, ending: a.ending || null });
   },
@@ -939,6 +958,11 @@ const expeditionReducers = {
     state.expeditions.nextId++;
   },
 
+  /** A fight that has been decided and not yet settled, or null. */
+  BATTLE_SET(state, a) {
+    state.battle = a.battle;
+  },
+
   /** A battle on a run, played while the squad is still out there. */
   EXPEDITION_FOUGHT(state, a) {
     const exp = state.expeditions.active.find((e) => e.id === a.id);
@@ -962,6 +986,8 @@ const expeditionReducers = {
     delete exp.results; // the journal says it all from here
 
     state.expeditions.active.splice(idx, 1);
+    if (a.dry) state.expeditions.dry = a.dry;
+    if (a.found) state.expeditions.lead = null;
     state.expeditions.history.unshift(exp);
     if (state.expeditions.history.length > 30) state.expeditions.history.pop();
 
@@ -971,11 +997,10 @@ const expeditionReducers = {
       sq.assignment = 'garrison';
     }
 
-    const caps = state.caps || BAL.resources.baseCaps;
     // A party nobody came back from carried nothing in.
     const home = (a.survivors || []).length > 0;
     for (const [k, v] of Object.entries(home ? a.loot || {} : {})) {
-      state.resources[k] = clamp((state.resources[k] || 0) + v, 0, caps[k] ?? Infinity);
+      stock(state, k, v);
     }
     for (const [k, v] of Object.entries(home ? a.artifacts || {} : {})) {
       state.research.artifacts[k] = (state.research.artifacts[k] || 0) + v;
@@ -1130,14 +1155,7 @@ const expeditionReducers = {
       state.resources.filters = clamp((state.resources.filters || 0) - cost, 0, caps.filters ?? Infinity);
       for (const id of a.members || []) {
         const c = state.citizens[id];
-        if (!c) continue;
-        // Clean Room works on what is *left*, not on the fraction removed:
-        // scaling `radRemovedFraction` directly would run past 1.0 at any
-        // meaningful rate and start handing people negative dose. Removing
-        // 75% becomes removing 83%, and a hypothetical rate of 10 still only
-        // approaches removing all of it.
-        const removed = 1 - (1 - D.radRemovedFraction) / doctrineMod(state, 'deconRate');
-        c.radiation = clamp(c.radiation * (1 - removed), 0, BAL.citizens.radiation.max);
+        if (c) c.radiation = clamp(c.radiation * deconLeaves(state), 0, BAL.citizens.radiation.max);
       }
       pushLog(state, {
         kind: 'plain',
@@ -1359,18 +1377,24 @@ const worldReducers = {
     // Never overwrite a raid that has not landed yet. Two events maturing on
     // the same day used to show the player two alerts and resolve one, which
     // is the exact "the alert went up and nothing happened" failure the raid
-    // module exists to remove. The one already at the door keeps its place;
-    // the second silo's party is folded into it as extra strength.
-    if (state.world.pendingRaid) {
-      state.world.pendingRaid.strength = Math.max(state.world.pendingRaid.strength, a.strength);
-      if (a.count) state.world.pendingRaid.count ??= a.count;
+    // module exists to remove. The one already at the door keeps its place,
+    // and until it has been counted a stronger second one is folded into it.
+    const waiting = state.world.pendingRaid;
+    if (waiting) {
+      // A scripted party being counted: sim/rivals.js has sized it to the silo,
+      // and the day's warning starts from now.
+      if (a.count && !waiting.count) {
+        Object.assign(waiting, { siloId: a.siloId, strength: a.strength, count: a.count, arms: a.arms, day: state.clock.day });
+      } else if (!waiting.count) waiting.strength = Math.max(waiting.strength, a.strength);
       return;
     }
     // Read by `sim/raid.js`, which resolves it a day later. An announced raid
     // also says how many are coming; a scripted one only how strong they are.
     state.world.pendingRaid = { siloId: a.siloId, strength: a.strength, day: state.clock.day };
-    if (a.count) state.world.pendingRaid.count = a.count;
-    emit('alert', { kind: 'warn', glyph: '⚑', text: 'Raiders at the airlock' });
+    if (a.count) Object.assign(state.world.pendingRaid, { count: a.count, arms: a.arms });
+    // An announced one already has the bar across the top. This one is counted
+    // tomorrow and comes the day after.
+    if (!a.count) emit('alert', { kind: 'warn', glyph: '⚑', text: 'Raiders will be here in two days' });
   },
 
   RAID_RESOLVED(state) {
@@ -1415,9 +1439,13 @@ const peopleReducers = {
 // ------------------------------------------------- incidents and the road ---
 
 const incidentReducers = {
-  /** Remember when this one came round, so it is not dealt again too soon. */
+  /**
+   * Remember when this one came round, so it is not dealt again too soon.
+   * `later` is the thing it was waiting as, if it was a follow-up.
+   */
   INCIDENT_SEEN(state, a) {
     state.incidents.last[a.id] = state.clock.day;
+    if (a.later) state.incidents.later = state.incidents.later.filter((x) => x !== a.later);
   },
   LATER_ADD(state, a) {
     state.incidents.later.push(a.item);

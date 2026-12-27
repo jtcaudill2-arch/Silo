@@ -1,14 +1,16 @@
 /**
- * incidentDecisions.js — crises, incidents, squatters and choices on the road,
- * as kinds of decision. See data/decisions.js for the shape.
+ * incidentDecisions.js — crises, incidents, people at the door, squatters and
+ * choices on the road, as kinds of decision. See data/decisions.js for the shape.
  *
- * The words are in data/events.js, data/incidents.js and data/encounters.js;
- * this turns them into questions. Import it only through data/decisions.js.
+ * The words are in data/events.js, data/incidents.js, data/callers.js and
+ * data/encounters.js; this turns them into questions. Import it only through
+ * data/decisions.js.
  */
 
 import { BAL } from '../config/balance.js';
 import { CRISES } from './events.js';
 import { INCIDENTS } from './incidents.js';
+import { CALLERS, canAsk } from './callers.js';
 import { dice, log } from './outcomes.js';
 import { occupantsOf, squattersOn, letJoin, evict, evictChance, sendParty, parties, forceOf } from '../sim/occupied.js';
 import { readEnvironment } from '../sim/population.js';
@@ -30,7 +32,7 @@ const crises = Object.fromEntries(Object.values(CRISES).map((c) => [
   },
 ]));
 
-const incidents = Object.fromEntries(Object.entries(INCIDENTS).map(([id, x]) => [
+const incidents = Object.fromEntries(Object.entries({ ...INCIDENTS, ...CALLERS }).map(([id, x]) => [
   `incident_${id}`,
   {
     eyebrow: x.where,
@@ -42,13 +44,14 @@ const incidents = Object.fromEntries(Object.entries(INCIDENTS).map(([id, x]) => 
     options: x.options,
     answer: (s, d, option, decision) => x.answer(s, d, option, dice(s, id, option, decision)),
     lapse: x.lapse,
+    stands: CALLERS[id] && ((s, d) => canAsk(s, id, d)),
   },
 ]));
 
 const NUMBERS = ['Nobody', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
 const squatters = {
-  eyebrow: (s, d) => `Floor ${d.floor}`,
+  eyebrow: (s, d) => `Level ${d.floor}`,
   once: false,
   days: 3,
   title: 'Somebody already lives here',
@@ -77,7 +80,7 @@ const squatters = {
     if (id === 'join') return letJoin(s, d.floor);
     if (id === 'evict') return evict(s, d.floor);
     if (id === 'fight') return sendParty(s, d.floor);
-    return occupantsOf(s, d.floor) ? [log('plain', `The squatters on floor ${d.floor} were left alone. Their fire is still going.`, d.floor)] : [];
+    return occupantsOf(s, d.floor) ? [log('plain', `The squatters on level ${d.floor} were left alone. Their fire is still going.`, d.floor)] : [];
   },
   lapse: 'leave',
 };

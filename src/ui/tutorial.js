@@ -17,6 +17,8 @@
 import { el } from './dom.js';
 import { TUTORIAL } from '../data/tutorial.js';
 import { SLOT_W, FLOOR_H } from '../render/canvas.js';
+import { citizensInView } from '../render/citizens.js';
+import { canCarry } from '../render/signs.js';
 
 /** Persisted step index meaning "finished or skipped; never again". */
 export const TUTORIAL_DONE = -1;
@@ -35,7 +37,7 @@ const EDGE = 8; // between the card and the edge of the screen
 const BOTTOM_SAFE = 114; // the navbar and the dock over it, plus air: the card never sits on either
 
 /** Chrome the card is never allowed to sit on, unless it is the target. */
-const KEEP_CLEAR = ['#topbar', '#resource-strip', '#directive', '#goal-chip', '#change-line'];
+const KEEP_CLEAR = ['#topbar', '#resource-strip', '#directive', '#goal-chip'];
 
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
@@ -98,6 +100,7 @@ export function startTutorial({
   let scrollTries = 0;
   let press = null; // { x, y } of a pointerdown inside the target
   let lastCopy = '';
+  let held = null; // who `personRect` is pointing at
   let measured = null; // cached card size; re-taken when the copy or screen changes
 
   // ---- furniture ---------------------------------------------------------
@@ -214,7 +217,7 @@ export function startTutorial({
   }
 
   function context() {
-    return { state: store.state, store, shell, mark, el: null, roomRect };
+    return { state: store.state, store, shell, mark, el: null, roomRect, signRect, personRect };
   }
 
   /** Where a room is on the screen right now. */
@@ -228,10 +231,34 @@ export function startTutorial({
     return { left, top, width, height, right: left + width, bottom: top + height };
   }
 
+  /** Where a sign on the cross-section is, or null while it is off the glass. */
+  function signRect(kind, roomId) {
+    const s = renderer?.signs.find((x) => x.kind === kind && x.box && (roomId == null || x.roomId === roomId));
+    return s ? onGlass(s.box.x, s.box.y, s.box.w, s.box.h) : null;
+  }
+
+  /** Somebody who can be picked up, and the same one until they walk off. */
+  function personRect() {
+    if (!renderer) return null;
+    const seen = citizensInView(store.state, renderer).filter((p) => canCarry(store.state, p.c))
+      .map((p) => ({ id: p.c.id, x: renderer.screenX(p.x), y: renderer.screenY(p.y - 7) }))
+      .filter((p) => p.x > 30 && p.x < renderer.w - 30 && p.y > 120 && p.y < renderer.h - 60);
+    const p = seen.find((q) => q.id === held) || seen[0];
+    held = p?.id;
+    return p ? onGlass(p.x - 22, p.y - 24, 44, 48) : null;
+  }
+
+  function onGlass(x, y, width, height) {
+    const c = renderer.canvas.getBoundingClientRect();
+    const left = c.left + x, top = c.top + y;
+    return { left, top, width, height, right: left + width, bottom: top + height };
+  }
+
   /** Hold the clock while the player reads; run it through a wait. */
   function drive(on) {
     if (!loop || on === fast) return;
     fast = on;
+    spot.classList.toggle('waiting', on);
     loop.hold('guide', !on);
     loop.setSpeed(on ? FAST : store.state.settings.speed ?? 1);
   }
@@ -240,6 +267,7 @@ export function startTutorial({
     const step = steps[index];
     if (!step) return false;
     const ctx = context();
+    step.each?.(ctx);
     current = resolve(step.target, ctx);
     ctx.el = current;
     const close = wayOut(step);
@@ -302,6 +330,8 @@ export function startTutorial({
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     const rect = visibleRect(current);
+    // A tip is about one thing. While that is not on the screen, neither is it.
+    root.style.visibility = !persist && (!rect || document.querySelector('#panel-host:not([hidden])')) ? 'hidden' : '';
     // The top of the screen the card is allowed to use. Everything above it is
     // the chrome the guide is talking about, and one line of it is the standing
     // order the whole game hangs on.
@@ -321,7 +351,8 @@ export function startTutorial({
     spot.classList.remove('off');
     setBox(spot, rect.left - 3, rect.top - 3, rect.width + 6, rect.height + 6);
 
-    const prefer = steps[index]?.prefer === 'above' ? 'above' : 'below';
+    // The card never sits on the button that closes a sheet: over one, it goes to the top.
+    const prefer = steps[index]?.prefer === 'above' || document.querySelector('.modal') ? 'above' : 'below';
     const roomAbove = rect.top - ceiling - GAP;
     const roomBelow = vh - BOTTOM_SAFE - rect.bottom - GAP;
     let top;
@@ -410,6 +441,7 @@ export function startTutorial({
     window.removeEventListener('orientationchange', onResize);
     root.replaceChildren();
     root.hidden = true;
+    root.style.visibility = '';
     if (loop) {
       loop.hold('guide', false);
       loop.setSpeed(store.state.settings.speed ?? 1);
@@ -470,7 +502,7 @@ export function startTutorial({
     }
     const x = clamp(r.left + r.width / 2, 1, window.innerWidth - 1);
     const y = clamp(r.top + r.height / 2, 1, window.innerHeight - 1);
-    const hit = document.elementFromPoint(x, y);
+    const hit = document.elementsFromPoint(x, y).find((n) => n !== spot);
     if (!hit || !(node.nodeType ? node.contains(hit) : hit === renderer.canvas)) return null;
     return r;
   }

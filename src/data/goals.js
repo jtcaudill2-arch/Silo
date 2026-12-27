@@ -54,7 +54,7 @@ export const CHAPTERS = [
     title: 'The neighbours',
     text: 'Nineteen other silos. Some of them are listening.',
     goals: [
-      { id: 'contact2', title: 'Speak to 2 silos', metric: 'contacts', need: 2, go: 'radio', hint: 'Crew the Radio Room on level 9, then hail them.', reward: { chits: 150, filters: 30 } },
+      { id: 'contact2', title: 'Speak to 2 silos', metric: 'contacts', need: 2, go: 'radio', hint: 'Light the Radio Room on level 9. Under World, Silos, sweep the band and hail them.', reward: { chits: 150, filters: 30 } },
       { id: 'trades2', title: 'Make 2 trades', metric: 'trades', need: 2, go: 'radio', hint: 'Offer what they need. It is on their card.', reward: { fuel: 120, parts: 40 } },
       { id: 'light15', title: 'Light 15 levels', metric: 'lit', need: 15, go: 'build', hint: 'Every level is a few more rooms to choose from.', reward: { scrap: 350, alloy: 40 } },
       { id: 'people60', title: 'Reach 60 people', metric: 'people', need: 60, go: 'population', hint: 'More beds, and a kitchen that keeps up.', reward: { food: 250, meds: 30 } },
@@ -78,7 +78,7 @@ export const CHAPTERS = [
     title: 'Choosing sides',
     text: 'You are too big now for the others to ignore.',
     goals: [
-      { id: 'bond1', title: 'Sign a pact, or take a silo', metric: 'bonds', need: 1, go: 'radio', hint: 'Friends need trust. A silo needs three or four hard runs.', reward: { chits: 300, alloy: 80 } },
+      { id: 'bond1', title: 'Sign a pact, or take a silo', metric: 'bonds', need: 1, go: 'radio', hint: 'A pact needs their trust. Taking a silo takes five long runs in Env-Suit III.', reward: { chits: 300, alloy: 80 } },
       { id: 'mid1', title: 'Come home from the Mid waste', metric: 'reach', need: 2, go: 'airlock', hint: 'Tier-two suits, and two or three days out.', reward: { alloy: 80, gear: ['garrison_rifle', 'garrison_rifle'] } },
       { id: 'fights10', title: 'Win 10 fights', metric: 'fights', need: 10, go: 'military', hint: 'The right plan matters more than the numbers.', reward: { ammo: 250, meds: 50 } },
       { id: 'people100', title: 'Reach 100 people', metric: 'people', need: 100, go: 'population', hint: 'A silo of a hundred can run almost anything.', reward: { food: 400, water: 300 } },
@@ -92,10 +92,58 @@ export const CHAPTERS = [
     goals: [
       { id: 'light32', title: 'Light 32 levels', metric: 'lit', need: 32, go: 'build', hint: 'Shore up the floors you leave behind you.', reward: { scrap: 700, parts: 80 } },
       { id: 'research12', title: 'Finish 12 projects', metric: 'research', need: 12, go: 'research', hint: 'Some need pieces only found outside.', reward: { alloy: 120, chits: 250 } },
-      { id: 'deep1', title: 'Come home from the Deep waste', metric: 'reach', need: 3, go: 'airlock', hint: 'Tier-three suits. Five days, most of them bad.', reward: { alloy: 120, meds: 80 } },
+      { id: 'deep1', title: 'Come home from the Deep waste', metric: 'reach', need: 3, go: 'airlock', hint: 'Needs Env-Suit III. Its research takes 2 shielded weave, found in the Mid waste.', reward: { alloy: 120, meds: 80 } },
       { id: 'people150', title: 'Reach 150 people', metric: 'people', need: 150, go: 'population', hint: 'Children count.', reward: { food: 500, chits: 200 } },
     ],
     bonus: { scrap: 500, parts: 100, text: 'The old stores behind level 32 are yours.' },
+  },
+  {
+    id: 'town',
+    title: 'A town underground',
+    text: 'There are streets down here now, and people who only ever use their own.',
+    goals: [
+      { id: 'paired12', title: 'Give 12 rooms good neighbours', metric: 'paired', need: 12, go: 'build', hint: 'A Cafeteria beside a Hydroponics Bay helps both. Refit shows what else does.', reward: { parts: 120, alloy: 60 } },
+      { id: 'top10', title: 'Raise 10 rooms to rank 5', metric: 'topRank', need: 10, go: 'build', hint: 'Tap a room with a full crew and upgrade it.', reward: { alloy: 150, coolant: 60 } },
+      { id: 'people200', title: 'Reach 200 people', metric: 'people', need: 200, go: 'population', hint: 'Children are born when there are free beds and food put by.', reward: { food: 600, meds: 60 } },
+      { id: 'light40', title: 'Light 40 levels', metric: 'lit', need: 40, go: 'build', hint: 'Alloy is what holds up the deeper floors. A Foundry makes it.', reward: { scrap: 900, parts: 120 } },
+    ],
+    bonus: { people: 'caravan', chits: 300, text: 'A caravan that wants to stop walking.' },
+  },
+  {
+    id: 'name',
+    title: 'A name out there',
+    text: 'People on the surface know whose door this is.',
+    goals: [
+      { id: 'sorties15', title: 'Win 15 sorties', metric: 'sorties', need: 15, go: 'airlock', hint: 'Convoys, outposts and raiding parties. Home the same day.', reward: { ammo: 400, gear: ['garrison_rifle', 'garrison_rifle'] } },
+      { id: 'jobs40', title: 'Do 40 jobs', metric: 'jobsDone', need: 40, hint: 'They are on the Jobs tab, next to this one. The small ones count.', reward: { chits: 500 } },
+      { id: 'people240', title: 'Reach 240 people', metric: 'people', need: 240, go: 'population', hint: 'Upgraded Residences sleep more people in the same bays.', reward: { food: 700, water: 500 } },
+      { id: 'light46', title: 'Light 46 levels', metric: 'lit', need: 46, go: 'build', hint: 'Shore up the floors above before you go on.', reward: { scrap: 1100, alloy: 150 } },
+    ],
+    bonus: { gear: ['slag_plate', 'slag_plate', 'slag_autogun'], text: 'Paid in kit, by somebody who would rather you did not call.' },
+  },
+  {
+    id: 'born',
+    title: 'Born down here',
+    text: 'Some of the children have never asked what a sky is.',
+    goals: [
+      { id: 'births50', title: 'See 50 children born', metric: 'births', need: 50, go: 'population', hint: 'Couples wait for free beds and four days of food.', reward: { food: 900, meds: 90 } },
+      { id: 'fights70', title: 'Win 70 fights', metric: 'fights', need: 70, go: 'military', hint: 'At the door, on the road or on the stairs. They all count.', reward: { ammo: 500, alloy: 150 } },
+      { id: 'light54', title: 'Light 54 levels', metric: 'lit', need: 54, go: 'build', hint: 'Salvage pays for the seals, so keep the Recycling Plants crewed.', reward: { scrap: 1300, parts: 180 } },
+      { id: 'people290', title: 'Reach 290 people', metric: 'people', need: 290, go: 'population', hint: 'Watch the water. A crowd drinks more than it eats.', reward: { water: 900, chits: 400 } },
+    ],
+    bonus: { people: 'caravan', alloy: 200, text: 'Another caravan. The first one told them.' },
+  },
+  {
+    id: 'scar',
+    title: 'As far as it goes',
+    text: 'There is one place on the map that nobody has come back from.',
+    goals: [
+      { id: 'scar1', title: 'Come home from the Scar', metric: 'reach', need: 4, go: 'airlock', hint: 'Needs Env-Suit IV. Ten days out, and take the best squad you have.', reward: { alloy: 250, gear: ['rail_carbine', 'compact_cuirass'] } },
+      { id: 'research40', title: 'Finish 40 projects', metric: 'research', need: 40, go: 'research', hint: 'What is left needs parts from the Deep waste and the Scar.', reward: { alloy: 200, coolant: 120 } },
+      { id: 'light58', title: 'Light 58 levels', metric: 'lit', need: 58, go: 'build', hint: 'Thieves hide in dark rooms. Every lit level is one place fewer.', reward: { scrap: 1500, parts: 220 } },
+      { id: 'people340', title: 'Reach 340 people', metric: 'people', need: 340, go: 'population', hint: 'Every one of them needs a bed, a meal and something to do.', reward: { food: 1200, chits: 500 } },
+    ],
+    bonus: { scrap: 1500, alloy: 300, text: 'What the Scar was hiding.' },
   },
   {
     id: 'record',
@@ -103,10 +151,56 @@ export const CHAPTERS = [
     text: 'Somebody decided who would live down here. It is written down.',
     goals: [
       { id: 'halfway', title: 'Get halfway down one road', metric: 'road', need: 50, unit: '%', go: 'log', hint: 'The Compact, Dominion or the Surface. Pick one.', reward: { scrap: 600, alloy: 100 } },
+      { id: 'trips30', title: 'Bring 30 trips home', metric: 'trips', need: 30, go: 'airlock', hint: 'Long trips and short ones count the same.', reward: { alloy: 300, gear: ['registry_skin'] } },
+      { id: 'jobs60', title: 'Do 60 jobs', metric: 'jobsDone', need: 60, hint: 'The silos you do them for think better of you each time.', reward: { chits: 800, meds: 150 } },
+      { id: 'people400', title: 'Reach 400 people', metric: 'people', need: 400, go: 'population', hint: 'A silo this size is a town, and it eats like one.', reward: { food: 1500, water: 1200 } },
+    ],
+    bonus: { people: 'caravan', chits: 600, text: 'People have started coming here to ask what the Record says.' },
+  },
+  {
+    id: 'road',
+    title: 'The end of a road',
+    text: 'Make peace with the others, rule them, or walk out into the open.',
+    goals: [
+      { id: 'light66', title: 'Light 66 levels', metric: 'lit', need: 66, go: 'build', hint: 'Whoever stays will need the room.', reward: { scrap: 2000, parts: 300 } },
       { id: 'origin', title: 'Read the Origin Record', metric: 'origin', need: 1, go: 'research', hint: 'It is at the end of the Surface branch.', reward: { chits: 400 } },
       { id: 'ending', title: 'Reach the end of a road', metric: 'road', need: 100, unit: '%', go: 'log', hint: 'Ally with them, rule them, or walk out.', reward: {} },
     ],
-    bonus: { text: 'It is finished.' },
+    bonus: { chits: 500, text: 'It is finished. The lights are still on, though, and nobody has gone to bed.' },
+  },
+  {
+    id: 'after',
+    title: 'The morning after',
+    text: 'You know how it ends. There are still half the levels to light.',
+    goals: [
+      { id: 'light80', title: 'Light 80 levels', metric: 'lit', need: 80, go: 'build', hint: 'Nobody alive has seen these floors with the lights on.', reward: { scrap: 2500, alloy: 300 } },
+      { id: 'first1', title: 'Be the strongest silo', metric: 'first', need: 1, go: 'radio', hint: 'The table is under World, Silos. Soldiers count most, then stores, then people.', reward: { chits: 900, gear: ['slag_autogun', 'slag_plate'] } },
+      { id: 'raids25', title: 'Beat 25 raids at the door', metric: 'raids', need: 25, go: 'military', hint: 'They bring better arms every time. So should you.', reward: { ammo: 900, alloy: 250 } },
+      { id: 'people450', title: 'Reach 450 people', metric: 'people', need: 450, go: 'population', hint: 'Dark Residences are the cheapest beds there are.', reward: { food: 1800, meds: 200 } },
+    ],
+    bonus: { people: 'caravan', gear: ['slag_plate', 'slag_plate', 'registry_skin'], text: 'Kit from three silos, and a caravan to wear it.' },
+  },
+  {
+    id: 'other',
+    title: 'The road not taken',
+    text: 'There were three ways this could go. You have only seen one.',
+    goals: [
+      { id: 'ending2', title: 'Reach a second ending', metric: 'endings', need: 2, go: 'log', hint: 'The Ends tab in the Log says what each road still needs.', reward: { chits: 1200 } },
+      { id: 'light105', title: 'Light 105 levels', metric: 'lit', need: 105, go: 'build', hint: 'Shore up as you go. The rock down here is heavier.', reward: { scrap: 3500, parts: 500 } },
+      { id: 'top60', title: 'Raise 60 rooms to rank 5', metric: 'topRank', need: 60, go: 'build', hint: 'A silo that is finished, not only lit.', reward: { alloy: 500, coolant: 200 } },
+    ],
+    bonus: { people: 'caravan', scrap: 2500, text: 'They walked past two other silos to get to this one.' },
+  },
+  {
+    id: 'bottom',
+    title: 'The last level',
+    text: 'Three lit levels, somebody told you once. That was all there was.',
+    goals: [
+      { id: 'light144', title: 'Light all 144 levels', metric: 'lit', need: 144, go: 'build', hint: 'Every one of them was dark when you got here.', reward: { chits: 2000 } },
+      { id: 'ending3', title: 'Reach all three endings', metric: 'endings', need: 3, go: 'log', hint: 'Make peace, rule, and walk out. One silo can do all of it.', reward: { chits: 2000 } },
+      { id: 'jobs120', title: 'Do 120 jobs', metric: 'jobsDone', need: 120, hint: 'The small ones still count.', reward: { chits: 1500 } },
+    ],
+    bonus: { text: 'There is nothing below this. It is all yours, and it is all lit.' },
   },
 ];
 
@@ -141,10 +235,10 @@ export const JOB_PAY = {
 
 /** Numbers worth being proud of. A medal at each step. */
 export const RECORDS = [
-  { id: 'lit', title: 'Levels lit', metric: 'lit', steps: [10, 25, 60] },
-  { id: 'fights', title: 'Fights won', metric: 'fights', steps: [5, 20, 60] },
-  { id: 'crowd', title: 'Biggest crowd', metric: 'crowd', steps: [50, 100, 200] },
-  { id: 'jobs', title: 'Jobs done', metric: 'jobsDone', steps: [5, 20, 60] },
+  { id: 'lit', title: 'Levels lit', metric: 'lit', steps: [10, 40, 100] },
+  { id: 'fights', title: 'Fights won', metric: 'fights', steps: [5, 30, 100] },
+  { id: 'crowd', title: 'Biggest crowd', metric: 'crowd', steps: [50, 150, 400] },
+  { id: 'jobs', title: 'Jobs done', metric: 'jobsDone', steps: [5, 25, 80] },
 ];
 
 export default { CHAPTERS, GOALS, JOBS, JOB_PAY, RECORDS };

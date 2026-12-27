@@ -13,6 +13,7 @@
  *                             `cost` is charged for you; `tone` is good/bad
  *   answer                    (state, data, optionId, decision) => actions
  *   lapse                     the option taken when nobody answers
+ *   stands(s, d)              false once there is nothing left to ask
  *
  * `answer` must log what happened in words, because the card is gone by then.
  */

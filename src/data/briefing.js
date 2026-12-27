@@ -1,8 +1,8 @@
 /**
  * briefing.js — what a new silo opens on, and the note in Settings.
  *
- * `COLD_OPEN` is one screen: who you are and what the job is. The teaching is
- * done by the guide (data/tutorial.js) on the real controls.
+ * `COLD_OPEN` is said over the dark silo (ui/coldOpen.js): who you are and what
+ * the job is. The teaching is done by the guide (data/tutorial.js).
  *
  * `BRIEFING` is the last mayor's note, six short pages, reopened from Settings.
  * Everything factual in it has to be true of the simulation.
@@ -13,7 +13,7 @@
 
 import { BAL } from '../config/balance.js';
 
-export const PREDECESSOR = { name: 'Halvard Sten', title: 'Mayor of Silo 12', years: 'Y0–Y14' };
+export const PREDECESSOR = { name: 'Halvard Sten', title: 'Mayor of Silo 12', years: 'fourteen years' };
 
 const SILO = {
   people: BAL.citizens.startPopulation,
@@ -28,19 +28,17 @@ export const DIFFICULTIES = [
   { id: 'hard', name: 'Hard', line: 'Bigger raids, faster wear and thin stores.' },
 ];
 
-export const COLD_OPEN = [
-  {
-    id: 'desk',
-    eyebrow: 'Your first morning',
-    heading: 'You are the mayor now',
-    body: [
-      `Silo 12 goes down ${SILO.floors} levels. Only ${NUMBERS[SILO.lit] || SILO.lit} still have lights, ` +
-        `and ${SILO.people} people are counting on you.`,
-      'Relight the silo. Defend it. Take or befriend the others.',
-      'Time only passes while you play.',
-    ],
-  },
-];
+export const COLD_OPEN = {
+  dark: [
+    `Silo 12 goes down ${SILO.floors} levels. Only ${NUMBERS[SILO.lit] || SILO.lit} still have people on them.`,
+    'The power went at four this morning. The mayor climbed up to see why, and did not come back.',
+    `${SILO.people} people are standing in the dark, and they have asked you.`,
+  ],
+  button: 'Throw the breaker',
+  heading: 'You are the mayor now',
+  lit: ['Relight the silo. Defend it. Take or befriend the others. Time only passes while you play.'],
+  begin: 'Take the desk',
+};
 
 export const BRIEFING = [
   {
@@ -97,7 +95,7 @@ export const BRIEFING = [
       'The log writes down everybody who dies here, by name, and what killed them. Read it.',
       'There is a question underneath all of this. You will find the edges of it on the radio and in the ' +
         'deep levels.',
-      'Halvard Sten, Mayor of Silo 12, Y0 to Y14.',
+      'Halvard Sten, Mayor of Silo 12 for fourteen years.',
     ],
   },
 ];

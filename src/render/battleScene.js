@@ -93,6 +93,7 @@ export class BattleScene {
       if (b.kind === 'shot') this.shots.push(b);
       if (b.kind === 'grenade') this.booms.push(b);
       if (b.kind === 'hurt') this.marks.push({ t: b.t, key: `u${b.id}`, text: 'hit', tone: '#d9704a' });
+      if (b.kind === 'saved') this.out.get(`u${b.id}`).until = b.t;
       if (b.kind === 'saved') this.marks.push({ t: b.t, key: `u${b.id}`, text: 'patched up', tone: '#7fc2ab' });
     }
   }
@@ -269,7 +270,7 @@ export class BattleScene {
     const outside = !['airlock'].includes(this.battle.place);
     const role = outside && this.battle.place !== 'silo' ? 'hazmat' : 'militia';
     const gone = this.out?.get(u.key);
-    const down = gone && t >= gone.t;
+    const down = gone && t >= gone.t && !(t >= gone.until);
     const acting = this.script && !down;
     const act = down ? 'injured' : acting ? 'fight' : 'idle';
     const n = Math.floor(now / (acting ? 150 : 480) + u.id * 1.7) % 4;

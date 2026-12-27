@@ -1,9 +1,10 @@
 /**
  * tutorial.js — the first ten minutes, as content.
  *
- * Six steps, each one a real control and a real consequence: look at a room,
- * open the next level, restore what is behind it, answer the door, crew the
- * room, see the goal. The engine in ui/tutorial.js owns the spotlight, the
+ * Seven steps, each one a real control and a real consequence: look at a room,
+ * open the next level, restore what is behind it, wake whoever is asleep
+ * there, crew the rooms, watch the lights come on and take a crate, see the
+ * goal. The engine in ui/tutorial.js owns the spotlight, the
  * clock and the persistence; this file owns what is taught and in what order.
  *
  * Every step asks the silo whether it is done and never counts taps, so the
@@ -21,19 +22,20 @@
  *   order    (state) => a standing order for the bar while the step is up, so
  *            the lesson and the order bar never ask for different things.
  *   enter    (ctx) => void, once when the step starts.
+ *   each     (ctx) => void, every look at the step, before `target` and `done`.
  *   mark     (ctx) => any, captured on entry and handed back as `ctx.mark`.
  *   fast     (ctx) => boolean, run the clock quickly instead of holding it.
  *   overModal true: the step carries on while a room or a card is open.
  *
- * `ctx` is { state, store, shell, el, mark, roomRect }.
+ * `ctx` is { state, store, shell, el, mark, roomRect, signRect, personRect }.
  */
 
 import { BAL } from '../config/balance.js';
 import { getRoom } from './rooms.js';
 import { autoAssign, employmentSummary, openSlots } from '../sim/jobs.js';
 import { canExcavate, canRepair, describeCost, excavationCost, nextFloorToExcavate } from '../sim/build.js';
-import { inService, roomDraw, staffSlots } from '../sim/economy.js';
-import { raise, open as openQuestions } from '../sim/decisions.js';
+import { inService, powerLedger, roomDraw, staffSlots } from '../sim/economy.js';
+import { levelsAsleep } from '../sim/sleepers.js';
 
 /** How long a shift is in real seconds. Derived, so no sentence can disagree. */
 export const SHIFT_SECONDS = Math.round((BAL.time.TICKS_PER_CYCLE * BAL.time.TICK_MS) / 1000);
@@ -56,20 +58,20 @@ const drawOf = (state, r) => Math.round(roomDraw(state, { ...r, found: false }, 
 
 /**
  * What to restore first: something the stores can pay for that the lights can
- * stand. The silo starts with no power to spare, and a first lesson that turns
- * the farm off is a bad lesson.
+ * stand. The silo starts with next to no power to spare, and a first lesson
+ * that turns the farm off is a bad lesson, so a plant goes before anything.
  */
 export function lessonRoom(state) {
-  const spare = (state.power?.generation || 0) - (state.power?.demand || 0);
+  const left = Math.max(0, spare(state));
   return rooms(state)
     .filter((r) => {
       if (!r.found || r.occupied || !state.silo.floors[r.floor - 1]?.excavated) return false;
       const can = canRepair(state, r.id);
       return can.ok && !can.partial;
     })
-    .map((r) => ({ r, draw: drawOf(state, r), posts: staffSlots(getRoom(r.type), r) }))
-    .map((x) => ({ ...x, dark: x.draw > Math.max(0, spare) }))
-    .sort((a, b) => a.dark - b.dark || (a.dark ? a.draw - b.draw : b.posts - a.posts) || a.r.floor - b.r.floor)[0]?.r || null;
+    .map((r) => ({ r, plant: !!getRoom(r.type).produces?.power, draw: drawOf(state, r), posts: staffSlots(getRoom(r.type), r) }))
+    .map((x) => ({ ...x, dark: x.draw > left }))
+    .sort((a, b) => b.plant - a.plant || a.dark - b.dark || (a.dark ? a.draw - b.draw : b.posts - a.posts) || a.r.floor - b.r.floor)[0]?.r || null;
 }
 
 /**
@@ -92,8 +94,17 @@ const note = (text, why) => () => ({ id: 'guide', text, why, wait: true, weight:
 
 const digging = (state) => state.silo.excavating != null;
 const opened = (state) => state.silo.floors.filter((f) => f.excavated).length > START;
-const restored = (state) => rooms(state).some((r) => r.floor > START && inService(r));
-const atTheDoor = (state) => openQuestions(state).some((d) => d.kind === 'arrivals');
+const restored = (state) => rooms(state).find((r) => r.floor > START && inService(r)) || null;
+const card = () => document.querySelector('.modal');
+/** Spare power, worked out and written the way the top bar does it. */
+const spare = (state) => Math.floor(powerLedger(state).generation) - Math.ceil(powerLedger(state).demand);
+const signed = (n) => (n < 0 ? `−${-n}` : n ? `+${n}` : '0');
+
+/** Is the shift that counts the first room still running? Not for ever: a silo can be short of power. */
+const comingOn = (state, mark) => {
+  const room = state.silo.rooms[mark.id];
+  return !!room && state.clock.cycle < mark.from + (room.powered ? 1 : 2);
+};
 
 /** @type {object[]} */
 export const TUTORIAL = [
@@ -102,20 +113,20 @@ export const TUTORIAL = [
     overModal: true,
     prefer: 'below',
     order: note('Look inside a room', 'The clock is stopped. Nothing happens while you read.'),
-    enter: ({ state, shell }) => shell.focusFloor(litRoom(state)?.floor),
+    enter: ({ state, shell }) => litRoom(state) && shell.focusRoom(litRoom(state)),
     mark: () => ({ seen: false }),
     target: ({ state, mark, roomRect }) => {
-      if (document.querySelector('.modal')) {
+      if (card()) {
         if (state.ui.selectedRoom) mark.seen = true;
-        return [...document.querySelectorAll('.modal-foot .btn')].find((b) => b.textContent === 'Close') || null;
+        return card();
       }
       const room = litRoom(state);
       return room && roomRect(room);
     },
-    done: ({ state, mark }) => (mark.seen && !document.querySelector('.modal')) || !litRoom(state),
+    done: ({ state, mark }) => (mark.seen && !card()) || !litRoom(state),
     copy: ({ state, mark }) =>
       mark.seen
-        ? 'Who works here, what it makes and how worn it is. Close it when you have looked.'
+        ? 'This is what the room makes and what it uses. Close it when you have looked.'
         : `These are the lit levels. Tap the ${nameOf(litRoom(state))} to look inside.`,
   },
   {
@@ -152,24 +163,27 @@ export const TUTORIAL = [
     },
     target: ({ state, roomRect }) =>
       digging(state) ? roomRect({ floor: state.silo.excavating.floor, slot: 0, width: BAL.silo.slotsPerFloor }) : orderButton(),
-    done: ({ state }) => !digging(state) && (restored(state) || !lessonRoom(state)),
+    done: ({ state }) => !digging(state) && (!!restored(state) || !lessonRoom(state)),
     copy: ({ state }) =>
       digging(state)
         ? 'The crew is cutting through. A dig takes two shifts, so this one is sped up.'
         : 'Every sealed level has old rooms in it. Restore the ones you have power and people for.',
   },
   {
-    id: 'door',
-    prefer: 'below',
-    order: note('Answer the door', 'Who comes in is always your decision.'),
-    enter: ({ state, store }) => {
-      if (state.flags.guideDoor) return;
-      store.dispatch({ type: 'FLAG_SET', flags: { guideDoor: true } });
-      if (!atTheDoor(state)) store.dispatchAll(raise(state, 'arrivals', { party: 'pair', n: 'guide', dirty: false }));
+    id: 'wake',
+    overModal: true,
+    prefer: 'above',
+    order: note('Wake the people on the new level', 'They are hands, and they also eat.'),
+    enter: ({ state, shell }) => shell.focusFloor(levelsAsleep(state)[0]),
+    mark: () => ({ seen: false }),
+    target: ({ mark, signRect }) => {
+      if (card()) mark.seen = true;
+      return document.querySelector('.modal-foot .primary') || signRect('wake');
     },
-    target: '.inbox-card',
-    done: ({ state }) => !atTheDoor(state),
-    copy: 'Somebody is at the door. Tap the card and decide. People are hands, and they also eat.',
+    done: ({ state, mark }) => !levelsAsleep(state).length || (mark.seen && !card()),
+    copy: ({ mark }) => (mark.seen
+      ? 'Awake, they work, eat and breathe. You have food and beds to spare, so wake them.'
+      : 'People went to sleep down here when the silo closed. Tap the sign.'),
   },
   {
     id: 'crew',
@@ -187,7 +201,30 @@ export const TUTORIAL = [
     },
     target: orderButton,
     done: ({ state }) => !autoAssign(state).length,
-    copy: 'A room with nobody in it makes nothing. Crew puts free people where their skills fit best.',
+    copy: 'A room with nobody in it makes nothing. Assign puts free people where their skills fit best.',
+  },
+  {
+    id: 'crate',
+    prefer: 'below',
+    order: note('Watch the new room work', 'What it makes and uses is counted when a shift ends.'),
+    // The room they paid for, and something on it to take: the first lesson in
+    // both of the things a shift brings.
+    enter: ({ state, shell }) => restored(state) && shell.focusRoom(restored(state)),
+    each: ({ state, store, mark }) => {
+      if (mark.given || mark.id == null || comingOn(state, mark)) return;
+      mark.given = true;
+      store.dispatch({ type: 'ROOM_PATCH', id: mark.id, patch: { crate: { key: 'scrap', amount: BAL.crates.least.scrap } } });
+    },
+    mark: ({ state }) => ({ id: restored(state)?.id, was: spare(state), from: state.clock.cycle }),
+    fast: ({ state, mark }) => comingOn(state, mark),
+    target: ({ state, mark, roomRect, signRect }) =>
+      (comingOn(state, mark) ? null : signRect('crate', mark.id)) || roomRect(state.silo.rooms[mark.id]),
+    done: ({ state, mark }) =>
+      (mark.id == null ? !restored(state) : !!mark.given && !state.silo.rooms[mark.id]?.crate),
+    copy: ({ state, mark }) =>
+      comingOn(state, mark)
+        ? 'The lights are on. What a room makes and uses is counted when a shift ends, so this one is sped up.'
+        : `Power went from ${signed(mark.was)} to ${signed(spare(state))}. Crews leave crates like this one. Tap it to take it.`,
   },
   {
     id: 'goal',
@@ -212,6 +249,7 @@ export function lessonOrder(state) {
 export const REPORT_COACH = [
   {
     id: 'report',
+    ready: () => !!visible('#change-line'),
     target: '#change-line',
     prefer: 'below',
     tap: true,
@@ -220,15 +258,28 @@ export const REPORT_COACH = [
   },
 ];
 
-/** And the first alert, for the same reason. main.js arms both. */
+/** And the first real alert, for the same reason. main.js arms all three. */
 export const ALERT_COACH = [
   {
     id: 'alert',
-    target: () => document.querySelector('#alert-rail .alert'),
+    target: '#alert-rail .alert:is(.warn, .bad)',
     prefer: 'below',
     tap: true,
     done: ({ el }) => !el,
     copy: 'An alert is something that cannot wait. Tap it once for the reason, and again to go there.',
+  },
+];
+
+/** People can be picked up. Nothing on the screen says so. */
+export const HAND_COACH = [
+  {
+    id: 'hand',
+    ready: () => true,
+    prefer: 'below',
+    mark: ({ state }) => ({ from: state.stats.carried || 0 }),
+    target: ({ personRect }) => personRect(),
+    done: ({ state, mark }) => (state.stats.carried || 0) > mark.from,
+    copy: 'Hold a finger on somebody to pick them up. Every room shows how good they would be there. Drop them in one.',
   },
 ];
 

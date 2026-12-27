@@ -42,12 +42,21 @@ export const resourcesPanel = {
   title: 'Stores',
   nav: 'Stores',
   glyph: '▤',
-  subtitle: (s) => `${Math.round(s.power?.generation || 0)} / ${Math.round(s.power?.demand || 0)} PWR`,
+  subtitle: (s) => {
+    const { capacity, demand } = powerPicture(s);
+    const spare = Math.floor(capacity) - Math.ceil(demand);
+    return spare < 0 ? `Short of ${-spare} power` : `${spare} power to spare`;
+  },
 
   /** Tapping a counter in the top strip opens that counter's own answer. */
   focusResource(key) {
     tab = 'ledger';
     opened = key;
+  },
+
+  /** The tab a standing order is about. */
+  show(order) {
+    tab = order.tab || 'ledger';
   },
 
   render(state, shell) {
@@ -146,7 +155,9 @@ function renderLedger(state, body, shell) {
 function ledgerRow(state, key, shell) {
   const amount = state.resources[key] || 0;
   const cap = state.caps?.[key] ?? Infinity;
-  const flow = state.flows?.[key];
+  // What the halls could make, not what was taken from them, or it would always read level.
+  const plant = key === 'power' ? powerPicture(state) : null;
+  const flow = plant ? { in: Math.floor(plant.capacity), out: Math.ceil(plant.demand) } : state.flows?.[key];
   const net = flow ? flow.in - flow.out : 0;
 
   const perDay = net * BAL.time.CYCLES_PER_DAY;
@@ -169,8 +180,9 @@ function ledgerRow(state, key, shell) {
         el(
           'div.row-sub',
           flow
-            ? `+${flow.in.toFixed(1)} / −${flow.out.toFixed(1)} per cycle` +
-              (runway != null ? `  ·  ${runway < 1 ? 'under a day' : runway.toFixed(1) + ' days'} left` : '')
+            ? `${key === 'power' ? 'Makes' : 'In'} ${plant ? flow.in : flow.in.toFixed(1)}, ${key === 'power' ? 'uses' : 'out'} ${plant ? flow.out : flow.out.toFixed(1)} a shift` +
+              // Months away is not news.
+              (runway != null && runway < 99 ? `  ·  ${runway < 1 ? 'under a day' : `${Math.round(runway)} day${Math.round(runway) === 1 ? '' : 's'}`} left` : '')
             : '—'
         ),
         cap !== Infinity ? meter(amount, cap, amount / cap > 0.95 ? '' : 'good') : null
@@ -181,7 +193,7 @@ function ledgerRow(state, key, shell) {
         el(
           'div.mono',
           { class: net > 0.05 ? 'res-delta up' : net < -0.05 ? 'res-delta down' : 'res-delta flat' },
-          fmtDelta(net) + '/c'
+          fmtDelta(net)
         )
       ),
     el('div.row-chevron', isOpen ? '⌄' : '›')
@@ -355,7 +367,7 @@ function whyLine(shell, entry, sign) {
     'button.why-line',
     {
       type: 'button',
-      'aria-label': `${def.name}, floor ${room.floor}`,
+      'aria-label': `${def.name}, level ${room.floor}`,
       onclick: () => {
         if (state.silo.rooms[room.id]) shell.onOpenRoom?.(room.id);
         else {
@@ -367,7 +379,7 @@ function whyLine(shell, entry, sign) {
     el(
       'div.why-main',
       el('div.why-name', def.name),
-      el('div.why-sub', `Floor ${room.floor}${why ? ' · ' + why : ''}`)
+      el('div.why-sub', `Level ${room.floor}${why ? ' · ' + why : ''}`)
     ),
     el(
       'span.why-rate.mono' + (live ? (sign === '+' ? '.up' : '.down') : ''),
@@ -445,7 +457,7 @@ function renderPower(state, body, shell) {
         el(
           'span.priority-main',
           el('span.priority-name', def.name),
-          el('span.priority-sub', `Floor ${room.floor}` + (isGen ? '  ·  source' : ''))
+          el('span.priority-sub', `Level ${room.floor}` + (isGen ? '  ·  source' : ''))
         ),
         el('span.priority-draw.mono', isGen ? `+${Math.round(def.produces.power * cap)}` : draw < 0.05 ? '0' : `−${draw.toFixed(1)}`),
         mover(state, shell, ids, id, -1, `Move ${def.name} up`),
@@ -509,7 +521,7 @@ function renderAir(state, body) {
       'div.grid-3',
       tile('Quality', Math.round(q), cls),
       tile('Capacity', Math.round(state.air.capacity)),
-      tile('Residents', Math.round(state.air.load))
+      tile('In use', Math.round(state.air.load))
     )
   );
   body.appendChild(el('div.pad', meter(q, 100, cls)));

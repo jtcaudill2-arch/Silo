@@ -107,7 +107,7 @@ function jobLine(state, c) {
   }
   if (room) {
     const def = getRoom(room.type);
-    return `${DOES[def?.staff?.skill] || 'Works in'} the ${def?.name || 'room'} on floor ${room.floor}`;
+    return `${DOES[def?.staff?.skill] || 'Works in'} the ${def?.name || 'room'} on level ${room.floor}`;
   }
   if (squad) return `Stands guard with ${squad.name}`;
   if (c.status === 'school') return 'In school';

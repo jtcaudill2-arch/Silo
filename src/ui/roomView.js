@@ -13,9 +13,9 @@ import { roomCapability, roomDraw, staffSlots, powerPicture, underWork } from '.
 import { workFactor, fullName, topSkill } from '../sim/population.js';
 import { employableCitizens } from '../sim/jobs.js';
 import {
-  canUpgrade, upgrade, canDemolish, demolish, canRepair, repair, restore, siteAt, siteBlocked,
+  canUpgrade, upgrade, canDemolish, demolish, canLock, lock, canRepair, rankHelps, repair, restore, siteAt, siteBlocked,
 } from '../sim/build.js';
-import { forecastRestore, yields, afterUpgrade } from '../sim/forecast.js';
+import { forecastRestore, forecastStrip, onlyOne, serves, yields, afterUpgrade } from '../sim/forecast.js';
 import { boosts, goodPartners } from '../sim/layout.js';
 import { roomArt, artImage } from './artwork.js';
 import { openRefit } from './refitView.js';
@@ -74,7 +74,7 @@ export function openRoom(store, roomId, shell) {
         title: def.name,
         body,
         foot: [
-          el('span.city-where', `Floor ${r.floor} · ${bays(r.width)} · Rank ${r.level}`),
+          el('span.city-where', `Level ${r.floor} · ${bays(r.width)} · Rank ${r.level}`),
           button('Close', { onclick: () => card.close() }),
         ],
       };
@@ -125,7 +125,7 @@ function lift(before, after) {
   return after
     .map((a) => ({ a, b: before.find((x) => x.key === a.key)?.value || 0 }))
     .filter(({ a, b }) => amount('makes', a.value) !== amount('makes', b))
-    .map(({ a, b }) => `${a.name} ${amount('makes', b)} → ${amount('makes', a.value)}`)
+    .map(({ a, b }) => `${a.name} ${amount('makes', b)}${a.unit || ''}\u00a0→\u00a0${amount('makes', a.value)}${a.unit || ''}`)
     .join(', ');
 }
 
@@ -207,9 +207,9 @@ function mainAction(store, r, def, posts, card, shell) {
       ],
     };
   }
-  if (r.level < BAL.silo.upgrade.maxLevel) {
+  if (r.level < BAL.silo.upgrade.maxLevel && rankHelps(def)) {
     const up = canUpgrade(s, r.id);
-    const gain = lift(yields(s, r), afterUpgrade(s, r));
+    const gain = lift([...yields(s, r), ...serves(s, r)], [...afterUpgrade(s, r), ...serves(s, { ...r, level: r.level + 1 })]);
     return {
       label: `Upgrade to rank ${r.level + 1}`,
       sub: up.ok ? `${costText(up.cost)}${gain ? `. ${gain}` : ''}` : up.reason,
@@ -223,7 +223,7 @@ function mainAction(store, r, def, posts, card, shell) {
 /** People with no post, best at this first. */
 function freeHands(s, def) {
   const skill = def.staff.skill;
-  const score = (c) => workFactor(c, skill) * (c.skills[skill] || 0);
+  const score = (c) => workFactor(c, skill);
   return employableCitizens(s).filter((c) => !c.job).sort((a, b) => score(b) - score(a) || a.id - b.id);
 }
 
@@ -285,16 +285,31 @@ function detailBlock(store, r, def, posts, card, refitWhy, open, remember) {
 
   const section = sectionFor(r.floor);
   if (section && suitsSection(r.floor, def)) {
-    kids.push(el('p.city-fine', `${section.name}: a ${def.name} here can grow to ${bays(maxWidthOn(r.floor, def))}.`));
+    kids.push(el('p.city-fine', `${section.name}: the ${def.name} can grow to ${bays(maxWidthOn(r.floor, def))} here.`));
   }
   if (def.canMerge) kids.push(el('p.city-fine', 'Put the same room beside it at the same rank and they become one wider room.'));
   if (def.desc) kids.push(el('p.city-fine', def.desc));
 
+  if (r.found && !r.locked) {
+    const bar = canLock(s, [r.id]);
+    kids.push(
+      el('p.city-fine', 'Thieves hide in dark rooms. A locked one stays as it is, and you can restore it whenever you like.'),
+      button(bar.ok ? `Lock it up: ${costText(bar.cost)}` : bar.reason, {
+        class: 'wide',
+        disabled: !bar.ok,
+        onclick: () => {
+          store.dispatchAll(lock(store.state, [r.id]));
+          toast(`The ${def.name} is locked.`);
+          card.redraw();
+        },
+      })
+    );
+  }
   const strip = canDemolish(s, r.id);
   kids.push(button('Strip out', {
     class: 'danger wide',
     disabled: !strip.ok,
-    title: strip.ok ? `Gives back ${costText(strip.refund)}` : strip.reason,
+    title: strip.reason,
     onclick: () => confirmStrip(store, r, def, card),
   }));
   if (!strip.ok && strip.reason !== refitWhy) kids.push(el('p.city-fine', strip.reason));
@@ -336,7 +351,7 @@ function pickCrew(store, roomId, def, done) {
   const candidates = employableCitizens(s)
     .filter((c) => c.job?.roomId !== roomId)
     // Free people first: taking someone off a job leaves a hole somewhere else.
-    .sort((a, b) => (a.job ? 1 : 0) - (b.job ? 1 : 0) || (b.skills[skill] || 0) - (a.skills[skill] || 0))
+    .sort((a, b) => (a.job ? 1 : 0) - (b.job ? 1 : 0) || workFactor(b, skill) - workFactor(a, skill))
     .slice(0, 60);
 
   const body = el('div');
@@ -347,8 +362,11 @@ function pickCrew(store, roomId, def, done) {
     body.appendChild(
       row({
         title: fullName(c),
-        sub: `${humanise(skill)} ${Math.round(c.skills[skill] || 0)}. ` +
-          (from ? `Works in the ${from}.` : `Free. Best at ${humanise(top.skill).toLowerCase()}.`),
+        sub: [
+          `${humanise(skill)} ${Math.round(c.skills[skill] || 0)}.`,
+          slowedBy(c),
+          from ? `Works in the ${from}.` : `Free. Best at ${humanise(top.skill).toLowerCase()}.`,
+        ].filter(Boolean).join(' '),
         value: Math.round(workFactor(c, skill) * 100) + '%',
         onclick: () => {
           store.dispatch({ type: 'CITIZEN_ASSIGN', citizenId: c.id, roomId });
@@ -362,15 +380,35 @@ function pickCrew(store, roomId, def, done) {
   const h = modal({ title: 'Who works here', body, actions: [button('Cancel', { onclick: () => h.close() })] });
 }
 
+/** What keeps somebody well under what their skill is worth, or null. */
+function slowedBy(c) {
+  const [what, share] = [
+    ['Unwell.', c.health / 100],
+    ['Getting old.', c.vitality / 100],
+    ['Unhappy.', 1 - BAL.jobs.moraleWeight * (1 - c.morale / 100)],
+  ].sort((a, b) => a[1] - b[1])[0];
+  return share < BAL.jobs.slowBelow ? what : null;
+}
+
 /** Stripping leaves bare bays, so it asks and says what is lost. */
-function confirmStrip(store, r, def, parent) {
-  const check = canDemolish(store.state, r.id);
+export function confirmStrip(store, r, def, parent) {
+  const s = store.state;
+  const { refund } = canDemolish(s, r.id);
+  const f = forecastStrip(s, r.id);
+  const only = onlyOne(s, r);
   const h = modal({
     title: `Strip out the ${def.name}?`,
     body: el(
-      'div',
-      el('p.city-fine', `Leaves ${bays(r.width)} empty and gives back ${costText(check.refund)}. To put another room here, use Refit instead.`),
-      r.staff.length ? el('p.city-fine', `${people(r.staff.length)} will need new work.`) : null
+      'div.city-loss',
+      only ? el('div.city-warn', only) : null,
+      changeLines(f.changes, 3),
+      powerLine(f),
+      el('p.city-fine', [
+        `Leaves ${bays(r.width)} empty${refund.scrap ? ` and gives back ${costText(refund)}` : ''}.`,
+        r.staff.length ? `${people(r.staff.length)} will need new work.` : '',
+        r.level > 1 && !r.found ? `Its rank ${r.level} is lost.` : '',
+        'To put another room here, use Refit instead.',
+      ].filter(Boolean).join(' '))
     ),
     actions: [
       button('Cancel', { onclick: () => h.close() }),

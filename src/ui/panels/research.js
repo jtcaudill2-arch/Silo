@@ -9,9 +9,11 @@
 
 import { BAL } from '../../config/balance.js';
 import { BRANCHES, RESEARCH, RESEARCH_LIST, ARTIFACTS, branchNodes, nodeDepth } from '../../data/research.js';
-import { canStart, isComplete, missingRequirements, missingArtifacts, effects } from '../../sim/research.js';
+import {
+  available, canStart, canTrace, ground, groundFor, isComplete, missingArtifacts, missingRequirements, partsWanted, trace, effects,
+} from '../../sim/research.js';
 import { lockReason } from '../../sim/unlocks.js';
-import { el, button, sectionLabel, meter, chip, toast, fmtDuration, humanise, modal } from '../dom.js';
+import { el, button, closeTopModal, sectionLabel, meter, chip, fmt, toast, fmtDuration, humanise, modal } from '../dom.js';
 
 let branch = 'sustenance';
 
@@ -78,7 +80,7 @@ export const researchPanel = {
       const d = nodeDepth(node.id);
       if (d !== lastDepth) {
         lastDepth = d;
-        body.appendChild(sectionLabel(d === 0 ? 'Available now' : `Tier ${d + 1}`));
+        body.appendChild(sectionLabel(`Tier ${d + 1}`));
       }
       body.appendChild(nodeRow(state, shell, node));
     }
@@ -119,7 +121,7 @@ function activeSection(state, shell) {
     return el(
       'div.active-research.idle',
       el('div.active-title', 'No project running'),
-      el('div.active-sub', `${Math.floor(state.research.points)} points banked. Pick something below.`)
+      ...emptyBench(state, shell)
     );
   }
   const node = RESEARCH[active.id];
@@ -146,6 +148,41 @@ function activeSection(state, shell) {
       },
     })
   );
+}
+
+/** What to do about an empty bench: pick, or fetch what everything left is waiting on. */
+function emptyBench(state, shell) {
+  const banked = `${fmt(Math.floor(state.research.points))} points banked.`;
+  const open = available(state);
+  if (!open.length) return [el('div.active-sub', `${banked} There is nothing left to learn.`)];
+  if (open.some((n) => canStart(state, n.id).ok)) return [el('div.active-sub', `${banked} Pick something below.`)];
+  const { lead } = state.expeditions;
+  const parts = partsWanted(state);
+  const traced = parts.find((p) => p.artifact === lead);
+  return [
+    el('div.active-sub', `${banked} Everything left needs a part from outside.` + (traced ? '' : ' The labs can work out where one lies.')),
+    traced ? el('div.note', `${ARTIFACTS[lead].name}: ${canTrace(state, lead).reason}`)
+      : el('div.trace-list', parts.map((p) => traceRow(state, shell, p))),
+  ];
+}
+
+/** A part, how many are wanted, and a button to have the labs find one. */
+function traceRow(state, shell, { artifact, have, need, band }) {
+  const check = canTrace(state, artifact);
+  return el('div.trace-row',
+    el('div.trace-main',
+      el('div.trace-name', ARTIFACTS[artifact]?.name || humanise(artifact), el('span.mono', ` ${have}/${need}`)),
+      el('div.trace-why', check.ok || !check.cost ? `In the ${ground(band || groundFor(artifact))}` : check.reason)),
+    check.cost && state.expeditions.lead !== artifact ? button(`Trace: ${check.cost}`, {
+      class: 'sm',
+      disabled: !check.ok,
+      onclick: () => {
+        shell.store.dispatchAll(trace(shell.store.state, artifact));
+        toast(`Traced. The next trip to the ${ground(check.band)} brings one back.`, 'good');
+        closeTopModal();
+        shell.renderPanel(true);
+      },
+    }) : null);
 }
 
 function nodeRow(state, shell, node) {
@@ -208,16 +245,7 @@ function openNode(state, shell, node) {
   const missingArt = missingArtifacts(state, node.id);
   if (missingArt.length) {
     body.appendChild(sectionLabel('Recovered material needed'));
-    for (const a of missingArt) {
-      const def = ARTIFACTS[a.artifact];
-      body.appendChild(
-        el(
-          'div.note.warn',
-          `${def?.name || a.artifact}: ${a.have} of ${a.need}. ` +
-            `Found in the ${def?.band === 'scar' ? 'Scar' : def?.band === 'deep' ? 'deep waste' : def?.band === 'approach' ? 'silo approaches' : 'mid waste'}.`
-        )
-      );
-    }
+    for (const a of missingArt) body.appendChild(traceRow(state, shell, a));
   }
 
   const actions = [];
@@ -262,7 +290,7 @@ const EFFECT_LABEL = {
   deconEfficiency: 'Decontamination', orderBonus: 'Order', tradeBonus: 'Trade value',
   weaponTier: 'Weapon tier', armorTier: 'Armour tier', suitTier: 'Env-suit tier',
   radioTier: 'Radio range', foodCap: 'Food storage', batteryCap: 'Battery capacity',
-  unlockRoom: 'Unlocks', unlockTier: 'Opens floors', unlockPolicy: 'Unlocks policy',
+  unlockRoom: 'Unlocks', unlockTier: 'Opens levels', unlockPolicy: 'Unlocks policy',
   shiftRotation: 'Shift rotation', travelSpeed: 'Travel speed', mapRange: 'Map range',
   breaching: 'Breaching charges', explosives: 'Explosives', originRecord: 'The Origin Record',
 };

@@ -66,6 +66,9 @@ export function drawParticles(ctx, dt) {
   ctx.globalAlpha = 1;
 }
 
+/** The mark for a store, or for people and study, which are not stores. */
+export const resIcon = (key) => (key === 'people' ? 'ui_nav_population0' : key === 'research' ? 'ui_nav_research0' : `ui_res_${key}0`);
+
 // ---- floating numbers -------------------------------------------------------
 const F = [];
 /** `wait` ms before it shows, so a floor of rooms counts off one by one. */
@@ -84,7 +87,7 @@ export function drawFloats(ctx, dt, still = false) {
     ctx.globalAlpha = k < 0.75 ? 1 : (1 - k) / 0.25;
     const w = 20 + String(f.n).length * 8, left = Math.round(f.x - w / 2);
     ctx.fillStyle = 'rgba(18,20,22,0.92)'; ctx.fillRect(left - 2, y - 1, w + 4, 14);
-    sprites.draw(ctx, `ui_res_${f.res}0`, left, y, 12, 12);
+    sprites.draw(ctx, resIcon(f.res), left, y, 12, 12);
     ctx.fillStyle = f.good ? PALETTE.sodium : PALETTE.rust;
     ctx.fillRect(left + 13, y + 5, 6, 2); if (f.good) ctx.fillRect(left + 15, y + 3, 2, 6);
     sprites.drawNumber(ctx, f.n, left + 21, y + 1, 2);

@@ -28,8 +28,9 @@ export function raise(state, kind, data = {}, opts = {}) {
   ];
 }
 
+/** Everything waiting. A question whose people or place have gone is not. */
 export function open(state) {
-  return state.decisions?.open || [];
+  return (state.decisions?.open || []).filter((d) => DECISIONS[d.kind]?.stands?.(state, d.data) ?? true);
 }
 
 export function get(state, id) {
@@ -76,14 +77,15 @@ export function answer(state, id, optionId) {
 /** Take the default way out of anything whose time has run out. */
 export function simulateDay(state) {
   const actions = [];
-  for (const d of open(state)) {
-    if (state.clock.day < d.until) continue;
+  const standing = open(state);
+  for (const d of state.decisions?.open || []) {
     const def = DECISIONS[d.kind];
-    if (!def) {
+    if (standing.includes(d) && state.clock.day < d.until) continue;
+    if (!def || !standing.includes(d)) {
       actions.push({ type: 'DECISION_DONE', id: d.id, optionId: null });
       continue;
     }
-    const taken = answer(state, d.id, def.lapse);
+    const taken = answer(state, d.id, typeof def.lapse === 'function' ? def.lapse(state, d.data) : def.lapse);
     actions.push(...(taken.length ? taken : [{ type: 'DECISION_DONE', id: d.id, optionId: null }]));
   }
   return actions;

@@ -48,7 +48,7 @@ export const NAMED_LEVELS = {
   // The Uppers are the part of the silo that was lived in, and sim/dig.js has
   // always said so — 'bare' is weighted 70 up here and the artifact caches are
   // weighted 0, because "they did not leave anything in the part of the silo
-  // people lived in". Two found rooms on floors 9 and 16 contradicted that,
+  // people lived in". Two found rooms on levels 9 and 16 contradicted that,
   // and cost more than the fiction.
   //
   // The first twenty floors are where the surface half of the game is decided.

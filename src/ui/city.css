@@ -1,6 +1,6 @@
 /* city.css — the room card, the refit sheet and the Levels panel. */
 
-.city-card, .city-sheet, .city-levels {
+.city-card, .city-sheet, .city-levels, .city-loss {
   --yes: var(--good, #7fc2ab);
   --no: var(--danger, #e08a63);
   font-family: var(--font-body); font-weight: 400;
@@ -59,7 +59,8 @@
 .city-refit .city-go-sub { color: var(--bone-dim); }
 .city-go[disabled] .city-go-main { color: var(--bone-faint); }
 
-.city-foot { display: flex; gap: 8px; align-items: center; flex: 1; min-width: 0; }
+.city-foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; min-width: 0; }
+.city-foot .city-warn { flex: 1 0 100%; margin: 0; }
 .city-foot .city-go { flex: 1; min-width: 0; }
 .city-where { flex: 1; font-size: 13px; color: var(--bone-dim); }
 
@@ -116,6 +117,7 @@
 .city-sheet .city-strip { position: sticky; top: 0; z-index: 5; box-shadow: 0 6px 10px rgba(0, 0, 0, .4); }
 .city-lead { padding: 10px 14px 0; font-size: 14px; line-height: 19px; color: var(--bone-dim); }
 .city-warn { margin: 10px 14px 0; padding: 8px 10px; font-size: 14px; color: var(--bone); background: var(--rust-dim); }
+.city-loss .city-warn { margin: 0 0 8px; }
 .city-width { display: flex; gap: 6px; padding: 10px 14px 0; }
 .city-width-n {
   flex: 1; min-height: var(--tap); font-family: var(--font-body); font-size: 14px; font-weight: 600;
@@ -124,7 +126,7 @@
 .city-width-n.on { color: var(--concrete-deeper); background: var(--sodium); border-color: var(--sodium); }
 .city-list { padding: 10px 8px 0; display: flex; flex-direction: column; gap: 6px; }
 .city-option {
-  display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 8px;
+  display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 8px; scroll-margin: 64px 0 6px;
   background: var(--concrete-deeper); border: 2px solid transparent; font-family: var(--font-body); font-weight: 400;
 }
 .city-option.on { border-color: var(--sodium); background: #2a2820; }
@@ -145,6 +147,9 @@
   font-family: var(--font-mono); font-size: 18px; line-height: 19px; color: var(--bone);
 }
 .city-price.short { color: var(--no); }
+.city-back { display: flex; flex-direction: column; align-items: flex-end; color: var(--yes); }
+.city-back small { font-family: var(--font-body); font-size: 12px; line-height: 15px; }
+@media (max-width: 380px) { .city-thumb { flex-basis: 50px; } }
 .city-sheet .city-all { margin: 10px 8px 0; width: auto; }
 
 /* ---- Levels panel ---- */

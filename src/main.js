@@ -13,12 +13,13 @@ import { createNewGame, rehydrate } from './core/newgame.js';
 import { Game } from './core/game.js';
 import { on, emit } from './core/events.js';
 import { autoAssign } from './sim/jobs.js';
-import { loadGame, Autosave, summarise } from './core/save.js';
+import { loadGame, keptSave, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
 import { showEnding } from './ui/ending.js';
-import { showBriefing } from './ui/briefing.js';
+import { runColdOpen } from './ui/coldOpen.js';
+import { mountHands } from './ui/hands.js';
+import { openLevelSheet } from './ui/levelSheet.js';
 import { openTitle } from './ui/title.js';
-import { COLD_OPEN } from './data/briefing.js';
-import { ALERT_COACH, REPORT_COACH, leaveOneEmpty } from './data/tutorial.js';
+import { ALERT_COACH, REPORT_COACH, HAND_COACH, leaveOneEmpty } from './data/tutorial.js';
 import { startTutorial } from './ui/tutorial.js';
 
 import { SiloRenderer, syncPaletteFromCSS } from './render/canvas.js';
@@ -36,9 +37,9 @@ import { swallowNextClick } from './ui/cityParts.js';
 import { openCitizen } from './ui/citizenCard.js';
 import { ROOMS } from './data/rooms.js';
 import { toast } from './ui/dom.js';
-import { openSettings } from './ui/settings.js';
+import { openSettings, saveKept } from './ui/settings.js';
 import { openBattle } from './ui/battleView.js';
-import { mountInbox } from './ui/decisionView.js';
+import { claim, mountInbox, whenFree } from './ui/decisionView.js';
 import { mountGoals, resetGoals } from './ui/goalsView.js';
 import { mountOccupied, openOccupied } from './ui/occupiedView.js';
 import { mountRivals } from './ui/rivalsView.js';
@@ -68,6 +69,9 @@ async function main() {
   const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   if (reduced) document.body.classList.add('reduced-motion');
 
+  let playing = false; // false until the player is through the title screen
+  registerServiceWorker(() => !playing && !document.querySelector('.modal'));
+
   // ---- the title screen ---------------------------------------------------
   // First, and before anything is awaited. It draws a silo it generates
   // itself, so the descent is on screen while IndexedDB is still being asked
@@ -90,6 +94,7 @@ async function main() {
   // ---- load or create -----------------------------------------------------
   status('Looking for a silo…');
   let loaded = null;
+  let kept = null; // one that could not be opened, set aside by loadGame
   // "Begin again" from the ending screen sets this and reloads, because a
   // finished campaign must not be resumed — the alternative is reopening a
   // silo whose last log entry says everybody in it is dead.
@@ -97,6 +102,7 @@ async function main() {
   localStorage.removeItem('deepwater:newgame');
   try {
     if (!startFresh) loaded = await loadGame(0);
+    kept = await keptSave(0);
   } catch (err) {
     // A save we can't read must not block a new game.
     console.error('[boot] could not load the save:', err);
@@ -106,9 +112,6 @@ async function main() {
   let state;
   if (loaded) {
     state = loaded.state;
-    if (loaded.usedBackup) {
-      console.warn('[boot] primary save was unreadable; restored from the backup.');
-    }
   } else {
     status('Waking the silo…');
     state = createNewGame({});
@@ -122,6 +125,11 @@ async function main() {
   if (state.settings.reducedMotion === undefined || isNewGame) {
     state.settings.reducedMotion = reduced;
   }
+  // The player's settings outlive any one silo. A save from before they were
+  // kept apart is where they still are.
+  Object.assign(state.settings, readSettings());
+  if (loaded) keepSettings(state.settings);
+  on('action:SETTING_SET', (a) => keepSettings(a.settings));
   document.body.classList.toggle('reduced-motion', !!state.settings.reducedMotion);
   const store = createStore(rehydrate(state));
 
@@ -130,6 +138,7 @@ async function main() {
   // own setting rather than the OS default, so the title takes it from here.
   title?.setReducedMotion(state.settings.reducedMotion);
   title?.setSave(isNewGame ? null : summarise(store.state));
+  if (kept) title?.setKept(() => saveKept(kept), !!loaded);
 
   if (isNewGame) {
     // Staff the silo so the player opens on a running building, not a still one.
@@ -138,7 +147,6 @@ async function main() {
 
   const game = new Game(store);
   game.battleHandler = (battle) => openBattle(store, battle);
-  let playing = false; // false until the player is through the title screen
 
   // ---- render -------------------------------------------------------------
   status('Bringing up the lights…');
@@ -229,42 +237,20 @@ async function main() {
     if (floor?.occupied) openOccupied(hit.floor);
     else if (hit.roomId) openRoom(store, hit.roomId, shell);
     else if (floor?.excavated && hit.slot != null) openRefit(store, { floor: hit.floor, slot: hit.slot }, shell);
-    else store.dispatch({ type: 'UI_SET', ui: { cameraFloor: hit.floor } });
+    else if (floor && !floor.excavated) openLevelSheet(store, shell, hit.floor);
   };
   shell.onAlertFloor = (floor, kind) => gauge.flag(floor, kind);
-  shell.onFocusFloor = (n) => renderer.focusFloor(n);
-
-  // Zoom. Pinch is bound on the canvas itself; these are the visible half,
-  // because nothing on a phone advertises that a canvas can be pinched.
-  {
-    const zin = document.getElementById('zoom-in');
-    const zout = document.getElementById('zoom-out');
-    // Guarded, because the boot path may not fail over a control. The first
-    // version of this dereferenced both straight away, so deleting the markup
-    // threw here and the game never got past the title screen — a missing zoom
-    // button taking the whole silo with it. Pinch still works without them.
-    if (!zin || !zout) {
-      console.warn('[boot] no zoom controls in the markup; pinch still works');
-    } else {
-    const sync = () => {
-      zin.disabled = !renderer.canZoom(1);
-      zout.disabled = !renderer.canZoom(-1);
-    };
-    zin.addEventListener('click', () => renderer.stepZoom(1));
-    zout.addEventListener('click', () => renderer.stepZoom(-1));
-    // The pinch changes it too, and the buttons have to agree about whether
-    // they are at the end of their travel.
-    renderer.onZoom = sync;
-    sync();
-    }
-  }
+  shell.onFocusFloor = (floor) => renderer.focusRoom({ floor, slot: 0, width: BAL.silo.slotsPerFloor });
+  shell.onFocusRoom = (room) => renderer.focusRoom(room);
+  shell.onAdvise = (roomId) => { renderer.advised = roomId; };
+  mountHands({ store, shell, renderer });
   document
     .getElementById('btn-settings')
     .addEventListener('click', () => openSettings(store, game, shell));
   if (store.state.settings.largeText) document.documentElement.classList.add('large-text');
   shell.onOpenRoom = (roomId) => {
     const room = store.state.silo.rooms[roomId];
-    if (room) renderer.focusFloor(room.floor);
+    if (room) renderer.focusRoom(room);
     shell.close();
     openRoom(store, roomId, shell);
   };
@@ -324,22 +310,30 @@ async function main() {
   // The silo only runs while somebody is playing it. The autosave above writes
   // on the way out; this stops the clock and the sound, and starts both again
   // exactly where they were.
-  document.addEventListener('visibilitychange', () => {
-    const hidden = document.visibilityState === 'hidden';
-    if (hidden) game.stop();
+  // A phone on its side is put away too: styles.css covers the game until it is
+  // upright, on the same terms as this query.
+  const sideways = matchMedia('(orientation: landscape) and (max-height: 500px) and (min-width: 560px) and (pointer: coarse)');
+  const rest = () => {
+    const away = document.visibilityState === 'hidden' || sideways.matches;
+    if (away) game.stop();
     else if (playing) game.start();
-    audio.suspend(hidden);
-  });
+    audio.suspend(away);
+  };
+  document.addEventListener('visibilitychange', rest);
+  sideways.addEventListener('change', rest);
 
   // ---- run ----------------------------------------------------------------
   const stage = document.getElementById('stage');
   let wasDeep = false;
+  let wasCarrying = false;
   game.onFrame((dt, simDt) => {
     renderer.covered = shell.stageCovered();
     renderer.render(dt, simDt);
     // Away from the surface there is no sky for the cards to sit in.
-    const deep = renderer.camY > -40;
+    const deep = renderer.camY > BAL.feel.peek / -2;
     if (deep !== wasDeep) stage.classList.toggle('deep', (wasDeep = deep));
+    // Nothing hangs over the silo while somebody is being carried across it.
+    if (!!renderer.carry !== wasCarrying) document.body.classList.toggle('carrying', (wasCarrying = !wasCarrying));
     gauge.render(dt);
   });
 
@@ -374,7 +368,7 @@ async function main() {
       isNewGame = true;
       const settings = { ...store.state.settings, speed: 1 };
       game.reset(rehydrate(createNewGame({ difficulty: title.difficulty() })));
-      store.dispatch({ type: 'SETTING_SET', settings });
+      store.dispatch({ type: 'SETTING_SET', settings, emit: false }); // not a choice, a copy
       store.dispatchAll(autoAssign(store.state));
       store.dispatchAll(leaveOneEmpty(store.state));
       document.getElementById('inbox')?.replaceChildren();
@@ -392,23 +386,20 @@ async function main() {
   // looking at the title long enough would overwrite the silo being decided on.
   autosave.start();
   game.start();
+  if (loaded?.usedBackup && !isNewGame) toast('Your last save could not be opened. This is the one before it.', 'bad');
 
-  // A new silo opens on one screen that says who you are and what the job is,
-  // with the clock stopped behind it. Then the guide, on the real controls.
+  // A new silo opens dark, with the player at the switch and the clock
+  // stopped. Then the guide, on the real controls. An app closed in the dark
+  // opens in the dark again.
   //
   // Read before the opening writes it: a save from before the guide existed
   // must not be handed one on day two hundred.
   const hadHandover = !!store.state.flags.tutorialSeen;
-  if (isNewGame && !hadHandover) {
+  if (!hadHandover && store.state.flags.tutorialStep == null && store.state.clock.cycle === 0) {
     shell.setSpeed(0);
-    await showBriefing({
-      sections: COLD_OPEN,
-      people: store.state.citizenIds.map((id) => store.state.citizens[id]),
-      onDone: () => {
-        store.dispatch({ type: 'FLAG_SET', flags: { tutorialSeen: true } });
-        shell.setSpeed(1);
-      },
-    });
+    await runColdOpen({ store, renderer });
+    store.dispatch({ type: 'FLAG_SET', flags: { tutorialSeen: true } });
+    shell.setSpeed(1);
   }
 
   // The guided first session. It spotlights the real control, waits for the
@@ -416,7 +407,10 @@ async function main() {
   // resumes where it was left after a reload, and never returns once it has
   // been finished or skipped — except on request, from Settings ⚙.
   let tutorial = null;
-  const runGuide = () => {
+  let guiding = false;
+  let coachRunning = null;
+  const runGuide = (replay = false) => {
+    coachRunning?.stop();
     tutorial?.stop?.();
     tutorial = startTutorial({
       store,
@@ -429,17 +423,19 @@ async function main() {
       // window would be shown the whole thing again on the way back in.
       onPersist: () => autosave.saveNow('tutorial'),
       onEnd: (completed) => {
-        // Both of the things the guide could not point at, armed together.
+        // The things the guide could not point at, armed together.
         // Neither writes a flag: they are offered to somebody who has just
         // finished the guide, in the session they finished it in, so there is
         // nothing to migrate and nothing to show a silo on day 200.
-        if (completed) { armAlertCoach(); armReportCoach(); }
+        guiding = false;
+        if (completed) { armAlertCoach(); armCoach(REPORT_COACH, 2); armCoach(HAND_COACH, 5); }
         // Skipped, so nobody is going to crew the room that was left empty.
-        else store.dispatchAll(autoAssign(store.state));
+        // On a replay there is no such room, and the posts are the player's.
+        else if (!replay) store.dispatchAll(autoAssign(store.state));
       },
     });
+    guiding = !!tutorial;
     window.DEEPWATER.tutorial = tutorial;
-    return tutorial;
   };
 
   /**
@@ -452,7 +448,8 @@ async function main() {
    * they finished it in, which needs no flag of its own and so no migration.
    */
   function armAlertCoach() {
-    const disarm = on('alert', () => {
+    const disarm = on('alert', ({ kind }) => {
+      if (kind !== 'warn' && kind !== 'bad') return;
       // One frame, so the card the coach is about is in the document. Disarmed
       // only once it has actually started: `startCoach` refuses while another
       // coach is up, and an alert that arrives during the shift-report card
@@ -464,23 +461,14 @@ async function main() {
   }
 
   /**
-   * The other lesson that cannot be given in advance.
-   *
-   * The shift report is a bar under the standing order that does not exist
-   * until a shift ends with something in it. So this watches for the line
-   * rather than guessing at a delay, and says one sentence the moment it is
-   * there to point at. Polled rather than evented: the bar's visibility is a
-   * render decision (`renderChangeLine` weighs staleness and unread count),
-   * and asking the document is the only thing that cannot disagree with it.
+   * The others wait for their subject to be on the screen, and for a few shifts
+   * of just playing first. Polled rather than evented: whether the shift report
+   * is showing is a render decision, and only the document cannot disagree.
    */
-  function armReportCoach() {
-    // Not on the heels of the guide: two shifts of just playing first.
-    const from = store.state.clock.cycle + 2;
+  function armCoach(steps, shifts) {
+    const from = store.state.clock.cycle + shifts;
     const timer = setInterval(() => {
-      if (store.state.clock.cycle < from) return;
-      const bar = document.getElementById('change-line');
-      if (!bar || bar.hidden || !bar.getClientRects().length) return;
-      if (startCoach(REPORT_COACH)) clearInterval(timer);
+      if (store.state.clock.cycle >= from && !shell.stageCovered() && steps[0].ready() && startCoach(steps)) clearInterval(timer);
     }, 1000);
   }
 
@@ -489,11 +477,10 @@ async function main() {
    * screen is not twice the guidance, and the second would be drawn by the
    * same overlay as the first.
    */
-  let coachRunning = null;
   function startCoach(steps) {
-    if (coachRunning) return false;
+    if (coachRunning || guiding) return false;
     coachRunning = startTutorial({
-      store, shell, steps, persist: false, label: 'The silo',
+      store, shell, renderer, steps, persist: false, label: 'The silo',
       onEnd: () => { coachRunning = null; },
     });
     return !!coachRunning;
@@ -504,20 +491,21 @@ async function main() {
   shell.onReplayGuide = () => {
     tutorial?.stop?.();
     store.dispatch(again);
-    runGuide();
+    runGuide(true);
   };
 
   if (replayGuideOnEntry) store.dispatch(again);
   runGuide();
 
   // The endings are the payoff for the whole campaign, so they stop the clock
-  // and take the screen.
+  // and take the screen. A won one does it once, and then the silo goes on.
   let endingShown = false;
   const presentEnding = async () => {
     if (endingShown || !store.state.meta.gameOver) return;
     endingShown = true;
+    const release = claim(game);
     shell.setSpeed(0);
-    await showEnding(store.state, {
+    const choice = await showEnding(store.state, {
       onNewGame: () => {
         // A finished campaign is finished. Clearing the slot and reloading is
         // the only honest way back — resuming would resurrect a dead silo.
@@ -525,45 +513,62 @@ async function main() {
         location.reload();
       },
     });
+    if (choice === 'new') return;
+    // A lost silo does not go on. Back to the door, where a new one starts.
+    if (!store.state.meta.ending) { location.reload(); return; }
+    endingShown = false;
+    store.dispatch({ type: 'KEEP_PLAYING' });
+    release();
+    shell.setSpeed(1);
   };
-  on('game-over', () => { presentEnding(); });
-  await presentEnding();
-
-  registerServiceWorker();
+  // After the day's fights and questions, not underneath them.
+  on('game-over', () => whenFree(game, presentEnding));
+  if (store.state.meta.gameOver) whenFree(game, presentEnding);
 }
 
-function registerServiceWorker() {
-  if (!('serviceWorker' in navigator)) return;
-  const register = () =>
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch((err) => {
+/**
+ * The offline copy, and moving to a new version of it.
+ *
+ * A new version waits, whole, beside the one that is running. While the title
+ * is up nothing is running, so it is switched to there and then. In the silo it
+ * waits for the game to be closed: a page never runs one version's code
+ * against another version's files.
+ */
+function registerServiceWorker(atDoor) {
+  const sw = navigator.serviceWorker;
+  if (!sw) return;
+  const tell = () => toast('A new version is ready. Close and reopen the game to get it.', 'good');
+  let switching = false;
+  const offer = (worker) => {
+    if (!sw.controller) return; // the first install is not news to anybody
+    if (!atDoor()) return tell();
+    switching = true;
+    worker.postMessage('SKIP_WAITING');
+  };
+  const watch = (worker) =>
+    worker?.addEventListener('statechange', () => {
+      if (worker.state === 'installed') offer(worker);
+    });
+  const register = async () => {
+    try {
+      const reg = await sw.register('./sw.js', { scope: './' });
+      if (reg.waiting) offer(reg.waiting);
+      watch(reg.installing);
+      reg.addEventListener('updatefound', () => watch(reg.installing));
+    } catch (err) {
       // Not fatal: the game runs fine without offline caching.
       console.warn('[sw] registration failed:', err);
-    });
-  // Boot is async (IndexedDB), so by the time we get here the load event has
-  // usually already fired — waiting for it unconditionally means the worker
-  // never registers and the game silently loses offline support.
+    }
+  };
+  // After the page's own files, so it never competes with them.
   if (document.readyState === 'complete') register();
   else window.addEventListener('load', register, { once: true });
 
-  // Say when a new build has landed.
-  //
-  // The worker is versioned by the hash of everything it caches now, so a new
-  // build really does install a new worker, sweep the old cache and claim the
-  // page. What the *page* is running is still the old modules — they were
-  // imported before any of that happened — so without this the player carries
-  // on in the previous build until they next launch, which is the tail of the
-  // same "one session behind" problem and the half a cache name cannot fix.
-  //
-  // A toast rather than a forced reload: this is a game with an autosave, not
-  // a document, and reloading somebody mid-shift because a deploy finished is
-  // the sort of thing that loses a raid. `controllerchange` fires once per
-  // takeover; the guard is for the first registration on a page that had no
-  // controller at all, which is an install rather than an update and is not
-  // news to anybody.
-  let hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController) { hadController = true; return; }
-    toast('A new version is ready. Close and reopen the game to get it.', 'good');
+  let hadController = !!sw.controller;
+  sw.addEventListener('controllerchange', () => {
+    if (!hadController) hadController = true;
+    else if (switching || atDoor()) location.reload();
+    else tell();
   });
 }
 
