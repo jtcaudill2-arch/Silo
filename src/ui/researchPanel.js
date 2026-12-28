@@ -2,21 +2,24 @@
  * researchPanel.js: one thing being worked out, and what could come next.
  * Only the next step on each line is ever shown.
  */
+import { BAL } from '../config/balance.js';
 import { RESEARCH, LINES } from '../data/research.js';
+import { getLegend, legendName } from '../data/legends.js';
 import { offers, now, start } from '../sim/research.js';
 import { reckon, inUse } from '../sim/reckon.js';
 import { roomsOf } from '../sim/fixes.js';
+import { legendHere } from '../sim/people.js';
 import { el, head, act, note, bar, emblem, closeSheets } from './kit.js';
 import { ui, choose } from './ctx.js';
 import { registerPanel } from './nav.js';
 import { many, names } from './words.js';
 import { pointAt } from './squads.js';
-import { goTo } from './shell.js';
+import { openRoom } from './roomSheet.js';
 
 const PICTURE = {
   dig_1: 'dig', dig_2: 'dig', dig_3: 'dig', dig_4: 'door',
   fight_1: 'gear_mag_rifle', fight_2: 'gear_suit_2', fight_3: 'grenade', fight_4: 'gear_suit_4', fight_5: 'gear_slag_autogun',
-  home_1: 'room_hydroponics', home_2: 'upgrade', home_3: 'room_generator_hall', home_4: 'wrench', record: 'find_origin_shard',
+  home_1: 'room_hydroponics', home_2: 'upgrade', home_3: 'room_generator_hall', home_4: 'sleep', record: 'find_origin_shard',
 };
 const tile = (id, size) => el('span.icon-tile.study-pic', emblem(PICTURE[id], size));
 
@@ -28,6 +31,7 @@ registerPanel('research', (sheet, opts) => {
     head('Research', on ? '' : next.length ? 'Pick one thing to work out.' : 'There is nothing left to find out.'),
     on ? working(on) : null,
     idle && (on || next.length) ? stopped(s, on) : null,
+    legendHere(s, 'reader') && (on || next.length) ? note(`${legendName(getLegend('reader'))}, adds ${BAL.legends.study} points a day.`, 'gold') : null,
     on && next.length ? el('h3.label', 'After that') : null,
     el('div.choices', next.map((o) => {
       const r = RESEARCH[o.id];
@@ -48,7 +52,7 @@ const working = (on) => el('section.study-now', tile(on.id, 64), el('div', el('h
 /** Nobody is studying: say why, and point at the room. */
 function stopped(s, on) {
   const labs = roomsOf(s, 'laboratory').filter((r) => inUse(s, r)), dark = labs.find((r) => r.staff.length && reckon(s).dark.has(r.id)), p = pointAt(s, 'laboratory');
-  if (dark) return el('div.study-stop', note('The Laboratory has no power. Nothing gets done.', 'bad'), act('Show me the Laboratory', { id: 'show', onclick: () => goTo({ room: dark.id }) }));
+  if (dark) return el('div.study-stop', note('The Laboratory has no power. Nothing gets done.', 'bad'), act('Go to the Laboratory', { id: 'show', onclick: () => openRoom(dark.id) }));
   return el('div.study-stop', note(labs.length ? `Nobody is in the Laboratory.${on ? ' Nothing gets done.' : ''}` : `You need a Laboratory. ${p.why}`, 'bad'), p.button);
 }
 

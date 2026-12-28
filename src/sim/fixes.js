@@ -2,71 +2,93 @@
  * fixes.js: which rooms could answer a need. The orange card points at these
  * and says why; it never does anything itself.
  */
-import { BAL, TIME } from '../config/balance.js';
+import { BAL } from '../config/balance.js';
 import { getRoom, SUPPLIES } from '../data/rooms.js';
 import { levelPlan } from '../data/levels.js';
 import { RESEARCH } from '../data/research.js';
-import { reckon, inUse, placesIn, isBusy, shareOf } from './reckon.js';
-import { nextLevel, levelCost, lightCost, mendCost, depthAllowed, digNeeds, light } from './build.js';
-import { everybody, canWork, freePeople, hurtPeople } from './people.js';
+import { reckon, inUse, placesIn, isBusy, shareOf, powerFor } from './reckon.js';
+import { nextLevel, levelCost, mendCost, rankCost, raise, light, depthAllowed, digNeeds } from './build.js';
+import { hurtPeople } from './people.js';
+import { doorStrength } from './fights.js';
+import { nextRaid } from './raids.js';
 
 const rooms = (state) => Object.values(state.silo.rooms).sort((a, b) => a.floor - b.floor || a.slot - b.slot);
 export const roomsOf = (state, type) => rooms(state).filter((r) => r.type === type);
 export const darkRooms = (state, type = null) => rooms(state).filter((r) => !r.lit && !r.wrecked && (!type || r.type === type) && !state.silo.floors[r.floor - 1].lodgers);
 export const emptyPlaces = (state, type) => roomsOf(state, type).filter((r) => inUse(state, r) && r.staff.length < placesIn(r));
+/** Places to work in the rooms that are on, with nobody in them. */
+export const gapsIn = (state) => rooms(state).filter((r) => inUse(state, r)).reduce((n, r) => n + placesIn(r) - r.staff.length, 0);
 const on = (r) => `on level ${r.floor}`;
+const aA = (def) => (def.many ? def.name : `${/^[AEIOU]/.test(def.name) ? 'an' : 'a'} ${def.name}`);
 
-/** Is there one of these behind the next door? */
+/** Is there one of these behind the next door, and could that door be opened? */
 export function behindNext(state, type) {
   const n = nextLevel(state);
-  if (n == null || n > depthAllowed(state) || state.silo.digging || levelCost(n) > reckon(state).cap) return null;
+  if (n == null || n > depthAllowed(state) || state.silo.digging || levelCost(n, state) > reckon(state).cap) return null;
   return levelPlan(n, state.meta.seed).some((r) => r.type === type) ? n : null;
 }
 
+/** Making one of these better changes something the silo has a use for today. */
+function useful(state, room) {
+  const r = reckon(state), key = getRoom(room.type).makes;
+  if (key === 'scrap') return true;
+  if (key) return (key === 'power' ? r.spare : r[key].net) <= (key === 'medicine' ? 0 : BAL.spots.plenty);
+  if (room.type === 'barracks') return doorStrength(state).strength < nextRaid(state) * BAL.spots.guards;
+  return room.type === 'laboratory' ? !!state.research.now : room.type === 'cafeteria' && r.meals < r.people;
+}
+
+/** The best room of a kind to make better, if any can be: the most people in it, then the cheapest. Of any kind: only where it would be of use, and Scrapyards first. */
+export function betterRoom(state, type = null) {
+  const could = (r) => { const a = raise(state, r.id); return a.actions.length > 0 && a.cost <= reckon(state).cap; };
+  const list = rooms(state).filter((r) => (!type || r.type === type) && inUse(state, r) && (getRoom(r.type).crew ? r.staff.length : type) && could(r) && (type || useful(state, r)));
+  return list.sort((a, b) => (type ? 0 : (b.type === 'recycling') - (a.type === 'recycling')) || b.staff.length / b.width / b.rank - a.staff.length / a.width / a.rank || rankCost(a) - rankCost(b))[0] || null;
+}
+
 /**
- * Up to three places that would help, best first: {why, targets}.
- * One that raiders wrecked, then an empty place in a lit room, then one the crew is making, then a dark room, then a door, then a room to turn into one.
- * `another`: one more of them is wanted, so an empty place in one that has people does not count.
- * `need`: how much it matters, from RANK. Nobody is asked to leave a job that matters as much.
+ * Up to three places that would help, best first: {why, targets, stuck}.
+ * One that raiders wrecked, one the crew is making, a dark one somebody can go
+ * into, a better one, then a door, then a room to turn into one. No door while
+ * the rooms that are lit have places nobody takes.
+ * `another`: more of the same room is no use, so a better one does not count.
  */
-export function fixesFor(state, type, { another = false, need = RANK.scrap } = {}) {
-  const def = getRoom(type), name = def.name, a = def.many ? name : `${/^[AEIOU]/.test(name) ? 'an' : 'a'} ${name}`, is = def.many ? 'There are' : 'There is';
-  const targets = [], says = [];
+export function fixesFor(state, type, { another = false } = {}) {
+  const def = getRoom(type), { name } = def, are = def.many ? 'There are' : 'There is', a = aA(def);
+  const targets = [], says = [], add = (target, text) => { targets.push(target); says.push(text); };
   const broken = roomsOf(state, type).find((r) => r.wrecked);
-  if (broken) { targets.push({ room: broken.id }); says.push(`Raiders wrecked the ${name} ${on(broken)}. It costs ${mendCost(broken)} scrap to mend.`); }
-  const free = freePeople(state).length, gaps = emptyPlaces(state, type).filter((r) => !another || !r.staff.length).sort((a, b) => a.staff.length / placesIn(a) - b.staff.length / placesIn(b));
-  // No use in an empty place, or in lighting another room, with nobody to put in it.
-  const idle = gaps[0] || (!broken && !roomsOf(state, type).some((r) => isBusy(state, r)) && darkRooms(state, type)[0]);
-  if (idle && def.crew && !anybodyFor(state, type, need)) return nobodyFor(state, { room: idle.id });
-  // With nobody free, somebody has to leave another job. That still beats lighting one with nobody to put in it.
-  if (gaps.length) {
-    const r = gaps[0], n = placesIn(r) - r.staff.length;
-    targets.push({ room: r.id });
-    says.push(`The ${name} ${on(r)} ${!r.staff.length ? 'is empty' : n === 1 ? 'has an empty place' : `has ${n} empty places`}.${free ? '' : ' Somebody could leave another job for it.'}`);
-  }
+  if (broken) add({ room: broken.id }, `Raiders wrecked the ${name} ${on(broken)}. It costs ${mendCost(broken)} scrap to put right.`);
   const soon = roomsOf(state, type).find((r) => isBusy(state, r));
-  if (soon) { targets.push({ room: soon.id }); says.push(`The crew is making ${a} ${on(soon)}. ${def.many ? 'They are' : 'It is'} ready ${soonText(state, soon.busyUntil)}.`); }
-  for (const r of darkRooms(state, type).filter((x) => light(state, x.id).ok || state.stores.scrap < 1e9).slice(0, 2)) { targets.push({ room: r.id }); says.push(`${is} ${def.many ? '' : 'a '}dark ${name} ${on(r)}.`); }
-  const door = behindNext(state, type);
-  if (targets.length < 2 && door) { targets.push({ door }); says.push(`${is} ${a} behind the door of level ${door}. It costs ${levelCost(door)} scrap.`); }
-  // Already on its way: the crew is at the door it is behind.
+  if (soon) add({ room: soon.id }, `The crew is making ${a} ${on(soon)}. ${def.many ? 'They are' : 'It is'} ready in a minute.`);
+  const dark = darkRooms(state, type).map((r) => ({ r, ...light(state, r.id) }));
+  for (const { r } of dark.filter((x) => x.needs !== 'people').slice(0, 2)) add({ room: r.id }, `${are} ${def.many ? 'dark' : 'a dark'} ${name} ${on(r)}.`);
+  const nobody = !targets.length && dark.length > 0;
+  const better = !another && betterRoom(state, type);
+  if (better) add({ room: better.id }, `The ${name} ${on(better)} could be made better for ${rankCost(better)} scrap${def.crew ? ', and nobody extra is needed' : ''}.`);
+  if (nobody && !targets.length) return nobodyFor(state, { room: dark[0].r.id });
+  const door = gapsIn(state) <= BAL.spots.gapsForDoor && behindNext(state, type);
+  if (targets.length < 2 && door) add({ door }, `${are} ${a} behind the door of level ${door}. It costs ${levelCost(door, state)} scrap.`);
   const dig = state.silo.digging?.floor;
-  if (!targets.length && dig && levelPlan(dig, state.meta.seed).some((r) => r.type === type)) { targets.push({ door: dig }); says.push(`${is} ${a} on level ${dig}. The crew is cutting the door open.`); }
+  if (!targets.length && dig && levelPlan(dig, state.meta.seed).some((r) => r.type === type)) add({ door: dig }, `${are} ${a} on level ${dig}. The crew is cutting the door open.`);
   // Not before the player has been told that a room can change, nor into a kind they have never seen: there is no button for it.
   if (!targets.length && state.met[type] && (state.lessons.done.refit || state.lessons.now === 'refit' || state.stats.refits)) {
     const spare = spareRoom(state, type);
-    if (spare) { targets.push({ room: spare.id }); says.push(`The ${getRoom(spare.type).name} ${on(spare)} could be turned into ${a}.`); }
+    if (spare) add({ room: spare.id }, `The ${getRoom(spare.type).name} ${on(spare)} could be turned into ${a}.`);
   }
   if (!targets.length && nextLevel(state)) {
     const shut = shutDoor(state);
     if (shut) { targets.push(...shut.targets); says.push(shut.why); }
-    else if (type !== 'storage_depot' && levelCost(nextLevel(state)) > reckon(state).cap) { const f = fixesFor(state, 'storage_depot'); targets.push(...f.targets); says.push(`Level ${nextLevel(state)} costs more than your stores can hold. ${f.why}`); }
-    else { targets.push({ door: nextLevel(state) }); says.push('You could look on the next level down.'); }
+    else if (type !== 'storage_depot' && levelCost(nextLevel(state), state) > reckon(state).cap) { const f = fixesFor(state, 'storage_depot'); targets.push(...f.targets); says.push(`Level ${nextLevel(state)} costs more than your stores can hold. ${f.why}`); }
+    else add({ door: nextLevel(state) }, 'You could look on the next level down.');
   }
   return { why: says[0] || '', targets: targets.slice(0, 3) };
 }
 
-const soonText = (state, until) => (Math.floor(until / TIME.cyclesPerDay) + 1 > state.clock.day ? 'tomorrow' : 'later today');
+/** Everybody is doing something that matters. What would bring more people? */
+function nobodyFor(state, target) {
+  const floor = state.silo.floors.find((f) => f.open && f.asleep && !f.lodgers), beds = reckon(state).freeBeds;
+  if (beds > 0 && floor) return { why: `Nobody can be spared, but ${floor.asleep === 1 ? '1 person is' : `${floor.asleep} people are`} asleep on level ${floor.n}.`, targets: [{ floor: floor.n }] };
+  if (beds <= 0) { const f = fixesFor(state, 'residences'); return { why: `Nobody can be spared, and the beds are full. ${f.why}`, targets: f.targets }; }
+  return { why: 'Nobody can be spared. More people come while beds are free.', targets: [state.shown.people ? { button: 'people' } : target], stuck: true };
+}
 
 /**
  * What matters more than what. Somebody is only ever asked to leave a job for
@@ -106,17 +128,6 @@ export function leastMissed(state, list, to, by) {
   return [...out, ...rest.sort((a, b) => n.get(a) - n.get(b) || by(a, b))];
 }
 
-/** Is there anybody for this: somebody free, or somebody whose job matters less than `need`? */
-export const anybodyFor = (state, type, need = RANK.scrap) => everybody(state).some((p) => canWork(p) && (p.room == null || missed(state, p, type).n < need));
-
-/** Everybody is doing something that matters more. What would bring more people? */
-function nobodyFor(state, target) {
-  const floor = state.silo.floors.find((f) => f.open && f.asleep && !f.lodgers), beds = reckon(state).freeBeds;
-  if (beds > 0 && floor) return { why: `Nobody can be spared for it, but ${floor.asleep === 1 ? '1 person is' : `${floor.asleep} people are`} asleep on level ${floor.n}.`, targets: [{ floor: floor.n }] };
-  if (beds <= 0) { const f = fixesFor(state, 'residences'); return { why: `Nobody can be spared for it, and the beds are full. ${f.why}`, targets: f.targets }; }
-  return { why: 'Nobody can be spared for it. More people come every few days while beds are free.', targets: [state.shown.people ? { button: 'people' } : target], stuck: true };
-}
-
 /** The next door down waits for research: {why, targets}, or null when it does not. */
 export function shutDoor(state) {
   const needs = digNeeds(state);
@@ -127,32 +138,19 @@ export function shutDoor(state) {
   return { why, targets: lab ? [{ room: lab.id }] : [] };
 }
 
-/**
- * The first thing in the way of a place the card points at, when something the
- * player already has would clear it: {why, targets}, or null.
- */
-export function inTheWay(state, target, { urgent = false } = {}) {
-  const room = target?.room != null ? state.silo.rooms[target.room] : null, r = reckon(state);
-  // No power for it.
-  if (room && !room.lit && !room.wrecked && room.type !== 'generator_hall' && r.spare < room.width) {
-    const def = getRoom(room.type), f = fixesFor(state, 'generator_hall', { need: urgent ? RANK.out : RANK.scrap });
-    return { why: `The ${def.name} ${on(room)} ${def.many ? 'need' : 'needs'} ${room.width} power. ${f.why}`, targets: f.targets };
-  }
-  if (urgent) return null; // no time to go and earn it
-  // Not enough scrap, with people doing nothing and a Scrapyard that has room for them.
-  const cost = target?.door ? levelCost(target.door) : room?.wrecked ? mendCost(room) : room && !room.lit ? lightCost(room) : 0;
-  const short = cost - Math.floor(state.stores.scrap), free = freePeople(state).length;
-  const yard = short > 0 && free && !(target.door && state.silo.digging) && emptyPlaces(state, 'recycling').find((x) => !r.dark.has(x.id));
-  if (!yard) return null;
-  const n = placesIn(yard) - yard.staff.length;
-  return { why: `${short} scrap short, and ${free === 1 ? 'somebody is' : `${free} people are`} free. The Scrapyard ${on(yard)} has ${n === 1 ? 'an empty place' : `${n} empty places`}.`, targets: [{ room: yard.id }] };
+/** A dark room the card points at has no power for it: where the power could come from instead, {why, targets}, or null. */
+export function inTheWay(state, target) {
+  const room = target?.room != null ? state.silo.rooms[target.room] : null;
+  if (!room || room.lit || room.wrecked || !powerFor(room) || reckon(state).spare >= powerFor(room)) return null;
+  const def = getRoom(room.type), f = fixesFor(state, 'generator_hall');
+  return { why: `The ${def.name} ${on(room)} ${def.many ? 'need' : 'needs'} ${powerFor(room)} power. ${f.why}`, targets: f.targets };
 }
 
 /** A room that would be missed least, to turn into something else. */
 export function spareRoom(state, not) {
   const r = reckon(state);
   const list = rooms(state).filter((x) => x.type !== not && !getRoom(x.type).fixed && !(x.busyUntil > state.clock.cycle) && !state.silo.floors[x.floor - 1].lodgers);
-  const score = (x) => (x.type === 'storage_depot' ? 0 : !x.lit ? 1 : x.type === 'recycling' && roomsOf(state, 'recycling').filter((y) => y.lit).length > 2 ? 2 : 9);
+  const score = (x) => (x.type === 'storage_depot' ? 0 : !x.lit ? 1 : x.type === 'recycling' && roomsOf(state, 'recycling').filter((y) => y.lit).length > 2 ? 2 : !x.staff.length && emptyPlaces(state, x.type).length > 1 ? 3 : 9); // the last of these is lit, and nobody has gone in
   const best = list.sort((a, b) => score(a) - score(b) || a.floor - b.floor)[0];
   return best && score(best) < 9 && r ? best : null;
 }

@@ -8,7 +8,6 @@
  */
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
-import { helper } from '../sim/reckon.js';
 import { FONTS, SLOT_W, FLOOR_H, WORLD_W } from './canvas.js';
 import { isLit, lampsOn, roomProgress, kept } from './lit.js';
 import { withAlpha, mix } from './colour.js';
@@ -17,11 +16,9 @@ import { drawPets } from './pets.js';
 import * as art from './art.js';
 import * as scene from './scene.js';
 
-
 const TOP = BAL.render.roomTop, ROOM_H = BAL.render.roomHeight, HALF_STAIR = BAL.render.stairWidth / 2;
 const INK = '#1d1218', SHADE = art.SHADE;
 const WASH = 0.78; // how much of SHADE goes over a room with its lamps right down
-const LINK = '#8fd6a4';
 /** What colour a room is painted while its picture loads. */
 const WALL = { life: '#7fa394', production: '#a4825f', civic: '#c79c6c', security: '#76839a', science: '#b9cbc9', surface: '#8f9184', storage: '#a08a6a' };
 
@@ -93,28 +90,6 @@ export function drawPole(ctx, state, feetY) {
     const q = floorLit(state, n + 1) ? p : art.pic('stair_dark') || p;
     ctx.drawImage(q, (BAL.render.stairWidth / 2 - half) * kx, at * ky, half * 2 * kx, (end - y) * ky, stairX() - half, y, half * 2, end - y);
     y = end;
-  }
-}
-
-/** Walls with a lit room on one side and the friendly room that helps it on the other. */
-const links = kept((state) => {
-  const out = new Map(); // so two that help each other have one link and not two
-  for (const room of Object.values(state.silo.rooms)) {
-    if (!isLit(state, room)) continue;
-    const friend = helper(state, room);
-    if (friend && lampsOn(state, friend)) out.set(`${room.floor}:${Math.max(room.slot, friend.slot)}`, { floor: room.floor, slot: Math.max(room.slot, friend.slot) });
-  }
-  return [...out.values()];
-});
-
-/** A coupling across the wall between two rooms that help each other. */
-export function drawLinks(ctx, state, range) {
-  for (const { floor, slot } of links(state)) {
-    if (floor < range.from || floor > range.to) continue;
-    const x = slot * SLOT_W, y = (floor - 1) * FLOOR_H + FLOOR_H * 0.4;
-    box(ctx, INK, x - 8, y - 4.6, 16, 9.2, 4.6); box(ctx, '#3a2c33', x - 7.2, y - 3.8, 14.4, 7.6, 3.8);
-    ctx.strokeStyle = LINK; ctx.lineWidth = 1.7; ctx.lineCap = 'round';
-    for (const side of [-1, 1]) { ctx.beginPath(); ctx.roundRect(x + side * 1.9 - 2.7, y - 1.7, 5.4, 3.4, 1.7); ctx.stroke(); }
   }
 }
 

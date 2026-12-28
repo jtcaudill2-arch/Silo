@@ -6,16 +6,28 @@ import { citizenRole, condition, isDead } from './roles.js';
 /** What is behind them. Theirs for life, like their face. */
 const GROUND = ['#3f8f8a', '#c8743a', '#5a78a8', '#8a5a7c', '#6f8f4a', '#b5853a', '#a8534a', '#4f7f94'];
 
+/** The ones everybody has heard of: a colour that sets off their clothes, with light behind it. */
+const RAYS = { tinker: '#3f6f9a', teacher: '#3f8f8a', wall: '#c98a2e', locksmith: '#4f7f94', cook: '#3a7f96', mapmaker: '#9a4f5a', reader: '#3a8a80', surgeon: '#b5853a', envoy: '#c8743a', stoker: '#b8492e', voice: '#5f4a94', own: '#3f6fa8' };
+function rays(ctx, px) {
+  const x = px * 0.5, y = px * 0.52, n = 12;
+  ctx.fillStyle = 'rgba(255,214,112,.24)'; ctx.beginPath();
+  for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 - 0.13, b = a + Math.PI / n; ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * px, y + Math.sin(a) * px); ctx.lineTo(x + Math.cos(b) * px, y + Math.sin(b) * px); }
+  ctx.fill();
+  const g = ctx.createRadialGradient(x, y * 0.8, px * 0.1, x, y * 0.8, px * 0.6);
+  g.addColorStop(0, 'rgba(255,226,140,.6)'); g.addColorStop(1, 'rgba(255,226,140,0)'); ctx.fillStyle = g; ctx.fillRect(0, 0, px, px);
+}
+
 /** The clothes they are drawn in: what they wear where they work. */
 const roleOf = (person, state) => (isDead(person) ? 'resident' : citizenRole(person, state?.silo.rooms[person.room]?.type));
 
 /** Paint a face into a square of `px` at the origin. */
 export function drawFace(ctx, person, px, state = null) {
-  const dead = isDead(person), c = dead ? '#6b6468' : GROUND[(person.portraitSeed >>> 0) % GROUND.length];
+  const dead = isDead(person), c = dead ? '#6b6468' : RAYS[person.legend] || GROUND[(person.portraitSeed >>> 0) % GROUND.length];
   const g = ctx.createRadialGradient(px * 0.38, px * 0.3, px * 0.05, px * 0.5, px * 0.55, px * 0.8);
   g.addColorStop(0, lighter(c, 0.3)); g.addColorStop(0.55, c); g.addColorStop(1, darker(c, 0.42));
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, px, px); ctx.clip();
   ctx.fillStyle = g; ctx.fillRect(0, 0, px, px);
+  if (person.legend && !dead) rays(ctx, px);
   drawBust(ctx, { look: lookOf(person), role: roleOf(person, state), extra: condition(person), face: dead ? { blink: 1 } : person.hurt ? { sad: true } : {} }, px);
   if (dead) { ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = 'rgba(128,128,128,.8)'; ctx.fillRect(0, 0, px, px); }
   ctx.restore();

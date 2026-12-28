@@ -17,6 +17,8 @@ import { roomPicture } from './pictures.js';
 import { emit } from '../core/events.js';
 import { SUPPLIES } from '../data/rooms.js';
 import { PICS, move, worthSaying, signed } from './words.js';
+import { lookKey } from '../render/look.js';
+import { citizenRole, isDead } from '../render/roles.js';
 import * as audio from '../audio/audio.js';
 
 let store = null;
@@ -82,7 +84,7 @@ export function openSheet(name, build, { full = false, still = false, onClose = 
   return sheet;
 }
 
-/** Everything shut, back to the silo. A `still` sheet (a fight, the morning) has to be answered. */
+/** Everything shut, back to the silo. A `still` sheet (a fight, what is new) has to be answered. */
 export function closeSheets(force = false) {
   if (!force && stack.at(-1)?.still) return false;
   if (!stack.length) return false;
@@ -113,7 +115,7 @@ export const price = (cost) => el('span.price', Object.entries(cost || {}).filte
 
 /** What the player has not met yet is not mentioned, unless it is about to go wrong. */
 const NEEDS = { beds: 'people', freeBeds: 'people', strength: 'squads', silos: 'world' };
-const known = (c) => { const k = c.key in PICS ? NEEDS[c.key] || c.key : c.key; return !(k in SUPPLIES || k in KNOWN) || store.state.shown[k] || Math.round(c.to) < 0; };
+export const known = (c) => { const k = c.key in PICS ? NEEDS[c.key] || c.key : c.key; return !(k in SUPPLIES || k in KNOWN) || store.state.shown[k] || Math.round(c.to) < 0; };
 const KNOWN = { people: 1, squads: 1, world: 1 };
 
 /** "Food −8 → +16 a day", in green or red. `changes` is from core/preview.js. */
@@ -140,16 +142,19 @@ export function act(text, { sub = null, off = '', cost = null, kind = 'main', on
   return b;
 }
 
-/** Somebody's face as a button. */
-export function faceOf(p, state, { cls = '', onclick, title } = {}) {
-  const pic = framed(`face ${p.id} ${p.portraitSeed} ${Math.floor(p.age ?? 30)} ${p.hurt ? 'h' : ''}`, 'face-pic', () => face(p, state));
+/** Somebody's face as a button. `small`: one of many in a list, so it is painted no bigger than it is shown. */
+export function faceOf(p, state, { cls = '', onclick, title, small = false } = {}) {
+  const wears = isDead(p) ? 'dead' : citizenRole(p, state.silo.rooms[p.room]?.type); // a new job is new clothes, and so a new picture
+  const pic = framed(`face ${lookKey(p)} ${wears} ${p.hurt ? 'h' : ''} ${small ? 's' : ''}`, 'face-pic', () => face(p, state, small ? 'berth-face' : ''));
   return el(onclick ? `button.face-btn${cls}` : `span.face-btn${cls}`, { type: onclick ? 'button' : undefined, onclick, 'aria-label': title || p.firstName }, pic);
 }
 
-/** A row with somebody in it: name, one line, and what they would do. */
+/** A row with somebody in it: name and one line, and on the right their stars and what they would do. */
 export function personRow(p, state, { line = '', value = null, good = false, onclick, picked = false } = {}) {
-  return el(`button.person-row${picked ? '.picked' : ''}`, { type: 'button', onclick, 'aria-pressed': picked ? 'true' : undefined },
-    faceOf(p, state), el('span.person-words', el('b', `${p.firstName} ${p.lastName}`), el('span', line)), value ? el(`span.person-value${good ? '.good' : ''}`, value) : null);
+  const lit = p.age >= BAL.people.worksFrom && p.stars;
+  return el(`button.person-row${picked ? '.picked' : ''}${p.legend ? '.famous' : ''}`, { type: 'button', onclick, 'aria-pressed': picked ? 'true' : undefined },
+    faceOf(p, state, { small: true }), el('span.person-words', el('b', `${p.firstName} ${p.lastName}`), line ? el('span', line) : null),
+    lit || value ? el('span.person-side', lit ? stars(p.stars) : null, value ? el(`span.person-value${good ? '.good' : ''}`, value) : null) : null);
 }
 
 /** A sum anybody can check: [{n, text}] and what it comes to. */
@@ -163,5 +168,8 @@ export const label = (text) => el('h3.label', text);
 export const bar = (share, cls = '') => el(`div.bar${cls ? `.${cls}` : ''}`, { role: 'presentation' }, el('i', { style: { width: `${Math.round(Math.max(0, Math.min(1, share)) * 100)}%` } }));
 /** How far up something is: ● ● ○ */
 export const dots = (n, of) => el('span.dots', { 'aria-label': `${n} of ${of}` }, Array.from({ length: of }, (_, i) => el(`i${i < n ? '.on' : ''}`)));
+
+/** How good somebody is at their one thing: five stars, some of them lit. `big` on a page of their own. */
+export const stars = (n, { big = false } = {}) => el(`span.stars${big ? '.big' : ''}`, { role: 'img', 'aria-label': `${n} ${n === 1 ? 'star' : 'stars'}` }, Array.from({ length: 5 }, (_, i) => el(`i${i < n ? '.on' : ''}`)));
 
 export { el, clear, emblem, framed, same };

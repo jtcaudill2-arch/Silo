@@ -11,7 +11,8 @@ export function openQuestion() {
     const top = (text) => el('div.ask', who ? faceOf(who, s) : emblem(said?.icon || q?.icon || 'talk', 64), el('div', who ? el('b', who.firstName) : null, el('p', text)));
     if (said) return [top(said.text), said.did ? note(said.did, said.went === 'bad' ? 'bad' : 'good') : null, act('All right', { id: 'ok', onclick: () => closeSheets() })];
     if (!q) return [act('All right', { onclick: () => closeSheets() })];
-    return [top(q.text), q.answers.map((a, i) => act(a.label, {
+    // The answers stay in sight however long the question is.
+    return [top(q.text), el('div.sheet-foot', q.answers.map((a, i) => act(a.label, {
       id: `answer-${i}`, kind: 'plain', off: a.ok ? '' : a.why, cost: a.cost,
       sub: a.risk ? `${a.risk} times in 10 it goes wrong` : a.does || (a.later ? 'You will hear more about it.' : a.cost ? null : 'Nothing changes.'),
       onclick: () => {
@@ -20,7 +21,7 @@ export function openQuestion() {
         if (!choose(got, { quiet: true, sound: 'decision' })) said = null;
         sheet.refresh();
       },
-    }))];
+    })))];
   }, { label: 'Somebody wants a word' });
 }
 

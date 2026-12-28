@@ -1,0 +1,59 @@
+/* rooms.css: a room, a level and the door. */
+
+/* ---- whoever works in it: a face, a name, and the stars they bring ---- */
+.workers { display: flex; flex-wrap: wrap; gap: 8px 4px; margin: 2px -4px 0; }
+.worker { flex: 0 0 68px; min-width: 0; display: grid; justify-items: center; align-content: start; font: 800 14px/17px var(--font-text); }
+.worker .face-pic { width: 52px; height: 52px; }
+.worker b { margin-top: 3px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.star-n { display: inline-flex; align-items: center; gap: 3px; min-height: 18px; font: 400 16px/18px var(--font-num); color: #ffcf7e; }
+.star-n i { width: 14px; height: 14px; background: #f7c04a; clip-path: polygon(50% 0, 63% 34%, 100% 37%, 71% 60%, 81% 97%, 50% 76%, 19% 97%, 29% 60%, 0 37%, 37% 34%); }
+.worker.other .star-n i { background: rgba(255, 238, 212, .26); }
+.worker.legend .face-btn { background: linear-gradient(160deg, #ffe59a, #e08a1e); box-shadow: 0 0 10px rgba(247, 192, 74, .55); } .worker.legend b { color: #ffcf7e; }
+.worker.out { opacity: .55; }
+.worker:active .face-btn { background: var(--sodium); }
+.worker .gap { width: 56px; height: 56px; line-height: 48px; }
+
+/* ---- what it all comes to ---- */
+.room-does { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 54px; padding: 10px 16px 11px; border-radius: 16px; background: var(--well); text-align: left; }
+.room-does b { font: 400 25px/30px var(--font-display); } .room-does span { font: 600 15px/20px var(--font-text); color: var(--bone-dim); text-align: right; }
+.room-does u, .at-door u { font: 800 15px/20px var(--font-text); color: var(--sodium); text-underline-offset: 3px; }
+button.room-does:active, .at-door:active { background: #170f16; }
+.way { min-height: 60px; } .way .icon-tile { width: 46px; height: 46px; } .way .icon:last-child { opacity: .7; }
+.act-line { flex: 1 0 100%; text-align: center; }
+.note.gold { color: #ffcf7e; }
+
+/* ---- the Homes and the door ---- */
+.in-bed { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font: 600 15px/20px var(--font-text); color: var(--bone-dim); }
+.in-bed .face-pic { width: 42px; height: 42px; } .in-bed > span:last-child { margin-left: 4px; }
+.at-the-door { display: flex; align-items: center; gap: 13px; } .at-the-door .face-pic { width: 62px; height: 62px; } .at-the-door .face-btn { background: linear-gradient(160deg, #ffe59a, #e08a1e); }
+.at-the-door p { margin: 0; font: 400 19px/23px var(--font-display); color: #ffcf7e; }
+
+/* ---- behind the next door ---- */
+.find { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 14px; padding: 9px 14px 10px; border-radius: 16px; background: var(--paper); color: var(--paper-ink); }
+.find b { display: block; font: 400 21px/25px var(--font-display); } .find span { font: 700 15px/19px var(--font-text); }
+.find.asleep { flex-wrap: nowrap; } .berths { flex: 0 1 auto; max-width: 52%; }
+.find-one { display: flex; align-items: center; gap: 8px; }
+.berths { display: block; } .berths canvas { display: block; width: 100% !important; height: auto !important; }
+.behind { justify-content: center; gap: 12px 8px; padding-top: 3px; }
+.behind-room { flex: 0 0 calc((100% - 16px) / 3); min-width: 0; align-content: start; gap: 0; text-align: center; }
+.behind-room .thumb { width: 100%; height: 66px; margin-bottom: 5px; }
+.behind-room i { top: 4px; right: 4px; }
+.behind-room b { font: 400 16px/19px var(--font-display); } .behind-room span:not(.thumb) { font: 700 14px/18px var(--font-text); color: var(--bone-dim); }
+.behind-room u { text-decoration: none; font: 700 14px/18px var(--font-text); color: var(--bone-faint); } .behind-room u.lit { color: #ffcf7e; }
+.brings { display: flex; justify-content: center; gap: 10px; margin: 0; } .brings b { padding: 5px 15px 6px; border-radius: 12px; background: var(--well); font: 400 19px/23px var(--font-display); color: var(--good); }
+
+/* ---- the squads ---- */
+.at-door { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 56px; padding: 7px 14px; border-radius: 16px; background: var(--well); font: 600 16px/21px var(--font-text); text-align: left; }
+.at-door span { flex: 1; } .at-door b { font: 400 26px/30px var(--font-num); }
+.raid .versus button { padding: 8px 0 10px; border-radius: 14px; background: rgba(28, 8, 10, .5); font: 800 14px/18px var(--font-text); color: var(--bone-dim); text-decoration: underline; text-decoration-color: rgba(240, 165, 58, .6); text-underline-offset: 4px; }
+
+@media (max-height: 700px) {
+  .worker .face-pic { width: 44px; height: 44px; } .worker .gap { width: 48px; height: 48px; line-height: 40px; }
+  .room-does { min-height: 46px; padding: 7px 14px 8px; } .room-does b { font-size: 22px; line-height: 27px; }
+  .behind { gap: 9px 8px; } .behind-room .thumb { height: 54px; }
+}
+html.large-text :is(.worker, .worker b) { font-size: 15px; line-height: 19px; }
+html.large-text :is(.room-does span, .in-bed, .behind-room span:not(.thumb), .behind-room u, .find span) { font-size: 16px; line-height: 21px; }
+html.large-text .at-door { font-size: 18px; line-height: 23px; }
+/* A squad on its way: the faces close up, so that the words have room. */
+.trip .crew-faces { gap: 0; flex-wrap: nowrap; padding-right: 12px; } .trip .face-btn { margin-right: -12px; box-shadow: 0 0 0 2px #523f45; }

@@ -1,6 +1,7 @@
 /**
  * newgame.js: the silo on the morning you take it over. Twenty people, three
- * levels lit, and 141 dark ones underneath.
+ * levels lit, and 141 dark ones underneath. The clock starts when the first two
+ * jobs are done.
  */
 import { BAL } from '../config/balance.js';
 import { STORED, getRoom } from '../data/rooms.js';
@@ -23,8 +24,7 @@ export function blankState({ seed, now = Date.now(), slot = 0, difficulty = 'sta
       siloName: 'Silo 12', difficulty, gameOver: null, ending: null, endings: [],
     },
     clock: { tick: 0, cycle: 0, day: 1, shift: 0, tickOfCycle: 0 }, // the first day is day 1
-    wait: null, // what the clock is stopped for: morning, fight
-    morning: null, // the report on the morning card
+    wait: null, // what the clock is stopped for: 'start' until the first two jobs are done, or 'fight'
     stores: { food: 0, water: 0, scrap: 0, medicine: 0 },
     short: { food: 0, water: 0 }, // the day each ran out, or 0
     silo: {
@@ -35,18 +35,20 @@ export function blankState({ seed, now = Date.now(), slot = 0, difficulty = 'sta
     people: {}, nextPerson: 1, graves: [], moods: [],
     research: { done: [], now: null, pages: 0 },
     squads: {}, // Barracks id -> {name, wins}
-    raids: { coming: null, next: null, count: 0, won: 0, lost: 0 },
+    raids: { coming: null, next: null, count: 0, won: 0, lost: 0, before: 0 }, // before: how many were won by older rules, against weaker raiders
     trips: [], nextTrip: 1,
+    families: [], // couples at home: {a, b, until}
+    door: null, // one of the twelve, waiting to be met: {id, since, until}
     silos: {}, // the others
     fight: null, nextFight: 1,
     questions: { open: null, asked: {}, last: 0, later: [] },
     lessons: { now: null, since: 0, last: 0, done: {} },
     shown: {}, // supplies and buttons the player has met
-    goal: { now: 'level_5', since: 1, met: false, done: [] }, // ids in data/goals.js
-    diary: [],
-    stats: { joined: 0, left: 0, deaths: 0, hurt: 0, refits: 0, most: 0, won: 0, lost: 0, trips: 0, trades: 0, thieves: 0, taken: 0 },
+    goal: { now: 'tinker' }, // whose coming the card counts towards: data/legends.js
+    diary: [], // {day, news}, the newest last
+    stats: { spots: 0, families: 0, grown: 0, raised: 0, healed: 0, happyDays: 0, joined: 0, left: 0, deaths: 0, hurt: 0, refits: 0, most: 0, won: 0, lost: 0, trips: 0, trades: 0, thieves: 0, taken: 0 },
     flags: {},
-    settings: { reducedMotion: false, muted: false, volume: 0.6, stopMornings: true, largeText: false },
+    settings: { reducedMotion: false, muted: false, volume: 0.6, largeText: false },
     ui: { selectedRoom: null },
   };
 }
@@ -59,6 +61,7 @@ export function freshSilo(def) {
 export function createNewGame(opts = {}) {
   const seed = opts.seed ?? freshSeed();
   const state = blankState({ seed, now: opts.now, slot: opts.slot, difficulty: opts.difficulty });
+  state.wait = 'start';
   const rng = new Rng(seed);
   const dial = BAL.difficulty[state.meta.difficulty] || BAL.difficulty.standard;
 
@@ -80,10 +83,10 @@ export function createNewGame(opts = {}) {
   for (const room of Object.values(state.silo.rooms)) {
     const def = getRoom(room.type);
     if (!room.lit || !def.crew) continue;
-    const plain = freePeople(state).filter((p) => p.talent !== def.talent).slice(0, START_CREW[room.type] ?? def.crew * room.width);
-    apply(state, plain.map((p) => ({ type: 'PLACE', who: p.id, room: room.id })));
+    const free = freePeople(state), wrong = free.filter((p) => p.talent !== def.talent);
+    const crew = [...wrong, ...free.filter((p) => !wrong.includes(p))].slice(0, START_CREW[room.type] ?? def.crew * room.width); // now and then there are not enough of them, and a Generator that is short cannot light the Farm
+    apply(state, crew.map((p) => ({ type: 'PLACE', who: p.id, room: room.id })));
   }
-  state.wait = 'morning'; // the clock starts when the player says so
   return state;
 }
 
@@ -92,13 +95,15 @@ function firstPeople(rng) {
   const out = [], adults = P.start - P.startChildren, taken = new Set();
   const add = (id, more) => { const p = makePerson(rng, id, { ...more, taken }); taken.add(p.firstName); return p; };
   // Every trade is there from the start, so the first choices are real ones.
-  const talents = rng.shuffle(['growing', 'growing', 'growing', 'machines', 'machines', 'machines', 'machines', 'machines', 'medicine', 'medicine', 'science', 'science', 'fighting', 'fighting', 'fighting', 'growing']);
+  const talents = rng.shuffle(['growing', 'growing', 'growing', 'growing', 'machines', 'machines', 'machines', 'machines', 'machines', 'machines', 'machines', 'medicine', 'science', 'science', 'fighting', 'fighting']);
   for (let i = 0; i < adults; i++) out.push(add(i + 1, { age: i < 2 ? rng.float(58, 70) : rng.float(18, 52), talent: talents[i % talents.length] }));
+  // The two oldest know what they are doing, four more are getting there, and nobody is quite where they were yesterday.
+  out.forEach((p, i) => { p.stars = i < 2 ? 3 : i < 6 ? 2 : 1; p.learned = Math.floor(rng.float(0, BAL.work.starDays[p.stars - 1]) * 4) / 4; });
   const link = (a, b, kind, back = kind) => { a.bonds[b.id] = kind; b.bonds[a.id] = back; };
   for (let i = 2; i + 1 < 10; i += 2) { link(out[i], out[i + 1], 'partner'); if (rng.chance(0.6)) out[i + 1].lastName = out[i].lastName; }
   for (let i = 0; i < P.startChildren; i++) {
     const mum = out[2 + i * 2 % 8], dad = out[3 + i * 2 % 8];
-    const child = add(adults + i + 1, { age: rng.float(4, 14.5), lastName: mum.lastName });
+    const child = add(adults + i + 1, { age: [14, 11, 8, 5][i], lastName: mum.lastName, kin: [mum.id, dad.id] });
     link(mum, child, 'child', 'parent'); link(dad, child, 'child', 'parent');
     out.push(child);
   }

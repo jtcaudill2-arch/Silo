@@ -3,6 +3,7 @@ import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { SILOS, getSilo } from '../data/silos.js';
 import { reckon } from './reckon.js';
+import { legendHere } from './people.js';
 
 const V = BAL.silos;
 const clamp = (n) => Math.max(-100, Math.min(100, n));
@@ -20,7 +21,7 @@ export const like = (state, id, by) => { const liking = clamp(state.silos[id].li
 
 /** One swap a day with each. */
 export function trade(state, id) {
-  const def = getSilo(id), m = state.silos[id], get = m.stance === 'friend' ? V.friendGet : V.get;
+  const def = getSilo(id), m = state.silos[id], get = (m.stance === 'friend' ? V.friendGet : V.get) + (legendHere(state, 'envoy') ? BAL.legends.swap : 0);
   const out = { give: { [def.wants]: V.give }, get: { [def.has]: get }, ok: false, why: '', actions: [] };
   if (m.taken) return { ...out, why: 'They already send you what they have.' };
   if (m.stance === 'enemy') return { ...out, why: 'They will not trade with an enemy.' };
@@ -39,15 +40,15 @@ export function gift(state, id) {
 }
 
 /** Friends send things. The ones you took send what they make. */
-export function morning(state) {
-  const actions = [], lines = [], rng = streamFor(state.meta.seed, 'silos', state.clock.day);
+export function day(state) {
+  const actions = [], news = [], rng = streamFor(state.meta.seed, 'silos', state.clock.day);
   for (const s of reached(state)) {
     if (!s.met) actions.push({ type: 'SILO', id: s.id, patch: { met: true } });
     if (s.taken) actions.push({ type: 'STORES', add: { [s.has]: BAL.outside.silo.takenGives } });
     else if (s.stance === 'friend' && rng.chance(V.friendSends)) {
       actions.push({ type: 'STORES', add: { [s.has]: V.friendGift } });
-      if (!lines.length) lines.push({ icon: 'world', tone: 'good', text: `${s.name} sent ${V.friendGift} ${s.has}. That is what friends are for.` });
+      if (!news.length) news.push({ kind: 'gift', tone: 'good', text: `${s.name} sent ${V.friendGift} ${s.has}. That is what friends are for.` });
     }
   }
-  return { actions, lines };
+  return { actions, news };
 }

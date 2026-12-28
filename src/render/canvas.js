@@ -18,8 +18,9 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { drawSilo, drawLinks, drawFloorLabel, drawBerths, drawBlackout, lastOpenFloor, stairLeft } from './floors.js';
-import { drawCitizens, citizensInView, personAt } from './citizens.js';
+import { drawSilo, drawFloorLabel, drawBerths, drawBlackout, lastOpenFloor, stairLeft } from './floors.js';
+import { drawCitizens, citizensInView, personAt, stepComings } from './citizens.js';
+import { joined, happened, drawMoments } from './comings.js';
 import * as scene from './scene.js';
 import * as fx from './fx.js';
 import { signsInView, drawSigns, drawPoint, signAt, drawCarry, canCarry, isClose, crowdOn } from './signs.js';
@@ -68,6 +69,9 @@ export class SiloRenderer {
     this.wasLit = new Map(); // room id -> 0 dark, 1 lamps on and nobody in, 2 running, when last drawn
     this.restored = new Set(); // paid for and not yet seen with its lamps on
     this._rooms = []; // the rooms on the glass
+    this.people = []; // and everybody on it
+    this.walks = new Map(); // person id -> how far in they have got: see comings.js
+    this.moments = []; // and what is going up over whose head
     this._bindPointer();
     this.resize();
     // The stage changes height when the order card does; window 'resize' never fires for that.
@@ -82,6 +86,8 @@ export class SiloRenderer {
           1200 + i * 20, '#cbb79a', 3 + (i % 3), 6, 'puff');
       }
     });
+    on('action:JOIN', (a) => joined(this, a));
+    on('news', (item) => happened(this, item));
     on('paid', (made) => {
       if (!this.covered && !this.blackout && fx.floatPaid(made, this._rooms, this)) this.onHarvest?.();
     });
@@ -89,7 +95,9 @@ export class SiloRenderer {
 
   /** Forget what the last silo looked like. Called when a new one is loaded. */
   reset() {
-    for (const m of [this.litAt, this.wasLit, this.restored]) m.clear();
+    for (const m of [this.litAt, this.wasLit, this.restored, this.walks]) m.clear();
+    this.moments = [];
+    this.people = [];
     fx.clearFloats();
     this._rooms = [];
     this.signs = [];
@@ -413,8 +421,8 @@ export class SiloRenderer {
     scene.drawGround(ctx, state, this);
     this.xL = xL;
     this.people = citizensInView(state, this);
+    stepComings(state, this, simDt); // seen from the next frame on
     const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker, people: drawCitizens, onRoom: (room) => this.watchLight(room) }));
-    drawLinks(ctx, state, range);
     drawBerths(ctx, state, range, this);
     // Depth ambience, then things that glow or move over the top of it.
     const night = this.blackout ? 0 : scene.nightNow(state) * BAL.render.fx.nightWash;
@@ -445,6 +453,7 @@ export class SiloRenderer {
     if (this.pointed) p.target = this.pointed;
     p.k = on ? Math.min(1, p.k + step) : Math.max(0, p.k - step);
     if (p.k > 0 && p.target) drawPoint(ctx, state, this, p.target, p.k);
+    if (!this.carry && !this.blackout) drawMoments(ctx, state, this);
     ctx.restore();
   }
 
@@ -468,14 +477,14 @@ export class SiloRenderer {
 
   // ---------------------------------------------------------- hit test ---
 
-  /** What is under a point on the screen: {floor, slot, roomId, worldX, worldY, onStair}, or null off the silo. */
+  /** What is under a point on the screen: {floor, slot, roomId, worldX, worldY, onStair, door}, or null off the silo. `door`: it is whoever is waiting in the Airlock. */
   hitTest(clientX, clientY) {
     const { x: worldX, y: worldY } = this.worldAt(clientX, clientY);
     if (worldX < 0 || worldX > WORLD_W) return null;
     const n = Math.floor(worldY / FLOOR_H) + 1, floor = this.state.silo.floors[n - 1];
     if (!floor) return null;
     const slot = Math.floor(worldX / SLOT_W), left = stairLeft();
-    return { floor: n, slot, roomId: floor.slots[slot] ?? null, worldX, worldY, onStair: !!floor.open && worldX >= left && worldX <= left + BAL.render.stairWidth };
+    return { floor: n, slot, roomId: floor.slots[slot] ?? null, worldX, worldY, onStair: !!floor.open && worldX >= left && worldX <= left + BAL.render.stairWidth, door: !!this.state.door && n === 1 && Math.abs(worldX - BAL.render.door.at) <= BAL.render.door.tap };
   }
 
   // ----------------------------------------------------------- pointer ---
@@ -532,7 +541,7 @@ export class SiloRenderer {
       clearTimeout(holding);
       const at = this.worldAt(e.clientX, e.clientY);
       const who = this.blackout ? null : personAt(this.state, at.x, at.y, this);
-      if (!who || !canCarry(who)) return;
+      if (!who || who.door || !canCarry(who)) return; // not one of ours yet
       holding = setTimeout(() => {
         if (!dragging || moved >= 6) return;
         this.carry = { id: who.id, clientX: lastX, clientY: lastY, fromX: lastX, fromY: lastY };

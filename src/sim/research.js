@@ -35,11 +35,12 @@ export function start(state, id) {
   return { ok: true, why: '', actions: [{ type: 'STUDY', id, points: pointsFor(id) }] };
 }
 
-export function morning(state) {
+/** A day's study. */
+export function day(state) {
   const n = state.research.now;
   if (!n) return null;
   const points = reckon(state).study;
   if (n.left > points) return { actions: [{ type: 'STUDIED', points }] };
   const r = RESEARCH[n.id];
-  return { actions: [{ type: 'STUDIED', points }, { type: 'FOUND_OUT', id: n.id }], lines: [{ icon: 'research', tone: 'good', text: `Research finished: ${r.name}. ${r.line}` }] };
+  return { actions: [{ type: 'STUDIED', points }, { type: 'FOUND_OUT', id: n.id }], news: [{ kind: 'research', tone: 'good', text: `Research finished: ${r.name}. ${r.line}` }] };
 }

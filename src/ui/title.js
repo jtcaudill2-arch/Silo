@@ -52,7 +52,7 @@ const VEIL_MS = 700, VEIL_WAIT_MS = 1800;
  * animation frame, before the caller has loaded anything.
  *
  *   handle.firstPaint      a promise, for anybody measuring
- *   handle.setSave(s)      what `loadGame` found (or null), fills the menu in
+ *   handle.setSave(s, soon) what `loadGame` found (or null), and a few lines of what comes next in it
  *   handle.setReducedMotion(b)
  *   handle.ready(opts)     the game is built; wire Settings up
  *   handle.choice()        resolves 'continue' | 'new' when the player picks
@@ -68,7 +68,8 @@ export function openTitle({ onFirstPaint } = {}) {
   const level = el('div.title-level', `LEVELS 001–${TOTAL}`);
 
   const line = el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startFloors} with the lights on.`);
-  const plate = el('div.title-plate', nameplate(), line);
+  const soon = el('div.title-soon', { hidden: true }); // what is about to happen to the people in there
+  const plate = el('div.title-plate', nameplate(), line, soon);
 
   const menu = el('div.title-menu');
 
@@ -402,11 +403,13 @@ export function openTitle({ onFirstPaint } = {}) {
     choice: () => chosen,
     difficulty: () => difficulty,
 
-    setSave(summary) {
+    setSave(summary, next = []) {
       save = summary || null;
       primaryLabel.textContent = !save ? 'New silo' : lost(save) ? 'How it ended' : 'Continue';
       primarySub.textContent = !save ? '' : lost(save) ? `Lost on day ${save.day}` : start(dayOf(save));
       fresh.hidden = fresh.disabled = !save;
+      soon.hidden = !save || lost(save) || !next.length;
+      soon.replaceChildren(el('b', 'Soon'), ...next.map((text) => el('span', text)));
       if (save?.levels) line.textContent = `${TOTAL} levels. You have opened ${save.levels}.`;
       restoreMenu();
       primary.disabled = false;

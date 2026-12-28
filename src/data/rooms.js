@@ -7,39 +7,38 @@
  *   rate    how much of that one person does in a day
  *   crew    people who work in each bay (0: nobody does)
  *   flat    counted by the bay and not by the person (beds, room in the stores)
- *   talent  what somebody has to be good at to do half as much again
- *   friend  the room that helps it from next door
+ *   talent  what somebody has to be good at to do the rate again for each of their stars
  *   again   why you would want a second one
  */
 export const ROOMS = {
   hydroponics: {
-    name: 'Farm', makes: 'food', rate: 6, crew: 2, talent: 'growing', friend: 'water_reclaimer',
+    name: 'Farm', makes: 'food', rate: 3, crew: 2, talent: 'growing',
     line: 'Grows food. Everybody eats 1 a day.',
     again: 'More people came and food is falling.', wall: 'life',
   },
   water_reclaimer: {
-    name: 'Water Plant', makes: 'water', rate: 6, crew: 2, talent: 'machines', friend: 'hydroponics',
+    name: 'Water Plant', makes: 'water', rate: 3, crew: 2, talent: 'machines',
     line: 'Cleans water. Everybody drinks 1 a day.',
     again: 'More people came and water is falling.', wall: 'life',
   },
   generator_hall: {
-    name: 'Generator', makes: 'power', rate: 4, crew: 2, talent: 'machines', friend: 'recycling',
-    line: 'Makes power. Every other lit room uses some.',
+    name: 'Generator', makes: 'power', rate: 2, crew: 2, talent: 'machines',
+    line: 'Makes power. Rooms where people work use it.',
     again: 'There is no power to spare, so nothing new can be lit.', wall: 'production',
   },
   recycling: {
-    name: 'Scrapyard', makes: 'scrap', rate: 12, crew: 2, talent: 'machines', friend: 'generator_hall',
+    name: 'Scrapyard', makes: 'scrap', rate: 3, crew: 2, talent: 'machines',
     line: 'Makes scrap. Scrap pays for everything you build.',
     again: 'You keep waiting for scrap.', wall: 'production',
   },
   clinic: {
-    name: 'Clinic', makes: 'medicine', rate: 2, crew: 2, talent: 'medicine', friend: 'laboratory',
+    name: 'Clinic', makes: 'medicine', rate: 1, crew: 2, talent: 'medicine',
     line: 'Makes medicine. A hurt person needs 1 a day.',
     again: 'More people are hurt than one Clinic can look after.', wall: 'science',
   },
   residences: {
     name: 'Homes', many: true, does: 'beds', rate: 6, crew: 0, flat: true,
-    line: 'Beds. New people come when one is free.',
+    line: 'Beds. New people come when one is free, and families start here.',
     again: 'Every bed is taken, so nobody new can come.', wall: 'civic',
   },
   storage_depot: {
@@ -48,33 +47,33 @@ export const ROOMS = {
     again: 'Something costs more than your stores can hold.', wall: 'storage',
   },
   cafeteria: {
-    name: 'Canteen', does: 'meals', rate: 10, crew: 2, talent: 'growing', friend: 'residences',
+    name: 'Canteen', does: 'meals', rate: 5, crew: 2, talent: 'growing',
     line: 'Hot meals. Happy silos draw more people.',
     again: 'Some people are going without a hot meal.', wall: 'civic',
   },
   barracks: {
-    name: 'Barracks', does: 'strength', rate: 10, crew: 2, talent: 'fighting', friend: 'armory',
+    name: 'Barracks', does: 'strength', rate: 5, crew: 2, talent: 'fighting',
     line: 'Home of one squad. They guard the door.',
     again: 'A second squad can go out while the first stays home.', wall: 'security',
   },
   armory: {
     name: 'Armory', does: 'arms', rate: 1, crew: 2, talent: 'machines',
-    line: 'Better guns. Each person here arms one squad.',
+    line: 'Better guns for the squads. The more stars in here, the more squads get them.',
     again: 'A squad of yours still carries pipe guns.', wall: 'security',
   },
   laboratory: {
-    name: 'Laboratory', does: 'study', rate: 2, crew: 2, talent: 'science', friend: 'clinic',
+    name: 'Laboratory', does: 'study', rate: 1, crew: 2, talent: 'science',
     line: 'Works out new things, one at a time.',
     again: 'Research takes half as long.', wall: 'science',
   },
   radio_room: {
-    name: 'Radio Room', does: 'silos', rate: 2, crew: 2, talent: 'science',
-    line: 'Talks to other silos.',
+    name: 'Radio Room', does: 'silos', rate: 1, crew: 2, talent: 'science',
+    line: 'Somebody comes to your door every day. Talks to other silos.',
     again: 'It reaches more of them.', wall: 'science',
   },
   sheriffs_office: {
-    name: 'Sheriff', does: 'search', rate: 2, crew: 2, talent: 'fighting',
-    line: 'Finds thieves hiding in dark rooms.',
+    name: 'Sheriff', does: 'search', rate: 1, crew: 2, talent: 'fighting',
+    line: 'Finds thieves.',
     again: 'You have more than one thief.', wall: 'security',
   },
   airlock: {

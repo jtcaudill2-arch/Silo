@@ -3,12 +3,14 @@
  * opens; tap a person and theirs does; hold somebody and you can carry them to
  * another room, seeing what they would do in each.
  */
+import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
-import { place, unplace, nextLevel } from '../sim/build.js';
+import { place, nextLevel } from '../sim/build.js';
 import { ui, choose } from './ctx.js';
 import { openRoom, watch } from './roomSheet.js';
 import { openLevel } from './levelSheet.js';
 import { openPerson } from './people.js';
+import { openMeet } from './legends.js';
 import { openSheet, sheetOpen, act, closeSheets, el, faceOf } from './kit.js';
 import { advice } from '../sim/advice.js';
 import { graveAt, personAt } from '../render/citizens.js';
@@ -26,6 +28,10 @@ function swallowClick() {
   setTimeout(() => document.removeEventListener('click', stop, { capture: true }), 350);
 }
 
+/** A finger on somebody and not only near them: still theirs when it is a margin off to either side. */
+const M = BAL.render.citizenTapMargin;
+const rightOn = (s, who, hit) => [-M, M].every((d) => personAt(s, hit.worldX + d, hit.worldY, ui.renderer)?.id === who.id);
+
 export function mountHands() {
   const { renderer } = ui;
   const busy = () => sheetOpen() || ui.state.meta.gameOver || tooSoon();
@@ -40,11 +46,13 @@ export function mountHands() {
 
   renderer.onTap = (hit) => {
     if (busy()) return;
-    const s = ui.state, grave = graveAt(s, hit.worldX, hit.worldY, renderer);
+    const s = ui.state, there = personAt(s, hit.worldX, hit.worldY, renderer), grave = graveAt(s, hit.worldX, hit.worldY, renderer);
+    // Whoever waits at the door comes before the door itself.
+    if (s.door && (hit.door || there?.door)) { swallowClick(); openMeet(); return; }
     if (grave) { swallowClick(); openGrave(grave); return; }
-    // A bay belongs to its room. Everywhere else belongs to whoever is standing there.
-    const who = !hit.roomId || hit.onStair ? personAt(s, hit.worldX, hit.worldY, renderer) : null;
-    if (who) { swallowClick(); openPerson(who.id); return; }
+    // A person is a person wherever they stand, but in a bay only right on them, from close
+    // by, and not while the card is pointing at the room: there everything else is the room.
+    if (there && !there.door && (!hit.roomId || hit.onStair || (signs.isClose(renderer) && renderer.pointed?.room !== hit.roomId && rightOn(s, there, hit)))) { swallowClick(); openPerson(there.id); return; }
     const floor = s.silo.floors[hit.floor - 1];
     if (!floor) return;
     // With people asleep on it and the card pointing there, the whole level means them.
@@ -59,10 +67,11 @@ export function mountHands() {
     if (!p) return;
     if (!moved) { if (tooSoon()) return; swallowClick(); openPerson(id); return; }
     if (!room || room.id === p.room) return;
-    if (!getRoom(room.type).crew) { if (p.room != null) choose(unplace(s, id), { title: `${p.firstName} is free.` }); return; }
-    const a = place(s, id, room.id);
+    if (!getRoom(room.type).crew) return;
+    const a = place(s, id, room.id), out = a.actions.find((x) => x.type === 'UNPLACE');
     if (!a.ok) { audio.play('cancel'); openRoom(room.id); return; }
-    choose(a, { title: `${p.firstName} went to the ${getRoom(room.type).name}.`, first: watch(room.type) });
+    const gone = out && s.people[out.who]?.firstName;
+    choose(a, { title: `${gone ? `${p.firstName} took ${gone}’s place in` : `${p.firstName} went to`} the ${getRoom(room.type).name}. They stay there until you move them.`, first: watch(room.type) });
   };
 }
 

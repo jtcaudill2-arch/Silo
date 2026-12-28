@@ -7,7 +7,7 @@ export const ROADS = [
   { id: 'record', name: 'The Origin Record', line: 'Two pages from the Scar, and somebody to read them.', have: (s) => (s.research.done.includes('record') ? 3 : Math.min(2, s.research.pages)), want: 3 },
 ];
 
-export function morning(state) {
+export function day(state) {
   if (state.meta.ending || state.meta.gameOver) return null;
   const road = ROADS.find((r) => !state.meta.endings.includes(r.id) && r.have(state) >= r.want);
   return road ? { actions: [{ type: 'GAME_OVER', reason: 'won', ending: road.id }] } : null;

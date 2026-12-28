@@ -1,15 +1,17 @@
 /**
  * shell.js: what is always on the screen. The day and five numbers, the one
- * card that points, pause and skip, a face at the edge, and five buttons.
+ * card that points, Best spots, skip and pause, a face at the edge, and five
+ * buttons. News goes over the card, one line at a time.
  *
- * Nothing here opens by itself but the morning card, a fight and an ending.
+ * Nothing here opens by itself but a fight, an ending and, after six minutes
+ * with nobody touching the glass, the card that waits for them.
  */
 import { BAL, TIME } from '../config/balance.js';
-import { SUPPLIES, getRoom } from '../data/rooms.js';
+import { SUPPLIES } from '../data/rooms.js';
+import { asleepOn } from '../data/levels.js';
 import { on } from '../core/events.js';
 import { advice } from '../sim/advice.js';
 import { reckon } from '../sim/reckon.js';
-import { getSilo } from '../data/silos.js';
 import { el, emblem, same, sheetOpen, closeSheets, roomThumb, faceOf, turns } from './kit.js';
 import { framed } from './dom.js';
 import { threatPicture } from './pictures.js';
@@ -17,7 +19,11 @@ import { threatKind } from '../render/battleScene.js';
 import { ui, whenSaid } from './ctx.js';
 import { BUTTONS, openPanel, panelOpen } from './nav.js';
 import { PICS, TIMES, signed } from './words.js';
-import { openMorning, openDiary, openSimpler } from './morning.js';
+import { nextThings, atDoor } from '../sim/lives.js';
+import { openToday, openWhatsNew, openAway, pictureFor } from './today.js';
+import { spotsButton } from './bestSpots.js';
+import { openMeet } from './legends.js';
+import { openPerson } from './people.js';
 import { openQuestion } from './question.js';
 import { openSum } from './sums.js';
 import { openSettings } from './settings.js';
@@ -28,12 +34,14 @@ const F = BAL.screen;
 const $ = (id) => document.getElementById(id);
 const KEYS = Object.keys(SUPPLIES).sort((a, b) => 'power food water scrap medicine'.indexOf(a) - 'power food water scrap medicine'.indexOf(b));
 
-let paused = false, skipping = false, playing = false;
-let said = null; // {title, moved, first, line, until}: what the last choice did
+let paused = false, playing = false;
+let skip = null; // {kind, who, text, to, falling}: running fast to the next thing that is certain
+let said = null; // {title, moved, first, line, buttons, until}: what the last choice did
 let shownFor = ''; // the card on the screen
-let greeted = null; // the morning whose card has been up
+let looked = ''; // the new thing whose "Show me" has been pressed
 let onEnd = () => {};
 let afterSheet = 0;
+let touched = 0; // when the glass was last touched
 
 // ------------------------------------------------------------- the numbers ---
 
@@ -100,27 +108,33 @@ function roll(c, r) {
 
 function picture(a) {
   const s = ui.state, t = a.targets[0] || {}, room = t.room != null ? s.silo.rooms[t.room] : null;
-  if (a.id === 'raid' && s.raids.coming) return framed(`card ${s.raids.coming.enemy}`, 'card-pic', () => threatPicture(threatKind(s.raids.coming.enemy), { size: 48 }));
+  if (a.id.startsWith('raid') && s.raids.coming) return framed(`card ${s.raids.coming.enemy}`, 'card-pic', () => threatPicture(threatKind(s.raids.coming.enemy), { size: 48 }));
+  if (t.button === 'door' && s.door) return el('span.card-pic', faceOf(atDoor(s).person, s));
   if (room) return roomThumb(room, 'card-pic', 60, 48);
   if (t.button === 'ask') { const p = s.people[s.questions.open?.a]; if (p) return el('span.card-pic', faceOf(p, s)); }
-  const icon = t.door ? 'door' : t.floor ? 'bed' : t.button === 'people' ? 'population' : t.button === 'squads' ? 'squad' : t.button ? t.button : PICS[a.watch] || 'goals';
-  return el('span.card-pic', emblem(icon === 'ask' ? 'talk' : icon, 38));
+  const icon = t.door ? 'door' : t.floor ? 'bed' : t.button ? BUTTON_PICS[t.button] || t.button : PICS[a.watch] || 'goals';
+  return el('span.card-pic', emblem(icon, 38));
 }
+const BUTTON_PICS = { people: 'population', squads: 'squad', ask: 'talk', spots: 'star', door: 'door' };
 
 function drawCard() {
-  const row = $('card-row'), s = ui.state;
+  const row = $('card-row'), s = ui.state, now = performance.now();
   let node = null;
-  if (said && performance.now() < said.until) {
+  if (said && now < said.until) {
     const lines = turns(said.moved, said.first, 2);
-    node = el('div.card.said.wide', { role: 'status' }, el('span', el('b.card-need', said.title), el('span.card-why', lines.length ? lines.flatMap((x, i) => (i ? ['  ', x] : [x])) : said.line)));
+    node = el('div.card.said.wide', { role: 'status' }, el('span', el('b.card-need', said.title), el('span.card-why', !said.buttons && lines.length ? lines.flatMap((x, i) => (i ? ['  ', x] : [x])) : said.line)),
+      said.buttons ? el('span.card-acts', said.buttons.map(([text, go]) => el('button.card-act', { type: 'button', onclick: () => { audio.play('tap'); go(); } }, text))) : null);
+  } else if (line && now < line.until) {
+    const to = newsTarget(line);
+    node = el(to ? 'button.card.news' : 'div.card.news', { type: to ? 'button' : undefined, role: 'status', class: line.tone === 'bad' ? 'bad' : undefined, onclick: to || undefined }, el('span.card-pic', pictureFor(s, line)), el('span.card-why', line.text));
   } else {
     said = null;
     const a = playing && !s.meta.gameOver ? advice(s) : null;
-    if (a && a.id !== shownFor) { shownFor = a.id; ui.renderer.point(null); pointAt(null); }
+    if (a && a.id !== shownFor) { shownFor = a.id; cardSince = now; ui.renderer.point(null); pointAt(null); }
     if (a) {
-      const can = a.targets.length > 0;
+      const can = a.targets.length > 0, fresh = a.title && looked !== a.id;
       node = el(`${can ? 'button' : 'div'}.card.${a.tone}`, { type: can ? 'button' : undefined, id: 'card', onclick: can ? showMe : undefined, dataset: { card: a.id } }, picture(a),
-        el('span', el('b.card-need', a.need), el('span.card-why', a.why)), can ? el('span.card-show', 'Show me') : null);
+        el('span', el('b.card-need', fresh ? el('i.card-new', 'New') : null, fresh ? a.title : a.need), el('span.card-why', fresh ? a.text : a.why)), can ? el('span.card-show', a.id === 'legend' ? 'Meet them' : 'Show me') : null);
     }
   }
   if (!node) { if (row.firstChild) row.replaceChildren(); return; }
@@ -128,9 +142,52 @@ function drawCard() {
 }
 
 /** The card says what has just happened, and then goes back to what is wanted. */
-function tell({ title, moved = [], first = null, line = '' }) {
-  said = { title, moved, first, line: line || ' ', until: performance.now() + F.saidMs };
+function tell({ title, moved = [], first = null, line: words = '', buttons = null }) {
+  said = { title, moved, first, line: words || ' ', buttons, until: performance.now() + (buttons ? F.undoMs : F.saidMs) };
   draw();
+}
+
+// ---------------------------------------------------------------- the news ---
+
+/** The least of them waits longest. What the player is waiting for, or has to know, does not wait at all. */
+const ORDER = ['raid', 'legend', 'came', 'died', 'left', 'new', 'home', 'fight', 'door', 'room', 'research', 'woken', 'later', 'gift', 'thief', 'grown', 'born', 'visitor', 'star', 'pair', 'well'];
+const AT_ONCE = new Set(['raid', 'legend', 'came', 'died', 'left', 'new', 'home', 'fight', 'door', 'room', 'research']);
+const HURRY = new Set(['raid', 'legend', 'died', 'left', 'fight']); // not even until the card has been read
+let line = null; // the one on the card: {kind, tone, text, who, floor, room, until}
+let waiting = []; // the ones that will be
+let quiet = 0; // when the next of the ordinary ones may come
+let cardSince = 0; // when the card last began to say something else
+
+/** One line of news from core/game.js. All of it is in Today; only some of it is said. */
+function hear(item) {
+  const wanted = skip && skip.kind === item.kind && (skip.who == null || item.who.includes(skip.who));
+  if (!playing || (item.kind === 'star' && item.stars < 4 && !wanted)) return;
+  waiting.push({ ...item, now: !!wanted || AT_ONCE.has(item.kind), hurry: !!wanted || HURRY.has(item.kind) });
+  waiting.sort((a, b) => b.hurry - a.hurry || b.now - a.now || ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+  waiting.length = Math.min(waiting.length, F.newsWaiting + waiting.filter((x) => x.now).length);
+  if (['raid', 'legend', 'died', 'left', 'thief', 'fight'].includes(item.kind)) stopSkipping();
+}
+/** A door that has had its people woken by now: whoever did that knows, and "asleep there" would be wrong. */
+const stale = ({ kind, floor }) => kind === 'door' && !!floor && asleepOn(floor, ui.state.meta.seed) > 0 && !ui.state.silo.floors[floor - 1].asleep;
+function nextNews() {
+  const now = performance.now();
+  waiting = waiting.filter((x) => !stale(x));
+  if (line && now >= line.until) { line = null; drawCard(); }
+  if (line || said || !waiting.length || sheetOpen() || ui.state.fight) return;
+  if ((!waiting[0].now && now < quiet) || (!waiting[0].hurry && now < cardSince + F.readMs)) return; // nobody loses a sentence half way through
+  const next = waiting.shift();
+  if (!next.now) quiet = now + F.newsGapMs;
+  line = { ...next, until: now + F.newsMs };
+  drawCard();
+}
+/** What a tap on a line of news opens. */
+function newsTarget({ kind, who, floor, room }) {
+  const s = ui.state, go = (fn) => () => { line = null; fn(); };
+  if (kind === 'legend' && s.door) return go(openMeet);
+  if (floor || room) return go(() => goTo(floor ? { floor } : { room }));
+  if (kind === 'raid' && s.shown.squads) return go(() => openPanel('squads'));
+  if (who?.length && s.people[who[0]]) return go(() => openPerson(who[0]));
+  return null;
 }
 
 /** Take the player to the place, and leave the rest to them. */
@@ -138,14 +195,16 @@ export function showMe() {
   const a = advice(ui.state);
   if (!a?.targets.length) return;
   audio.play('tap');
+  looked = a.id;
   goTo(a.targets[0]);
   drawCard();
 }
 
-/** Shut everything and show one place: {room}, {door}, {floor}, {button} or {person}. */
+/** Shut everything and show one place: {room}, {door}, {floor}, {person} or {button}, which may have a page of it in {tab}. */
 export function goTo(target) {
   closeSheets(true);
   pointAt(null);
+  if (target.button === 'door') { openMeet(); return; }
   if (target.button) { ui.renderer.point(null); pointAt(target.button, target.tab); return; }
   if (target.person != null) { const p = ui.state.people[target.person]; if (p?.room != null) ui.renderer.point({ room: p.room }); return; }
   ui.renderer.point(target);
@@ -156,44 +215,64 @@ function pointAt(button, on = null) {
   tab = on;
   for (const n of document.querySelectorAll('.pointed')) n.classList.remove('pointed');
   if (!button) return;
+  if (button === 'spots') { $('spots')?.classList.add('pointed'); return; }
   if (button === 'ask') { const c = $('caller'); c.classList.remove('calling'); void c.offsetWidth; c.classList.add('calling'); return; }
   document.querySelector(`.nav-btn[data-panel="${button}"]`)?.classList.add('pointed');
 }
 
-// ------------------------------------------------------- pause, skip, start ---
+// ----------------------------------------------- best spots, skip and pause ---
 
-const waitingToStart = () => ui.state.wait === 'morning' && playing;
-/** On the first day the clock starts once the first two jobs are done. */
-const ready = () => ui.state.clock.day > 1 || (ui.state.lessons.done.food && ui.state.lessons.done.crew);
+/** In a new silo the clock starts once the first two jobs are done. */
+const notStarted = () => ui.state.wait === 'start';
 
 function drawControls() {
-  const box = $('controls'), s = ui.state;
+  const box = $('controls'), s = ui.state, pointed = !!box.querySelector('.pointed');
   let list = [];
-  if (!playing) list = [];
-  else if (waitingToStart()) list = ready() ? [el('button.ctl-go.calling', { type: 'button', id: 'go', onclick: startDay }, 'Start the day')] : [];
-  else {
-    if (s.clock.day > 1 && !paused) list.push(el(`button.ctl-skip${skipping ? '.on' : ''}`, { type: 'button', id: 'skip', 'aria-pressed': skipping ? 'true' : 'false', onclick: () => { skipping = !skipping; draw(); } }, emblem(skipping ? 'pause' : 'fast', 22), skipping ? 'Stop skipping' : 'Skip to morning'));
-    list.push(el(`button.ctl${paused ? '.on' : ''}`, { type: 'button', id: 'pause', 'aria-label': paused ? 'Go on' : 'Pause', onclick: () => { paused = !paused; if (paused) skipping = false; draw(); } }, emblem(paused ? 'play' : 'pause', 26)));
+  if (playing && !s.meta.gameOver) {
+    if (s.shown.spots) list.push(spotsButton());
+    if (notStarted()) list.push(el('span.ctl-hint', s.lessons.done.food ? 'Then the clock starts.' : 'The clock starts after two small jobs.'));
+    else {
+      const next = skip || (!paused && nextThings(s)[0]);
+      if (next) list.push(el(`button.ctl-skip${skip ? '.on' : ''}`, { type: 'button', id: 'skip', 'aria-pressed': skip ? 'true' : 'false', onclick: () => { if (skip) stopSkipping(); else startSkipping(); draw(); } },
+        emblem(skip ? 'pause' : 'fast', 22), el('span', el('b', skip ? 'Stop' : 'Skip ahead'), el('small', next.text))));
+      list.push(el(`button.ctl${paused ? '.on' : ''}`, { type: 'button', id: 'pause', 'aria-label': paused ? 'Go on' : 'Pause', onclick: () => { paused = !paused; stopSkipping(); draw(); } }, emblem(paused ? 'play' : 'pause', 26)));
+    }
   }
   const next = el('div', list);
-  if (!same(el('div', [...box.childNodes].map((n) => n.cloneNode(true))), next)) box.replaceChildren(...next.childNodes);
+  if (!same(el('div', [...box.childNodes].map((n) => { const c = n.cloneNode(true); c.classList?.remove('pointed'); return c; })), next)) {
+    box.replaceChildren(...next.childNodes);
+    if (pointed) $('spots')?.classList.add('pointed');
+  }
 }
 
-export function startDay() {
-  closeSheets(true);
-  ui.renderer.point(null); pointAt(null);
-  ui.game.startDay();
-  audio.play('day');
-  draw();
+const falling = (s) => { const r = reckon(s); return ['food', 'water'].filter((k) => r[k].net < 0).concat(r.spare < 0 ? ['power'] : []); };
+
+const empty = (s) => ['food', 'water'].filter((k) => s.stores[k] <= 0);
+
+function startSkipping() {
+  const s = ui.state, next = nextThings(s)[0];
+  if (!next) return;
+  skip = { kind: next.kind, who: next.who, text: next.text, to: s.clock.cycle + next.parts, falling: falling(s), empty: empty(s), asked: s.questions.open?.id, door: s.door?.id }; // what was there already does not stop it
+  waiting = waiting.filter((x) => x.now); // this is what they want to hear about
+}
+function stopSkipping() { skip = null; }
+
+/** Skipping stops at what was promised, and at anything that wants looking at first. */
+function checkSkip() {
+  if (!skip) return;
+  const s = ui.state;
+  if (s.clock.cycle >= skip.to || (s.questions.open && s.questions.open.id !== skip.asked) || (s.door && s.door.id !== skip.door) || s.fight
+    || falling(s).some((k) => !skip.falling.includes(k)) || empty(s).some((k) => !skip.empty.includes(k))) { stopSkipping(); draw(); }
 }
 
 /** How fast the clock runs, and everything that makes it stand still. */
 function clock() {
-  const { loop } = ui.game, s = ui.state;
-  loop.setSpeed(paused ? 0 : skipping ? BAL.time.skipSpeed : s.clock.day === 1 ? BAL.time.firstDaySpeed : 1);
+  const { loop } = ui.game, now = performance.now();
+  loop.setSpeed(paused ? 0 : skip ? BAL.time.skipSpeed : 1);
   const open = sheetOpen();
-  if (open) afterSheet = performance.now() + BAL.time.waitAfterMs;
-  loop.hold('sheet', open || performance.now() < afterSheet || !!ui.renderer.carry);
+  if (open) afterSheet = now + BAL.time.waitAfterMs;
+  loop.hold('sheet', open || now < afterSheet || !!ui.renderer.carry);
+  if (playing && !open && !paused && !notStarted() && !ui.state.meta.gameOver && now - touched > BAL.time.awayMs) { stopSkipping(); openAway(() => { touched = performance.now(); draw(); }); }
 }
 
 // ---------------------------------------------------- a face, and the buttons ---
@@ -232,22 +311,19 @@ export function draw() {
   drawStrip(); drawCard(); drawControls(); drawCaller(); drawNav(); clock();
 }
 
-/** The morning card, or whatever has to come before it. */
+/** Whatever has to be seen first: the end, a fight, or what is new in an old silo. */
 export async function greet() {
   const s = ui.state;
   if (s.meta.gameOver) { await onEnd(); return; }
   if (s.fight) { await fight(); return; }
-  if (s.flags.simpler) { openSimpler(() => { ui.store.dispatch({ type: 'FLAG', flags: { simpler: false } }); greet(); }); return; }
-  if (s.wait !== 'morning' || !s.morning) return;
-  if (greeted === s.morning) { draw(); return; } // a fight for a level, before the day began
-  greeted = s.morning;
-  openMorning({ show: () => { closeSheets(true); showMe(); }, start: startDay, stay: () => { closeSheets(true); draw(); } });
+  if (s.flags.simpler || s.flags.news25) openWhatsNew(() => { ui.store.dispatch({ type: 'FLAG', flags: { simpler: false, news25: false } }); draw(); });
+  else draw();
 }
 
 let fighting = false;
 async function fight() {
   if (fighting || !ui.state.fight) return;
-  fighting = true; skipping = false;
+  fighting = true; stopSkipping();
   closeSheets(true);
   ui.renderer.point(null);
   await openFight();
@@ -260,30 +336,25 @@ export function mountShell({ ended }) {
   onEnd = ended;
   $('gear').append(emblem('settings', 28));
   $('gear').addEventListener('click', () => openSettings());
-  $('day').addEventListener('click', () => openDiary());
+  $('day').addEventListener('click', () => openToday());
   $('caller').addEventListener('click', () => openQuestion());
   ui.store.subscribe(draw);
   whenSaid((x) => { ui.renderer.point(null); pointAt(null); tell(x); });
-  // What the crew finishes is said too, or a door would open with nobody the wiser.
-  on('done', ({ level, room }) => {
-    if (!playing) return;
-    if (level) { const f = ui.state.silo.floors[level - 1]; tell({ title: `Level ${level} is open.`, line: f.lodgers ? 'Somebody is already living there.' : f.asleep ? `${f.asleep === 1 ? '1 person is' : `${f.asleep} people are`} asleep there.` : 'Its rooms are dark. Light what you need.' }); }
-    else { const def = getRoom(ui.state.silo.rooms[room].type); tell({ title: `The ${def.name} ${def.many ? 'are' : 'is'} ready.`, line: def.crew && !ui.state.silo.rooms[room].staff.length ? 'Now it needs people.' : 'The crew has finished.' }); }
-  });
+  on('news', hear);
+  on('part', checkSkip);
+  on('started', () => { if (playing) audio.play('day'); });
+  touched = performance.now();
+  for (const what of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(what, () => { touched = performance.now(); }, { capture: true, passive: true });
   on('sheet', () => { if (sheetOpen()) pointAt(null); draw(); });
-  on('morning', () => { skipping = false; if (playing) greet(); });
   on('game-over', () => { if (playing) greet(); });
   on('fight', () => fight());
-  on('action:SHORT', (a) => { if (a.since) skipping = false; });
   on('action:SHOW', draw);
   // The clock and the card have their own times to keep.
   let last = 0;
-  ui.game.onFrame(() => { const t = performance.now(); if (t - last > F.shellMs) { last = t; if (said && t >= said.until) draw(); else clock(); } });
+  ui.game.onFrame(() => { const t = performance.now(); if (t - last > F.shellMs) { last = t; if (said && t >= said.until) { said = null; draw(); } else clock(); nextNews(); } });
 }
 
 /** The player is through the door, or back at it. */
-export function play(yes) { playing = yes; if (yes) for (const b of BUTTONS) if (b.id === 'silo' || ui.state.shown[b.id]) met.add(b.id); draw(); }
-export function resetShell() { paused = skipping = false; said = null; shownFor = ''; greeted = null; met.clear(); for (const c of chips.values()) c.node.remove(); chips.clear(); $('nav').dataset.has = ''; delete $('caller').dataset.id; }
-export const speedNow = () => ({ paused, skipping });
-
-export { getRoom, getSilo };
+export function play(yes) { playing = yes; touched = performance.now(); if (yes) for (const b of BUTTONS) if (b.id === 'silo' || ui.state.shown[b.id]) met.add(b.id); draw(); }
+export function resetShell() { paused = false; skip = null; said = null; line = null; waiting = []; quiet = 0; shownFor = looked = ''; met.clear(); for (const c of chips.values()) c.node.remove(); chips.clear(); $('nav').dataset.has = ''; delete $('caller').dataset.id; }
+export const speedNow = () => ({ paused, skipping: !!skip });

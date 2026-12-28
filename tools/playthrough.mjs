@@ -23,7 +23,8 @@ const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..'), SHOTS = j
 const args = process.argv.slice(2), DAYS = Number(args.find((a) => /^\d+$/.test(a)) || 14);
 const seed = Number(args.find((a) => a.startsWith('--seed='))?.slice(7)) || null;
 const pictures = args.includes('--shots');
-const TAPS = 12; // things to try in one morning before letting it go
+const TAPS = 6; // things to try in one part of a day before letting it go
+const TIMES = ['morning  ', 'afternoon', 'evening  ', 'night    '];
 
 const port = Number(process.env.PORT) || await freePort();
 const server = spawn(process.execPath, [join(ROOT, 'tools/serve.mjs')], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
@@ -40,7 +41,7 @@ const seen = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].som
 const tap = async (sel) => { await page.locator(sel).first().tap(); await page.waitForTimeout(60); };
 const read = () => page.evaluate(() => {
   const D = window.DEEPWATER, s = D.store.state, card = document.getElementById('card'), chips = [...document.querySelectorAll('.chip')].map((c) => `${c.dataset.key} ${c.innerText.replace(/\s+/g, ' ')}`);
-  return { day: s.clock.day, people: Object.keys(s.people).length, scrap: Math.floor(s.stores.scrap), card: card && { id: card.dataset.card, need: card.querySelector('.card-need').textContent, why: card.querySelector('.card-why').textContent, can: card.tagName === 'BUTTON' }, chips: chips.join(', '), over: !!s.meta.gameOver, fight: !!s.fight, wait: s.wait };
+  return { day: s.clock.day, people: Object.keys(s.people).length, scrap: Math.floor(s.stores.scrap), card: card && { id: card.dataset.card, need: card.querySelector('.card-need').textContent.replace(/^New/, 'New: '), why: card.querySelector('.card-why').textContent, can: card.tagName === 'BUTTON' }, chips: chips.join(', '), over: !!s.meta.gameOver, fight: !!s.fight, wait: s.wait };
 });
 
 /** The button to press on the sheet that is open: the main one that can be pressed, unless the card means another. */
@@ -75,9 +76,10 @@ async function goThere() {
 /** Do what the card says: tap it, tap what it shows, and press the button that is there. Says what came of it. */
 async function obey(card) {
   const into = /into an? ([A-Z][A-Za-z ]+)\./.exec(card.why)?.[1]; // the room it names, if it wants one changed
-  const first = { 'lesson-refit': 'change', 'lesson-friends': 'change', 'lesson-rank': 'raise' }[card.id] || (into ? 'change' : null);
+  const first = { 'lesson-refit': 'change', 'lesson-rank': 'raise' }[card.id] || (into ? 'change' : null);
   await tap('#card');
-  await goThere();
+  if (await seen('.spots-btn.pointed')) { await page.waitForTimeout(400); await tap('#spots'); return (await page.evaluate(() => document.querySelector('.card.said')?.innerText.replace(/\s+/g, ' '))) || 'NOTHING OPENED'; }
+  if (!(await seen('.sheet.s-meet'))) await goThere();
   const did = [];
   for (let n = 0; n < 6; n++) {
     let b = await mainButton(first, !did.length);
@@ -137,43 +139,34 @@ try {
     }, seed);
   }
   await takeTheDesk(page, (sel) => page.tap(sel));
-  await page.evaluate(() => { window.DEEPWATER.BAL.screen.saidMs = 300; }); // what the last choice did need not be read here
+  await page.evaluate(() => { Object.assign(window.DEEPWATER.BAL.screen, { saidMs: 300, undoMs: 300, newsMs: 300 }); }); // what the last choice did need not be read here
 
-  for (let d = 0; d < DAYS; d++) {
+  await page.evaluate(async () => { window.NEWS = []; (await import('/src/core/events.js')).on('news', (n) => window.NEWS.push(n.text)); });
+  const tried = new Map(); // a card -> when it was last tried, so that one nothing can be done about is not pressed all day
+  for (let part = 0; part < DAYS * 4; part++) {
     const at = await read();
     if (at.over) { console.log(`\nDay ${at.day}: it is over.`); break; }
-    console.log(`\nDay ${at.day}. ${at.people} people. ${at.chips}`);
-    await shot(`day-${at.day}`);
-    if (await seen('.s-morning')) {
-      const lines = await page.evaluate(() => [...document.querySelectorAll('.morn-line, .morn-new, .morn-warn')].map((n) => n.innerText.replace(/\s+/g, ' ').trim()));
-      for (const l of lines) console.log(`   ${l}`);
-      await page.evaluate(() => window.DEEPWATER.closeSheets(true));
-    }
+    if (part % 4 === 0) { console.log(`\nDay ${at.day}. ${at.people} people. ${at.chips}`); await shot(`day-${at.day}`); }
     let last = '';
     for (let n = 0; n < TAPS; n++) {
-      if (await page.evaluate(() => !!document.querySelector('.card.said'))) await page.waitForSelector('.card.said', { state: 'detached' });
+      if (await page.evaluate(() => !!document.querySelector('.card.said, .card.news'))) await page.waitForFunction(() => !document.querySelector('.card.said, .card.news'), null, { timeout: 20000 });
       const { card, scrap } = await read();
-      if (!card) { console.log('   (no card)'); break; }
+      if (!card) { if (part % 4 === 0) console.log('   (no card)'); break; }
       const is = `${card.need} ${card.why} ${scrap}`;
-      if (is === last) break; // nothing moved, so there is no more to do about it today
+      if (is === last || part - (tried.get(card.id) ?? -9) < 4) break; // nothing moved, so there is no more to do about it today
       last = is;
       const did = card.can ? await obey(card) : 'nothing to show';
       if (did === 'NOTHING OPENED') bad++;
-      console.log(`   [${card.need}] ${card.why}\n      ${did}`);
+      console.log(`   ${TIMES[part % 4]} [${card.need}] ${card.why}\n      ${did}`);
       if ((await read()).fight) console.log(`      ${await fight()}`);
-      if (/^(cannot|nothing)/.test(did)) break;
+      if (/^(cannot|nothing)/.test(did)) { tried.set(card.id, part); break; }
     }
-    if (!(await seen('#go'))) { console.log('   There is no way to start the day.'); bad++; break; }
-    await tap('#go');
-    // The rest of the day at once; a fight stops it.
-    for (let n = 0; n < 12; n++) {
-      const s = await read();
-      if (s.over) break;
-      if (s.fight) { console.log(`   A fight. ${await fight()}`); continue; }
-      if (s.wait === 'morning') break;
-      await page.evaluate(() => window.DEEPWATER.game.runParts(1));
-      await page.waitForTimeout(40);
-    }
+    if ((await read()).wait === 'start') { console.log('   The clock has not started.'); if (part) { bad++; break; } }
+    // The rest of this part at once; a fight stops it.
+    await page.evaluate(() => { window.NEWS.length = 0; window.DEEPWATER.game.runParts(1); });
+    await page.waitForTimeout(40);
+    for (const text of await page.evaluate(() => window.NEWS)) console.log(`   ${TIMES[part % 4]}  - ${text}`);
+    if ((await read()).fight) console.log(`   A fight. ${await fight()}`);
   }
   // And every page there is a button for by then.
   if (pictures) {

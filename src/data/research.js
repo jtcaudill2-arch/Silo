@@ -19,9 +19,9 @@ export const RESEARCH = {
   fight_4: { name: 'Heavy suits', line: 'Squads can reach the Scar.', days: 10 },
   fight_5: { name: 'Slag autoguns', line: 'Squads with an Armory gain 10 more strength a person.', days: 12, guns: 3 },
   home_1: { name: 'Brighter racks', line: 'Each person in a Farm grows 3 more food a day.', days: 2, more: { hydroponics: 3 } },
-  home_2: { name: 'Better machines', line: 'Any room can be raised to rank 2.', days: 5, rank: 2 },
+  home_2: { name: 'Better machines', line: 'Any room can be made better a second time.', days: 5, rank: 3 },
   home_3: { name: 'Hot engines', line: 'Each person in a Generator makes 2 more power.', days: 6, more: { generator_hall: 2 } },
-  home_4: { name: 'Heavy machines', line: 'Any room can be raised to rank 3.', days: 10, rank: 3 },
+  home_4: { name: 'Bunk beds', line: 'Homes hold 2 more in each bay.', days: 10, more: { residences: 2 } },
   record: { name: 'The Origin Record', line: 'Read the pages from the Scar. It is one of the three endings.', days: 20, pages: 2 },
 };
 for (const [id, r] of Object.entries(RESEARCH)) r.id = id;

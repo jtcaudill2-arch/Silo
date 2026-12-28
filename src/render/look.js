@@ -4,7 +4,11 @@
  * The same person has the same face at their post, on their card, in the roster
  * and in a fight, because all four ask here. Nothing is stored.
  */
+import { BAL } from '../config/balance.js';
 import { mulberry32, mixSeed } from '../core/rng.js';
+import { getLegend } from '../data/legends.js';
+
+const G = BAL.render.growing;
 
 /** Light to dark, warm throughout. */
 export const SKIN = ['#ffdcc0', '#f8c9a2', '#eeb489', '#d99a6c', '#bd7b4f', '#98603c', '#74472d', '#573423'];
@@ -27,15 +31,32 @@ const cache = new Map();
 const pick = (rnd, list) => list[Math.floor(rnd() * list.length) % list.length];
 
 const greyOf = (c) => (c.age > 44 ? Math.min(3, Math.floor((c.age - 38) / 9)) : 0);
-const stageOf = (c) => (c.age < 14 ? 'child' : c.age < 18 ? 'teen' : c.age >= 60 ? 'elder' : 'adult');
-/** Changes when they would be drawn differently. */
-export const lookKey = (c) => `${c.portraitSeed}:${c.gender}:${stageOf(c)}:${greyOf(c)}`;
+/** baby: in a cot. crawler: on hands and knees. Then on their feet. */
+const stageOf = (c) => (c.age < G.crawls ? 'baby' : c.age < G.stands ? 'crawler' : c.age < G.teen ? 'child' : c.age < G.grown ? 'teen' : c.age >= 60 ? 'elder' : 'adult');
+/** Anybody still in short trousers, the smallest of them included. */
+export const isSmall = (look) => look.stage === 'baby' || look.stage === 'crawler' || look.stage === 'child';
+/** Changes when they would be drawn differently: for a child, every year. */
+export function lookKey(c) {
+  const seed = `${c.portraitSeed}:${c.gender}`;
+  if (c.legend) return getLegend(c.legend)?.own ? `legend:own:${seed}` : `legend:${c.legend}`;
+  return `${seed}:${stageOf(c)}:${c.age < G.grown ? Math.floor(c.age) : greyOf(c)}`;
+}
+
+/** What is between two lines of a table of [age, number]. */
+function between(table, age) {
+  const i = table.findIndex(([a]) => a > age);
+  if (i < 0) return table.at(-1)[1];
+  if (!i) return table[0][1];
+  const [[a, p], [b, q]] = [table[i - 1], table[i]];
+  return p + ((q - p) * (age - a)) / (b - a);
+}
 
 export function lookOf(c) {
-  const grey = greyOf(c), stage = stageOf(c), key = lookKey(c);
-  const hit = cache.get(key);
+  const key = lookKey(c), hit = cache.get(key);
   if (hit) return hit;
-  const rnd = mulberry32(mixSeed(c.portraitSeed ?? 0, 'look'));
+  const legend = getLegend(c.legend), known = !!legend?.look; // the same face in every silo, and not one for their number here
+  const grey = known ? 0 : greyOf(c), stage = known ? 'adult' : stageOf(c), young = c.age < G.grown && !known;
+  const rnd = mulberry32(known ? mixSeed(0, legend.id) : mixSeed(c.portraitSeed ?? 0, 'look'));
   const f = c.gender === 'f';
   const tone = Math.floor(rnd() * SKIN.length);
   // Fair hair goes with fair skin more often than not.
@@ -52,7 +73,7 @@ export function lookOf(c) {
     brow: f ? 0.35 + rnd() * 0.3 : 0.6 + rnd() * 0.4,
     nose: rnd(),
     mouth: rnd(),
-    beard: f ? 'none' : ((b) => (stage === 'child' || stage === 'teen' ? 'none' : b))(pick(rnd, BEARDS)), // chosen young, so nothing after it changes when it grows in
+    beard: f ? 'none' : ((b) => (young ? 'none' : b))(pick(rnd, BEARDS)), // chosen young, so nothing after it changes when it grows in
     freckles: tone < 4 && rnd() < 0.28,
     glasses: rnd() < (stage === 'elder' ? 0.55 : 0.13),
     earring: f && rnd() < 0.4,
@@ -70,7 +91,17 @@ export function lookOf(c) {
   };
   if (grey) look.hair = rnd() < 0.15 * grey + 0.1 * (grey - 1) || grey === 3 ? GREY[Math.min(2, grey - 1)] : mixHex(look.hair, GREY[0], grey * 0.28);
   if (!f && grey >= 2 && rnd() < 0.45) look.style = 'bald';
-  if (stage === 'child') { look.build = 0.95; if (look.style === 'bald') look.style = 'mop'; }
+  if (young) {
+    const age = Math.floor(c.age), high = between(G.height, age);
+    // The smaller they are the more of them is head, and the less of them is leg.
+    Object.assign(look, { high, head: between(G.head, age), legs: between(G.legs, age), eyes: 1, years: age });
+    if (age < 12) { look.build = 0.95; look.face *= age / 12; look.jaw = 0.4; look.earring = false; } // a round face
+    if (age < 6) look.glasses = false;
+    if (age < G.ownHair) { look.style = stage === 'child' ? (f ? 'fringe' : 'mop') : 'tuft'; look.freckles = false; }
+    else if (look.style === 'bald') look.style = 'mop';
+  }
+  if (legend) Object.assign(look, { hatless: false, scarf: false, stage: 'adult', legend: legend.id, wear: legend.wear }, legend.look);
+  if (known) look.skin = SKIN[look.tone];
   if (cache.size > 1500) cache.clear();
   cache.set(key, look);
   return look;

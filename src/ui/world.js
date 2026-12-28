@@ -6,8 +6,10 @@ import { senders } from '../sim/raids.js';
 import { BAL } from '../config/balance.js';
 import { PLACES } from '../data/enemies.js';
 import { SILOS } from '../data/silos.js';
+import { getLegend, legendName } from '../data/legends.js';
 import { reckon } from '../sim/reckon.js';
 import { squads, strengthOf } from '../sim/fights.js';
+import { legendHere } from '../sim/people.js';
 import { send, placeNeeds, tripName } from '../sim/outside.js';
 import { reached, trade, gift, stanceFor, STANCES } from '../sim/rivals.js';
 import { ROADS } from '../sim/endings.js';
@@ -17,7 +19,7 @@ import { canvas } from './pictures.js';
 import { ui, choose } from './ctx.js';
 import { registerPanel } from './nav.js';
 import { PICS, names } from './words.js';
-import { squadName, upper, whereIs, backWhen, noSquad, pointAt } from './squads.js';
+import { squadName, upper, whereIs, backWhen, raidWhen, noSquad, pointAt } from './squads.js';
 
 const O = BAL.outside, V = BAL.silos;
 const VIEW = { near: 'battle_near', waste: 'battle_mid', scar: 'battle_scar', silo: 'battle_silo' };
@@ -67,6 +69,11 @@ function tripRow(s, t) {
 const span = ([lo, hi], what) => `${lo === hi ? lo : `${lo} to ${hi}`} ${what}`;
 const haulText = (haul) => names(Object.entries(haul).map(([k, r]) => span(r, k)));
 
+/** When a squad sent now is home again: the answer knows, or what it would have said. */
+const homeBy = (s, a, days) => a.actions.find((x) => x.type === 'TRIP')?.trip.back ?? s.clock.day + (s.clock.shift === 3 ? 1 : 0) + days;
+/** What one of the few does for a trip or a swap, in a line. */
+const helped = (s, id, text) => (legendHere(s, id) ? note(`${legendName(getLegend(id))}, ${text}`, 'gold') : null);
+
 /** What is at the far end: {name, line, view, them:[low, high], brings, icon, days}. */
 function goalOf(s, { place, silo, take }) {
   if (place) {
@@ -88,7 +95,7 @@ function openSend(goal) {
     const s = ui.state, all = squads(s).filter((q) => q.who.length), home = all.filter((q) => !q.away);
     if (!picked) picked = new Set(home.length === 1 ? [home[0].id] : []); // no choice to make
     for (const id of [...picked]) if (!home.some((q) => q.id === id)) picked.delete(id);
-    const g = goalOf(s, goal), going = home.filter((q) => picked.has(q.id)), a = send(s, [...picked], goal), when = backWhen(s, s.clock.day + g.days);
+    const g = goalOf(s, goal), going = home.filter((q) => picked.has(q.id)), a = send(s, [...picked], goal), back = homeBy(s, a, g.days), when = backWhen(s, back);
     const top = [el('div.banner', view(g.view)), head(g.name, g.line)], needs = goal.place && placeNeeds(s, goal.place);
     if (needs) return [...top, note(needs, 'close')];
     if (!all.length) return [...top, ...noSquad(s)];
@@ -96,6 +103,7 @@ function openSend(goal) {
     return [
       ...top,
       el('p.fact', emblem(g.icon, 30), g.brings),
+      goal.place && O.places[goal.place].haul.scrap ? helped(s, 'mapmaker', `adds ${BAL.legends.map} scrap if they win.`) : null,
       label('Who goes?'),
       el('div.choices', all.map((q) => el(`button.choice.goer${picked.has(q.id) ? '.picked' : ''}`, {
         type: 'button', 'aria-pressed': picked.has(q.id) ? 'true' : 'false', 'aria-disabled': q.away ? 'true' : undefined,
@@ -104,7 +112,7 @@ function openSend(goal) {
       el('div.versus', el('span', el(`b${!going.length ? '' : us >= g.them[1] ? '.good' : us < g.them[0] ? '.bad' : '.close'}`, String(us)), 'You'), el('span', el('b', g.them[0] === g.them[1] ? String(g.them[0]) : `${g.them[0]} to ${g.them[1]}`), goal.place ? 'Whoever is out there' : 'Their guards')),
       goal.silo ? note('They will be your enemy after this.', 'bad') : null,
       // The warning stays with the button: further up it could be scrolled out of sight.
-      el('div.sheet-foot', going.length ? leaves(s, a, s.clock.day + g.days) : null, act(going.length > 1 ? `Send ${going.length === 2 ? 'both' : `all ${going.length}`} squads` : who ? `Send ${who}` : 'Send them', {
+      el('div.sheet-foot', going.length ? leaves(s, a, back) : null, act(going.length > 1 ? `Send ${going.length === 2 ? 'both' : `all ${going.length}`} squads` : who ? `Send ${who}` : 'Send them', {
         id: 'send', off: a.ok ? '' : home.length ? a.why : 'Every squad is out.', sub: `Home ${when}.`,
         onclick: () => { if (choose(send(ui.state, [...picked], goal), { title: `${upper(who)} ${going.length > 1 || /s$/.test(who) ? 'are' : 'is'} on the way.`, line: `Home ${when}.` })) closeSheets(true); },
       })),
@@ -115,7 +123,7 @@ function openSend(goal) {
 /** What it leaves behind: the door, and whether they are home before raiders come. */
 function leaves(s, a, back) {
   const raid = s.raids.coming;
-  if (raid && a.note) return back > raid.day ? note(`Raiders come ${raid.day <= s.clock.day ? 'this evening' : 'tomorrow evening'}, and nobody will be guarding the door.`, 'bad') : note('They will be home before the raiders come.', 'good');
+  if (raid && a.note) return back > raid.day ? note(`Raiders come ${raidWhen(s)}, and nobody will be guarding the door.`, 'bad') : note('They will be home before the raiders come.', 'good');
   return a.note ? note(a.note, 'close') : null;
 }
 
@@ -174,6 +182,7 @@ function openSilo(id) {
         id: 'swap', off: far || swap.why, sub: left < get ? `You only have room for ${left} more.` : kinder(x, V.trade),
         onclick: () => { if (choose(trade(ui.state, id), { title: `${x.name} swapped with you.`, line: `You got ${Math.min(get, left)} ${x.has}.`, sound: 'crate' })) done(`You got ${Math.min(get, left)} ${x.has}.`); },
       }),
+      helped(s, 'envoy', `gets you ${BAL.legends.swap} more in every swap.`),
       act('Send a gift', {
         id: 'gift', kind: 'plain', cost: give.give, off: far || give.why, sub: kinder(x, V.gift),
         onclick: () => { if (choose(gift(ui.state, id), { title: `A gift went to ${x.name}.`, line: 'They will remember it.', sound: 'crate' })) done('They will remember that.'); },

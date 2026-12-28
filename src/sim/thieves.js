@@ -9,8 +9,8 @@ import { makeGroup, crewNames } from './people.js';
 
 const T = BAL.thieves, L = BAL.lodgers;
 
-export function morning(state) {
-  const day = state.clock.day, actions = [], people = [], lines = [];
+export function day(state) {
+  const day = state.clock.day, actions = [], news = [];
   const rng = streamFor(state.meta.seed, 'thief', day), rooms = Object.values(state.silo.rooms);
   let hiding = rooms.filter((r) => r.thief);
   // The Sheriff looks for a day or two and then has one of them.
@@ -21,7 +21,7 @@ export function morning(state) {
       const r = hiding[0], office = rooms.find((x) => x.type === 'sheriffs_office' && x.staff.length);
       hiding = hiding.slice(1);
       actions.push({ type: 'ROOM', id: r.id, patch: { thief: null } }, { type: 'FLAG', flags: { search: 0 } }, { type: 'STAT', key: 'thieves' });
-      people.push({ id: office?.staff[0] ?? null, tone: 'good', text: `${crewNames(state, office) || 'The Sheriff'} found the thief, in the dark ${getRoom(r.type).name} on level ${r.floor}.` });
+      news.push({ kind: 'thief', tone: 'good', who: office?.staff.slice(0, 1) || [], text: `${crewNames(state, office) || 'The Sheriff'} found the thief, in the ${getRoom(r.type).name} on level ${r.floor}.` });
     } else actions.push({ type: 'FLAG', flags: { search: done } });
   }
   let took = { food: 0, scrap: 0 };
@@ -30,13 +30,13 @@ export function morning(state) {
     took[k] += Math.min(T.takes, Math.floor(state.stores[k]));
     if (!r.thiefSince) actions.push({ type: 'ROOM', id: r.id, patch: { thiefSince: day } });
   }
-  for (const [k, n] of Object.entries(took)) if (n) { actions.push({ type: 'STORES', add: { [k]: -n } }); lines.push({ icon: k, tone: 'bad', text: `${n} ${k} went missing in the night.` }); }
-  const dark = rooms.filter((r) => !r.lit && !r.wrecked && !r.thief && !state.silo.floors[r.floor - 1].lodgers);
-  if (day >= T.from && day - (state.flags.thiefAt || 0) >= T.gap && !hiding.length && dark.length && !state.raids.coming && hiding.length < Math.min(T.max, Math.ceil(dark.length / T.roomsEach)) && rng.chance(Math.min(T.most, dark.length * T.perDark))) {
+  for (const [k, n] of Object.entries(took)) if (n) { actions.push({ type: 'STORES', add: { [k]: -n } }); news.push({ kind: 'thief', tone: 'bad', text: `${n} ${k} went missing in the night.` }); }
+  const dark = rooms.filter((r) => (!r.lit || r.type === 'storage_depot') && !r.wrecked && !r.thief && !state.silo.floors[r.floor - 1].lodgers);
+  if (day >= T.from && day - (state.flags.thiefAt || 0) >= T.gap && !hiding.length && dark.length && !state.raids.coming && rng.chance(T.chance)) {
     const r = rng.pick(dark);
     actions.push({ type: 'ROOM', id: r.id, patch: { thief: rng.int(1, 0xffffff), thiefSince: day } }, { type: 'FLAG', flags: { thiefAt: day } });
   }
-  return { actions, lines, people };
+  return { actions, news };
 }
 
 /** Who is already living behind the door of level `n`: {id, strength, count, human} or null. */

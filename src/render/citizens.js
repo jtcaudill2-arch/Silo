@@ -8,22 +8,26 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { getRoom } from '../data/rooms.js';
 import { canWork, isChild, everybody } from '../sim/people.js';
 import { squads, guns } from '../sim/fights.js';
+import { atDoor } from '../sim/lives.js';
 import { isLit, lampsOn } from './lit.js';
 import { isLoaded } from './art.js';
-import { SLOT_W, FLOOR_H } from './canvas.js';
-import { stairX, drawPole } from './floors.js';
+import { SLOT_W, FLOOR_H, WORLD_W } from './canvas.js';
+import { drawPole } from './floors.js';
+import { stepsAt, withComings, walkIn, stepMoments } from './comings.js';
 import { OUR_GUNS } from './battleScene.js';
 import { lookOf } from './look.js';
 import { paintPerson } from './people.js';
 import { citizenRole, condition } from './roles.js';
 import { placesIn, clearOfStair, FEET } from './spots.js';
 import * as creatures from './creatures.js';
+import { drawIcon } from '../ui/icons.js';
+import { puff, shine } from './life.js';
 
 const R = BAL.render;
 const NIGHT = 3; // the part of the day people sleep through
+const G = R.growing;
 /** Where somebody with no work to do spends the day. Children keep to the first two. */
 const LIVING = ['cafeteria', 'residences', 'storage_depot'], CHILDREN = ['cafeteria', 'residences'];
 
@@ -31,9 +35,18 @@ const LIVING = ['cafeteria', 'residences', 'storage_depot'], CHILDREN = ['cafete
 const hash01 = (id, salt) => (((id * 2654435761) ^ salt) >>> 0) % 1000 / 1000;
 const lerp = (a, b, k) => a + (b - a) * k;
 
+/** The `cap` of them there is room to show: anybody everybody has heard of, then whoever has the most stars, with children after the best of them. In the order they came in, so nobody shuffles. */
+const rate = (p) => (p.legend ? 100 : isChild(p) ? 2.5 : p.stars || 0);
+function best(people, cap) {
+  if (people.length <= cap) return people;
+  const kept = new Set([...people].sort((a, b) => rate(b) - rate(a) || a.id - b.id).slice(0, cap));
+  return people.filter((p) => kept.has(p));
+}
+
 /**
  * Which room everybody is in, once for each change to the silo:
- *   {room, kind, people}: kind is 'post', 'squad', 'ward' (hurt) or 'idle'
+ *   {room, kind, people}: kind is 'post', 'squad', 'ward' (hurt), 'family' (two
+ *   at home for the day), 'cot' (a baby) or 'idle'
  * and where each of them might be going on the stair. Somebody outside is
  * nowhere, and so is somebody free when there is not one lamp on to stand under.
  */
@@ -51,10 +64,11 @@ function settle(state) {
   const byBay = (rooms) => rooms.flatMap((r) => Array(r.width).fill(r));
   const some = (...lists) => byBay(lists.find((l) => l.length) || []);
   const forAdults = some(night ? homes : ofKind(LIVING), ofKind(LIVING), on), forChildren = some(night ? homes : ofKind(CHILDREN), ofKind(CHILDREN), on);
-  const groups = new Map(), trips = new Map();
-  const put = (p, room, kind) => {
-    const key = `${kind}:${room.id}`;
-    if (!groups.has(key)) groups.set(key, { room, kind, people: [] });
+  const groups = new Map(), trips = new Map(), where = new Map();
+  const put = (p, room, kind, own = '') => {
+    const key = `${kind}:${room.id}:${own}`;
+    where.set(p.id, room);
+    if (!groups.has(key)) groups.set(key, { room, kind, own, people: [] });
     groups.get(key).people.push(p);
   };
   // To eat by day and to bed at night: the nearest few floors, and the same one every time.
@@ -63,8 +77,17 @@ function settle(state) {
     const near = (night ? home : posted ? meal : about).filter((f) => f !== from).sort((a, b) => Math.abs(a - from) - Math.abs(b - from) || a - b).slice(0, 3);
     if (near.length) trips.set(p.id, { from, to: near[hash01(p.id, 433494437) * near.length | 0], share: posted ? R.postedTravellerFraction : R.stairTravellerFraction });
   };
+  // Two people starting a family have a day at home, in the same one.
+  const together = new Map(), full = new Map(); // room -> couples in it so far
+  if (homes.length) for (const f of state.families || []) {
+    const room = homes[f.a % homes.length], nth = full.get(room) || 0; full.set(room, nth + 1);
+    for (const id of [f.a, f.b]) together.set(id, { room, own: nth });
+  }
   for (const p of everybody(state)) {
     if (p.out) continue;
+    const at = together.get(p.id);
+    if (at && !p.hurt) { put(p, at.room, 'family', at.own); continue; }
+    if (p.age < G.crawls) { const list = homes.length ? homes : forChildren; if (list.length) put(p, list[p.id % list.length], 'cot'); continue; }
     if (p.hurt) { const room = beds.shift() || homes[p.id % homes.length] || forAdults[p.id % forAdults.length]; if (room) put(p, room, 'ward'); continue; }
     const post = canWork(p) && p.room != null ? state.silo.rooms[p.room] : null;
     if (post && isLit(state, post)) {
@@ -75,10 +98,29 @@ function settle(state) {
     const list = isChild(p) ? forChildren : forAdults, room = list[p.id % list.length];
     if (!room) continue;
     put(p, room, 'idle');
-    errand(p, room.floor, false);
+    if (p.age >= G.stands) errand(p, room.floor, false);
+  }
+  for (const g of groups.values()) {
+    const { beds, posts } = placesIn(g.room), lying = g.kind === 'ward' || (night && g.kind === 'idle' && beds.length > 0);
+    g.shown = g.kind === 'squad' || g.kind === 'family' ? g.people : best(g.people, g.kind === 'post' ? R.maxCitizensPerRoom : g.kind === 'cot' ? g.room.width * R.cotsPerBay
+      : Math.min(R.maxIdleCitizensPerRoom, Math.max(posts, g.room.width * R.idlePerBay, lying ? beds.length : 0)));
+    if (lying && g.kind === 'idle') g.shown = [...g.shown.filter(isChild), ...g.shown.filter((p) => !isChild(p))]; // if there are not beds for everybody, for them first
   }
   const armed = new Map(squads(state).map((q) => [q.id, OUR_GUNS[guns(state, q.armed).level]]));
-  return { groups: [...groups.values()], trips, night, armed };
+  return { groups: [...groups.values()], trips, night, armed, where };
+}
+
+/**
+ * Whoever is waiting to be let in, at this end of the Airlock, where they are
+ * seen from the stair. They are not one of ours yet: `door` says so, and it is
+ * on what a tap gets back.
+ */
+let caller = { key: '', who: null };
+function atTheDoor(state) {
+  if (!state.door) return null;
+  const key = `${state.meta.seed}:${state.door.id}:${state.nextPerson}`;
+  if (caller.key !== key) caller = { key, who: { ...atDoor(state).person, door: true } };
+  return caller.who;
 }
 
 /**
@@ -88,20 +130,37 @@ function settle(state) {
  * Each is {c, x, y, s, pose, role, flip, phase, stair}: `c` is the person.
  */
 export function citizensInView(state, cam) {
+  const out = inTheirPlaces(state, cam), who = cam.visibleFloorRange().from <= 1 && !cam.blackout ? atTheDoor(state) : null;
+  if (who) out.push({ c: who, x: R.door.at, y: FEET, s: 1, pose: !state.settings.reducedMotion && ((cam.worldTime ?? cam.time) * 0.001) % R.door.waveEvery < R.door.waveFor ? 'wave' : 'idle', flip: true, role: 'resident' });
+  return cam.walks?.size || cam.moments?.length ? withComings(out, state, cam) : out;
+}
+
+/** Once a frame, after everybody has been placed: people coming in get a little further, and what is over a head has its turn. */
+export function stepComings(state, cam, ms) {
+  if (!cam.walks.size && !cam.moments.length) return;
+  const { where } = placement(state);
+  if (cam.walks.size) walkIn(state, cam, ms, where, inTheirPlaces(state, cam));
+  if (cam.moments.length) stepMoments(state, cam, where);
+}
+
+function inTheirPlaces(state, cam) {
   const out = [], range = cam.visibleFloorRange();
   if (range.to < range.from) return out;
   // The silo's clock, not the wall clock, so people hurry when time does.
   const t = (cam.worldTime ?? cam.time) * 0.001, reduced = state.settings.reducedMotion;
   const { groups, trips, night, armed } = placement(state);
 
-  const order = [], travellers = [];
+  const order = [], travellers = [], used = new Map(); // room -> places a cot or a couple has, that nobody else is given
   for (const g of groups) {
     const inView = g.room.floor >= range.from && g.room.floor <= range.to, here = [];
     for (const p of g.people) {
       const trip = reduced ? null : journey(p, trips.get(p.id), t);
       if (!trip) { if (inView) here.push(p); } else if (trip.floor >= range.from - 1 && trip.floor <= range.to + 1) travellers.push({ c: p, trip, type: g.kind === 'post' ? g.room.type : null });
     }
-    if (here.length) order.push({ ...g, here });
+    if (!here.length) continue;
+    order.push({ ...g, here });
+    const theirs = { cot: cots, family: couple, ward: sickbeds }[g.kind]?.(g, night);
+    if (theirs) used.set(g.room.id, [...(used.get(g.room.id) || []), ...theirs]);
   }
   // Nearest the middle of the glass first: if there are too many people to
   // draw, it should cost the floors the player is least looking at.
@@ -112,28 +171,34 @@ export function citizensInView(state, cam) {
   for (const g of order) {
     if (out.length >= most) return out;
     if (g.kind === 'squad') { drill(out, g, night, t, reduced, armed.get(g.room.id)); continue; }
-    const { room, kind, people, here } = g, places = placesIn(room), post = kind === 'post';
+    if (g.kind === 'cot') { const spots = cots(g); g.shown.forEach((c, i) => out.push({ c, ...spots[i], pose: 'idle', role: 'child' })); continue; }
+    if (g.kind === 'family') { atHome(out, g, night, t, reduced); continue; }
+    const { room, kind, here, shown: people } = g, all = placesIn(room), post = kind === 'post', taken = kind === 'idle' && used.get(room.id);
+    const free = (list) => (taken ? list.filter((p) => taken.every((q) => p !== q && (q.a === 'sleep' || Math.abs(q.x - p.x) > 11))) : list);
+    const places = taken ? { ...all, rest: free(all.rest), beds: free(all.beds), posts: free(all.rest.slice(0, all.posts)).length } : all;
     const lying = kind === 'ward' || (night && kind === 'idle' && places.beds.length > 0);
-    const list = post ? places.work : lying ? [...places.beds, ...places.rest] : places.rest;
-    const cap = post ? R.maxCitizensPerRoom : Math.min(R.maxIdleCitizensPerRoom, Math.max(places.posts, room.width * R.idlePerBay, lying ? places.beds.length : 0));
+    // In a crush the places close beside a cot or a couple are better than two people on one spot.
+    const close = taken ? all.rest.filter((p) => !places.rest.includes(p) && !taken.includes(p) && taken.every((q) => q.a === 'sleep' || Math.abs(q.x - p.x) > 5)) : [];
+    const list = post ? places.work : kind === 'ward' ? [...sickbeds(g), ...places.rest] : lying ? [...places.beds, ...places.rest] : places.rest;
     // Places are dealt from everybody who belongs here, so when somebody goes
     // to eat nobody else shuffles up.
-    const lanes = Math.min(cap, people.length), shown = [];
+    const lanes = people.length, shown = [];
     people.forEach((p, lane) => {
-      if (lane >= cap || !here.includes(p)) return;
-      const spot = list[lane] || list[list.length - 1];
+      if (!here.includes(p)) return;
+      const spot = list[lane] || (post ? list[list.length - 1] : close[lane - list.length]);
+      if (!spot) return;
       shown.push({ c: p, lane, home: spot, lying: lying && spot.a === 'sleep' });
     });
     const first = lying ? places.beds.length : 0, away = elsewhere(list, lanes, first, first + places.posts), chatting = post ? new Map() : talkers(shown);
     for (const { c, lane, home, lying: asleep } of shown) {
       if (out.length >= most) return out;
-      const hurt = c.hurt > 0, child = !post && !night && isChild(c), partner = !hurt && chatting.get(c.id);
+      const hurt = c.hurt > 0, child = !post && !night && c.age < G.teen, crawls = c.age < G.stands, partner = !hurt && chatting.get(c.id);
       const still = reduced || partner || asleep || hurt || !away[lane];
-      const now = still ? { ...home, spot: home } : stroll(c, home, away[lane], t, child ? R.childDwellSeconds : post ? R.postDwellSeconds : R.idleDwellSeconds, child ? R.childSpeed : R.walkSpeed, post);
+      const now = still ? { ...home, spot: home } : stroll(c, home, away[lane], t, child ? R.childDwellSeconds : post ? R.postDwellSeconds : R.idleDwellSeconds, crawls ? G.crawlSpeed : child ? R.childSpeed : R.walkSpeed, post);
       const at = now.spot?.a;
       out.push({
         c, x: now.x, y: now.y, s: now.s, phase: now.phase, flip: partner ? partner.x < now.x : now.flip,
-        pose: asleep ? 'sleep' : hurt ? 'injured' : now.moving ? (now.laden ? 'carry' : 'walk') : partner ? 'talk' : child && at !== 'sit' ? (hash01(c.id, 6151) < 0.6 ? 'play' : 'cheer') : !post && at === 'talk' ? 'idle' : at,
+        pose: asleep ? 'sleep' : hurt ? 'injured' : now.moving ? (now.laden ? 'carry' : 'walk') : partner ? 'talk' : crawls ? 'idle' : child && at !== 'sit' ? (hash01(c.id, 6151) < 0.6 ? 'play' : Math.floor(t / 4 + hash01(c.id, 50021) * 9) % 3 ? 'idle' : 'cheer') : !post && at === 'talk' ? 'idle' : at,
         role: citizenRole(c, post ? room.type : null),
       });
     }
@@ -147,6 +212,32 @@ export function citizensInView(state, cam) {
     out.push({ c, x: trip.x, y: trip.y, s: 0.92, pose: 'walk', phase: trip.phase, flip: trip.flip, behind: trip.behind, alpha: trip.alpha, role: citizenRole(c, type), stair: true });
   }
   return out;
+}
+
+/** Where the cots in a room stand: along the front, in the places that are filled last. */
+const cots = ({ room, shown }) => { const { rest } = placesIn(room); return shown.map((_, i) => ({ ...rest[rest.length - 1 - i], s: 1, a: 'cot' })); };
+
+/** Beds for whoever is hurt: in Homes, from the far end, so the others keep theirs. */
+const sickbeds = ({ room, shown }) => { const { beds } = placesIn(room); return (room.type === 'clinic' ? beds : [...beds].reverse()).slice(0, shown.length); };
+
+/** Two places for a couple: a table for two if this Homes has one, or side by side. In bed at night. */
+function couple({ room, own: nth }, night) {
+  const { rest, beds } = placesIn(room);
+  if (night && beds.length > 1) { const i = 2 * (nth % (beds.length >> 1)); return [beds[i], beds[i + 1]]; }
+  const seats = nth ? [] : rest.filter((p) => p.a === 'sit');
+  for (const a of seats) { const b = seats.find((q) => !a.flip && q.flip && q.x > a.x && q.x - a.x < 22); if (b) return [a, b]; }
+  const by = rest[1 + nth * 2], left = room.slot * SLOT_W + 14, x = Math.max(left, Math.min(left + room.width * SLOT_W - 28, by.x)), d = 6;
+  // side by side on one side of the stair
+  const a = clearOfStair(x - d) === x - d && clearOfStair(x + d) === x + d ? x - d : x < WORLD_W / 2 ? clearOfStair(x + d) - d * 2 : clearOfStair(x - d);
+  return [a, a + d * 2].map((at, i) => ({ x: at, y: by.y, s: 1, a: 'talk', flip: i > 0 }));
+}
+/** The two of them, in their own home for the day. */
+function atHome(out, g, night, t, reduced) {
+  const spots = couple(g, night), turn = !reduced && Math.floor(t / 5 + g.people[0].id) % 2;
+  g.here.forEach((c) => {
+    const i = g.people.indexOf(c), p = spots[i] || spots[0];
+    out.push({ c, ...p, spot: p, pose: p.a === 'talk' && (reduced || turn !== i) ? 'idle' : p.a, role: 'resident', fond: !night && i === 0 && g.people.length > 1 ? (spots[1].x - p.x) / 2 : 0 });
+  });
 }
 
 /** A squad: in a row and in step by day, guns up and guns down. In their bunks at night. */
@@ -222,9 +313,7 @@ function talkers(shown) {
  * Where somebody is on the stair, or null if they are not on it.
  *
  * Everybody makes a slow round of trips worked out from their id and the time,
- * and is on the steps for a small share of it: to eat, or to bed, and back. The
- * steps wind round a pole once a floor, so where they are across the shaft
- * follows from how high they have got.
+ * and is on the steps for a small share of it: to eat, or to bed, and back.
  */
 function journey(c, trip, t) {
   if (!trip) return null;
@@ -233,11 +322,8 @@ function journey(c, trip, t) {
   if (at >= share) return null;
   const spent = (at / share) * takes, [from, to] = Math.floor(turn) % 2 === 0 ? [trip.from, trip.to] : [trip.to, trip.from];
   const floor = from + (to - from) * (spent / takes);
-  const drop = floor * FLOOR_H - (FLOOR_H - FEET); // how far down the shaft
-  const a = -(drop / FLOOR_H) * Math.PI * 2 - Math.PI / 2, up = to < from;
   return {
-    floor, x: stairX() + Math.cos(a) * R.stairRadius, y: drop - Math.sin(a) * 1.5,
-    behind: Math.sin(a) > 0.1, flip: (Math.sin(a) > 0) === up, phase: (Math.abs(floor - from) * R.stairStridesPerFloor) % 1,
+    floor, ...stepsAt(floor, to < from), phase: (Math.abs(floor - from) * R.stairStridesPerFloor) % 1,
     alpha: Math.min(1, spent / 0.5, (takes - spent) / 0.5),
   };
 }
@@ -280,9 +366,28 @@ export function personAt(state, worldX, worldY, cam) {
   return best ? best.c : null;
 }
 
+/** A warm light round somebody everybody has heard of, and a pool of it at their feet, so the eye finds them. Softer while they sleep. */
+function glow(ctx, t, size, k, lying) {
+  const beat = 1 + Math.sin(t * 1.6) * 0.1, y = -size * (lying ? 0.16 : 0.5);
+  puff(ctx, 0, y, size * 0.86, '#ffcf66', 0.6 * k * beat);
+  shine(ctx, 0, y, size * 0.95, '#ffb640', 0.42 * k * beat);
+  if (!lying) shine(ctx, 0, 0, size * 0.72, '#ffc24a', 0.7 * k * beat, size * 0.15);
+}
+
+/** A small gold star over whoever is at the door. */
+function doorStar(ctx, t, tall) {
+  const y = -tall - 4 - Math.sin(t * 2.2) * 0.8;
+  shine(ctx, 0, y, 7.5, '#ffc84a', 0.6); drawIcon(ctx, 'star', -3.6, y - 3.6, 7.2);
+}
+/** Now and then, one small heart between two people at home. */
+function fondness(ctx, x, t, tall) {
+  const k = (t / 6) % 1; if (k > 0.45) return;
+  const u = k / 0.45, r = 2.1 + u * 0.8; ctx.save(); ctx.globalAlpha = Math.sin(u * Math.PI); drawIcon(ctx, 'heart', x - r + Math.sin(u * 5), -tall * 0.86 - u * 7 - r, r * 2); ctx.restore();
+}
+
 /** A child's ball, on the same beat as POSES.play. */
 function drawBall(ctx, p, t) {
-  const up = Math.abs(Math.sin(t * 4 + p.c.id * 1.162)), x = (p.flip ? -1 : 1) * 6.2, y = -1.5 - up * 5.4;
+  const high = lookOf(p.c).high || 1, up = Math.abs(Math.sin(t * 4 + p.c.id * 1.162)), x = (p.flip ? -1 : 1) * (2.6 + 5 * high), y = -1.5 - up * 7.4 * high;
   ctx.fillStyle = 'rgba(20,10,22,.35)'; ctx.beginPath(); ctx.ellipse(x, 0, 1.7 - up * 0.5, 0.5, 0, 0, 7); ctx.fill();
   ctx.fillStyle = '#2b1a24'; ctx.beginPath(); ctx.arc(x, y, 1.9, 0, 7); ctx.fill();
   ctx.fillStyle = ['#e2552f', '#f0b53c', '#4fa8a0'][p.c.id % 3]; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, 7); ctx.fill();
@@ -298,13 +403,16 @@ export function drawCitizens(ctx, state, cam, only = null) {
   const k = cam.scale * (cam.dpr || 1), t = state.settings.reducedMotion ? 0 : (cam.worldTime ?? cam.time) * 0.001;
   const lo = cam.xL == null ? -Infinity : cam.xL - 20, hi = lo + cam.w / cam.scale + 40;
   people.sort((a, b) => a.y - b.y); // whoever is nearer the glass is in front
-  for (const p of people) {
-    if (p.x < lo || p.x > hi || p.c.id === cam.carry?.id) continue; // off the glass, or in the player's hand
+  const seen = people.filter((p) => p.x >= lo && p.x <= hi && p.c.id !== cam.carry?.id); // on the glass, and not in the player's hand
+  // The light first, so it falls behind everybody and never over a neighbour.
+  for (const p of seen) if (p.c.legend) { ctx.save(); ctx.translate(p.x, p.y); glow(ctx, t, R.personHeight * p.s, (p.alpha ?? 1) * (p.c.door ? 1.3 : p.pose === 'sleep' ? 0.5 : 1), p.pose === 'sleep'); ctx.restore(); }
+  for (const p of seen) {
     ctx.save();
     ctx.translate(p.x, p.y);
     if (p.alpha < 1) ctx.globalAlpha = Math.max(0, p.alpha);
     paintPerson(ctx, { look: lookOf(p.c), role: p.role, action: p.pose, t, seed: p.c.id, size: R.personHeight * p.s, flip: p.flip, phase: p.phase, gun: p.gun, extra: condition(p.c), shadow: !p.stair }, k);
     if (p.pose === 'play') drawBall(ctx, p, t);
+    if (p.c.door) doorStar(ctx, t, R.personHeight * lookOf(p.c).tall); else if (p.fond) fondness(ctx, p.fond, t || 1, R.personHeight);
     ctx.restore();
     if (p.behind) drawPole(ctx, state, p.y);
   }

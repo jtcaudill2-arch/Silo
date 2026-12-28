@@ -20,13 +20,14 @@ export const whenSaid = (fn) => { onSaid = fn; };
  *   first  the number to name first
  *   line   words to use when no number moves
  *   sound  which cue
+ *   buttons  [[text, what it does]] beside it, for as long as it is up
  */
-export function choose(answer, { title = 'Done.', first = null, line = '', sound = 'confirm', quiet = false } = {}) {
+export function choose(answer, { title = 'Done.', first = null, line = '', sound = 'confirm', quiet = false, buttons = null } = {}) {
   if (!answer?.ok) { audio.play('cancel'); return false; }
   const moved = changes(preview(ui.state, answer.actions));
   if (!ui.game.choose(answer)) return false;
   audio.play(sound);
-  if (!quiet) onSaid({ title, moved, first, line });
+  if (!quiet) onSaid({ title, moved, first, line, buttons });
   ui.game.checkFight();
   return true;
 }

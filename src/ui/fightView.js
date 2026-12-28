@@ -212,7 +212,7 @@ function begin(done) {
     if (over) return;
     res = pullOut(ui.state, fight, res, film, t);
     const seen = film.beats.filter((b) => b.t <= t), late = res.hurt.filter((id) => !down.has(id));
-    film = { ...film, length: t + RETREAT, beats: [...seen, ...late.map((id, i) => ({ t: t + 0.15 + 0.2 * i, kind: 'down', id, dead: false })), { t: t + 0.2, kind: 'line', text: 'Back! Everybody back!' }, { t: t + RETREAT, kind: 'end' }].sort((a, b) => a.t - b.t) };
+    film = { ...film, length: t + RETREAT, beats: [...seen, ...late.map((id, i) => ({ t: t + 0.15 + 0.2 * i, kind: 'down', id, dead: false })), { t: t + 0.2, kind: 'line', text: 'Back. Everybody back.' }, { t: t + RETREAT, kind: 'end' }].sort((a, b) => a.t - b.t) };
     at = seen.length;
     asking = false; over = false;
     scene.setScript(film);

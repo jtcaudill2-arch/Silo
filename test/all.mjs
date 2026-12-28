@@ -11,7 +11,7 @@ import { cpus } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const GROUPS = {
-  sim: ['rules', 'convert', 'art'], // the longest first
+  sim: ['rules', 'convert', 'lives', 'art'], // the longest first
   browser: ['browser', 'update', 'mobile', 'saves'],
 };
 

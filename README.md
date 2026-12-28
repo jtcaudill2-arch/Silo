@@ -77,20 +77,29 @@ URL. Settings ⚙ → *Export save* moves one across.
 Five things to keep: food, water, power, scrap and medicine. Fourteen rooms that
 each do one plain thing. Five buttons.
 
-1. **Morning.** The clock is stopped. A card says what happened, what is new
-   today (never more than one thing) and who is coming.
-2. **Put things right.** The orange card names one need, says why, and has a
-   *Show me* button that goes to the room. It never does anything itself: you
-   tap the room, choose, and see which number that changed.
-3. **Start the day.** Four minutes, or *Skip to morning*. The clock also stops
-   whenever anything is open, and nothing happens while the game is closed.
-4. **Raiders come to the door**, with a day's warning. Pick one of three ways to
+1. **Best spots.** Everybody is good at one thing, has one to five stars in it,
+   and earns more by doing it. One button puts them all where they do the most
+   good; anybody you move yourself stays where you put them.
+2. **The orange card** names one need, says why, and has a *Show me* button that
+   goes to the place. It never does anything itself: you tap the room, choose,
+   and see which number that changed.
+3. **Dig.** A door is opened with scrap. Homes, stores, sleepers and finds are
+   behind it, and lighting a room is free once there is power and somebody to
+   go in.
+4. **People come.** Visitors at the door, couples who start a family, children
+   who grow up in sixteen minutes, and twelve legends who come when the silo is
+   ready for them.
+5. **Raiders come to the door**, with a day's warning. Pick one of three ways to
    fight, watch, and pull back if it goes wrong. Later, send squads out, and deal
    with the other silos.
 
+A day is four minutes and the next follows straight on. The clock stops whenever
+anything is open, when nobody has touched the screen for six minutes, and when
+the game is closed. *Skip ahead* runs it fast to the next thing that is certain.
+
 A new silo teaches this over its first weeks; the lessons are in
-`src/data/lessons.js`, what the card says in `src/sim/advice.js`, and what there
-is to aim for in `src/data/goals.js`.
+`src/data/lessons.js`, what the card says in `src/sim/advice.js`, and who there
+is to aim for in `src/data/legends.js`.
 
 ## The art
 
@@ -148,9 +157,9 @@ npm run playthrough             # play by finger, doing only what the card says,
 | Suite | What it asks |
 |---|---|
 | `rules` | Play many silos, sensibly and by pressing anything at all. Is anything ever untrue, stuck or unreachable? |
-| `convert` | Do silos from before the game was made simpler still open, with everybody in them? |
+| `convert` | Do silos from every version before this one still open, with everybody in them? |
 | `art` | Is there a picture for everything the game can ask for? |
-| `browser` | The real page on three sizes of phone: the first morning, every sheet, the clock, a fight, a save. |
+| `browser` | The real page on three sizes of phone: the first day, every sheet, the clock, a fight, a save. |
 | `mobile` | The built site, by finger, from a folder of its own the way Pages serves it, and with no signal. |
 | `update` | Installing and updating while the connection comes and goes. |
 | `saves` | Closing at a bad moment, reloading, and saves that will not open. |
@@ -191,12 +200,13 @@ src/
   config/balance.js    EVERY tunable number. No exceptions.
   core/                loop, store, reducers, save, convert, preview, rng, game
   sim/                 pure (state) -> actions. No DOM, no mutation.
-                       reckon is the only arithmetic; build, people, daily,
+                       reckon is the only arithmetic; build, people, lives,
+                       spots (Best spots), behind (what a door hides), daily,
                        fights, raids, outside, rivals, research, questions,
                        advice (the card), fixes (what would help)
   render/              the silo, people, fights and the depth strip, on canvas
   ui/                  the sheets, in plain DOM, out of the pieces in kit.js
-  data/                rooms, research, silos, lessons, goals, questions, names
+  data/                rooms, research, silos, lessons, legends, questions, names
 ```
 
 ### The rules this codebase actually enforces

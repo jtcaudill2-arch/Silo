@@ -1,34 +1,39 @@
 /**
  * rules.mjs: what must always be true of a silo, and silos played in several
- * ways to see that it is: sensibly, clumsily, and not at all.
+ * ways to see that it is: sensibly, clumsily, by the card alone, and not at all.
+ * What happens to people, the clock and the doors is tried in lives.mjs.
  *
  *   node test/rules.mjs            everything
  *   node test/rules.mjs --report   and the days the lessons came on
  */
+import { readFileSync, readdirSync } from 'node:fs';
 import { BAL, TIME } from '../src/config/balance.js';
 import { STORED, getRoom } from '../src/data/rooms.js';
+import { asleepOn } from '../src/data/levels.js';
 import { RESEARCH } from '../src/data/research.js';
 import { LESSONS, getLesson } from '../src/data/lessons.js';
-import { GOALS, getGoal, nextGoal } from '../src/data/goals.js';
+import { LEGENDS, getLegend, isMet } from '../src/data/legends.js';
 import { SILOS } from '../src/data/silos.js';
 import { TACTICS, ENEMIES } from '../src/data/enemies.js';
-import { QUESTIONS, getQuestion } from '../src/data/questions.js';
+import { getQuestion } from '../src/data/questions.js';
 import { Rng, streamFor } from '../src/core/rng.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { preview, glance } from '../src/core/preview.js';
 import { apply } from '../src/core/reducers.js';
 import { SCHEMA_VERSION } from '../src/core/schema.js';
-import { reckon, placesIn, isBusy, daysLeft } from '../src/sim/reckon.js';
+import { reckon, placesIn, isBusy } from '../src/sim/reckon.js';
 import { isChild, everybody, freePeople, makeGroup } from '../src/sim/people.js';
-import { shutDoor, fixesFor, missed, RANK } from '../src/sim/fixes.js';
+import { shutDoor, fixesFor, gapsIn, missed, RANK } from '../src/sim/fixes.js';
 import * as build from '../src/sim/build.js';
 import * as fights from '../src/sim/fights.js';
 import * as research from '../src/sim/research.js';
 import * as rivals from '../src/sim/rivals.js';
+import * as lives from '../src/sim/lives.js';
+import { bestSpots, undoSpots, spotsFor, settle } from '../src/sim/spots.js';
 import { send } from '../src/sim/outside.js';
 import { clear, invite } from '../src/sim/thieves.js';
 import { waiting, answer } from '../src/sim/questions.js';
-import { advice, goalStep, lessonStep } from '../src/sim/advice.js';
+import { advice, lessonStep } from '../src/sim/advice.js';
 import { newSilo, playMorning, playDay, obey } from './sensible.mjs';
 import { ok, none, finish, isMain } from './harness.mjs';
 
@@ -40,7 +45,7 @@ function missedPower(s, p) {
 }
 
 const BACK = { partner: 'partner', friend: 'friend', parent: 'child', child: 'parent' };
-const SHOWN = new Set(['food', 'scrap', 'power', 'water', 'medicine', 'people', 'squads', 'research', 'world', 'mood']);
+const SHOWN = new Set(['food', 'scrap', 'power', 'water', 'medicine', 'people', 'squads', 'research', 'world', 'mood', 'spots']);
 
 /** Every rule this silo breaks, in words. An empty list is a sound silo. */
 export function checkState(s) {
@@ -59,7 +64,8 @@ export function checkState(s) {
   const c = s.clock;
   if (c.day < 1 || c.cycle !== (c.day - 1) * TIME.cyclesPerDay + c.shift) say(`the clock says day ${c.day}, part ${c.shift}, cycle ${c.cycle}`);
   if (Math.floor(c.tick / TIME.ticksPerCycle) !== c.cycle) say(`tick ${c.tick} is not in cycle ${c.cycle}`);
-  if (![null, 'morning', 'fight'].includes(s.wait)) say(`waiting for ${s.wait}`);
+  if (![null, 'start', 'fight'].includes(s.wait) || (s.wait === 'start' && c.day > 1)) say(`waiting for ${s.wait}`);
+  if (s.wait === 'fight' && !s.fight) say('waiting for a fight that is not there');
 
   // ---- levels and rooms
   if (floors.length !== BAL.silo.totalFloors) say(`${floors.length} levels`);
@@ -82,7 +88,8 @@ export function checkState(s) {
     for (let i = 0; i < r.width; i++) if (floors[r.floor - 1].slots[r.slot + i] !== id) say(`${at} does not hold bay ${r.slot + i}`);
     if (![1, 2, 3].includes(r.rank)) say(`${at} is rank ${r.rank}`);
     if (r.lit && floors[r.floor - 1].lodgers) say(`${at} is lit, and somebody lives there`);
-    if (r.thief && r.lit) say(`${at} has a thief in the light`);
+    if (r.thief && r.lit && r.type !== 'storage_depot') say(`${at} has a thief in the light`);
+    if (!r.lit && !r.wrecked && !getRoom(r.type).crew && floors[r.floor - 1].open && !floors[r.floor - 1].lodgers) say(`${at} is dark, and needs nobody and no power`);
     if (!s.met[r.type]) say(`${at} has never been met`);
     if (r.was && !isBusy(s, r)) say(`${at} still remembers what it was`);
     if (r.staff.length > placesIn(r)) say(`${at} has ${r.staff.length} in ${placesIn(r)} places`);
@@ -93,7 +100,7 @@ export function checkState(s) {
       seen.add(who);
       if (!p) say(`${at} has nobody by the number ${who}`);
       else if (p.room !== id) say(`${at} has ${p.firstName}, who is in ${p.room}`);
-      else if (isChild(p) || p.hurt || (p.out && r.type !== 'barracks')) say(`${at} has ${p.firstName}, who is ${isChild(p) ? 'a child' : p.hurt ? 'hurt' : 'outside'}`);
+      else if (isChild(p) || p.hurt || p.home || (p.out && r.type !== 'barracks')) say(`${at} has ${p.firstName}, who is ${isChild(p) ? 'a child' : p.hurt ? 'hurt' : p.home ? 'at home' : 'outside'}`);
     }
   }
   const doors = all.filter((r) => r.type === 'airlock');
@@ -115,7 +122,16 @@ export function checkState(s) {
     if (p.history.length > BAL.meta.historyLines || p.history.some((h) => !h.text || !(h.day >= 0))) say(`${at} has a strange page`);
     for (const [other, kind] of Object.entries(p.bonds)) if (!BACK[kind] || s.people[other]?.bonds[p.id] !== BACK[kind] || Number(other) === p.id) say(`${at} is ${kind} of ${other}, who says ${s.people[other]?.bonds[p.id]}`);
     if (Object.values(p.bonds).filter((k) => k === 'partner').length > 1) say(`${at} has two partners`);
+    if (![1, 2, 3, 4, 5].includes(p.stars) || !(p.learned >= 0) || (p.learned && !(p.learned < BAL.work.starDays[p.stars - 1]))) say(`${at} has ${p.stars} stars and ${p.learned} days towards the next`);
+    if (!Array.isArray(p.kin) || p.kin.some((x) => !Number.isInteger(x) || x === p.id)) say(`${at} has strange relatives: ${p.kin}`);
+    if (p.pin && p.room == null && p.last == null && !p.hurt && !p.home) say(`${at} is kept to a place they do not have`);
+    if (p.home && !s.families.some((f) => f.until === p.home && [f.a, f.b].includes(p.id))) say(`${at} is stuck at home until ${p.home}`);
+    if (p.legend && !(getLegend(p.legend) && s.flags[`legend_${p.legend}`] && p.stars === 5)) say(`${at} is ${p.legend}, with ${p.stars} stars, and has not been met`);
   }
+  if (s.families.length > BAL.people.atHome) say(`${s.families.length} couples at home`);
+  if (!s.meta.gameOver) for (const f of s.families) if (!(f.until > c.cycle) || ![f.a, f.b].some((id) => s.people[id]?.home === f.until)) say(`${f.a} and ${f.b} are at home until ${f.until}, and it is ${c.cycle}`);
+  for (const l of LEGENDS) { const n = people.filter((p) => p.legend === l.id).length; if (n !== (isMet(s, l) ? 1 : 0)) say(`${n} of ${l.name}, met: ${isMet(s, l)}`); }
+  if (s.door && (!getLegend(s.door.id) || getLegend(s.door.id).own || isMet(s, getLegend(s.door.id)) || !(s.door.until > c.cycle))) say(`${s.door.id} is at the door until ${s.door.until}, and it is ${c.cycle}`);
   for (const g of s.graves) {
     if (ids.has(g.id)) say(`${g.name} is in a grave twice, or walking about`);
     ids.add(g.id);
@@ -133,7 +149,7 @@ export function checkState(s) {
   if (Object.keys(s.squads).sort().join() !== lit.join()) say(`squads ${Object.keys(s.squads)} for Barracks ${lit}`);
   const names = Object.values(s.squads).map((q) => q.name);
   if (names.some((n) => !n) || new Set(names).size !== names.length) say(`squads called ${names}`);
-  for (const t of s.trips) for (const id of t.who) if (!s.people[id] || (s.people[id].out !== t.id && !(t.fought && s.people[id].hurt))) say(`trip ${t.id} has ${s.people[id]?.firstName ?? id}, who is not on it`);
+  for (const t of s.trips) for (const id of t.who) if (!s.people[id] || (s.people[id].out !== t.id && !t.fought)) say(`trip ${t.id} has ${s.people[id]?.firstName ?? id}, who is not on it`);
   if (s.fight && (!ENEMIES[s.fight.enemy.id] || !(s.fight.enemy.strength > 0) || s.fight.who.some((id) => !s.people[id]))) say('a strange fight');
   for (const def of SILOS) {
     const m = s.silos[def.id];
@@ -144,12 +160,13 @@ export function checkState(s) {
   }
 
   // ---- what the player is told
-  const { lessons, questions, goal } = s;
+  const { lessons, questions, goal, diary } = s;
   if (lessons.now && !getLesson(lessons.now)) say(`lesson ${lessons.now}`);
   for (const id of Object.keys(lessons.done)) if (!getLesson(id)) say(`lesson ${id} is done`);
   for (const k of Object.keys(s.shown)) if (!SHOWN.has(k)) say(`${k} is shown`);
-  if (goal.now !== null && !getGoal(goal.now)) say(`goal ${goal.now}`);
-  if (goal.done.some((id) => !getGoal(id)) || goal.done.includes(goal.now) || new Set(goal.done).size !== goal.done.length) say(`goals done ${goal.done}, now ${goal.now}`);
+  if (goal.now !== null && !getLegend(goal.now)) say(`aiming for ${goal.now}`);
+  if (diary.length > BAL.meta.diaryDays || diary.some((d, i) => i && d.day <= diary[i - 1].day)) say(`a diary of ${diary.map((d) => d.day)}`);
+  for (const d of diary) if (d.news.length > BAL.meta.newsADay || d.news.some((n) => !n.text || !Array.isArray(n.who))) say(`${d.news.length} lines in the diary for day ${d.day}`);
   if (questions.open && !getQuestion(questions.open.id)) say(`question ${questions.open.id}`);
   return bad;
 }
@@ -164,23 +181,37 @@ export function checkStores(s, was = {}) {
 
 /** The orange card must say something, and what it points at must be there to be tapped. */
 export function checkCard(s, card = advice(s)) {
-  if (!card) return [];
+  if (!card || s.meta.gameOver) return []; // it is over, and nobody moves any more
   const bad = [], at = `[${card.id}]`;
   for (const k of ['need', 'why']) if (/undefined|NaN|null|Infinity|\[object|—/.test(card[k])) bad.push(`${at} says "${card[k]}"`);
   if (!card.need || !card.id) bad.push(`${at} says nothing`);
-  if (!card.targets.length && card.tone !== 'goal') bad.push(`${at} points at nothing: ${card.need}`);
+  if (!card.targets.length && (card.tone !== 'goal' || s.shown.people)) bad.push(`${at} points at nothing: ${card.need}`);
+  if (!card.why) bad.push(`${at} does not say why: ${card.need}`);
+  for (const t of [card.need, card.why, card.title, card.text].filter(Boolean)) for (const x of badWords(t)) bad.push(`${at} ${x}`);
   if (/turned into/.test(card.why) && !(s.lessons.done.refit || s.lessons.now === 'refit' || s.stats.refits)) bad.push(`${at} wants a room turned into another, before there is a button for it`);
   const into = /The .+ on level \d+ could be turned into (?:an? )?(.+?)\.(?: It pays \d+ scrap\.)?$/.exec(card.why)?.[1], from = s.silo.rooms[card.targets[0]?.room];
   if (into && !(from && build.refitChoices(s, from).some((t) => getRoom(t).name === into))) bad.push(`${at} wants a room turned into ${into}, which is not on offer`);
   for (const t of card.targets) {
     const [kind, v] = Object.entries(t)[0];
     const there = kind === 'room' ? !!s.silo.rooms[v] : kind === 'door' ? v === build.nextLevel(s) : kind === 'floor' ? !!s.silo.floors[v - 1]?.open
-      : kind === 'person' ? !!s.people[v] : kind === 'button' ? (v === 'ask' ? !!s.questions.open : ['people', 'squads', 'research', 'world'].includes(v) && !!s.shown[v]) : false;
+      : kind === 'person' ? !!s.people[v] : kind === 'button' ? (v === 'ask' ? !!s.questions.open : v === 'door' ? !!s.door : ['people', 'squads', 'research', 'world', 'spots'].includes(v) && !!s.shown[v]) : false;
     if (!there) bad.push(`${at} points at ${kind} ${v}`);
     // Nor at something the player has not been told of yet, so there would be no button for it, or no knowing why it is off.
     const why = kind === 'room' && there && !s.silo.rooms[v].lit ? build.light(s, v).why : '';
     if (card.tone === 'want' && !s.shown.power && /power/.test(why || '')) bad.push(`${at} points at a room that needs power, before there is any such thing`);
+    if (kind === 'button' && v === 'spots' && !spotsFor(s).moves.length && card.id !== 'lesson-spots') bad.push(`${at} wants Best spots pressed, and nobody would move`);
   }
+  // What it says is so, and could be done.
+  const [first] = card.targets, room = s.silo.rooms[first?.room];
+  if (room && !room.lit && !room.wrecked && build.light(s, room.id).needs === 'people') bad.push(`${at} points at a dark ${room.type} nobody can go into`);
+  if (/Light it and they will go in/.test(card.why) && !build.light(s, room?.id).ok) bad.push(`${at} says they will go in: ${build.light(s, room?.id).why}`);
+  // With places nobody takes, another door only for the people asleep behind it, or because it is the very thing being aimed for.
+  if (first?.door && first.door !== s.silo.digging?.floor && gapsIn(s) > BAL.spots.gapsForDoor && !['lesson-dig', 'aim-locksmith'].includes(card.id) && !(asleepOn(first.door, s.meta.seed) && reckon(s).freeBeds > 0)) bad.push(`${at} wants a door, with ${gapsIn(s)} places empty: ${card.need} ${card.why}`);
+  if (card.id === 'door' && !build.open(s).ok) bad.push(`${at} says a door can be opened: ${build.open(s).why}`);
+  if (card.id === 'better' && !build.raise(s, first.room).ok) bad.push(`${at} says a room could be better: ${build.raise(s, first.room).why}`);
+  if (card.id === 'family' && !lives.readyCouples(s).some((two) => card.need.startsWith(`${two[0].firstName} and ${two[1].firstName}`) && lives.startFamily(s, two[0].id, two[1].id).ok)) bad.push(`${at} names a couple who cannot: ${card.need}`);
+  if (reckon(s).freeBeds > 0 && s.silo.floors.some((f) => f.open && f.asleep && !f.lodgers) && ['door', 'better', 'family', 'idle'].includes(card.id)) bad.push(`${at} says nothing of the people asleep on a level that is open`);
+  if (card.id === 'idle' && !card.need.startsWith(`${freePeople(s).length} p`)) bad.push(`${at} counts ${card.need}`);
   return bad;
 }
 
@@ -190,31 +221,32 @@ const checkAll = (s, was) => [...checkState(s), ...checkStores(s, was), ...check
 
 /**
  * What was in the stores when they were last looked at: {was}. Two things may go
- * over the top: what a goal pays, and scrap that was over it before a room was
- * changed and changed back.
+ * over the top: what is found behind a door, and scrap that was over it before a
+ * room was changed and changed back.
  */
 export function watchStores(game) {
   const had = { was: storesOf(game.state) }, most = (n) => { had.was = { ...had.was, scrap: Math.max(had.was.scrap, n) }; };
-  listen(game, 'STORES', (a, s) => { if (a.over) most(Math.max(had.was.scrap, s.stores.scrap) + a.add.scrap); });
+  listen(game, 'STORES', (a, s) => { if (a.over) for (const [k, n] of Object.entries(a.add)) had.was = { ...had.was, [k]: Math.max(had.was[k], s.stores[k]) + n }; });
   listen(game, 'REFIT_UNDO', (a, s) => most(s.silo.rooms[a.id].was?.held ?? 0));
   return had;
 }
 
 /** One silo played for `days`, looked at after every part of the day and every choice of the player's. */
 function play(game, days, { morning = () => {}, plan = (s, f) => fights.bestTactic(f.enemy.id), watch = () => {} } = {}) {
-  const bad = [];
-  const had = watchStores(game);
+  const bad = [], had = watchStores(game), stars = watchStars(game);
+  game.log ||= [];
   const look = (when) => {
     const s = game.state;
-    for (const t of checkAll(s, had.was)) bad.push(`seed ${s.meta.seed} day ${s.clock.day}.${s.clock.shift} ${when}: ${t}`);
+    for (const t of [...checkAll(s, had.was), ...stars(s)]) bad.push(`seed ${s.meta.seed} day ${s.clock.day}.${s.clock.shift} ${when}: ${t}`);
     had.was = storesOf(s);
   };
   look('at the start');
   for (let d = 0; d < days && !game.state.meta.gameOver && bad.length < 40; d++) {
     morning(game); look('after the morning');
-    game.startDay();
     for (let i = 0; i < TIME.cyclesPerDay; i++) {
+      const { day } = game.state.clock;
       game.runParts(1); look('');
+      if (game.state.wait && !game.state.fight) bad.push(`seed ${game.state.meta.seed} day ${day}: the clock waits for ${game.state.wait}`);
       while (game.state.fight) {
         const s = game.state, res = fights.resolve(s, s.fight, plan(s, s.fight));
         game.choose({ ok: true, actions: fights.settle(s, s.fight, res).actions }); look('after a fight');
@@ -222,52 +254,82 @@ function play(game, days, { morning = () => {}, plan = (s, f) => fights.bestTact
     }
     watch(game.state);
   }
+  for (const n of game.log) for (const x of badWords(n.text)) bad.push(`seed ${game.state.meta.seed}, in the news: ${x}`);
   return bad;
 }
 
-/** Every action of one kind, as it goes by. */
-function listen(game, type, fn) {
+/** Stars go up one at a time and only at their own trade, but for a child who has just grown up; and never down. */
+function watchStars(game) {
+  const was = new Map(), bad = [];
+  listen(game, 'PERSON', (a, s) => {
+    const p = s.people[a.id];
+    if (a.patch.stars === undefined || !p || isChild(p)) return;
+    const room = s.silo.rooms[p.room];
+    if (a.patch.stars !== p.stars + 1 || a.patch.stars > 5 || getRoom(room?.type)?.talent !== p.talent || p.hurt || p.home) bad.push(`${p.firstName} went from ${p.stars} stars to ${a.patch.stars} in ${room?.type}, good at ${p.talent}`);
+  });
+  return (s) => {
+    for (const p of everybody(s)) { if (p.stars < (was.get(p.id) ?? 0)) bad.push(`${p.firstName} had ${was.get(p.id)} stars and has ${p.stars}`); if (!isChild(p)) was.set(p.id, p.stars); }
+    return bad.splice(0);
+  };
+}
+
+/** Every action of one kind, just before it is done. */
+export function listen(game, type, fn) {
   const { store } = game, dispatch = store.dispatch.bind(store);
   store.dispatch = (a) => { if (a?.type === type) fn(a, store.state); dispatch(a); };
 }
 
 const SEEDS = [1, 2, 3, 5, 8, 11, 13, 23, 37, 42, 77, 101];
 
-/** Doing just what the card says must never undo what it said before. */
+/** Doing just what the card says must never undo what it said before, and is enough to live by. */
 function byTheCard() {
-  const bad = [], round = []; let done = 0;
+  const bad = [], round = [], stays = [], poor = []; let done = 0;
   for (const seed of [...SEEDS, 16, 70, 71]) {
-    const game = newSilo({ seed });
-    bad.push(...play(game, 45, { morning(g) {
-      const seen = new Set(), said = []; let last = '';
+    const game = newSilo({ seed }), rest = { key: '', parts: 0 }, size = [];
+    const { runParts } = game;
+    const press = (g) => {
+      const seen = new Set(), said = []; let last = '', could = false;
       g.learn();
       for (let n = 0; n < 20; n++) {
         const c = advice(g.state), key = c && JSON.stringify([c.id, c.why, c.targets[0]]);
         if (!c || key === last) break;
+        for (const x of checkCard(g.state, c)) bad.push(`seed ${seed} day ${g.state.clock.day}, before it is pressed: ${x}`);
         said.push(`${c.need} ${c.why}`);
         if (seen.has(key)) { round.push(`seed ${seed} day ${g.state.clock.day}: ${said.slice(-4).join(' > ')}`); break; }
         seen.add(key); last = key;
-        if (obey(g, c)) done++;
+        could = obey(g, c);
+        if (could) done++;
       }
-    } }));
+      // The one it comes to rest on, if it is not about who may come: the same for more than three days is a card nobody can satisfy.
+      const c = advice(g.state), key = c && c.tone !== 'goal' && c.id !== 'lesson-outside' ? `${c.id}: ${c.need}` : '';
+      if (key && key === rest.key) { if (++rest.parts === 3 * TIME.cyclesPerDay + 1) stays.push(`seed ${seed} day ${g.state.clock.day}: ${c.need} ${c.why}`); } else Object.assign(rest, { key, parts: 0 });
+    };
+    game.runParts = (n) => { for (let i = 0; i < n; i++) { press(game); runParts.call(game, 1); } }; // they look every minute
+    bad.push(...play(game, 45, { watch(s) { if (s.clock.day % 11 === 1) size.push(everybody(s).length); } }));
+    const s = game.state;
+    if (s.meta.gameOver || s.graves.some((g) => /thirst|Starved/.test(g.cause))) poor.push(`seed ${seed}: ${s.meta.gameOver?.reason || s.graves.find((g) => /thirst|Starved/.test(g.cause)).cause}`);
+    if (size.some((n, i) => i && n <= size[i - 1])) poor.push(`seed ${seed}: ${size} people, every 11 days`);
   }
-  none(bad, `a player who only does what the card says breaks no rule`);
+  none(bad, 'a player who only does what the card says breaks no rule');
   none(round, `and is never sent round in a circle, in ${done} things done`);
+  none(stays, 'nor told the same thing for more than three days');
+  none(poor, 'and nobody starves, and the silo keeps growing');
 }
 
 function sensibly() {
-  const bad = [], wrong = [], came = Object.fromEntries(LESSONS.map((l) => [l.id, []])), ends = [];
+  const bad = [], wrong = [], came = Object.fromEntries(LESSONS.map((l) => [l.id, []])), ends = [], kinds = new Set(kindsInCode());
   for (const seed of SEEDS) {
     const game = newSilo({ seed }), said = [], done = {};
     listen(game, 'LESSON', (a, s) => said.push({ id: a.id, day: s.clock.day }));
     listen(game, 'LESSON_DONE', (a, s) => { done[a.id] ??= s.clock.day; });
     bad.push(...play(game, 60, { morning(g) { g.learn(); playMorning(g); } }));
+    for (const n of game.log) kinds.add(n.kind);
     if (game.store.unknownActionTypes.size) bad.push(`no reducer for ${[...game.store.unknownActionTypes]}`);
     said.forEach(({ id, day }, i) => {
       const l = getLesson(id), before = said[i - 1], gap = day > BAL.lessons.everyDayTo ? BAL.lessons.gap : 1;
       if (said.findIndex((x) => x.id === id) !== i) wrong.push(`seed ${seed}: ${id} again on day ${day}`);
       if (day < l.day) wrong.push(`seed ${seed}: ${id} on day ${day}, before its day`);
-      if (before && day > 1 && !l.urgent && day - before.day < gap) wrong.push(`seed ${seed}: ${id} on day ${day}, straight after ${before.id} on day ${before.day}`);
+      if (before && day > 1 && l.urgent !== true && !(l.urgent && before.day < day) && day - before.day < gap) wrong.push(`seed ${seed}: ${id} on day ${day}, straight after ${before.id} on day ${before.day}`);
     });
     for (const l of LESSONS) came[l.id].push(Math.min(said.find((x) => x.id === l.id)?.day ?? Infinity, done[l.id] ?? Infinity));
     ends.push(game.state);
@@ -276,28 +338,35 @@ function sensibly() {
   none(wrong, 'new things come one at a time, on or after their day, and never twice');
   const never = Object.entries(came).filter(([, days]) => days.every((d) => d === Infinity)).map(([id]) => id);
   none(never, 'every lesson is reached in some silo by day 60');
-  // Lodgers may not have moved in, and rank waits on research, so those two have no day.
-  const late = Object.entries(came).filter(([id]) => !['lodgers', 'rank'].includes(id)).flatMap(([id, days]) => days.map((d, i) => (d > 45 ? `seed ${SEEDS[i]}: ${id} on day ${d}` : null)).filter(Boolean));
+  // Lodgers and thieves come by luck, so those two have no day.
+  const late = Object.entries(came).filter(([id]) => !['lodgers', 'thief'].includes(id)).flatMap(([id, days]) => days.map((d, i) => (d > 45 ? `seed ${SEEDS[i]}: ${id} on day ${d}` : null)).filter(Boolean));
   none(late, 'and all but two of them in every silo by day 45');
   none(ends.filter((s) => s.meta.gameOver?.reason === 'empty' || s.graves.some((g) => /thirst|Starved/.test(g.cause))).map((s) => `seed ${s.meta.seed}`), 'and nobody in them goes hungry or thirsty to death');
+  const known = [['shell.js', /const ORDER = \[([^\]]*)\]/], ['today.js', /const ICONS = \{([^}]*)\}/]].map(([file, re]) => [file, re.exec(readFileSync(new URL(`../src/ui/${file}`, import.meta.url), 'utf8'))?.[1] || '']);
+  none([...kinds].flatMap((k) => known.filter(([, text]) => !new RegExp(`\\b${k}\\b`).test(text)).map(([file]) => `${file} does not know ${k}`)), `the screen knows all ${kinds.size} kinds of news`);
   return { came, ends };
 }
 
-/** Nothing pressed but "Start the day". Raids still have to be watched. */
-function doingNothing(days = 20) {
+/** The first two jobs, so that the clock starts. */
+export function begin(game) { for (let i = 0; i < 6 && game.state.wait; i++) { game.learn(); obey(game, advice(game.state)); } return game; }
+
+/** The first two jobs, and then nothing at all but the fights that have to be watched. */
+function doingNothing(days = 30) {
   const bad = [], ends = [];
   for (const seed of SEEDS) {
     const game = newSilo({ seed }), dry = {};
+    begin(game);
     bad.push(...play(game, days, { watch(s) { for (const k of ['food', 'water']) if (s.short[k]) dry[k] ??= s.short[k]; } }));
     ends.push({ s: game.state, dry });
   }
-  none(bad, `a player who does nothing for ${days} days breaks no rule`);
-  none(ends.filter(({ s }) => s.meta.gameOver).map(({ s }) => `seed ${s.meta.seed}: ${s.meta.gameOver.reason} on day ${s.meta.gameOver.day}`), 'and still has a silo');
+  none(bad, `a player who does two things and then nothing for ${days} days breaks no rule`);
+  none(ends.filter(({ s }) => s.meta.gameOver || everybody(s).length < BAL.people.start * 0.6).map(({ s }) => `seed ${s.meta.seed}: ${everybody(s).length} left on day ${s.clock.day}`), 'and still has most of the people');
   return ends;
 }
 
 // --------------------------------------------------------- pressing anything ---
 
+let undo = null; // what the last press of Best spots moved
 /** Everything that could be pressed just now, wise or not. Each is a function that gives an answer. */
 function buttons(s, rng) {
   const rooms = Object.values(s.silo.rooms), people = everybody(s), some = (list, n = 4) => rng.sample(list, n);
@@ -319,8 +388,13 @@ function buttons(s, rng) {
   }
   for (const p of some(people, 6)) {
     const r = rng.pick(rooms);
-    out.push(['place', () => build.place(s, p.id, r.id, rng.chance(0.3) ? rng.pick(r.staff) ?? null : null)], ['unplace', () => build.unplace(s, p.id)]);
+    out.push(['place', () => build.place(s, p.id, r.id, rng.chance(0.3) ? rng.pick(r.staff) ?? null : null)], ['unpin', () => build.unpin(s, [p.id])]);
+    if (isChild(p)) for (const up of lives.parentsOf(s, p)) out.push(['after', () => lives.takeAfter(s, p.id, up.id)]);
   }
+  out.push(['spots', () => bestSpots(s)]);
+  if (undo) out.push(['back', () => undoSpots(s, undo)]);
+  if (s.door) out.push(['come in', () => lives.letIn(s)]);
+  for (const c of some(lives.couples(s), 2)) out.push(['family', () => lives.startFamily(s, c.a.id, c.b.id)]);
   const squads = Object.keys(s.squads);
   if (squads.length) {
     const who = rng.sample(squads, rng.int(1, 2)), silo = rng.pick(SILOS).id;
@@ -338,6 +412,8 @@ function clumsily() {
   const bad = [], wrong = [], pressed = {}, count = (k) => { pressed[k] = (pressed[k] || 0) + 1; };
   for (const seed of [4, 6, 9, 14, 21, 33, 51, 64]) {
     const game = newSilo({ seed }), rng = new Rng(seed * 7919);
+    undo = null;
+    begin(game);
     // Half of them take over a silo that has more in it to press.
     if (seed % 2) { for (let d = 0; d < 30; d++) { game.learn(); playMorning(game); playDay(game); } apply(game.state, [{ type: 'FOUND_OUT', id: 'home_2' }, { type: 'FOUND_OUT', id: 'fight_2' }]); }
     bad.push(...play(game, 40, {
@@ -357,11 +433,12 @@ function clumsily() {
           if (held) stood.scrap = Math.max(stood.scrap, s.silo.rooms[held.id].was?.held ?? 0); // it was over the top before, too
           g.choose(a);
           count(what);
+          if (what === 'spots') undo = a.moves; else if (what === 'back') undo = null;
           for (const t of [...checkAll(s, stood)]) bad.push(`seed ${seed} day ${s.clock.day}, ${what}: ${t}`);
           while (s.fight) { const f = s.fight, p = rng.pick(TACTICS).id; g.choose({ ok: true, actions: fights.settle(s, f, fights.resolve(s, f, p)).actions }); }
           // A room being changed is shown as it will be, so look at it finished.
           const now = structuredClone(s);
-          for (const r of Object.values(now.silo.rooms)) if (isBusy(now, r) && a.actions.some((x) => x.type === 'REFIT' && x.id === r.id)) apply(now, [{ type: 'WORK_DONE', id: r.id }]);
+          for (const r of Object.values(now.silo.rooms)) if (isBusy(now, r) && a.actions.some((x) => x.type === 'REFIT' && x.id === r.id)) { apply(now, [{ type: 'WORK_DONE', id: r.id }]); settle(now, (x) => apply(now, [x])); }
           if (said && what !== 'clear' && !same(said, glance(now))) wrong.push(`${what}: said ${JSON.stringify(said)}\n         but ${JSON.stringify(glance(now))}`);
         }
       },
@@ -370,8 +447,64 @@ function clumsily() {
   const n = Object.values(pressed).reduce((a, b) => a + b, 0);
   none(bad, `pressing anything at all, ${n} times, breaks no rule`);
   none([...new Set(wrong)], 'and each choice did just what it was shown to do');
-  none(['light', 'refit', 'undo', 'open', 'wake', 'place', 'unplace', 'send', 'trade', 'gift', 'study', 'answer', 'mend', 'raise'].filter((k) => !pressed[k]), 'every kind of button was pressed');
+  none(['light', 'refit', 'undo', 'open', 'wake', 'place', 'unpin', 'send', 'trade', 'gift', 'study', 'answer', 'mend', 'raise', 'spots', 'back', 'family', 'after'].filter((k) => !pressed[k]), 'every kind of button was pressed');
   return pressed;
+}
+
+// --------------------------------------------------------------- the words ---
+
+const BANNED = /\b(dwellers?|vaults?|caps|overseers?|wasteland|lunchbox(es)?)\b/i;
+/** What no line in the game may have in it. */
+export function badWords(text) {
+  const bad = [];
+  if (/!/.test(text)) bad.push(`shouts: ${text}`);
+  if (BANNED.test(text)) bad.push(`says "${BANNED.exec(text)[0]}": ${text}`);
+  if (/ [-—] |—|undefined|NaN|\[object/.test(text)) bad.push(`"${text}"`);
+  if (/\b1 (people|days|beds|jobs|rooms|stars|minutes|friends|lines)\b|\ban? Homes\b/.test(text)) bad.push(`"${text}"`);
+  return bad;
+}
+
+const source = (dir) => readdirSync(new URL(`../src/${dir}/`, import.meta.url)).filter((f) => f.endsWith('.js')).map((f) => [`${dir}/${f}`, readFileSync(new URL(`../src/${dir}/${f}`, import.meta.url), 'utf8')]);
+const kindsInCode = () => ['sim', 'core'].flatMap(source).flatMap(([, text]) => [...text.matchAll(/news\.push\(\{ kind: '(\w+)'|news: \[\{ kind: '(\w+)'|tell\(\[\{ kind: '(\w+)'|return \{ kind: '(\w+)', tone/g)].map((m) => m.slice(1).find(Boolean)));
+
+/** The words between quotes in some code, without the comments and whatever is worked out in the middle of them. */
+function quoted(code) {
+  const out = [];
+  let i = 0;
+  const string = (q) => {
+    let text = '';
+    for (i++; i < code.length && code[i] !== q; i++) {
+      if (code[i] === '\\') { text += code[++i] === 'n' ? ' ' : code[i]; continue; }
+      if (q === '`' && code[i] === '$' && code[i + 1] === '{') { text += '0'; i += 2; body('}'); continue; }
+      text += code[i];
+    }
+    out.push(text);
+  };
+  const body = (end) => {
+    for (let last = ''; i < code.length && code[i] !== end; i++) {
+      const c = code[i], two = c + code[i + 1];
+      if (two === '//') { while (i < code.length && code[i] !== '\n') i++; } else if (two === '/*') { i = code.indexOf('*/', i) + 1; } else if (c === '/' && /[=(,:&|?!;[]/.test(last)) { // a pattern to match, not a division
+        for (let set = false; ++i < code.length && (set || code[i] !== '/');) { if (code[i] === '\\') i++; else if (code[i] === '[') set = true; else if (code[i] === ']') set = false; }
+      } else if ('\'"`'.includes(c)) string(c); else if (c === '{') { i++; body('}'); }
+      if (/\S/.test(c)) last = c;
+    }
+  };
+  body('');
+  return out;
+}
+
+/** Everything the game can say, read out of the code itself. */
+function words() {
+  const bad = [];
+  let n = 0;
+  for (const [file, code] of ['data', 'sim', 'core', 'ui'].flatMap(source)) for (const text of quoted(code)) {
+    if (!/[a-z] [a-z]|^[A-Z][a-z]+$/.test(text) || /store\]|^\[/.test(text)) continue; // names of things in the code, and notes to whoever reads the console
+    n++;
+    if (/!/.test(text.replace(/!=/g, ''))) bad.push(`${file} shouts: ${text}`);
+    if (BANNED.test(text)) bad.push(`${file}: ${text}`);
+  }
+  none(bad, `nothing shouts, and no word is borrowed, in ${n} lines`);
+  none(['sim', 'data'].flatMap(source).filter(([, code]) => /Math\.random|Date\.now|new Date/.test(code)).map(([f]) => f), 'no rule throws dice of its own or looks at the time');
 }
 
 // ------------------------------------------------------------- small things ---
@@ -419,19 +552,21 @@ function tightCorners() {
   const busy = (s) => { const yard = kind(s, 'recycling')[0]; for (const p of freePeople(s)) { p.room = yard.id; yard.staff.push(p.id); } }; // more than fit, but nobody is free
   const touch = (s) => apply(s, [{ type: 'FLAG', flags: {} }]);
 
-  { // The power is short, the Generator is half empty and nobody is free.
+  { // The power is short, and those who should be in the Generator are somewhere else.
     const s = grown(12).state, gen = kind(s, 'generator_hall').filter((r) => r.lit);
     for (const g of gen) for (const id of g.staff.splice(1)) s.people[id].room = null;
     for (const r of Object.values(s.silo.rooms)) if (r.type !== 'generator_hall') r.lit = true;
     s.stores.food = 1; busy(s); touch(s);
-    const card = advice(s), room = s.silo.rooms[card.targets[0]?.room];
-    must(card.id === 'power-out' && room?.type === 'generator_hall' && room.lit && /leave another job/.test(card.why), 'short of power with nobody free', s);
+    must(advice(s).id === 'power-out' && advice(s).targets[0]?.button === 'spots', 'short of power with people in the wrong jobs', s);
+    for (const p of Object.values(s.people)) p.pin = true; // and now nobody may be moved
+    touch(s);
+    must(advice(s).id === 'power-out' && s.silo.rooms[advice(s).targets[0]?.room]?.type === 'generator_hall', 'short of power, and nobody may be moved', s);
   }
   { // Raiders wrecked the only Farm.
     const s = grown(12).state, farms = kind(s, 'hydroponics');
     farms.forEach((r, i) => { r.wrecked = i === 0; r.lit = i === 0; });
     s.stores.food = 5; touch(s);
-    must(advice(s).targets[0]?.room === farms[0].id && /mend/.test(advice(s).why), 'the Farm is wrecked and food is short', s);
+    must(advice(s).targets[0]?.room === farms[0].id && /put right/.test(advice(s).why), 'the Farm is wrecked and food is short', s);
   }
   { // Something it wants lit needs power that is not there.
     const s = grown(12).state, gens = kind(s, 'generator_hall'), farm = kind(s, 'hydroponics');
@@ -442,40 +577,23 @@ function tightCorners() {
     s.stores.food = 5; touch(s);
     must(farm.length && s.silo.rooms[advice(s).targets[0]?.room]?.type === 'generator_hall' && /needs \d power/.test(advice(s).why), 'a dark Farm needs power first', s);
   }
-  { // A goal that is met says so, points at nothing, and pays all of it into full stores.
-    const s = grown(12).state, pay = getGoal('level_6').pay;
-    while (s.silo.floors.filter((f) => f.open).length < 6) apply(s, [{ type: 'LEVEL', floor: build.nextLevel(s), plan: [], asleep: 0, lodgers: null }]);
-    s.goal = { now: 'level_6', since: 1, met: false, done: ['level_5'] }; s.stores.scrap = reckon(s).cap; touch(s);
-    const step = goalStep(s), had = s.stores.scrap;
-    must(step && step.lines.length === 1 && step.lines[0].text.includes(`${pay} scrap`), 'a goal that is met has one line');
-    apply(s, step?.actions || []);
-    must(s.stores.scrap === had + pay, 'and pays what it says');
+  { // People are hurt, there is no medicine, and the Clinic is as good as it gets.
+    const g = grown(14), s = g.state, clinics = kind(s, 'clinic');
+    for (const r of clinics) { r.lit = r === clinics[0]; r.rank = 3; for (const id of r.staff.splice(1)) s.people[id].room = null; }
+    for (const p of Object.values(s.people).filter((x) => x.room != null && !x.pin && s.silo.rooms[x.room].type === 'recycling').slice(0, 6)) apply(s, [{ type: 'HURT', who: p.id }]);
+    s.stores.medicine = 0; touch(s);
+    must(!checkCard(s).length && !(advice(s)?.id === 'medicine' && advice(s).targets[0]?.door), 'no medicine and nothing that would help', s);
+    s.flags.legend_surgeon = 1; touch(s);
+    must(advice(s)?.id !== 'medicine', 'no medicine, and the Surgeon needs none', s);
   }
   { // The next door waits for research.
     const s = grown(14).state;
     for (const f of s.silo.floors) if (f.n <= 10) f.open = true;
-    s.goal = { now: 'level_15', since: 1, met: false, done: [] }; s.research = { ...s.research, done: [] }; s.silo.digging = null; touch(s);
+    s.research = { ...s.research, done: [] }; s.silo.digging = null; touch(s);
     const shut = shutDoor(s);
     must(build.nextLevel(s) === 11 && /Cutting torches/.test(shut?.why) && shut.targets[0]?.button === 'research', `level 11 says what it needs: ${JSON.stringify(shut)}`);
     const card = advice(s);
     must(!/door|look on the next level/.test(card?.why || '') || !card.targets.some((t) => t.door), 'and nothing points at a door that cannot be opened', s);
-  }
-  { // What the card has promised is paid, even when the night takes it back.
-    const s = grown(12).state;
-    s.goal = { now: 'happy', since: 1, met: false, done: [] };
-    s.goal.met = true; touch(s);
-    const low = getGoal('happy').have(s) < getGoal('happy').want, had = s.stores.scrap, step = goalStep(s);
-    must(low && advice(s) && step?.lines?.[0]?.text.includes('happy silo: done'), `a goal once met is paid (mood ${getGoal('happy').have(s)})`);
-    apply(s, step?.actions || []);
-    must(s.stores.scrap === had + getGoal('happy').pay && s.goal.done.includes('happy') && !s.goal.met, 'and is not paid twice');
-  }
-  { // With no raiders on the way, winning at the door is not what to do today. When they come, it is.
-    const s = grown(12).state;
-    s.raids.coming = null; s.raids.won = 0;
-    const before = GOALS.slice(0, GOALS.findIndex((g) => g.id === 'raid_1')).map((g) => g.id), next = nextGoal(s, before);
-    must(next.now !== 'raid_1' && !next.done.includes('raid_1'), `the raid goal waits: ${next.now}`);
-    s.raids.coming = { from: SILOS.find((x) => x.raids).id, day: s.clock.day + 1, enemy: 'garrison', count: 5, strength: 20 };
-    must(nextGoal(s, before).now === 'raid_1', 'and comes back with the raiders');
   }
   { // A room the crew is changing is on its way: do not ask for another.
     const s = grown(12).state, room = kind(s, 'recycling')[0];
@@ -494,13 +612,14 @@ function tightCorners() {
     must(build.levelCost(build.nextLevel(s)) > reckon(s).cap, 'the next door costs more than the stores hold');
     for (const kindOf of ['storage_depot', 'barracks', 'hydroponics']) must(!fixesFor(s, kindOf).targets.some((t) => t.door), `and no card points at it for a ${kindOf}`, s);
   }
-  { // Two new things never come on one morning.
+  { // Two new things never come on one day.
     const s = grown(14).state;
     delete s.lessons.done.research; delete s.shown.research; delete s.lessons.done.mood; s.lessons.now = null; s.lessons.last = 0;
     const lab = kind(s, 'laboratory')[0] || Object.values(s.silo.rooms).find((r) => r.type === 'recycling');
     lab.type = 'laboratory'; lab.lit = true; touch(s);
     const step = lessonStep(s);
-    must(!(step?.lines?.length && step?.lesson), `one new thing a morning, not ${step?.lines?.[0]?.text} and ${step?.lesson?.title}`);
+    const lesson = step?.actions.find((a) => a.type === 'LESSON');
+    must(!(step?.news?.length && lesson), `one new thing a day, not ${step?.news?.[0]?.text} and ${lesson?.id}`);
   }
   { // Those who would be missed least are asked first; those who keep the lights on say so.
     const s = grown(12).state, r = reckon(s), at = (type) => Object.values(s.people).find((p) => s.silo.rooms[p.room]?.type === type && s.silo.rooms[p.room].lit);
@@ -546,6 +665,7 @@ function thinkingBetter() {
   const wrong = [];
   for (const type of ['recycling', 'hydroponics', 'storage_depot', 'barracks']) for (const full of [false, true]) {
     const game = newSilo({ seed: 5 }), s = game.state;
+    game.settle(); // or those who are free find something to do in between
     apply(s, [{ type: 'STORES', add: { scrap: 500 } }]);
     let room = Object.values(s.silo.rooms).find((r) => r.type === type && r.lit);
     if (!room) {
@@ -563,7 +683,7 @@ function thinkingBetter() {
     if (!game.choose(build.undoRefit(s, room.id))) wrong.push(`${type} would not change back`);
     if (keep() !== had) wrong.push(`${type}${full ? ', stores full' : ''}: ${firstDifference(JSON.parse(had), JSON.parse(keep()))}`);
     game.choose(build.refit(s, room.id, to));
-    game.startDay(); game.runParts(2);
+    game.runParts(2);
     if (room.was || build.undoRefit(s, room.id).ok) wrong.push(`${type} can still be put back after it is done`);
   }
   none(wrong, 'a room can be put back while they are still working on it, with everybody and all the scrap');
@@ -581,6 +701,7 @@ if (isMain(import.meta.url)) {
   const { came, ends } = sensibly();
   const idle = doingNothing();
   const pressed = clumsily();
+  words();
   sameSeed();
   honestOdds();
   tightCorners();
@@ -588,11 +709,11 @@ if (isMain(import.meta.url)) {
   thinkingBetter();
   if (process.argv.includes('--report')) {
     const mid = (l) => [...l].sort((a, b) => a - b)[Math.floor(l.length / 2)];
-    console.log('\nThe morning each lesson came or was done: middle, latest, silos that had not met it by day 60');
+    console.log('\nThe day each lesson came or was done: middle, latest, silos that had not met it by day 60');
     for (const [id, d] of Object.entries(came)) { const seen = d.filter((x) => x < Infinity); console.log(`  ${id.padEnd(9)} ${String(mid(d)).padStart(8)} ${String(Math.max(...seen)).padStart(4)} ${d.length - seen.length || ''}`); }
     console.log('\nPlayed sensibly, day 60:');
-    for (const s of ends) console.log(`  seed ${String(s.meta.seed).padEnd(4)} ${Object.keys(s.people).length} people, ${s.silo.floors.filter((f) => f.open).length} levels, won ${s.stats.won}, lost ${s.stats.lost}, ${s.graves.length} dead, goal ${s.goal.now}${s.meta.gameOver ? `, ${s.meta.gameOver.reason} ${s.meta.ending} on day ${s.meta.gameOver.day}` : ''}`);
-    console.log('\nDoing nothing, day 20:');
+    for (const s of ends) console.log(`  seed ${String(s.meta.seed).padEnd(4)} ${Object.keys(s.people).length} people, ${s.silo.floors.filter((f) => f.open).length} levels, won ${s.stats.won}, lost ${s.stats.lost}, ${s.graves.length} dead, aiming for ${s.goal.now}${s.meta.gameOver ? `, ${s.meta.gameOver.reason} ${s.meta.ending} on day ${s.meta.gameOver.day}` : ''}`);
+    console.log('\nTwo things and then nothing, day 31:');
     for (const { s, dry } of idle) console.log(`  seed ${String(s.meta.seed).padEnd(4)} ${Object.keys(s.people).length} people, food ${Math.floor(s.stores.food)} (${Math.round(reckon(s).food.net)}), water ${Math.floor(s.stores.water)} (${Math.round(reckon(s).water.net)}), scrap ${Math.floor(s.stores.scrap)}, ran out of ${JSON.stringify(dry)}, raids ${s.raids.count}, ${s.graves.map((g) => `${g.cause} day ${g.day}`).join('; ')}`);
     console.log('\nPressed:', pressed);
   }

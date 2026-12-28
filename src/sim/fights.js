@@ -13,8 +13,9 @@ import { streamFor } from '../core/rng.js';
 import { getEnemy, getTactic, TACTICS, KINDS } from '../data/enemies.js';
 import { getSilo } from '../data/silos.js';
 import { getRoom } from '../data/rooms.js';
-import { reckon, has, helper, inUse } from './reckon.js';
-import { canWork, nameOf } from './people.js';
+import { getLegend, legendName } from '../data/legends.js';
+import { reckon, has, inUse } from './reckon.js';
+import { canWork, nameOf, legendHere } from './people.js';
 
 const F = BAL.fight;
 const dial = (state) => BAL.difficulty[state.meta.difficulty] || BAL.difficulty.standard;
@@ -46,28 +47,40 @@ export function guns(state, armed) {
 export function strengthOf(state, list) {
   const parts = [];
   const add = (n, text) => { if (n) parts.push({ n, text }); };
-  let people = 0, good = 0, arms = 0, near = 0, wins = 0, name = '';
+  let people = 0, stars = 0, arms = 0, better = 0, wins = 0, name = '';
   for (const s of list) {
     const who = s.who.map((id) => state.people[id]).filter((p) => p && !p.hurt && (canWork(p) || p.out));
     const g = guns(state, s.armed), room = state.silo.rooms[s.id];
     people += who.length;
-    good += who.filter((p) => p.talent === 'fighting').length;
+    stars += who.reduce((n, p) => n + (p.talent === 'fighting' ? p.stars : 0), 0);
+    better += who.length * ((room?.rank || 1) - 1);
     arms += g.each * who.length; if (g.each) name = g.name;
-    if (room && helper(state, room)) near += F.friend * who.length;
     wins += Math.min(F.mostWins, s.wins * F.perWin) * (who.length ? 1 : 0);
   }
   add(people * F.person, `${people} ${people === 1 ? 'person' : 'people'}`);
-  add(good * F.talent, `${good} good in a fight`);
+  add(stars * F.star, `${stars} ${stars === 1 ? 'star' : 'stars'} in a fight`);
   add(arms, name);
-  add(near, 'Armory next door');
   add(wins, 'Fights won before');
+  add(better * F.person, 'Better Barracks');
   return { strength: parts.reduce((n, p) => n + p.n, 0), parts };
 }
+
+/** The Wall stands at the door whatever else she is doing. */
+function atTheDoor(state, side) {
+  if (!legendHere(state, 'wall')) return side;
+  side.parts.push({ n: BAL.legends.door, text: legendName(getLegend('wall')) });
+  side.strength += BAL.legends.door;
+  return side;
+}
+/** Everybody who would meet raiders: {strength, parts}. */
+export const doorStrength = (state) => atTheDoor(state, strengthOf(state, squadsHome(state)));
 
 /** Our side of a fight that is waiting. */
 export function ourSide(state, fight = state.fight) {
   const list = squads(state).map((s) => ({ ...s, who: s.who.filter((id) => fight.who.includes(id)) })).filter((s) => s.who.length);
-  return { squads: list, ...strengthOf(state, list) };
+  const all = strengthOf(state, list);
+  if (fight.where === 'door') atTheDoor(state, all);
+  return { squads: list, ...all };
 }
 
 // --------------------------------------------------------------- the odds ---
@@ -102,12 +115,12 @@ export function forecast(state, fight, tactic) {
 export function resolve(state, fight, tactic) {
   const rng = streamFor(state.meta.seed, 'fight', fight.id, tactic);
   const f = forecast(state, fight, tactic);
-  const won = fight.who.length > 0 && rng.chance(f.chance);
+  const won = rng.chance(f.chance); // with nobody there it is none in ten, unless the Wall is
   const n = fight.who.length, [lo, hi] = won ? F.hurtWon : F.hurtLost;
   const close = won ? Math.min(1, f.them / Math.max(1, f.us)) : 1;
   const hurt = rng.shuffle([...fight.who]).slice(0, Math.min(won ? Math.max(0, n - 1) : n, Math.round(n * rng.float(lo, hi) * close * careful(tactic))));
   const dies = (won ? F.diesWon : F.diesLost) * dial(state).dies;
-  const dead = fight.soft ? [] : hurt.filter(() => rng.chance(dies));
+  const dead = fight.soft ? [] : hurt.filter((id) => rng.chance(dies) && !state.people[id]?.legend);
   return { won, tactic, hurt, dead, chance: f.chance, us: f.us, them: f.them };
 }
 
@@ -177,25 +190,27 @@ export function settle(state, fight, res) {
     if (res.won && fight.take) {
       actions.push({ type: 'SILO', id: silo.id, patch: { taken: true, stance: 'taken' } }, { type: 'STAT', key: 'taken' });
       say('good', `${silo.name} is yours. It sends you ${BAL.outside.silo.takenGives} ${silo.has} every day.`);
-    } else if (res.won) { gain({}); actions.push({ type: 'TRIP_SET', id: trip.id, patch: { fought: true, won: true } }); say('good', `They are bringing home ${haulWords(trip.haul)}.`); }
+    } else if (res.won) { gain({}); actions.push({ type: 'TRIP_SET', id: trip.id, patch: { fought: true, won: true } }); say('good', `They are bringing home ${haulWords(haulOf(state, trip))}.`); }
     else say('bad', 'They are coming home with nothing.');
     if (!res.won || fight.take) actions.push({ type: 'TRIP_SET', id: trip.id, patch: { fought: true, won: res.won, haul: res.won ? trip.haul : {} } });
   }
   const names = (ids) => ids.map((id) => state.people[id].firstName).join(', ');
   const only = res.hurt.filter((id) => !res.dead.includes(id));
   if (res.dead.length) say('bad', `${names(res.dead)} ${res.dead.length === 1 ? 'is' : 'are'} dead.`);
-  if (only.length) say('close', `${names(only)} ${only.length === 1 ? 'is' : 'are'} hurt. ${BAL.people.hurtDays} days in bed.`);
+  if (only.length) say('close', `${names(only)} ${only.length === 1 ? 'is' : 'are'} hurt. ${legendHere(state, 'surgeon') ? 'A day' : `${BAL.people.hurtDays} days`} in bed.`);
   else if (!res.dead.length && fight.who.length) say('good', 'Nobody was hurt.');
   // For the days to look back on.
   const what = fight.where === 'door' ? (res.won ? `You held the door against ${silo.name}.` : `Raiders from ${silo.name} got in.`)
     : fight.where === 'level' ? (res.won ? `You took level ${fight.floor}.` : `You could not take level ${fight.floor}.`)
       : silo ? (res.won ? `You beat the guards of ${silo.name}.` : `The guards of ${silo.name} beat you.`) : `Your squad ${res.won ? 'beat' : 'was beaten by'} ${enemy.name}.`;
-  actions.push({ type: 'JOT', text: [what, res.dead.length ? `${names(res.dead)} died.` : '', only.length ? `${names(only)} ${only.length === 1 ? 'was' : 'were'} hurt.` : ''].filter(Boolean).join(' ') });
+  actions.push({ type: 'JOT', kind: 'fight', tone: res.won ? 'good' : 'bad', who: res.hurt.filter((id) => !res.dead.includes(id)).slice(0, 2), text: [what, res.dead.length ? `${names(res.dead)} died.` : '', only.length ? `${names(only)} ${only.length === 1 ? 'was' : 'were'} hurt.` : ''].filter(Boolean).join(' ') });
+  if (state.wait === 'fight') actions.push({ type: 'WAIT', for: null }); // first: the silo is saved the moment the fight is over
   actions.push({ type: 'FIGHT', fight: null });
-  if (state.wait === 'fight') actions.push({ type: 'WAIT', for: null });
   return { actions, lines };
 }
 
+/** What a trip that was won carries home. The Mapmaker knows where to look. */
+export const haulOf = (state, trip) => (!trip.take && legendHere(state, 'mapmaker') ? { ...trip.haul, scrap: (trip.haul.scrap || 0) + BAL.legends.map } : trip.haul);
 /** "the Lanterns" */
 export const squadName = (name) => (/^(squad|the) /i.test(name) ? name : `the ${name}${name.endsWith('s') ? '' : 's'}`);
 export const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -228,7 +243,7 @@ export function payOff(state, fight) {
     actions: ok ? [
       { type: 'STORES', add: { scrap: -cost } },
       { type: 'RAIDS', patch: { coming: null, next: state.clock.day + BAL.raids.every, count: state.raids.count + 1 } },
-      { type: 'FIGHT', fight: null }, ...(state.wait === 'fight' ? [{ type: 'WAIT', for: null }] : []),
+      ...(state.wait === 'fight' ? [{ type: 'WAIT', for: null }] : []), { type: 'FIGHT', fight: null },
     ] : [],
   };
 }

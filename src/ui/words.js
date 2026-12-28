@@ -2,6 +2,7 @@
  * words.js: how numbers are said. Every screen uses these, so a number reads
  * the same wherever it turns up.
  */
+import { BAL } from '../config/balance.js';
 import { getRoom, SUPPLIES, TALENTS } from '../data/rooms.js';
 
 export const signed = (n) => { n = Math.round(n); return n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0'; };
@@ -15,8 +16,8 @@ export const names = (list) => (list.length < 2 ? list[0] || '' : `${list.slice(
 const KEYS = {
   food: ['Food', 'food', 1], water: ['Water', 'water', 1], scrap: ['Scrap', 'scrap', 1], medicine: ['Medicine', 'medicine', 1],
   power: ['Power to spare', 'power'], beds: ['Beds', 'beds'], freeBeds: ['Free beds', 'beds'], room: ['Stores hold', 'stores'], meals: ['Hot meals', 'meals'],
-  arms: ['Squads with better guns', 'arms'], study: ['Research', 'study'], silos: ['Silos in reach', 'silos'], search: ['Sheriff', 'search'], mood: ['Mood', 'mood'],
-  strength: ['Squad strength', 'strength'], dark: ['Rooms gone dark', 'power'],
+  arms: ['Squads with better guns', 'arms'], study: ['Points of research', 'study'], silos: ['Silos in reach', 'silos'], search: ['Finding a thief', 'search'], mood: ['Mood', 'mood'],
+  strength: ['Strength at the door', 'strength'], dark: ['Rooms gone dark', 'power'],
 };
 /** The picture for each, in icons.js. */
 export const PICS = {
@@ -25,15 +26,18 @@ export const PICS = {
 };
 export const label = (key) => KEYS[key]?.[0] || SUPPLIES[key]?.name || key;
 
+const plain = (n) => String(Math.round(n)).replace('-', '−');
+/** What a Sheriff's number means: how long a thief stays hidden. */
+const findsIn = (n) => (n >= 1 ? many(Math.ceil(BAL.thieves.searchFor / n), 'day') : 'never');
+
 /** One number that moves: {key, name, from, to, unit, up}. `from` and `to` are ready to print. */
 export function move({ key, from, to }) {
-  const rate = !!KEYS[key]?.[2], say = rate ? signed : (n) => String(Math.round(n));
+  const rate = !!KEYS[key]?.[2], say = key === 'search' ? findsIn : rate ? signed : plain;
   if (key === 'dark') return { key, name: label(key), from: say(from), to: say(to), unit: '', up: to < from, bad: to > from }; // the one where less is better
   return { key, name: label(key), from: say(from), to: say(to), unit: rate ? ' a day' : '', up: to > from, bad: to < from && Math.round(to) < 0 };
 }
 /** "The Farm is lit", "The Homes are lit". */
 export const theIs = (def) => `The ${def.name} ${def.many ? 'are' : 'is'}`;
-export const moveText = (c) => { const m = move(c); return `${m.name} ${m.from} → ${m.to}${m.unit}`; };
 
 /** The numbers worth saying about a change, the room's own first, at most `n`. */
 export function worthSaying(changes, first = null, n = 2) {
@@ -42,25 +46,16 @@ export function worthSaying(changes, first = null, n = 2) {
   return list.sort((a, b) => (b.key === first) - (a.key === first) || (b.key === 'dark') - (a.key === 'dark') || (a.key === 'power') - (b.key === 'power')).slice(0, n);
 }
 
-/** "18 a day": what somebody, or a whole room, does. */
+/** "18 a day": what a whole room does, or in few words, "+18 food": what somebody would do in it. */
 export function does(type, n, { short = false } = {}) {
   const def = getRoom(type); n = Math.round(n);
-  if (def.makes === 'power') return short ? `+${n} power` : `${n} power`;
-  if (def.makes) return short ? `+${n} ${SUPPLIES[def.makes].name.toLowerCase()}` : `${n} a day`;
+  if (def.makes) { const what = SUPPLIES[def.makes].name.toLowerCase(); return short ? `+${n} ${what}` : def.makes === 'power' ? `${n} power` : `${n} ${what} a day`; }
+  if (short) return { beds: many(n, 'bed'), room: `holds ${n} more`, meals: `+${n} meals`, strength: `+${n} strength`, arms: `arms ${n}`, study: `+${n} research`, silos: `+${many(n, 'silo')}`, search: `+${n} searching`, door: '' }[def.does] ?? '';
   return {
-    beds: many(n, 'bed'), room: `holds ${n} more`, meals: `cooks for ${n}`, strength: `strength ${n}`, arms: `arms ${many(n, 'squad')}`,
-    study: `${n} points a day`, silos: `reaches ${many(n, 'silo')}`, search: `searches ${n}`, door: '',
+    beds: many(n, 'bed'), room: `holds ${n} more`, meals: `${n} hot meals a day`, strength: `strength ${n}`, arms: `arms ${many(n, 'squad')}`,
+    study: `${n} points a day`, silos: `reaches ${many(n, 'silo')}`, search: `finds one in ${findsIn(n)}`, door: '',
   }[def.does] ?? '';
 }
 
 export const goodAt = (p) => TALENTS[p.talent].good;
 export const TIMES = ['Morning', 'Afternoon', 'Evening', 'Night'];
-export const daysText = (n) => (n === Infinity ? '' : n < 1 ? 'less than a day' : many(Math.floor(n), 'day'));
-
-/** When something that finishes at `until` (in parts of a day) will be ready. */
-export function whenText(clock, until) {
-  const shift = ((until % 4) + 4) % 4, days = Math.floor(until / 4) + 1 - clock.day;
-  if (days <= 0) return ['this morning', 'this afternoon', 'this evening', 'tonight'][shift];
-  if (days === 1) return ['tomorrow morning', 'tomorrow afternoon', 'tomorrow evening', 'tomorrow night'][shift];
-  return `in ${days} days`;
-}

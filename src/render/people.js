@@ -52,7 +52,7 @@ function partsAt(k) {
 
 const LOOP = 10; // pictures in a far-off loop
 /** How long each loop lasts, in seconds. A walk is timed by the ground it covers. */
-const SECONDS = { work: 1.26, type: 0.7, hammer: 0.74, tend: 2.86, talk: 2.4, fight: 2.1, injured: 1.85, cheer: 1.26, held: 1.57, play: Math.PI / 4, ready: 3.49 };
+const SECONDS = { work: 1.26, type: 0.7, hammer: 0.74, tend: 2.86, talk: 2.4, fight: 2.1, injured: 1.85, cheer: 1.26, held: 1.57, play: Math.PI / 4, ready: 3.49, wave: Math.PI / 4 };
 
 /**
  * Somebody, standing at the origin.

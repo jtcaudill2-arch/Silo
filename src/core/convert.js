@@ -12,15 +12,15 @@ import { SILOS } from '../data/silos.js';
 import { ENEMIES, MET } from '../data/enemies.js';
 import { LINES, RESEARCH } from '../data/research.js';
 import { LESSONS } from '../data/lessons.js';
-import { nextGoal } from '../data/goals.js';
 import { levelPlan } from '../data/levels.js';
 import { streamFor } from './rng.js';
 import { blankState, freshSilo } from './newgame.js';
 import { addRoom, apply } from './reducers.js';
-import { reckon, placesIn, helper, extraFrom } from '../sim/reckon.js';
+import { oldScrap, lightHomes, standFirm, welcome } from './to25.js';
+import { reckon, placesIn, extraFrom } from '../sim/reckon.js';
 import { makePerson, canWork, freePeople, isChild } from '../sim/people.js';
 import { squads, strengthOf, headcount } from '../sim/fights.js';
-import { raidStrength } from '../sim/raids.js';
+import { forgive } from '../sim/raids.js';
 import { stanceFor } from '../sim/rivals.js';
 
 // ------------------------------------------------ what the old words mean now ---
@@ -48,6 +48,7 @@ const ENDING_NOW = { compact: 'friends', dominion: 'taken', surface: 'record' };
 /** What the old stores that are gone are worth in scrap. */
 const IN_SCRAP = { scrap: 1, parts: 1, alloy: 2 };
 
+const STARS = [0, 15, 30, 55]; // the old skill, out of 100, that is worth one star, two, three and four
 const CLOSE = 60; // how well two people had to get on to be close
 const HURT_BELOW = 45; // old health
 const FRIENDS = 2; // close friends each person brings along, at most
@@ -68,12 +69,11 @@ export function convert(old) {
     lastSaveTs: num(meta.lastSaveTs, state.meta.createdAt), playedMs: num(meta.playedMs, 0), siloName: meta.siloName || state.meta.siloName,
     endings: [...new Set([...(meta.endings || []), meta.ending].map((id) => ENDING_NOW[id]).filter(Boolean))],
   });
-  for (const k of ['reducedMotion', 'muted', 'volume', 'largeText', 'stopMornings']) if (old.settings?.[k] !== undefined) state.settings[k] = old.settings[k];
+  for (const k of ['reducedMotion', 'muted', 'volume', 'largeText']) if (old.settings?.[k] !== undefined) state.settings[k] = old.settings[k];
 
-  // The same day, in the morning, with the clock stopped.
+  // The same day, in the morning.
   const cycle = (day - 1) * TIME.cyclesPerDay;
   state.clock = { tick: cycle * TIME.ticksPerCycle, cycle, day, shift: 0, tickOfCycle: 0 };
-  state.wait = 'morning';
   state.flags.simpler = true; // the screen says so, once
   state.flags.lit = true; // and the dark at the start is not for them
 
@@ -86,9 +86,12 @@ export function convert(old) {
   houseSquads(state, old);
   standUp(state);
   fillPlaces(state);
+  lightHomes(state);
+  standFirm(state, oldScrap(state));
   fillStores(state, old);
   setRaids(state, old);
   setLessons(state, old);
+  welcome(state);
   if (!Object.keys(state.people).length) state.meta.gameOver = { day, reason: 'empty', text: `Nobody is left in ${state.meta.siloName}. The lights are still on.` };
   return state;
 }
@@ -183,23 +186,26 @@ function bringPeople(state, old, was) {
       portraitSeed: num(c.portraitSeed, plain.portraitSeed), age: num(c.age, plain.age),
       talent: best ? GOOD_AT[best[0]] : plain.talent,
       hurt: health >= HURT_BELOW ? 0 : health < 15 ? 3 : health < 30 ? 2 : 1,
-      history: lines, joined: lines[0]?.day ?? 1,
+      history: lines, joined: lines[0]?.day ?? 1, born: /^Born/.test(lines[0]?.text || ''),
+      stars: STARS.findLastIndex((n) => (best?.[1] ?? 0) >= n) + 1,
     };
     at.set(c.id, was.get(String(c.job?.roomId)));
   }
   state.nextPerson = Math.max(0, ...all.map((c) => num(c.id, 0))) + 1;
-  bringBonds(state, here);
+  bringBonds(state, here, Object.fromEntries(all.map((c) => [c.id, c])));
   // Whoever still has a place in the same room is the first to be asked back to it.
   for (const [id, room] of at) if (room) state.people[id].last = room;
 }
 
-function bringBonds(state, here) {
+function bringBonds(state, here, old) {
   const { people } = state, by = new Map(here.map((c) => [c.id, c]));
   const link = (a, b, kind, back = kind) => { if (a !== b && people[a] && people[b] && !people[a].bonds[b]) { people[a].bonds[b] = kind; people[b].bonds[a] = back; } };
   const close = (c) => Object.entries(c.relationships || {}).map(([id, v]) => [Number(id), v]).filter(([id, v]) => by.has(id) && v >= CLOSE).sort((a, b) => b[1] - a[1] || a[0] - b[0]);
   const grown = (c) => !isChild(people[c.id]);
 
   for (const c of here) for (const id of c.parents || []) link(id, c.id, 'child', 'parent');
+  const up = (id) => (old[id]?.parents || []).map(Number); // the dead as well
+  for (const c of here) people[c.id].kin = [...up(c.id), ...up(c.id).flatMap(up)];
   for (const c of here) if (by.get(c.partnerId)?.partnerId === c.id) link(c.id, c.partnerId, 'partner');
   // The first couples were never written down as one: they are each other's closest.
   const single = (c) => grown(c) && !Object.values(people[c.id].bonds).includes('partner');
@@ -300,6 +306,7 @@ function bringStats(state, old) {
   Object.assign(state.stats, {
     joined: Object.keys(state.people).length, deaths: state.graves.length, won: Math.max(many('fightsWon'), many('raidsRepelled')), lost: many('raidsLost'),
     most: Math.max(many('peakPopulation'), Object.keys(state.people).length), trades: many('tradesCompleted'),
+    raised: list(state.people).filter((p) => p.born && !isChild(p)).length, families: list(state.people).filter((p) => p.born).length,
     trips: many('expeditionsReturned', 'sorties'), taken: Object.values(state.silos).filter((x) => x.taken).length,
   });
 }
@@ -354,10 +361,10 @@ function standUp(state) {
   }
 }
 
-/** What the next person into a room adds: the first one also starts what its rank and its neighbour give. */
+/** What the next person into a room adds: the first one also starts what its rank gives. */
 function first(state, room) {
   const def = getRoom(room.type), each = def.rate + extraFrom(state, room.type);
-  return each * (1 + (room.staff.length ? 0 : room.width * (room.rank - 1) + (helper(state, room) ? 1 : 0)));
+  return each * (1 + (room.staff.length ? 0 : room.width * (room.rank - 1)));
 }
 
 function better(state, type) {
@@ -427,10 +434,8 @@ function fillStores(state, old) {
 /** The next raid is four days off, and no stronger than they can beat. */
 function setRaids(state, old) {
   const all = squads(state), { strength } = strengthOf(state, all), dial = BAL.difficulty[state.meta.difficulty].raid;
-  let won = num(old.stats?.raidsRepelled, 0);
-  while (won > 0 && raidStrength(won) * dial > strength * 0.8) won--;
-  state.raids = { coming: null, next: state.clock.day + 4, count: state.raids.count, won, lost: num(old.stats?.raidsLost, 0) };
-  state.raids.count = won + state.raids.lost;
+  const won = num(old.stats?.raidsRepelled, 0), lost = num(old.stats?.raidsLost, 0);
+  state.raids = { coming: null, next: state.clock.day + 4, count: won + lost, won, lost, before: forgive(won, strength * 0.8 / dial) };
   // Each trip out makes the ruins a little harder, so those count only as far as the best squad could go.
   const { strength: near, eachTrip } = BAL.outside.places.near, best = Math.max(0, ...all.map((s) => s.strength));
   state.stats.trips = Math.min(state.stats.trips, Math.max(state.stats.trips ? 1 : 0, Math.floor((best * 0.8 - near[1]) / eachTrip)));
@@ -440,7 +445,7 @@ function setRaids(state, old) {
 function setLessons(state, old) {
   const { day } = state.clock, open = (n) => state.silo.floors[n - 1].open, lit = (type) => rooms(state).some((r) => r.type === type && r.lit);
   const known = {
-    food: true, crew: true, power: true, water: true, refit: true, dig: open(4), beds: open(4), ask: true,
+    food: true, power: true, water: true, refit: true, dig: open(4), beds: open(4), ask: true,
     raid: Object.keys(state.squads).length > 0 || state.raids.count > 0, medicine: lit('clinic') || day > 9,
     research: lit('laboratory') || state.research.done.length > 0, outside: state.stats.trips > 0,
     guns: lit('armory'), radio: lit('radio_room'), mood: lit('cafeteria'),
@@ -452,12 +457,11 @@ function setLessons(state, old) {
     for (const k of l.shows || []) state.shown[k] = true;
   }
   if (known.lodgers) state.flags.metLodgers = true;
-  state.shown.medicine = state.shown.people = true; // they were always on the screen
+  state.shown.medicine = state.shown.people = state.shown.spots = true; // they were always on the screen
   if (known.radio || Object.values(state.silos).some((s) => s.taken)) state.shown.world = true;
   state.lessons.last = state.lessons.since = day; // nothing new today: today is new enough
   if (!known.dig) { state.lessons.now = 'dig'; state.shown.scrap = true; } // or the card would have nothing to say
   state.questions.last = day;
-  state.goal = { ...nextGoal(state), since: day, met: false };
 }
 
 export default convert;

@@ -12,6 +12,7 @@
  */
 import { SCHEMA_VERSION } from './schema.js';
 import { convert } from './convert.js';
+import { to25 } from './to25.js';
 
 /** The old rules, as they were when the last of these steps was written. */
 const WAS = {
@@ -317,6 +318,9 @@ export const MIGRATIONS = {
   // 23 -> 24: a new silo by the new rules, with everybody and everything that
   // carries over. It is already up to date, whatever the version is by now.
   23: convert,
+
+  // 24 -> 25: stars, families and days that run on. Everybody stays where and who they are.
+  24: to25,
 };
 
 /** The step that builds the whole silo again: nothing after it is needed. */

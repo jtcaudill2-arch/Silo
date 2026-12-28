@@ -39,18 +39,15 @@ export class Loop {
     this.ticksThisFrame = 0;
   }
 
-  /** Absolute tick -> {tick, cycle, day, shift, year} */
+  /** Absolute tick -> {tick, cycle, day, shift, tickOfCycle} */
   static clockFromTick(tick) {
     const cycle = Math.floor(tick / TIME.ticksPerCycle);
     const day = Math.floor(cycle / TIME.cyclesPerDay);
-    const year = Math.floor(day / TIME.daysPerYear);
     return {
       tick,
       cycle,
       day,
-      year,
       shift: cycle % TIME.cyclesPerDay,
-      dayOfYear: day % TIME.daysPerYear,
       tickOfCycle: tick % TIME.ticksPerCycle,
     };
   }

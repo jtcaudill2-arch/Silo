@@ -5,7 +5,7 @@ import { MET, PLACES } from '../data/enemies.js';
 import { getSilo } from '../data/silos.js';
 import { RESEARCH } from '../data/research.js';
 import { has, reckon } from './reckon.js';
-import { squads, headcount, haulWords, squadName, upper } from './fights.js';
+import { squads, headcount, haulWords, haulOf, squadName, upper } from './fights.js';
 import { makeGroup } from './people.js';
 
 const O = BAL.outside;
@@ -55,34 +55,34 @@ export function part(state) {
   const { day, shift } = state.clock;
   const trip = state.trips.find((t) => !t.fought && (day > t.fightDay || (day === t.fightDay && shift >= 1)));
   if (!trip) return null;
-  if (!trip.who.length) return [{ type: 'TRIP_SET', id: trip.id, patch: { fought: true, haul: {} } }];
-  return [{ type: 'FIGHT', fight: {
+  if (!trip.who.length) return { actions: [{ type: 'TRIP_SET', id: trip.id, patch: { fought: true, haul: {} } }] };
+  return { actions: [{ type: 'FIGHT', fight: {
     where: trip.place ? 'out' : 'silo', place: trip.place || 'silo', who: [...trip.who], trip: trip.id, story: trip.story,
     enemy: { id: trip.enemy, count: headcount(trip.enemy, trip.strength), strength: trip.strength }, from: trip.silo, take: trip.take, rob: !!trip.silo && !trip.take,
-  } }];
+  } }] };
 }
 
 /** Whoever is due home walks in with what they are carrying. */
-export function morning(state) {
-  const actions = [], lines = [], people = [];
+export function day(state) {
+  const actions = [], news = [];
   let next = state.nextPerson;
   for (const t of state.trips) {
+    const who = t.who.filter((id) => state.people[id]).slice(0, 2);
     if (!t.fought || state.clock.day < t.back) continue;
     const them = t.squads.map((id) => state.squads[id]?.name).filter(Boolean).map(squadName).join(' and ') || 'the squad', names = upper(them);
     actions.push({ type: 'TRIP_HOME', id: t.id }, { type: 'STAT', key: 'trips' });
     if (t.won) {
-      const { cap } = reckon(state), fits = Object.entries(t.haul).map(([k, n]) => [k, n, Math.max(0, Math.floor(Math.min(n, cap - state.stores[k])))]).find(([, n, f]) => f < n);
-      const lost = !fits ? '' : fits[2] ? ` There was only room for ${fits[2]} ${fits[0]}.` : ` But there is no room for more ${fits[0]}.`;
-      actions.push({ type: 'STORES', add: t.haul });
+      const haul = haulOf(state, t);
+      actions.push({ type: 'STORES', add: haul, over: true });
       if (t.pages) actions.push({ type: 'PAGES', n: t.pages });
-      if (!t.take) lines.push({ icon: 'squad', tone: 'good', text: `${names} came home with ${haulWords(t.haul)}${t.pages ? ' and a page of the Record' : ''}.${lost}` });
+      if (!t.take) news.push({ kind: 'home', tone: 'good', who, text: `${names} came home with ${haulWords(haul)}${t.pages ? ' and a page of the Record' : ''}.` });
       if (t.joins && reckon(state).freeBeds > 0) {
         const rng = streamFor(state.meta.seed, 'found', t.id), group = makeGroup({ ...state, nextPerson: next }, rng, 1);
         next += 1;
         actions.push({ type: 'JOIN', people: group, how: `Found outside by ${them}.` });
-        people.push({ id: group[0].id, tone: 'good', text: `They found ${group[0].firstName} out there, and brought them back.` });
+        news.push({ kind: 'visitor', tone: 'good', goes: true, who: [group[0].id], text: `They found ${group[0].firstName} out there, and brought them back.` });
       }
-    } else lines.push({ icon: 'squad', tone: 'close', text: `${names} came home with nothing.` });
+    } else news.push({ kind: 'home', tone: 'close', who, text: `${names} came home with nothing.` });
   }
-  return { actions, lines, people };
+  return { actions, news };
 }

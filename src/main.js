@@ -13,6 +13,7 @@ import { Game } from './core/game.js';
 import { on, emit } from './core/events.js';
 import { loadGame, keptSave, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
 
+import { nextThings } from './sim/lives.js';
 import { SiloRenderer, syncPaletteFromCSS } from './render/canvas.js';
 import { DepthGauge } from './render/depthgauge.js';
 import { loadArt } from './render/art.js';
@@ -20,7 +21,7 @@ import * as audio from './audio/audio.js';
 
 import { ui } from './ui/ctx.js';
 import { mountKit, closeSheets, sheetOpen } from './ui/kit.js';
-import { mountShell, play, resetShell, greet, draw, showMe, startDay } from './ui/shell.js';
+import { mountShell, play, resetShell, greet, draw, showMe } from './ui/shell.js';
 import { mountHands } from './ui/hands.js';
 import { mountTwice } from './ui/twice.js';
 import { openTitle } from './ui/title.js';
@@ -86,7 +87,7 @@ async function main() {
   on('action:SETTING_SET', (a) => { keepSettings(a.settings); dress(); });
 
   title?.setReducedMotion(state.settings.reducedMotion);
-  title?.setSave(fresh ? null : summarise(store.state));
+  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : nextThings(store.state).slice(0, BAL.screen.titleSoon).map((x) => x.text));
   if (kept) title?.setKept(() => saveKept(kept), !!loaded);
 
   // ---- the picture ----------------------------------------------------------
@@ -155,7 +156,7 @@ async function main() {
     gauge.render(dt);
   });
 
-  window.DEEPWATER = { store, game, renderer, gauge, autosave, ui, BAL, emit, title, draw, greet, showMe, startDay, closeSheets };
+  window.DEEPWATER = { store, game, renderer, gauge, autosave, ui, BAL, emit, title, draw, greet, showMe, closeSheets };
   status('Ready.');
   boot?.remove();
 
@@ -215,7 +216,7 @@ function mountSounds(store, renderer) {
 
   const CUES = {
     'action:WORK_DONE': 'complete', 'action:LEVEL': 'complete', 'action:JOIN': 'birth', 'action:DIE': 'death',
-    'action:FOUND_OUT': 'research', 'action:TRIP': 'depart', 'action:TRIP_HOME': 'ret', morning: 'day',
+    'action:FOUND_OUT': 'research', 'action:TRIP': 'depart', 'action:TRIP_HOME': 'ret',
   };
   for (const [channel, cue] of Object.entries(CUES)) on(channel, () => audio.play(cue));
   renderer.onRestored = () => audio.play('restore');
@@ -251,6 +252,16 @@ function registerServiceWorker(atDoor) {
       if (reg.waiting) offer(reg.waiting);
       watch(reg.installing);
       reg.addEventListener('updatefound', () => watch(reg.installing));
+      // Browsers look for a new version when they please, and a game left open on
+      // a phone for days is never opened again. So it asks: now, and on coming back.
+      let asked = 0;
+      const ask = () => {
+        if (document.visibilityState !== 'visible' || Date.now() - asked < BAL.screen.updateMs) return;
+        asked = Date.now();
+        reg.update().catch(() => {}); // no signal
+      };
+      if (sw.controller) ask();
+      document.addEventListener('visibilitychange', ask);
     } catch (err) {
       // Not fatal: the game runs fine without offline caching.
       console.warn('[sw] registration failed:', err);

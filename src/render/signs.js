@@ -10,7 +10,7 @@
  *   door    the next sealed level      open it, or how far along the crew is
  *   clear   a level with lodgers       who and how many
  *   wake    people asleep on a level   how many
- *   light   a dark room                its name and a lamp with a price
+ *   light   a dark room                its name and a lamp, dim if there is no power for it or nobody to go in
  *   mend    a wrecked room             the price of mending it
  *
  * Names, badges and empty places are only there to be read: a tap on one is a
@@ -19,7 +19,7 @@
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { getEnemy } from '../data/enemies.js';
-import { light, lightCost, mend, mendCost, open, nextLevel, levelCost } from '../sim/build.js';
+import { light, mend, mendCost, open, nextLevel, levelCost } from '../sim/build.js';
 import { shareOf, placesIn, inUse, isBusy } from '../sim/reckon.js';
 import { canWork, freePeople, nameOf } from '../sim/people.js';
 import { FONTS, SLOT_W, FLOOR_H, WORLD_W } from './canvas.js';
@@ -66,8 +66,8 @@ export function signsInView(state, cam) {
     const top = (n - 1) * FLOOR_H, middle = cam.screenY(top + FLOOR_H / 2 - 1);
     if (!floor.open) {
       const digging = digProgress(state);
-      if (n !== next || (digging == null && !state.lessons.done.crew)) continue; // not before the player has met the first jobs
-      out.push({ kind: 'door', floor: n, x: over(cam, { x0: 0, x1: WORLD_W }, 92), y: middle, ok: door.ok, label: digging == null ? `Open level ${n}` : `Opening level ${n}`, price: digging == null ? levelCost(n) : 0, done: digging });
+      if (n !== next || (digging == null && !state.lessons.done.spots)) continue; // not before the lesson about it
+      out.push({ kind: 'door', floor: n, x: over(cam, { x0: 0, x1: WORLD_W }, 92), y: middle, ok: door.ok, label: digging == null ? `Open level ${n}` : `Opening level ${n}`, price: digging == null ? levelCost(n, state) : 0, done: digging });
       continue;
     }
     if (floor.lodgers) {
@@ -120,7 +120,7 @@ function roomSign(state, cam, room, end, out) {
     // Not over the stair, if there is space on one side of it.
     let from = lo, to = b;
     if ((lo + b) / 2 + 45 > s0 && (lo + b) / 2 - 45 < s1) { if (s0 - lo >= 86 && s0 - lo >= b - s1) to = s0; else if (b - s1 >= 86) from = s1; }
-    out.push({ kind: 'light', ...at, x: (from + to) / 2, y: middle, lo: from, hi: to, ok: canDo(state, room, light), price: lightCost(room), over: lo < past ? '' : name }); // no name where it would run into the level number
+    out.push({ kind: 'light', ...at, x: (from + to) / 2, y: middle, lo: from, hi: to, ok: canDo(state, room, light), over: lo < past ? '' : name }); // no name where it would run into the level number
     return;
   }
   const empty = placesIn(room) - room.staff.length, places = empty > 0 && asked(state).free > 0 && lampsOn(state, room);
@@ -233,9 +233,9 @@ function drawPlaces(ctx, s, cam) {
   ctx.globalAlpha = 1;
 }
 
-/** A round button, and what it costs beside it if there is space: the lamp of a dark room, or the wrench of a small wrecked one. */
+/** A round button: the lamp of a dark room, which is free, or the wrench of a small wrecked one, with what that costs beside it if there is space. */
 function drawRound(ctx, s, size, icon, close) {
-  const figure = figures(Math.round(15 * size)), pw = widthOf(ctx, String(s.price), figure) + 27, priced = 32 * size + pw <= s.hi - s.lo + 4;
+  const figure = figures(Math.round(15 * size)), pw = s.price ? widthOf(ctx, String(s.price), figure) + 27 : 0, priced = pw > 0 && 32 * size + pw <= s.hi - s.lo + 4;
   const r = (close ? 16 : 13) * size, w = r * 2 + (priced ? pw : 0), x = between(s.x - w / 2, w, s.lo, s.hi), y = s.y + (close ? 1 : 0), cx = x + r;
   // The name as well, unless too little of the room is on the glass to hold it.
   if (close && s.over && widthOf(ctx, s.over, display(Math.round(12.5 * size))) + 12 <= s.hi - s.lo) plate(ctx, s.over, x + w / 2, y - r - 21 * size, size, { lo: s.lo, hi: s.hi, middle: true, alpha: s.ok ? 1 : 0.7 });

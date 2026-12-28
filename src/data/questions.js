@@ -37,9 +37,9 @@ const talks = (id) => (s) => s.silos[id].met && !s.silos[id].taken && s.silos[id
 const grown = (s) => everybody(s).filter((p) => !isChild(p) && !p.hurt && !p.out);
 const oldest = (s) => grown(s).filter((p) => p.age > 55).sort((a, b) => b.age - a.age)[0];
 /** Nobody here would be left behind: no partner, no child, no parent. */
-const alone = (s, rng) => rng.pick(grown(s).filter((p) => !Object.values(p.bonds).some((k) => k !== 'friend')));
+const alone = (s, rng) => rng.pick(grown(s).filter((p) => !p.legend && !Object.values(p.bonds).some((k) => k !== 'friend')));
 /** Works somewhere that has no use for what they are good at, so learning something new loses nothing. */
-const wasted = (s, rng) => rng.pick(grown(s).filter((p) => p.room != null && p.talent !== 'medicine' && getRoom(s.silo.rooms[p.room]?.type)?.talent !== p.talent));
+const wasted = (s, rng) => rng.pick(grown(s).filter((p) => !p.legend && p.room != null && p.talent !== 'medicine' && getRoom(s.silo.rooms[p.room]?.type)?.talent !== p.talent));
 
 export const QUESTIONS = [
   // ------------------------------------------------------------- small things ---

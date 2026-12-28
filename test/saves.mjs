@@ -1,7 +1,7 @@
 /**
  * saves.mjs: leaving and coming back, in a real browser: closing the page, a
  * phone that drops the database, a save this version cannot open, and a silo
- * from before the rules were made simpler.
+ * from before each time the rules changed.
  *
  * It asks core/save.js itself, on a page with nothing on it, so it does not
  * depend on the screen.
@@ -19,7 +19,11 @@ import { ok, finish } from './harness.mjs';
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 const PORT = Number(process.env.PORT || await freePort());
 const TYPES = { '.js': 'text/javascript', '.json': 'application/json' };
-const OLD = JSON.parse(gunzipSync(readFileSync(join(ROOT, 'test/saves/save-37-20.json.gz'))));
+const read = (name) => JSON.parse(gunzipSync(readFileSync(join(ROOT, `test/saves/${name}.json.gz`))));
+/** One from before the rules were made simpler, and one from before people had stars: schema 24, the one people have on their phones. */
+const BEFORE = [{ version: 23, old: read('save-37-20'), flag: 'simpler' }, { version: 24, old: read('v24-day-28').state, flag: 'news25' }];
+const OLD = BEFORE[0].old;
+const living = (s) => Object.values(s.citizens || s.people).filter((c) => c.status !== 'dead').length;
 
 const server = createServer((req, res) => {
   const path = req.url.split('?')[0].slice(1);
@@ -38,7 +42,7 @@ const setUp = async () => {
   const T = window.T = { save };
   T.fresh = (seed = 7) => newgame.createNewGame({ seed });
   T.play = (state) => { T.store = store.createStore(state); T.game = new game.Game(T.store); return state; };
-  T.days = (n) => { for (let i = 0; i < n; i++) { T.game.startDay(); T.game.runDays(1); } };
+  T.days = (n) => { for (let i = 0; i < n; i++) { T.game.runDays(1); } };
   T.is = () => { const s = T.store.state; return `day ${s.clock.day}, ${Math.round(s.stores.scrap)} scrap, ${Object.keys(s.people).length} people`; };
   T.load = async () => { const got = await save.loadGame(0); if (got) T.play(got.state); return got; };
   T.db = () => new Promise((yes) => { const r = indexedDB.open('deepwater', 1); r.onsuccess = () => yes(r.result); });
@@ -155,59 +159,81 @@ try {
     await me.close();
   }
 
-  // ---- a silo from before the change --------------------------------------------
-  {
+  // ---- a silo from before a change -----------------------------------------------
+  for (const { version, old: OLD, flag } of BEFORE) {
     const me = await phone();
     let page = await me.open();
-    const alive = Object.values(OLD.citizens).filter((c) => c.status !== 'dead').length;
-    const got = await page.evaluate(async (old) => {
-      const out = {}, text = JSON.stringify(old), record = (over) => ({ key: 'slot:0', slot: 0, savedAt: Date.now() - 5000, schemaVersion: 23, summary: { siloName: 'Silo 12', day: old.clock.day, population: 77 }, state: JSON.parse(text), ...over });
+    const alive = living(OLD), of = `schema ${version}: `;
+    const got = await page.evaluate(async ({ old, version, flag }) => {
+      const out = {}, text = JSON.stringify(old), record = (over) => ({ key: 'slot:0', slot: 0, savedAt: Date.now() - 5000, schemaVersion: version, summary: { siloName: 'Silo 12', day: old.clock.day, [version === 23 ? 'population' : 'people']: 77 }, state: JSON.parse(text), ...over });
       await T.put(record());
       out.list = (await T.save.listSlots())[0].summary.people === 77;
       out.nothingYet = await T.save.beforeTheChange(0);
       const l = await T.load();
-      out.opened = l.converted && !l.usedBackup && l.state.flags.simpler ? T.save.summarise(l.state) : null;
-      out.before = await T.save.beforeTheChange(0);
+      out.opened = l.converted && !l.usedBackup && l.state.flags[flag] ? T.save.summarise(l.state) : null;
+      out.before = (await T.save.beforeTheChange(0))[0];
       for (let i = 0; i < 3; i++) { T.days(1); await T.save.saveGame(T.store.state); }
       const second = await T.load();
       out.then = !second.converted && second.state.clock.day === old.clock.day + 3;
-      const file = JSON.parse(await T.save.exportBefore(0));
-      out.file = file.schemaVersion === 23 && JSON.stringify(file.state) === text;
-      out.twice = (await T.save.exportBefore(0)) !== null;
-      const again = await T.save.openBefore(0), read = T.save.importSave(await T.save.exportBefore(0));
-      out.opens = [again, read].every((s) => s.clock.day === old.clock.day && Object.keys(s.people).length === out.opened.people && s.meta.schemaVersion > 23);
+      const file = JSON.parse(await T.save.exportBefore(0, version));
+      out.file = file.schemaVersion === version && JSON.stringify(file.state) === text;
+      out.twice = (await T.save.exportBefore(0, version)) !== null;
+      const s = T.save.importSave(await T.save.exportBefore(0, version));
+      out.opens = s.clock.day === old.clock.day && Object.keys(s.people).length === out.opened.people && s.meta.schemaVersion > 24;
       // Another old one, saved over without being opened first; and starting again.
       await T.put(record({ state: { ...JSON.parse(text), clock: { ...old.clock, day: 99 } } }));
       await T.save.saveGame(T.store.state);
       await T.save.deleteSlot(0);
-      out.first = await T.save.beforeTheChange(0);
+      out.first = (await T.save.beforeTheChange(0))[0];
       out.gone = (await T.load()) === null && (await T.save.keptSave(0)) === null;
       return out;
-    }, OLD);
-    ok(got.list && got.nothingYet === null, 'the list can read an old one');
-    ok(got.opened?.people === alive && got.opened.day === OLD.clock.day, 'an old silo opens in the new rules, with everybody in it', JSON.stringify(got.opened));
-    ok(got.before?.day === OLD.clock.day && got.before.people === alive, 'and as it was before, it is kept', JSON.stringify(got.before));
-    ok(got.then, 'once saved it is a new one, and is not made again');
-    ok(got.file && got.twice, 'the old one goes out to a file just as it was, as often as you like');
-    ok(got.opens, 'and can be opened again');
-    ok(got.first?.day === OLD.clock.day && got.gone, 'it is written once, and starting again does not take it away', JSON.stringify(got.first));
+    }, { old: OLD, version, flag });
+    ok(got.list && !got.nothingYet.length, of + 'the list can read an old one');
+    ok(got.opened?.people === alive && got.opened.day === OLD.clock.day, of + 'an old silo opens in the new rules, with everybody in it', JSON.stringify(got.opened));
+    ok(got.before?.day === OLD.clock.day && got.before.people === alive && got.before.version === version, of + 'and as it was before, it is kept', JSON.stringify(got.before));
+    ok(got.then, of + 'once saved it is a new one, and is not made again');
+    ok(got.file && got.twice, of + 'the old one goes out to a file just as it was, as often as you like');
+    ok(got.opens, of + 'and can be opened again');
+    ok(got.first?.day === OLD.clock.day && got.gone, of + 'it is written once, and starting again does not take it away', JSON.stringify(got.first));
 
     // The last thing the old game did may have been to leave a copy on the way out.
-    page = await (await phone()).open();
-    const last = await page.evaluate(async (old) => {
-      localStorage.setItem('deepwater:last:0', `${Date.now()}\n${JSON.stringify({ format: 'deepwater-save', schemaVersion: 23, state: old })}`);
-      const l = await T.load(), b = await T.save.beforeTheChange(0);
-      return l.converted && b?.day === old.clock.day;
-    }, OLD);
-    ok(last, 'an old copy left on the way out opens too, and is kept');
-    const over = await page.evaluate(async (old) => {
+    const other = await phone();
+    page = await other.open();
+    const last = await page.evaluate(async ({ old, version }) => {
+      localStorage.setItem('deepwater:last:0', `${Date.now()}\n${JSON.stringify({ format: 'deepwater-save', schemaVersion: version, state: old })}`);
+      const l = await T.load(), [b] = await T.save.beforeTheChange(0);
+      return l.converted && b?.day === old.clock.day && b.version === version;
+    }, { old: OLD, version });
+    ok(last, of + 'an old copy left on the way out opens too, and is kept');
+    const over = await page.evaluate(async ({ old, version }) => {
       await T.records((r) => { r.key = 'other'; });
       const db = await T.db(), t = db.transaction('saves', 'readwrite'); t.objectStore('saves').clear(); await new Promise((yes) => { t.oncomplete = yes; }); db.close(); localStorage.clear();
-      await T.put({ key: 'slot:0', slot: 0, savedAt: 1, schemaVersion: 23, state: old });
+      await T.put({ key: 'slot:0', slot: 0, savedAt: 1, schemaVersion: version, state: old });
       T.play(T.fresh()); await T.save.saveGame(T.store.state);
-      return (await T.save.beforeTheChange(0))?.day === old.clock.day;
-    }, OLD);
-    ok(over, 'and one that a new silo is saved over is kept, opened or not');
+      return (await T.save.beforeTheChange(0))[0]?.day === old.clock.day;
+    }, { old: OLD, version });
+    ok(over, of + 'and one that a new silo is saved over is kept, opened or not');
+    await Promise.all([me.close(), other.close()]);
+  }
+
+  // A phone that has been through both changes has a copy from before each, and neither is written over.
+  {
+    const me = await phone(), page = await me.open();
+    const got = await page.evaluate(async (list) => {
+      const out = {};
+      for (const { version, old } of list) {
+        await T.put({ key: 'slot:0', slot: 0, savedAt: Date.now() + version, schemaVersion: version, summary: {}, state: old });
+        localStorage.clear();
+        const l = await T.load();
+        out[`opened ${version}`] = l.converted && l.state.clock.day;
+        T.days(1); await T.save.saveGame(T.store.state);
+      }
+      out.kept = (await T.save.beforeTheChange(0)).map((b) => `${b.version} day ${b.day} people ${b.people}`);
+      out.files = await Promise.all(list.map(async ({ version, old }) => { const f = JSON.parse(await T.save.exportBefore(0, version)); return f.format === 'deepwater-save' && f.schemaVersion === version && JSON.stringify(f.state) === JSON.stringify(old); }));
+      return out;
+    }, BEFORE);
+    const want = [...BEFORE].reverse().map(({ version, old }) => `${version} day ${old.clock.day} people ${living(old)}`);
+    ok(got.kept.join() === want.join() && got.files.every(Boolean), 'after both changes there is a copy from before each, and each goes out as its own file', JSON.stringify(got));
     await me.close();
   }
 

@@ -54,7 +54,7 @@ export async function show(p, state) {
   await p.page.waitForTimeout(900); // the row of buttons has slid in
 }
 
-/** Silos of several ages, played by test/sensible.mjs: {day: state}, each on its morning. */
+/** Silos of several ages, played by test/sensible.mjs: {day: state}, each as its day begins. */
 export function silos(days, seed = 3) {
   const game = newSilo({ seed }), out = {};
   for (let d = 1; d <= Math.max(...days); d++) {
@@ -67,7 +67,13 @@ export function silos(days, seed = 3) {
 
 /** Tap the picture where a room is, or a level's door. False when it is not on the glass. */
 export async function tapPlace(p, { room, floor }) {
-  await p.page.waitForTimeout(500); // the picture has stopped moving
+  await p.page.waitForTimeout(500);
+  for (let i = 0, was = ''; i < 25; i++) { // until the picture has stopped moving, however busy the machine is
+    const now = await p.do(() => { const b = document.getElementById('silo-canvas').getBoundingClientRect(), h = DEEPWATER.renderer.hitTest(b.left + b.width / 2, b.top + b.height / 2); return h ? `${Math.round(h.worldX)},${Math.round(h.worldY)}` : 'none'; });
+    if (now === was) break;
+    was = now;
+    await p.page.waitForTimeout(80);
+  }
   const at = await p.do(({ room, floor }) => {
     const r = DEEPWATER.renderer, box = document.getElementById('silo-canvas').getBoundingClientRect();
     const is = (x, y) => { const h = r.hitTest(x, y); return h && (room != null ? h.roomId === String(room) && !h.onStair : h.floor === floor); };
@@ -82,13 +88,15 @@ export async function tapPlace(p, { room, floor }) {
   return true;
 }
 
-/** Press the orange card and follow where it points. Returns what it pointed at. */
+/** Press the orange card and follow where it points. Returns what it pointed at: "spots" is pressed there and then, the rest opens a sheet. */
 export async function followCard(p) {
   await p.page.tap('#card');
   await p.page.waitForTimeout(350);
-  const to = await p.do(() => { const t = DEEPWATER.renderer.pointed, b = document.querySelector('.nav-btn.pointed, .caller.calling'); return t ? { ...t } : b ? { button: b.id === 'caller' ? 'ask' : b.dataset.panel } : null; });
+  // Somebody famous at the door is met at once; everything else is pointed at.
+  if (await p.do(() => !!document.querySelector('.sheet.s-meet'))) return { button: 'door' };
+  const to = await p.do(() => { const t = DEEPWATER.renderer.pointed, b = document.querySelector('.nav-btn.pointed, .caller.calling, .spots-btn.pointed'); return t ? { ...t } : b ? { button: { caller: 'ask', spots: 'spots' }[b.id] || b.dataset.panel } : null; });
   if (!to) return null;
-  if (to.button) await p.page.tap(to.button === 'ask' ? '#caller' : `.nav-btn[data-panel=${to.button}]`);
+  if (to.button) await p.page.tap({ ask: '#caller', spots: '#spots' }[to.button] || `.nav-btn[data-panel=${to.button}]`);
   else if (!(await tapPlace(p, to.room != null ? { room: to.room } : { floor: to.door || to.floor }))) return { ...to, missed: true };
   await p.page.waitForTimeout(300);
   return to;

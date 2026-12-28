@@ -12,7 +12,7 @@ import { streamFor } from '../core/rng.js';
 import { QUESTIONS, getQuestion } from '../data/questions.js';
 import { TALENTS } from '../data/rooms.js';
 import { getSilo } from '../data/silos.js';
-import { everybody, isChild, makeGroup, freePeople } from './people.js';
+import { everybody, isChild, makeGroup, freePeople, legendHere } from './people.js';
 import { reckon } from './reckon.js';
 import { like } from './rivals.js';
 
@@ -30,7 +30,7 @@ function whoFor(state, q, rng) {
   }
   const list = {
     anybody: adults, worker: adults.filter((p) => p.room != null), free: freePeople(state), child: well.filter((p) => isChild(p) && p.age > 5),
-    old: adults.filter((p) => p.age > 60), newcomer: adults.filter((p) => p.joined > 1 && state.clock.day - p.joined < 5),
+    old: adults.filter((p) => p.age > 60), newcomer: adults.filter((p) => !p.born && !p.legend && p.joined > 1 && state.clock.day - p.joined < 5),
     talent: adults.filter((p) => p.talent === what), room: adults.filter((p) => state.silo.rooms[p.room]?.type === what),
   }[kind] || [];
   return { a: rng.pick(list)?.id ?? null };
@@ -62,11 +62,11 @@ export function effectActions(state, effect, open, rng) {
   if (effect.stores) out.push({ type: 'STORES', add: effect.stores });
   if (effect.mood) out.push({ type: 'MOOD', n: effect.mood[0], text: effect.mood[1], days: effect.mood[2] });
   if (effect.join) out.push({ type: 'JOIN', people: makeGroup(state, rng, effect.join), how: effect.how || 'You said yes.' });
-  if (effect.leave && state.people[id(effect.leave)]) out.push({ type: 'LEAVE', who: id(effect.leave) });
+  if (effect.leave && state.people[id(effect.leave)] && !state.people[id(effect.leave)].legend) out.push({ type: 'LEAVE', who: id(effect.leave) });
   if (effect.hurt && state.people[id(effect.hurt)]) out.push({ type: 'HURT', who: id(effect.hurt), days: effect.days });
   if (effect.heal && state.people[id(effect.heal)]) out.push({ type: 'PERSON', id: id(effect.heal), patch: { hurt: 0 } });
   if (effect.friend && open.b != null) out.push({ type: 'BOND', a: open.a, b: open.b, kind: typeof effect.friend === 'string' ? effect.friend : 'friend' });
-  if (effect.talent && state.people[open.a]) out.push({ type: 'PERSON', id: open.a, patch: { talent: effect.talent } });
+  if (effect.talent && state.people[open.a]) out.push({ type: 'PERSON', id: open.a, patch: { talent: effect.talent, ...(isChild(state.people[open.a]) ? { taught: true } : {}) } }); // a child who has learned a trade keeps it
   if (effect.liking && state.silos[effect.liking[0]]) out.push(like(state, ...effect.liking));
   if (effect.note && state.people[open.a]) out.push({ type: 'NOTE', who: open.a, text: words(state, effect.note, open) });
   return out;
@@ -83,7 +83,7 @@ export function tells(state, effect, open) {
   if (effect.mood) out.push(`People are ${effect.mood[0] > 0 ? 'happier' : 'less happy'} for ${days(effect.mood[2])}.`);
   if (effect.join) out.push(effect.join === 1 ? 'One more person lives here.' : `${effect.join} more people live here.`);
   if (effect.leave) out.push(`${name(effect.leave)} leaves.`);
-  if (effect.hurt) out.push(`${name(effect.hurt)} is hurt for ${days(effect.days || BAL.people.hurtDays)}.`);
+  if (effect.hurt) out.push(`${name(effect.hurt)} is hurt for ${days(legendHere(state, 'surgeon') ? 1 : effect.days || BAL.people.hurtDays)}.`);
   if (effect.heal) out.push(`${name(effect.heal)} is well again.`);
   if (effect.friend === true || effect.friend === 'friend') out.push(`${name('a')} and ${name('b')} are friends.`);
   if (effect.talent) out.push(`${name('a')} is ${TALENTS[effect.talent].good.toLowerCase()} now.`);
@@ -113,20 +113,20 @@ export function answer(state, n) {
 export function part(state) {
   const { day, shift } = state.clock, { open, last, asked } = state.questions;
   if ((shift !== 1 && shift !== 2) || open || day < Q.from || (last && day - last < Q.every)) return null;
-  if (state.raids.coming || state.fight || state.lessons.last === day) return null;
+  if (state.raids.coming || state.fight || state.door || state.lessons.last === day) return null;
   const rng = streamFor(state.meta.seed, 'question', day);
   const list = QUESTIONS.filter((q) => day >= (q.from || Q.from) && (!asked[q.id] || day - asked[q.id] >= Q.again) && (!q.when || q.when(state)));
   for (const q of rng.shuffle(list).sort((a, b) => (asked[a.id] ? 1 : 0) - (asked[b.id] ? 1 : 0))) {
     const who = whoFor(state, q, rng);
     if (q.who && (who.a == null || (q.who.startsWith?.('pair') && who.b == null))) continue;
-    return [{ type: 'ASK', question: { id: q.id, day, ...who } }];
+    return { actions: [{ type: 'ASK', question: { id: q.id, day, ...who } }] };
   }
   return null;
 }
 
 /** What came of old answers; and somebody who has waited too long goes away. */
-export function morning(state) {
-  const actions = [], people = [], day = state.clock.day, { open, later } = state.questions;
+export function day(state) {
+  const actions = [], news = [], { day } = state.clock, { open, later } = state.questions;
   if (open && (day - open.day >= Q.waits || (open.a != null && !state.people[open.a]))) actions.push({ type: 'ASK', question: null });
   const due = later.find((x) => day >= x.day);
   if (due) {
@@ -135,8 +135,8 @@ export function morning(state) {
     if (l && (due.a == null || state.people[due.a])) {
       const rng = streamFor(state.meta.seed, 'later', due.id, day);
       actions.push(...effectActions(state, l.effect, due, rng));
-      people.push({ id: due.a, tone: l.tone || 'good', text: [words(state, l.say, due), tells(state, l.effect, due)].filter(Boolean).join(' ') });
+      news.push({ kind: 'later', tone: l.tone || 'good', who: due.a != null ? [due.a] : [], text: [words(state, l.say, due), tells(state, l.effect, due)].filter(Boolean).join(' ') });
     }
   }
-  return { actions, people };
+  return { actions, news };
 }

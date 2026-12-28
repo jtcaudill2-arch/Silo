@@ -7,7 +7,7 @@
 import { BAL } from '../config/balance.js';
 import { getRoom, STORED } from '../data/rooms.js';
 import { RESEARCH } from '../data/research.js';
-import { canWork, everybody } from './people.js';
+import { canWork, everybody, legendHere } from './people.js';
 
 const W = BAL.work;
 const memo = new WeakMap();
@@ -20,19 +20,6 @@ export const isBusy = (state, room) => (room.busyUntil || 0) > state.clock.cycle
 export const inUse = (state, room) => !!room.lit && !room.wrecked && !isBusy(state, room);
 export const crewOf = (state, room) => room.staff.map((id) => state.people[id]).filter((p) => p && canWork(p));
 
-/** The rooms on either side. */
-export function beside(state, room) {
-  const slots = state.silo.floors[room.floor - 1]?.slots || [];
-  return [slots[room.slot - 1], slots[room.slot + room.width]]
-    .filter((id) => id != null).map((id) => state.silo.rooms[id]).filter(Boolean);
-}
-/** The room next door that is helping this one, or null. One friend is enough. */
-export function helper(state, room) {
-  const friend = getRoom(room.type).friend;
-  if (!friend) return null;
-  return beside(state, room).find((r) => r.type === friend && inUse(state, r) && (!getRoom(friend).crew || crewOf(state, r).length)) || null;
-}
-
 /** What research has added to each person's day in rooms of this kind. */
 export function extraFrom(state, type) {
   let n = 0;
@@ -40,22 +27,30 @@ export function extraFrom(state, type) {
   return n;
 }
 
+/** Their stars in the trade of this kind of room, or 0 if it is not what they are good at. */
+export const starsAt = (person, type) => (person && person.talent === getRoom(type).talent ? person.stars : 0);
 /** What one person does in a day in this room. */
-export function shareOf(state, room, person) {
-  const def = getRoom(room.type), each = def.rate + extraFrom(state, room.type);
-  return each + (person && person.talent === def.talent ? def.rate * W.talent : 0);
-}
+export const shareOf = (state, room, person) => getRoom(room.type).rate * (1 + starsAt(person, room.type)) + extraFrom(state, room.type);
+
+/** What one of the few adds to every room of a kind that has people in it: the Tinker and the Stoker. */
+const LEGEND_ROOMS = { recycling: ['tinker', BAL.legends.yard], generator_hall: ['stoker', BAL.legends.stoke] };
+const legendAdds = (state, type) => { const l = LEGEND_ROOMS[type]; return l && legendHere(state, l[0]) ? l[1] : 0; };
 
 /** What the room does in a day with the people in it, before any shortage of power, and why. */
 export function working(state, room, crew = crewOf(state, room)) {
-  const def = getRoom(room.type), each = def.rate + extraFrom(state, room.type);
-  if (def.flat) { const more = def.rate * room.width * W.flatRank[room.rank || 1]; return { people: def.rate * room.width, friend: 0, rank: more, all: def.rate * room.width + more }; }
-  const people = crew.slice(0, placesIn(room)).reduce((sum, p) => sum + shareOf(state, room, p), 0);
-  const friend = people && helper(state, room) ? each : 0;
-  const rank = people ? each * room.width * ((room.rank || 1) - 1) : 0;
-  return { people, friend, rank, all: people + friend + rank };
+  const def = getRoom(room.type), rank = room.rank || 1;
+  if (def.flat) {
+    const plain = (def.rate + extraFrom(state, room.type)) * room.width, better = def.rate * room.width * W.flatRank[rank];
+    return { people: plain, legend: 0, rank: better, all: plain + better };
+  }
+  const here = crew.slice(0, placesIn(room)), people = here.reduce((sum, p) => sum + shareOf(state, room, p), 0);
+  const legend = here.length ? legendAdds(state, room.type) : 0;
+  const better = def.rate * here.length * (rank - 1); // one share more for everybody in it
+  return { people, legend, rank: better, all: people + legend + better };
 }
 export const output = (state, room, crew) => working(state, room, crew).all;
+/** Beds, stores and the door need no power. */
+export const powerFor = (room) => (getRoom(room.type).crew && room.type !== 'generator_hall' ? room.width : 0);
 
 /** Every number in the silo. Worked out once for each change. */
 export function reckon(state) {
@@ -65,19 +60,19 @@ export function reckon(state) {
   const rooms = Object.values(state.silo.rooms).filter((r) => inUse(state, r));
   const plants = rooms.filter((r) => r.type === 'generator_hall');
   // A room the crew is still working on will want its power when it is ready, so it is not lent out.
-  const users = Object.values(state.silo.rooms).filter((r) => r.lit && !r.wrecked && r.type !== 'generator_hall');
+  const users = Object.values(state.silo.rooms).filter((r) => r.lit && !r.wrecked && powerFor(r));
   const made = plants.reduce((n, r) => n + output(state, r), 0);
-  const wanted = users.reduce((n, r) => n + r.width, 0);
+  const wanted = users.reduce((n, r) => n + powerFor(r), 0);
 
-  // Not enough to go round: the deepest rooms go dark first, the door last.
+  // Not enough to go round: the deepest rooms go dark first.
   const dark = new Set();
   let used = wanted;
   if (made < wanted) {
-    const order = [...users].sort((a, b) => inUse(state, a) - inUse(state, b) || (a.type === 'airlock') - (b.type === 'airlock') || b.floor - a.floor || b.slot - a.slot);
+    const order = [...users].sort((a, b) => inUse(state, a) - inUse(state, b) || b.floor - a.floor || b.slot - a.slot);
     for (const r of order) {
       if (used <= made) break;
       dark.add(r.id);
-      used -= r.width;
+      used -= powerFor(r);
     }
   }
   const people = everybody(state);
@@ -89,7 +84,6 @@ export function reckon(state) {
   for (const r of rooms) {
     const def = getRoom(r.type);
     let n = dark.has(r.id) ? 0 : output(state, r);
-    if (hungry && def.makes && def.makes !== 'power') n *= W.hungry;
     makes.set(r.id, n);
     if (def.makes) {
       day[def.makes].made += n;
@@ -109,11 +103,11 @@ export function reckon(state) {
     makes,
     people: people.length,
     beds: sum.beds,
-    freeBeds: sum.beds - people.length,
+    freeBeds: sum.beds - people.length - state.families.length - (state.door ? 1 : 0), // one is kept for a baby on the way, and for whoever is at the door
     cap: sum.room,
-    meals: sum.meals,
+    meals: sum.meals + (legendHere(state, 'cook') ? BAL.legends.meals : 0),
     arms: Math.floor(sum.arms),
-    study: sum.study,
+    study: sum.study + (legendHere(state, 'reader') ? BAL.legends.study : 0),
     silos: Math.floor(sum.silos),
     search: sum.search,
     hungry,

@@ -8,12 +8,12 @@
 import { ui } from './ctx.js';
 import { el, openSheet, head, act, label, note, emblem } from './kit.js';
 import { toast } from './dom.js';
-import { openDiary } from './morning.js';
+import { openToday } from './today.js';
 import { people } from './words.js';
 import * as audio from '../audio/audio.js';
 import { saveGame, deleteSlot, exportSave, exportKept, importSave, beforeTheChange, exportBefore } from '../core/save.js';
 
-let before = null; // the silo as it was under the old rules, if there is one: {day, people}
+let before = []; // the silo as it was before each time the rules changed: {version, day, people}
 let said = {}; // what a row has to say for itself once it has been pressed
 
 const set = (settings) => ui.store.dispatch({ type: 'SETTING_SET', settings });
@@ -22,7 +22,7 @@ const begun = () => ui.state.meta.playedMs > 0 || ui.state.clock.day > 1;
 
 export function openSettings() {
   said = {};
-  const sheet = openSheet('settings', build, { label: 'Settings', onClose: () => { before = null; } });
+  const sheet = openSheet('settings', build, { label: 'Settings', onClose: () => { before = []; } });
   beforeTheChange().then((b) => { before = b; sheet.refresh(); }).catch(() => {}); // no storage, so nothing kept in it
   return sheet;
 }
@@ -53,12 +53,12 @@ function build(sheet) {
     note('It only runs while you play. It saves by itself, on this phone and nowhere else.'),
     el('div.set-list',
       begun() ? [
-        row('What happened', `Day ${clock.day}`, () => openDiary()),
+        row('What happened', `Day ${clock.day}`, () => openToday()),
         row('Save now', said.save, async () => tell('save', await save())),
         row('Export to a file', said.file, () => { give(exportSave(ui.state), ui.state.clock.day); tell('file', 'Done'); }),
       ] : null,
       row('Import from a file', '', take),
-      before ? row('Export the old silo to a file', said.before || `Day ${before.day}`, async () => { const { day } = before, text = await exportBefore(); if (text) { give(text, `${day}-before`); tell('before', 'Done'); } }) : null),
+      before.map(({ version, day }) => row('Export the silo from before a change', said[version] || `Day ${day}`, async () => { const text = await exportBefore(0, version); if (text) { give(text, `${day}-before`); tell(version, 'Done'); } }))),
     begun() ? act('Start again', { kind: 'plain', onclick: startAgain }) : null,
   ];
 }

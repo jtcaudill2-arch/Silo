@@ -214,8 +214,8 @@ export class BattleScene {
     this.marks = [];
     this.at.clear();
     for (const b of script.beats) {
-      if (b.kind === 'down') { this.out.set(`u${b.id}`, { t: b.t, kind: 'down', dead: b.dead }); this.marks.push({ t: b.t + 0.1, key: `u${b.id}`, text: 'Down!', tone: '#ff8a62', big: true }); }
-      if (b.kind === 'foe') { this.out.set(`f${b.i}`, { t: b.t, kind: b.fled ? 'fled' : 'down' }); if (b.fled) this.marks.push({ t: b.t, key: `f${b.i}`, text: 'Running!', tone: '#ffe2a0' }); }
+      if (b.kind === 'down') { this.out.set(`u${b.id}`, { t: b.t, kind: 'down', dead: b.dead }); this.marks.push({ t: b.t + 0.1, key: `u${b.id}`, text: 'Down', tone: '#ff8a62', big: true }); }
+      if (b.kind === 'foe') { this.out.set(`f${b.i}`, { t: b.t, kind: b.fled ? 'fled' : 'down' }); if (b.fled) this.marks.push({ t: b.t, key: `f${b.i}`, text: 'Running', tone: '#ffe2a0' }); }
       if (b.kind === 'shot') this.shots.push(b);
     }
     const last = [...this.out].filter(([k]) => k[0] === 'f').map(([, g]) => g.t);
@@ -486,6 +486,11 @@ export class BattleScene {
       const x = this.fallen(u, base, (t - gone.t) / FALL, -1, 1, t - gone.t);
       if (!gone.dead) this.stars({ ...u, x }, t - gone.t, now);
       return;
+    }
+    if (me.look.legend) { // the light that is always round them
+      const c = this.ctx; c.globalCompositeOperation = 'lighter';
+      stampAt(c, glow('#ffb640'), u.x, u.y - u.size * 0.5, u.size * 0.8, 0.85); stampAt(c, glow('#ffb640'), u.x, u.y, u.size * 0.62, 1, u.size * 0.17);
+      c.globalCompositeOperation = 'source-over';
     }
     let act = 'ready', kick = 0, flip = false;
     if (this.script) {

@@ -101,6 +101,8 @@
   margin-top: 6px;
   text-shadow: 0 1px 2px rgba(var(--t-shade), 0.95), 0 0 12px rgba(var(--t-shade), 0.8);
 }
+.title-soon { display: grid; justify-items: center; gap: 1px; margin-top: 8px; padding: 7px 16px 9px; border-radius: 14px; background: rgba(33, 20, 28, .62); font: 700 15px/20px var(--font-text); color: var(--bone); }
+:is(.title-soon[hidden], .is-full .title-soon) { display: none; } .title-soon b { font: 400 13px/16px var(--font-display); color: #ffcf7e; }
 
 /* The depth, on a small enamel tag, counting as the view goes down. */
 .title-level {
@@ -314,7 +316,7 @@
 @media (max-height: 640px) {
   .title.is-full .title-plate { padding-top: calc(env(safe-area-inset-top) + 12px); }
   .title.is-full .title-word { width: 25vh; margin-bottom: 0; }
-  .title.is-full .title-sub, .title.is-full .title-level { display: none; }
+  .title.is-full :is(.title-sub, .title-soon, .title-level) { display: none; }
   .title.is-full .title-menu { gap: 6px; }
   .title.is-full .title-btn { min-height: 44px; }
   .title.is-full .title-confirm, .title.is-full .title-kept { padding: 7px 14px 8px; }

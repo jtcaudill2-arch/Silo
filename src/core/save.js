@@ -93,7 +93,7 @@ function wrap(request) {
 const primaryKey = (slot) => `slot:${slot}`;
 const backupKey = (slot) => `slot:${slot}:backup`;
 const keptKey = (slot, savedAt = '') => `slot:${slot}:kept:${savedAt}`;
-const beforeKey = (slot) => `slot:${slot}:before`; // as it was before the rules were made simpler
+const beforeKey = (slot, version) => `slot:${slot}:before${version > REBUILT_FROM ? `:${version}` : ''}`; // as it was before the rules changed
 const lastKey = (slot) => `deepwater:last:${slot}`; // in localStorage
 const SETTINGS_KEY = 'deepwater:settings'; // likewise
 
@@ -254,32 +254,31 @@ export async function exportKept(record) {
 
 // ----------------------------------------------------- before the change ---
 
-const isBefore = (record) => (record.schemaVersion ?? 0) <= REBUILT_FROM;
+const isBefore = (record) => (record.schemaVersion ?? 0) < latestVersion();
 
-/** The old silo exactly as it was stored. Written once, before the new one is saved over it. */
+/** The old silo exactly as it was stored. Written once for each change of the rules, before the new one is saved over it. */
 async function keepBefore(store, record, slot) {
-  if (!(await wrap(store.get(beforeKey(slot))))) await wrap(store.put({ ...record, key: beforeKey(slot), slot }));
+  const key = beforeKey(slot, record.schemaVersion ?? 0);
+  if (!(await wrap(store.get(key)))) await wrap(store.put({ ...record, key, slot }));
 }
 
-/** The silo as it was before the rules were made simpler, or null: {savedAt, day, people}. */
+/** The silo as it was before each time the rules changed, the latest first: [{version, savedAt, day, people}]. */
 export async function beforeTheChange(slot = 0) {
-  const record = await readBefore(slot);
-  if (!record) return null;
-  const { clock, citizens } = record.state;
-  return { savedAt: record.savedAt, day: clock?.day ?? 0, people: Object.values(citizens || {}).filter((c) => c.status !== 'dead').length };
+  const out = [];
+  for (let v = latestVersion() - 1; v >= REBUILT_FROM; v--) {
+    const record = await readBefore(slot, v);
+    if (!record) continue;
+    const { clock, people, citizens } = record.state; // they were citizens up to schema 23
+    out.push({ version: v, savedAt: record.savedAt, day: clock?.day ?? 0, people: Object.values(people || citizens || {}).filter((c) => c.status !== 'dead').length });
+  }
+  return out;
 }
-const readBefore = (slot) => withDB((db) => wrap(tx(db, STORE, 'readonly').get(beforeKey(slot))));
+const readBefore = (slot, version) => withDB((db) => wrap(tx(db, STORE, 'readonly').get(beforeKey(slot, version))));
 
-/** That silo as a file, exactly as it was stored, or null. It can be exported as often as you like. */
-export async function exportBefore(slot = 0) {
-  const record = await readBefore(slot);
+/** One of those as a file, exactly as it was stored, or null. It can be exported as often as you like. */
+export async function exportBefore(slot = 0, version = REBUILT_FROM) {
+  const record = await readBefore(slot, version);
   return record ? encode(record) : null;
-}
-
-/** That silo made again by the new rules, or null. Nothing is saved until the screen saves it. */
-export async function openBefore(slot = 0) {
-  const record = await readBefore(slot);
-  return record ? openRecord(record) : null;
 }
 
 export async function listSlots() {
@@ -430,8 +429,8 @@ export function importSave(text) {
 
 // ---------------------------------------------------------------- autosave --
 
-/** Something paid for, answered, sent or moved, and every morning. The daily pay moves the stores too, but does not announce it. */
-const WORTH_SAVING = ['STORES', 'ROOM', 'REFIT', 'REFIT_UNDO', 'DIG', 'WAKE', 'PLACE', 'UNPLACE', 'STUDY', 'TRIP', 'ASK', 'MORNING', 'START_DAY'];
+/** Something paid for, answered, sent or moved, and somebody new. The daily pay moves the stores too, but does not announce it. */
+const WORTH_SAVING = ['STORES', 'ROOM', 'REFIT', 'REFIT_UNDO', 'DIG', 'WAKE', 'PLACE', 'UNPLACE', 'STUDY', 'TRIP', 'ASK', 'JOIN', 'DOOR', 'FAMILY', 'LESSON', 'LESSON_DONE'];
 
 export class Autosave {
   constructor(store, { intervalMs = BAL.meta.autosaveEveryTicks * BAL.time.TICK_MS } = {}) {
