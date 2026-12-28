@@ -14,7 +14,7 @@ import { createNewGame, rehydrate } from '../src/core/newgame.js';
 import { MIGRATIONS } from '../src/core/migrations.js';
 import { Autosave, exportSave, importSave } from '../src/core/save.js';
 import { Game } from '../src/core/game.js';
-import { BAL } from '../src/config/balance.js';
+import { BAL, TIME } from '../src/config/balance.js';
 import { CRISIS_LIST, FLAVOUR } from '../src/data/events.js';
 import { manifestFor } from '../src/data/sections.js';
 import { autoAssign } from '../src/sim/jobs.js';
@@ -522,6 +522,21 @@ group('a save as a file', () => {
   g.game.runDays(2);
   const text = exportSave(g.s);
   const back = importSave(text);
+
+  // A save counts time in shifts and in seconds, and the seconds in a shift have
+  // changed. One written when there were half as many carries on from its own day.
+  {
+    const was = crewed();
+    was.game.runCycles(41);
+    const then = JSON.parse(exportSave(was.s));
+    then.state.clock.tick = 41 * TIME.ticksPerCycle / 2 + 7;
+    then.state.clock.tickOfCycle = 7;
+    const store = new Store(importSave(JSON.stringify(then)));
+    store.silent = true;
+    new Game(store).runCycles(1);
+    check('a save from when a shift was shorter goes on from the same day', store.state.clock.cycle === 42 && store.state.clock.day === 5,
+      `shift ${store.state.clock.cycle}, day ${store.state.clock.day}`);
+  }
   check('a silo comes back with the stores it was earning', JSON.stringify(back.flows) === JSON.stringify(g.s.flows) && !!back.flows.scrap);
   const old = JSON.parse(text);
   old.state.flows = {};

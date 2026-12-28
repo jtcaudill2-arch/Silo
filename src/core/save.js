@@ -16,7 +16,7 @@
  * open is set aside under a key nothing writes to again.
  */
 
-import { BAL } from '../config/balance.js';
+import { BAL, TIME } from '../config/balance.js';
 import { on } from './events.js';
 import { MIGRATIONS, latestVersion } from './migrations.js';
 import { rehydrate } from './newgame.js';
@@ -217,6 +217,12 @@ export async function loadGame(slot = 0) {
 /** A stored record as a silo that can be played. Throws if this version cannot. */
 function openRecord(record) {
   const state = rehydrate(migrate(record.state, record.schemaVersion ?? 0));
+  // Ticks are seconds and everything else is in shifts. The shift is the one to
+  // believe: how many seconds are in it has changed four times, and a silo read
+  // on the wrong count opens weeks away from where it was left.
+  const { clock } = state;
+  clock.tickOfCycle = Math.min(clock.tickOfCycle || 0, TIME.ticksPerCycle - 1);
+  clock.tick = clock.cycle * TIME.ticksPerCycle + clock.tickOfCycle;
   // Older saves left the last shift's flows out, and an empty one reads as no income.
   if (!state.flows?.scrap) state.flows = simulateCycle(state).find((a) => a.type === 'FLOWS_SET').flows;
   summarise(state); // the title reads these before anything else does

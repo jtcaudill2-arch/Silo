@@ -9,7 +9,7 @@
    it will be overwritten.
    ========================================================================= */
 
-const VERSION = 'deepwater-45f484458ee8';
+const VERSION = 'deepwater-409a5c8dc939';
 const CACHE = `whole-${VERSION}`;
 
 /* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */
@@ -91,7 +91,7 @@ const PRECACHE = {
   './src/core/newgame.js': 'sha256-Dqas708CFKElr7CoylqAyc39NKNTzQ2o6+QWZ45bhpM=',
   './src/core/reducers.js': 'sha256-XwNAHtXVW0+EQibib8rZy5bXUkcWmD36cC0klvqpja8=',
   './src/core/rng.js': 'sha256-qwojqPrNISFCl6TXMnrHyyVC14MUSGNMZ8MP9bcpjpA=',
-  './src/core/save.js': 'sha256-ck7Q016YEYfgbagf1XstHqIEgSrKcN+PMDTAMTiCApI=',
+  './src/core/save.js': 'sha256-8c/IGLZE2aGLLO3bHkanJRZdhMvoghFceqmEEuqOFDA=',
   './src/core/store.js': 'sha256-X7QHkSKKHryQ5jlEvpeq6qo2YA2VcTpqjFgHOKVnU1w=',
   './src/data/arrivals.js': 'sha256-75n24aBRtY72tqv7smRnOJg0DJvJACs5qqf66oYR76k=',
   './src/data/briefing.js': 'sha256-S/1kcqZ6/JSQTLH6SkFUrJpgGwqELoOsvB8d0uDwe6A=',
