@@ -21,6 +21,11 @@ let sfxGain = null;
 let started = false;
 let muted = true;
 let volume = 0.6;
+let away = false; // the app is put away, and stays quiet
+let asked = 0; // when a tap last asked for sound, in performance time
+let refused = 0; // how many taps in a row it has ignored
+let seen = { at: 0, time: -1 }; // the context's own clock, last time anybody looked
+let played = 0;
 
 const nodes = {};
 
@@ -30,29 +35,39 @@ export function isReady() {
   return started && !!ctx;
 }
 
-/** Must be called from a user gesture. Safe to call repeatedly. */
-export async function start() {
-  if (started) return true;
+/** Is it really making sound? A phone call or another app can stop it at any time. */
+export const isRunning = () => ctx?.state === 'running';
+
+/** Says it is running and its clock stands still: an iPhone does this after a call. */
+function stuck(now) {
+  if (now - seen.at < 1000) return false;
+  const still = ctx.currentTime === seen.time;
+  seen = { at: now, time: ctx.currentTime };
+  if (still) refused = 3; // straight to a new one
+  return still;
+}
+
+/** How many cues have been asked for: a tap that already made a sound needs no click. */
+export const cues = () => played;
+
+/**
+ * Start the sound, or bring it back. Call it from inside a tap, before anything
+ * is awaited: Safari only listens there, only to a finger that has been lifted,
+ * and leaves a refused `resume()` hanging for ever, so nothing here waits on one.
+ */
+export function wake() {
   const AC = window.AudioContext || window.webkitAudioContext;
-  if (!AC) return false;
+  if (!AC || away) return false;
   try {
-    ctx = new AC();
-    if (ctx.state === 'suspended') await ctx.resume();
-
-    master = ctx.createGain();
-    master.gain.value = muted ? 0 : volume;
-    master.connect(ctx.destination);
-
-    ambientGain = ctx.createGain();
-    ambientGain.gain.value = 0.35;
-    ambientGain.connect(master);
-
-    sfxGain = ctx.createGain();
-    sfxGain.gain.value = 0.9;
-    sfxGain.connect(master);
-
-    buildAmbient();
-    started = true;
+    const now = performance.now();
+    if (isRunning() && !stuck(now)) { refused = 0; return true; }
+    if (now - asked > 600) {
+      asked = now;
+      // One that ignores three taps is never coming back. Start again.
+      if (ctx && ++refused > 3) discard();
+    }
+    if (!ctx) build(new AC());
+    ctx.resume().catch(() => {});
     return true;
   } catch (err) {
     console.warn('[audio] could not start:', err);
@@ -60,8 +75,43 @@ export async function start() {
   }
 }
 
+/** The same, for a caller about to play something. Never waits long. */
+export async function start() {
+  wake();
+  for (let i = 0; i < 10 && started && !isRunning(); i++) await new Promise((ok) => setTimeout(ok, 25));
+  return isRunning();
+}
+
+function discard() {
+  ctx.close().catch(() => {});
+  ctx = master = ambientGain = sfxGain = null;
+  started = false;
+  refused = 0;
+  noiseCache.clear();
+  seen = { at: 0, time: -1 };
+}
+
+function build(fresh) {
+  ctx = fresh;
+  master = ctx.createGain();
+  master.gain.value = muted ? 0 : volume;
+  master.connect(ctx.destination);
+
+  ambientGain = ctx.createGain();
+  ambientGain.gain.value = 0.35;
+  ambientGain.connect(master);
+
+  sfxGain = ctx.createGain();
+  sfxGain.gain.value = 0.9;
+  sfxGain.connect(master);
+
+  buildAmbient();
+  started = true;
+}
+
 /** Silence the whole graph while the app is hidden, and bring it back. */
 export function suspend(on) {
+  away = on;
   if (!ctx) return;
   if (on) ctx.suspend().catch(() => {});
   else ctx.resume().catch(() => {});
@@ -253,6 +303,8 @@ function thud(freq = 70, duration = 0.35, gain = 0.22) {
   osc.start(t);
   osc.stop(t + duration + 0.02);
 
+  // A phone speaker plays almost none of that. This part it can.
+  tone(Math.max(300, freq * 5), duration * 0.45, gain * 0.4, 'triangle', Math.max(210, freq * 3));
   // A little grit on top, so it reads as metal rather than as a kick drum.
   click(300, 0.06, gain * 0.5);
 }
@@ -262,7 +314,7 @@ function thud(freq = 70, duration = 0.35, gain = 0.22) {
  * mean rather than what they sound like.
  */
 export const SFX = {
-  tap: () => click(1800, 0.02, 0.08),
+  tap: () => tone(720, 0.045, 0.05, 'triangle', 520),
   confirm: () => tone(660, 0.09, 0.07, 'square', 990),
   cancel: () => tone(420, 0.1, 0.06, 'square', 280),
   panel: () => click(900, 0.05, 0.07),
@@ -396,7 +448,10 @@ function hiss(duration = 1, gain = 0.09) {
 
 /** Play a named cue. Unknown names are ignored, never thrown. */
 export function play(name) {
+  played++;
   if (!started || muted) return;
+  // Asleep: a sound asked for now would come out late, with all the others.
+  if (!isRunning() && performance.now() - asked > 400) return;
   const fn = SFX[name];
   if (fn) {
     try {
@@ -427,4 +482,4 @@ function noiseBuffer(seconds) {
   return buf;
 }
 
-export default { start, play, setMuted, setVolume, updateAmbient, isReady, isMuted, SFX };
+export default { start, wake, isRunning, cues, play, setMuted, setVolume, updateAmbient, isReady, isMuted, SFX };

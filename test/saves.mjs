@@ -37,8 +37,9 @@ await new Promise((r) => server.listen(PORT, r));
 const browser = await chromium.launch({ executablePath: browserPath(), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
 
 /** Somebody with a phone of their own, so nothing carries over between parts. */
-async function player() {
+async function player({ init } = {}) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block', acceptDownloads: true });
+  if (init) await context.addInitScript(init);
   const open = async () => {
     const page = await context.newPage();
     page.setDefaultTimeout(10000);
@@ -257,6 +258,87 @@ try {
     }));
     ok(seen.log, 'an open panel still catches up while paused');
     ok(seen.scrap.includes(String(seen.has)), 'and a counter still rolls to its number', `${seen.scrap} for ${seen.has}`);
+    await me.close();
+  }
+
+  // ---- what an iPhone does -------------------------------------------------
+  {
+    const me = await player({ init: () => {
+      // Sound: a context runs only if it was asked to under a finger that has
+      // been lifted. A refused resume() is never answered.
+      const Real = window.AudioContext;
+      let lifted = false;
+      for (const t of ['touchend', 'click', 'keydown']) window.addEventListener(t, () => { lifted = true; setTimeout(() => (lifted = false), 0); }, true);
+      window.contexts = [];
+      window.AudioContext = class extends Real {
+        constructor() { super(); this.going = false; window.contexts.push(this); }
+        get state() { return this.going ? super.state : 'suspended'; }
+        resume() {
+          if (!lifted && !this.going) return new Promise(() => {});
+          this.going = true;
+          return super.resume();
+        }
+      };
+      // Saving: the connection an app holds when it is put away is dead when it
+      // comes back. A new one works.
+      const dead = new WeakSet();
+      const live = [];
+      const open = IDBFactory.prototype.open;
+      const begin = IDBDatabase.prototype.transaction;
+      IDBFactory.prototype.open = function (...a) {
+        const r = open.apply(this, a);
+        r.addEventListener('success', () => live.push(r.result));
+        return r;
+      };
+      IDBDatabase.prototype.transaction = function (...a) {
+        if (window.noDatabase || dead.has(this)) throw new DOMException('Connection to Indexed Database server lost.', 'UnknownError');
+        return begin.apply(this, a);
+      };
+      window.dropConnections = () => live.forEach((db) => dead.add(db));
+    } });
+    const page = await me.open();
+    const sound = () => page.evaluate(async () => (await import('/src/audio/audio.js')).isRunning());
+    ok(!(await sound()), 'there is no sound before the first touch');
+    await page.tap('#title-primary');
+    await sleep(400);
+    ok(await sound(), 'the first tap starts the sound');
+    await page.waitForSelector('#title', { state: 'detached' });
+    if (await page.locator('.cold-open').count()) await takeTheDesk(page, (sel) => page.tap(sel));
+
+    const heard = await page.evaluate(async () => {
+      const audio = await import('/src/audio/audio.js');
+      const before = audio.cues();
+      document.querySelector('#btn-settings').click();
+      await new Promise((r) => setTimeout(r, 120));
+      return audio.cues() - before;
+    });
+    ok(heard === 1, 'a button makes one sound', heard);
+
+    // A call comes in: the sound stops, and the next tap brings it back.
+    await page.evaluate(() => { for (const c of contexts) c.going = false; });
+    ok(!(await sound()), 'a phone call stops it');
+    await page.touchscreen.tap(195, 420);
+    await sleep(400);
+    ok(await sound(), 'and the next tap brings it back');
+
+    const saved = () => page.evaluate(async () => {
+      const summary = await DEEPWATER.autosave.saveNow('test');
+      const db = await new Promise((yes) => { const r = indexedDB.open('deepwater', 1); r.onsuccess = () => yes(r.result); });
+      const row = window.noDatabase ? null : await new Promise((yes) => { const r = db.transaction('saves').objectStore('saves').get('slot:0'); r.onsuccess = () => yes(r.result); });
+      return { said: !!summary, now: row?.savedAt === DEEPWATER.store.state.meta.lastSaveTs, note: [...document.querySelectorAll('.toast')].map((n) => n.textContent).join(' ') };
+    });
+    ok((await saved()).now, 'the silo is saved');
+    await page.evaluate(() => dropConnections());
+    const back = await saved();
+    ok(back.said && back.now, 'and still is after the app has been away', JSON.stringify(back));
+
+    // No database at all: the other copy is kept, and is the one that opens.
+    await page.evaluate(() => { window.noDatabase = true; });
+    const without = await saved();
+    const copy = await page.evaluate(() => Number((localStorage.getItem('deepwater:last:0') || '').split('\n')[0]) === DEEPWATER.store.state.meta.lastSaveTs);
+    ok(copy && !/not saving/.test(without.note), 'with no database the other copy is kept, and nobody is bothered', JSON.stringify(without));
+    await page.evaluate(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+    ok(/not saving your silo/.test((await saved()).note), 'and if that fails too, it says so');
     await me.close();
   }
 } finally {

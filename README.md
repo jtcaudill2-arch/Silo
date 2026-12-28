@@ -94,8 +94,8 @@ mayor's note. The short version:
 5. **Go outside.** Research needs parts that are only on the surface, and better
    suits reach further.
 
-Time runs at one shift per fifteen real seconds — eight shifts to the day, so a
-game day is two minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
+Time runs at one shift per thirty real seconds — eight shifts to the day, so a
+game day is four minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
 `src/config/balance.js`, and the two places the game states it out loud derive
 it from there rather than repeating it. `1×/2×/4×` is over the bar at the bottom,
 the space bar pauses, and closing the tab stops the clock: the silo waits exactly as you left it.

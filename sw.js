@@ -9,7 +9,7 @@
    it will be overwritten.
    ========================================================================= */
 
-const VERSION = 'deepwater-83c719fc8883';
+const VERSION = 'deepwater-45f484458ee8';
 const CACHE = `whole-${VERSION}`;
 
 /* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */
@@ -82,8 +82,8 @@ const PRECACHE = {
   './assets/rooms/workshop.pack': 'sha256-/C3NRexzKW1KQ8IRmutgv1nE1O/Oc8WiiMnNEdMj1z8=',
   './index.html': 'sha256-ihOoEV929T2PcEX4cC6aRwp4lpJKm2BxgzyMvdsMUOc=',
   './manifest.webmanifest': 'sha256-JD7BWVtgv47nqJvsARdCPh0782u39XFDhZfrWVhHTFQ=',
-  './src/audio/audio.js': 'sha256-XFWkBb1ghdjDjqY/ys9NE43dJzt5WfPUFG19e3sudW4=',
-  './src/config/balance.js': 'sha256-YXruL2AJvuFRh4dqlb6rTgse+IF3lpzu6bNJOprjSNo=',
+  './src/audio/audio.js': 'sha256-CzyRf2OjweKIx02CUTvVDAPVauCuDCHTLHmoz7ktCos=',
+  './src/config/balance.js': 'sha256-Fs3U2Yp2hYIscldY1uSYGR9aQ94gOUhaOIB29YlKgLk=',
   './src/core/events.js': 'sha256-dF2OUTfS/zNXbO6/iSFXuI0Wy4b45blkJrkBWD0vydc=',
   './src/core/game.js': 'sha256-8HmnTD+D262ADe33DlXvgteOqdBcjyMNbUdreHsdlZI=',
   './src/core/loop.js': 'sha256-IFw7FauIoImKLtvbWNijOkHSFIkCYsZ7QvYIcFGNA5Y=',
@@ -91,7 +91,7 @@ const PRECACHE = {
   './src/core/newgame.js': 'sha256-Dqas708CFKElr7CoylqAyc39NKNTzQ2o6+QWZ45bhpM=',
   './src/core/reducers.js': 'sha256-XwNAHtXVW0+EQibib8rZy5bXUkcWmD36cC0klvqpja8=',
   './src/core/rng.js': 'sha256-qwojqPrNISFCl6TXMnrHyyVC14MUSGNMZ8MP9bcpjpA=',
-  './src/core/save.js': 'sha256-btECWvcsbh81UHIQHsBSqS2YyNo380ylZzx/PuswcQI=',
+  './src/core/save.js': 'sha256-ck7Q016YEYfgbagf1XstHqIEgSrKcN+PMDTAMTiCApI=',
   './src/core/store.js': 'sha256-X7QHkSKKHryQ5jlEvpeq6qo2YA2VcTpqjFgHOKVnU1w=',
   './src/data/arrivals.js': 'sha256-75n24aBRtY72tqv7smRnOJg0DJvJACs5qqf66oYR76k=',
   './src/data/briefing.js': 'sha256-S/1kcqZ6/JSQTLH6SkFUrJpgGwqELoOsvB8d0uDwe6A=',
@@ -119,7 +119,7 @@ const PRECACHE = {
   './src/data/tactics.js': 'sha256-lCp1svHWU4nJVPbrv5ErEOSiMjGe7lQRTz+fp4kS9EE=',
   './src/data/traits.js': 'sha256-9aVzptG/HwM2rU/Szu4Z6t16hBmZgUGypDMdqI5owOs=',
   './src/data/tutorial.js': 'sha256-0xhNDWzR/9qsWdXF4nCsjgfI6Vb8J/osb10LkwX20I8=',
-  './src/main.js': 'sha256-5t9BM4Lq26kiKiBvXUxermNv9wvwSE22QGshwclMeG8=',
+  './src/main.js': 'sha256-rOKWT1xlZOkVUismnBVsGJrMEXf85UK0rW+K25PoXYs=',
   './src/render/art.js': 'sha256-g24kMzHgOuiaglU1ZNLvxk/FdQ9sVkdOVLeCjZrLSDI=',
   './src/render/battleScene.js': 'sha256-JhF9yMXRBYnBgK6iOC1sD/11KZGou3WRsv4+b6MCCzM=',
   './src/render/canvas.js': 'sha256-TjyynKE6lFaQm2gdS1c7jHzTHf4oRjsGelh61NLOWOY=',
@@ -207,7 +207,7 @@ const PRECACHE = {
   './src/ui/rivals.css': 'sha256-mdoiwMSLaGP18eRMNlg7SvWXRv3fouedRsCHHnT8f2g=',
   './src/ui/rivalsView.js': 'sha256-ea3/6XOq5U4WZn6CHaY2Rc50USBKCrEQWdVCfgKsNxg=',
   './src/ui/roomView.js': 'sha256-cBFcdOB98pX65yHyyMLxxrWOpiV0K1MaicUQtotcQjg=',
-  './src/ui/settings.js': 'sha256-uPxOH5xQnD53fcWRoVjXhJWg5oDQCY49oAbedyYUnzU=',
+  './src/ui/settings.js': 'sha256-dByyvIk5/0TF1m9FO41ZXq0txrx2slLB75w0AXPD4qM=',
   './src/ui/shell.js': 'sha256-0mEvZRWqFSJZQC88piTGVg0sHfcPmSG8fG3wnuH4ggY=',
   './src/ui/styles.css': 'sha256-ExfgfhbxbClqjCuWZxvDLfeWOCgI/kY04opQiuWWANM=',
   './src/ui/title.css': 'sha256-MsrnUeYnbb95MTRAiNguI7bajFojOgqSMr32s5LztMA=',

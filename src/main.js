@@ -259,15 +259,25 @@ async function main() {
   });
 
   // ---- audio --------------------------------------------------------------
-  // Browsers require a gesture before any sound; so does taste. The first
-  // tap anywhere starts the context and unmutes if the player wants it.
-  const kickAudio = async () => {
-    await audio.start();
-    audio.setMuted(store.state.settings.muted !== false);
-    audio.setVolume(store.state.settings.volume ?? 0.6);
+  // Browsers require a gesture before any sound; so does taste. Every tap asks,
+  // for as long as there is none: a call or another app can stop it at any time,
+  // and which of these counts as a gesture depends on the browser.
+  const wakeAudio = () => {
+    if (!audio.isRunning()) {
+      audio.setMuted(store.state.settings.muted !== false);
+      audio.setVolume(store.state.settings.volume ?? 0.6);
+    }
+    audio.wake();
   };
-  document.addEventListener('pointerdown', kickAudio, { once: true });
-  document.addEventListener('keydown', kickAudio, { once: true });
+  for (const gesture of ['touchend', 'pointerup', 'mousedown', 'click', 'keydown']) {
+    document.addEventListener(gesture, wakeAudio, { capture: true, passive: true });
+  }
+  // Every button answers. One that already made a sound of its own is left alone.
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest?.('button, [role=button], [role=tab]')) return;
+    const before = audio.cues();
+    setTimeout(() => { if (audio.cues() === before) audio.play('tap'); }, 30);
+  }, { capture: true, passive: true });
 
   const CUES = {
     'action:ROOM_BUILD': 'build',
@@ -299,6 +309,14 @@ async function main() {
 
   // ---- persistence --------------------------------------------------------
   const autosave = new Autosave(store); // started at the door, not before it
+  // Asked of the browser once: a silo is not to be cleared away to make room.
+  navigator.storage?.persist?.().catch(() => {});
+  let warned = false;
+  autosave.onSaved = () => { warned = false; };
+  autosave.onFailed = () => {
+    if (!warned) toast('This phone is not saving your silo. Close the game and open it again, or use Export save in Settings.', 'bad', 9000);
+    warned = true;
+  };
   shell.onLeaving = () => autosave.stop();
 
   // The silo only runs while somebody is playing it. The autosave above writes

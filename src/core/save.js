@@ -29,6 +29,36 @@ const META = 'meta';
 
 let dbPromise = null;
 
+/** Let go of the connection. The next call opens another. */
+function forgetDB() {
+  dbPromise?.then((db) => db.close()).catch(() => {});
+  dbPromise = null;
+}
+
+/**
+ * Run `work` on the database, and once more on a new connection if it fails or
+ * never answers: an iPhone drops the connection of an app that has been away,
+ * and nothing done on the old one works again.
+ */
+async function withDB(work) {
+  const go = async () => {
+    let timer;
+    const late = new Promise((_, no) => { timer = setTimeout(() => no(new Error('The database did not answer')), BAL.meta.saveAnswerMs); });
+    try {
+      return await Promise.race([openDB().then(work), late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  try {
+    return await go();
+  } catch (err) {
+    console.warn('[save] trying again on a new connection:', err);
+    forgetDB();
+    return go();
+  }
+}
+
 function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
@@ -42,9 +72,14 @@ function openDB() {
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'key' });
       if (!db.objectStoreNames.contains(META)) db.createObjectStore(META, { keyPath: 'key' });
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result, mine = dbPromise;
+      db.onclose = () => { if (dbPromise === mine) dbPromise = null; };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
+  dbPromise.catch(() => { dbPromise = null; });
   return dbPromise;
 }
 
@@ -82,7 +117,6 @@ const stamp = () => (newest = Math.max(Date.now(), newest + 1));
  * failed or corrupt write never costs the player both copies.
  */
 export async function saveGame(state, slot = state.meta.slot ?? 0) {
-  const db = await openDB();
   const now = stamp();
 
   state.meta.lastSaveTs = now;
@@ -101,10 +135,12 @@ export async function saveGame(state, slot = state.meta.slot ?? 0) {
   // Roll the previous save into the backup and write the new one in a single
   // transaction: both land or neither does, and a page being closed only has
   // to get one of them started.
-  const store = tx(db, STORE, 'readwrite');
-  const prev = await wrap(store.get(primaryKey(slot)));
-  if (prev) store.put({ ...prev, key: backupKey(slot) });
-  await wrap(store.put(record));
+  await withDB(async (db) => {
+    const store = tx(db, STORE, 'readwrite');
+    const prev = await wrap(store.get(primaryKey(slot)));
+    if (prev && prev.savedAt !== now) store.put({ ...prev, key: backupKey(slot) });
+    await wrap(store.put(record));
+  });
   const last = readLast(slot);
   if (last && last.savedAt < now) dropLast(slot);
   return record.summary;
@@ -115,9 +151,11 @@ export function saveLast(state, slot = state.meta.slot ?? 0) {
   try {
     state.meta.lastSaveTs = stamp();
     localStorage.setItem(lastKey(slot), `${state.meta.lastSaveTs}\n${exportSave(state)}`);
+    return true;
   } catch (err) {
     // No room. An older copy may still be there, and its stamp says so.
     console.warn('[save] no copy left behind:', err);
+    return false;
   }
 }
 
@@ -147,7 +185,7 @@ function dropLast(slot) {
  */
 export async function loadGame(slot = 0) {
   const last = readLast(slot);
-  const db = await openDB().catch((err) => {
+  const db = await withDB((open) => open).catch((err) => {
     if (!last) throw err;
     return null;
   });
@@ -195,21 +233,19 @@ async function setAside(db, slot, get) {
 
 /** The newest save set aside here that the player has no copy of, or null. */
 export async function keptSave(slot = 0) {
-  const db = await openDB();
   const range = IDBKeyRange.bound(keptKey(slot), keptKey(slot, '\uffff'));
-  const kept = await wrap(tx(db, STORE, 'readonly').getAll(range));
+  const kept = await withDB((db) => wrap(tx(db, STORE, 'readonly').getAll(range)));
   return kept.filter((r) => !r.exported).sort((a, b) => b.savedAt - a.savedAt)[0] || null;
 }
 
 /** That save as a file, exactly as it was stored. Not offered again after this. */
 export async function exportKept(record) {
-  const db = await openDB();
-  await wrap(tx(db, STORE, 'readwrite').put({ ...record, exported: true }));
+  await withDB((db) => wrap(tx(db, STORE, 'readwrite').put({ ...record, exported: true })));
   return encode(record);
 }
 
 export async function listSlots() {
-  const db = await openDB().catch(() => null);
+  const db = await withDB((open) => open).catch(() => null);
   if (!db) return [];
   const out = [];
   for (let slot = 0; slot < BAL.meta.saveSlots; slot++) {
@@ -225,9 +261,10 @@ export async function listSlots() {
 
 export async function deleteSlot(slot) {
   dropLast(slot);
-  const db = await openDB();
-  await wrap(tx(db, STORE, 'readwrite').delete(primaryKey(slot)));
-  await wrap(tx(db, STORE, 'readwrite').delete(backupKey(slot)));
+  await withDB(async (db) => {
+    await wrap(tx(db, STORE, 'readwrite').delete(primaryKey(slot)));
+    await wrap(tx(db, STORE, 'readwrite').delete(backupKey(slot)));
+  });
 }
 
 export async function hasAnySave() {
@@ -385,6 +422,7 @@ export class Autosave {
     this.again = false;
     this.lastError = null;
     this.onSaved = null;
+    this.onFailed = null; // told every time nothing at all could be written
     this._onHide = (e) => {
       // A backgrounded tab may never get another timer, so save now. On
       // pagehide some browsers still report the page as visible.
@@ -439,9 +477,11 @@ export class Autosave {
       this.onSaved?.(summary, reason);
       return summary;
     } catch (err) {
-      // A failed autosave must never interrupt play. Surface it, keep going.
+      // A failed autosave must never interrupt play. Leave the other kind of
+      // copy, which is as good, and say so only if that fails as well.
       this.lastError = err;
       console.error('[save] autosave failed:', err);
+      if (!saveLast(this.store.state)) this.onFailed?.(err);
       return null;
     } finally {
       this.saving = false;

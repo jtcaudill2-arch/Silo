@@ -15,6 +15,7 @@ export const BAL = {
     saveSlots: 3,
     autosaveEveryTicks: 15,
     saveSoonMs: 1000, // how long after a fight, an answer or a purchase
+    saveAnswerMs: 5000, // how long the database may take before it is asked again on a new connection
     logMaxEntries: 600,
   },
 
@@ -22,12 +23,13 @@ export const BAL = {
   time: {
     TICK_MS: 1000, // 1 real second
     // Every rate in this file is per cycle or per day, so this number sets how
-    // much real time a day takes and changes no balance at all. Fifteen makes a
-    // day two minutes: time only passes while somebody is playing, so a day has
-    // to be short enough to be something you play rather than wait for.
-    TICKS_PER_CYCLE: 15, // 1 cycle  = 1 shift  = 15 seconds real
-    CYCLES_PER_DAY: 8, // 1 day    = 2 minutes real
-    DAYS_PER_YEAR: 12, // 1 year   = 24 minutes real
+    // much real time a day takes and changes no balance at all. Thirty makes a
+    // day four minutes. It was two, and somebody playing it for the first time
+    // was still reading one thing when the next arrived. Anyone in a hurry has
+    // 2x and 4x on the bar.
+    TICKS_PER_CYCLE: 30, // 1 cycle  = 1 shift  = 30 seconds real
+    CYCLES_PER_DAY: 8, // 1 day    = 4 minutes real
+    DAYS_PER_YEAR: 12, // 1 year   = 48 minutes real
     // The longest a single frame may be. A backgrounded tab hands back one
     // enormous frame when it returns, and none of that time was played.
     maxFrameMs: 250,
@@ -983,7 +985,7 @@ export const BAL = {
 
   // ---------------------------------------------------------- research ---
   research: {
-    // Per fully crewed bay per shift. At two minutes a day and two or three
+    // Per fully crewed bay per shift. With two or three
     // scientists, 6 finishes the first node about three days after the first
     // Laboratory is lit and one more every three to six days after that.
     pointsPerLabPerCycleBase: 6,

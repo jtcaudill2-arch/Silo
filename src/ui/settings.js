@@ -27,7 +27,7 @@ export function openSettings(store, game, shell) {
     // ---- audio ------------------------------------------------------------
     body.appendChild(sectionLabel('Sound'));
     body.appendChild(
-      toggleRow('Audio', s.settings.muted === false, 'A low hum, the machinery, and a short sound when something happens.', async () => {
+      toggleRow('Audio', s.settings.muted === false, 'A low hum, the machinery, and a short sound when something happens. On an iPhone the silent switch turns it off too.', async () => {
         const next = s.settings.muted !== false ? false : true;
         if (!next) await audio.start();
         audio.setMuted(next);
