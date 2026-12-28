@@ -140,7 +140,7 @@ try {
   // ---- the first launch, and never past the title ---------------------------
   // One file is lost on the way, as happens on a phone.
   let asks = 0; // the page asks for it first, then the worker
-  host.refuse = (path) => path === 'src/sim/goals.js' && ++asks === 2;
+  host.refuse = (path) => path === 'src/sim/raids.js' && ++asks === 2;
   let at = await launch();
   ok(at.ok && await until(async () => (await kept(at.page))[0] === one.files.length), 'the first launch keeps every file while the title is up', `${await kept(at.page)} of ${one.files.length}`);
   ok(asks === 3, '  and asks again for one that was lost on the way', `asked ${asks} times`);

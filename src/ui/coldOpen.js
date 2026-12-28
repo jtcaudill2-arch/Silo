@@ -1,30 +1,29 @@
 /**
- * coldOpen.js — the first minute.
+ * coldOpen.js: the first minute.
  *
  * The real silo on the real canvas with the power off: three short lines and
- * one button. Then the levels come on, bottom to top, and the job is said in
- * one sentence. The words are in data/briefing.js.
+ * one button. Then the levels come on, bottom to top, and the player is told
+ * who they are and what to look at. The words are in data/briefing.js.
  */
-
 import { COLD_OPEN } from '../data/briefing.js';
 import { el } from './dom.js';
 import * as audio from '../audio/audio.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-const LINES_AT = [250, 2000, 4600]; // ms after which each line shows itself
+const LINES_AT = [250, 2000, 4200]; // ms after which each line shows itself
 const PER_FLOOR = 620;
 
 export function runColdOpen({ store, renderer }) {
   const state = store.state;
   const still = !!state.settings.reducedMotion;
-  const open = state.silo.floors.filter((f) => f.excavated).map((f) => f.n);
+  const open = state.silo.floors.filter((f) => f.open).map((f) => f.n);
   renderer.blackout = new Set();
   document.body.classList.add('cold');
 
   return new Promise((resolve) => {
-    const lines = el('div.cold-lines', COLD_OPEN.dark.map((t) => el('p', t)));
+    const lines = el('div.cold-lines', { 'aria-live': 'polite' }, COLD_OPEN.dark.map((t) => el('p', t)));
     const go = el('button.cold-go', { type: 'button' }, COLD_OPEN.button);
-    const root = el('div.cold-open', { role: 'dialog', 'aria-label': 'The silo is dark' }, el('div.cold-mark', 'Silo 12'), lines, go);
+    const root = el('div.cold-open', { role: 'dialog', 'aria-label': 'The silo is dark' }, el('div.cold-mark', state.meta.siloName), lines, go);
     document.body.appendChild(root);
 
     // One line at a time, and a tap anywhere hurries it along.
@@ -36,15 +35,15 @@ export function runColdOpen({ store, renderer }) {
     const timers = LINES_AT.map((ms) => setTimeout(next, still ? 0 : ms));
     root.addEventListener('pointerdown', (e) => { if (!e.target.closest('.cold-go')) next(); });
 
-    go.addEventListener('click', throwBreaker, { once: true });
+    go.addEventListener('click', lightsOn, { once: true });
 
-    async function throwBreaker() {
+    async function lightsOn() {
       timers.forEach(clearTimeout);
       root.classList.add('thrown');
       await audio.start();
       audio.play('breaker');
       await wait(still ? 0 : 520);
-      // From the plant up: the generators are on the lowest level that is open.
+      // From the bottom up: the Generator is on the lowest level that is open.
       for (const n of [...open].reverse()) {
         renderer.lightFloor(n);
         audio.play('restore');
@@ -54,11 +53,13 @@ export function runColdOpen({ store, renderer }) {
       lines.replaceChildren(el('h1', COLD_OPEN.heading), ...COLD_OPEN.lit.map((t) => el('p.in', t)));
       const begin = el('button.cold-go.in', { type: 'button', onclick: leave }, COLD_OPEN.begin);
       go.replaceWith(begin);
+      root.classList.add('lit');
       root.classList.remove('thrown');
-      begin.focus();
+      begin.focus({ preventScroll: true });
     }
 
-    async function leave() {
+    async function leave(e) {
+      e.currentTarget.disabled = true;
       root.classList.add('gone');
       document.body.classList.remove('cold');
       await wait(still ? 0 : 400);

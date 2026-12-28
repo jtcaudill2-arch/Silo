@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 /**
- * gen-precache.mjs — rewrite the PRECACHE list in sw.js from the file tree.
- *
- * No build step means no bundler to enumerate the module graph for us, and a
- * hand-maintained list drifts the moment someone adds a file. Run this after
- * adding any asset or module:  node tools/gen-precache.mjs
+ * gen-precache.mjs: write the list in sw.js of what is kept on the phone, from
+ * the files themselves. Run it after any change to the game, or the change does
+ * not reach anybody who has it already:  npm run precache
  */
 
 import { readdir, readFile, writeFile, stat } from 'node:fs/promises';
@@ -50,21 +48,10 @@ for (const f of ROOT_FILES) {
 files.sort();
 
 /**
- * A version that changes when the game does.
- *
- * `VERSION` was the constant `'deepwater-v1'` and nothing ever wrote it, so
- * `CACHE` never changed name and the activate handler — which deletes every
- * cache whose key is not the current one — had never deleted anything and
- * never would. Worse, `sw.js` itself only changed when a file was *added or
- * removed*, because the generated list is the only part of it derived from the
- * tree. Edit a module and the worker is byte-identical, so no new worker
- * installs and a returning player keeps the build they had.
- *
- * So the version is a hash of what is actually being cached. Any byte of any
- * precached file moves it, which moves `sw.js`, which installs a new worker,
- * which opens a new cache and sweeps the old one on activate. Content rather
- * than mtime, so a checkout or a no-op regeneration does not invent a new
- * version and re-download the game for everybody.
+ * A version that changes when the game does: a hash of everything in the list.
+ * Any byte of any file moves it, which moves sw.js, which is how a phone that
+ * already has the game finds out there is a new one. Of what is in the files
+ * and not when they were written, so running this twice changes nothing.
  */
 const digest = createHash('sha1');
 const hashes = {};

@@ -13,7 +13,7 @@ const { slotWidth: SLOT_W, floorHeight: FLOOR_H, roomTop: TOP, stairWidth, floor
 /** Where feet go, down from the top of a floor, at the front of a room. */
 export const FEET = FLOOR_H - 3.5;
 /** Rooms whose seats are for whoever is off shift, not for the crew. */
-const SEATS_ARE_FREE = new Set(['cafeteria', 'holding_cells', 'schoolhouse']);
+const SEATS_ARE_FREE = new Set(['cafeteria']);
 const LEAST = 16; // everybody a room might have to hold gets a place of their own, and somewhere to walk to
 
 const cache = new Map();
@@ -40,11 +40,10 @@ function spread(list) {
  * each place {x, y, s, a, flip}: world position of the feet, size, what is done there
  */
 export function placesIn(room) {
-  const level = room.level || 1;
-  const key = `${room.type}:${room.width}:${level}:${room.slot}:${room.floor}`;
+  const key = `${room.type}:${room.width}:${room.rank}:${room.slot}:${room.floor}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const marks = roomMarks(room.type, room.width, level);
+  const marks = roomMarks(room.type, room.width, room.rank);
   const x0 = room.slot * SLOT_W, y0 = (room.floor - 1) * FLOOR_H, w = room.width * SLOT_W;
   const place = (m) => ({ x: clearOfStair(x0 + m.x), y: y0 + TOP + m.y, s: m.s, a: m.a || 'idle', flip: !!m.f });
   // A chair behind the stair is nobody's: moved clear of it, they would be sitting on nothing.
@@ -52,7 +51,7 @@ export function placesIn(room) {
   const posts = marks.filter((m) => m.k === 'post' && !hidden(m)).map(place);
   const beds = marks.filter((m) => m.k === 'bed').map((m) => ({ ...place(m), a: 'sleep', x: x0 + m.x }));
   if (!marks.length && room.type === 'residences') for (let i = 0; i < room.width * 4; i++) beds.push({ x: x0 + 14 + (i % 2) * 34 + Math.floor(i / 4) * SLOT_W, y: y0 + (i % 4 < 2 ? 22 : 40), s: 0.8, a: 'sleep', flip: false });
-  const crewed = !!getRoom(room.type)?.staff;
+  const crewed = !!getRoom(room.type)?.crew;
   const seated = (p) => p.a === 'sit' && SEATS_ARE_FREE.has(room.type);
   const work = spread(posts.filter((p) => !seated(p)));
   const rest = spread(posts.filter((p) => (crewed || SEATS_ARE_FREE.has(room.type) ? seated(p) : true)));

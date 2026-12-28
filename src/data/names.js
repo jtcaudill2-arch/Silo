@@ -1,74 +1,73 @@
 /**
- * names.js — the name pool for Silo 12.
+ * names.js: what people and squads are called.
  *
- * Original names only. The register is deliberately narrow: three generations
- * sealed in one building would drift toward a small, shared set of surnames
- * and slightly archaic given names. Repeats across the population are a
- * feature — cousins, not a bug.
+ * Plain first names that are quick to read and hard to mix up. None of them is
+ * a word that turns up in a sentence: nobody wants to read that Hope died.
  */
-
 export const FIRST_NAMES_F = [
-  'Marra', 'Ilse', 'Yeva', 'Adaeze', 'Cass', 'Wren', 'Solveig', 'Nim', 'Orla',
-  'Petra', 'Halla', 'Juno', 'Rive', 'Sable', 'Teppa', 'Enid', 'Maud', 'Ceres',
-  'Bex', 'Loel', 'Anneke', 'Dell', 'Fenna', 'Greta', 'Hessa', 'Isa', 'Kira',
-  'Lune', 'Mirren', 'Nessa', 'Ottilie', 'Perrin', 'Quen', 'Rosalind', 'Sten',
-  'Thess', 'Ulla', 'Vika', 'Wyn', 'Yara', 'Zell', 'Aud', 'Brine', 'Corrin',
-  'Delve', 'Esker', 'Fane', 'Girt', 'Hallow', 'Ines', 'Jessamyn', 'Kest',
-  'Liv', 'Mora', 'Nell', 'Odile', 'Prue', 'Rilla', 'Senna', 'Tam', 'Ursel',
-  'Vesper', 'Wilda', 'Yalta', 'Zosia', 'Ardith', 'Bellamy', 'Cordelia',
+  'Ada', 'Adela', 'Agnes', 'Alice', 'Alma', 'Amy', 'Astrid', 'Audrey', 'Beth', 'Betty', 'Bonnie', 'Brenda',
+  'Bridie', 'Carmen', 'Carol', 'Cass', 'Celia', 'Clara', 'Connie', 'Cora', 'Dana', 'Daphne', 'Delia', 'Dilys',
+  'Dora', 'Doris', 'Edith', 'Effie', 'Eileen', 'Elena', 'Eliza', 'Ellen', 'Elsie', 'Emma', 'Enid', 'Erin',
+  'Esme', 'Esther', 'Etta', 'Eva', 'Fay', 'Fiona', 'Flora', 'Freya', 'Frida', 'Gemma', 'Gerda', 'Gina',
+  'Gloria', 'Greta', 'Gwen', 'Hana', 'Harriet', 'Hattie', 'Heidi', 'Helen', 'Hester', 'Hilda', 'Ida', 'Ines',
+  'Inga', 'Irene', 'Isla', 'Jane', 'Janet', 'Jenny', 'Jess', 'Joan', 'Josie', 'Judith', 'Julia', 'Kate',
+  'Katya', 'Kira', 'Kirsty', 'Lara', 'Leila', 'Lena', 'Linda', 'Liv', 'Lola', 'Lorna', 'Lottie', 'Louisa',
+  'Lucy', 'Lydia', 'Mabel', 'Maggie', 'Mara', 'Martha', 'Mary', 'Maud', 'Mavis', 'Meg', 'Milly', 'Mira',
+  'Miriam', 'Moira', 'Molly', 'Mona', 'Nadia', 'Nancy', 'Naomi', 'Nell', 'Nessa', 'Nina', 'Nora', 'Olga',
+  'Orla', 'Paula', 'Peggy', 'Petra', 'Pippa', 'Polly', 'Priya', 'Prue', 'Rachel', 'Rebecca', 'Rhoda', 'Rita',
+  'Rosa', 'Ruby', 'Ruth', 'Sadie', 'Sally', 'Selma', 'Sheila', 'Signe', 'Sonia', 'Stella', 'Susan', 'Sylvie',
+  'Tamsin', 'Tara', 'Tess', 'Thea', 'Tilly', 'Tina', 'Trudy', 'Uma', 'Una', 'Ursula', 'Vera', 'Viola', 'Wanda',
+  'Willa', 'Wilma', 'Winnie', 'Wren', 'Yara', 'Yvonne', 'Zara', 'Zoe',
 ];
 
 export const FIRST_NAMES_M = [
-  'Osric', 'Tomas', 'Guro', 'Bram', 'Idris', 'Karst', 'Sile', 'Vane', 'Holt',
-  'Emeric', 'Faro', 'Gideon', 'Hark', 'Ivor', 'Joss', 'Kelder', 'Lonn',
-  'Mattias', 'Ness', 'Oren', 'Piet', 'Quillon', 'Roald', 'Stellan', 'Torvald',
-  'Ulric', 'Verne', 'Wendel', 'Yorick', 'Zev', 'Ansel', 'Barrow', 'Cull',
-  'Dorn', 'Efrem', 'Fitch', 'Garrick', 'Holloran', 'Isak', 'Jarl', 'Kip',
-  'Lucan', 'Marek', 'Nolan', 'Orrin', 'Pellew', 'Ruben', 'Sorren', 'Teodor',
-  'Ulf', 'Vidar', 'Wend', 'Yohan', 'Zeb', 'Alder', 'Brant', 'Corvin', 'Dain',
-  'Ewan', 'Ferro', 'Gorm', 'Hale', 'Ingo', 'Joren',
+  'Abel', 'Adam', 'Aidan', 'Alan', 'Albert', 'Alfie', 'Amos', 'Angus', 'Anton', 'Archie', 'Arlo', 'Arthur',
+  'Axel', 'Barney', 'Basil', 'Ben', 'Bert', 'Boris', 'Bram', 'Brian', 'Bruno', 'Caleb', 'Calvin', 'Carl',
+  'Cecil', 'Cedric', 'Clive', 'Colin', 'Conrad', 'Cosmo', 'Craig', 'Cyril', 'Damon', 'Dario', 'Dennis', 'Derek',
+  'Desmond', 'Dirk', 'Donal', 'Dougal', 'Duncan', 'Eddie', 'Edgar', 'Edmund', 'Eli', 'Emil', 'Enzo', 'Eric',
+  'Ernest', 'Ewan', 'Felix', 'Fergus', 'Finn', 'Floyd', 'Francis', 'Fred', 'Gabe', 'Gareth', 'Gilbert', 'Gino',
+  'Glen', 'Gordon', 'Graham', 'Gus', 'Gustav', 'Hamish', 'Harold', 'Hector', 'Henry', 'Herman', 'Horace',
+  'Howard', 'Hugo', 'Humphrey', 'Ian', 'Igor', 'Isaac', 'Ivan', 'Ivor', 'Jacob', 'Jamal', 'Jarvis', 'Jasper',
+  'Jerome', 'Joel', 'Jonas', 'Josef', 'Julian', 'Keith', 'Kenneth', 'Kofi', 'Kurt', 'Lars', 'Laurie', 'Lenny',
+  'Leon', 'Lionel', 'Lloyd', 'Louis', 'Luca', 'Magnus', 'Malcolm', 'Malik', 'Marco', 'Mateo', 'Maurice', 'Max',
+  'Miguel', 'Milo', 'Nathan', 'Ned', 'Neil', 'Nigel', 'Nils', 'Norman', 'Olaf', 'Oliver', 'Omar', 'Orson',
+  'Oscar', 'Otto', 'Owen', 'Pablo', 'Patrick', 'Percy', 'Pete', 'Philip', 'Quentin', 'Rafael', 'Raj', 'Ralph',
+  'Reuben', 'Rex', 'Roger', 'Roman', 'Rory', 'Rufus', 'Rupert', 'Saul', 'Seth', 'Silas', 'Simon', 'Stan',
+  'Stefan', 'Stuart', 'Sven', 'Tariq', 'Ted', 'Theo', 'Toby', 'Tom', 'Trevor', 'Ulric', 'Vernon', 'Victor',
+  'Vince', 'Wallace', 'Walt', 'Wesley', 'Wilf', 'Yusuf', 'Zack',
 ];
 
 export const FIRST_NAMES_N = [
-  'Ash', 'Bly', 'Cedar', 'Dane', 'Ember', 'Fen', 'Grey', 'Haven', 'Ivy',
-  'Jules', 'Kesh', 'Lark', 'Merle', 'Noor', 'Onyx', 'Pax', 'Quarry', 'Reed',
-  'Sage', 'Tal', 'Vale', 'Winter', 'Yarrow', 'Zenith', 'Rell', 'Kade',
+  'Alex', 'Ari', 'Bailey', 'Billie', 'Blake', 'Casey', 'Charlie', 'Corey', 'Darcy', 'Devon', 'Eden', 'Ellis',
+  'Frankie', 'Jamie', 'Jody', 'Jordan', 'Kai', 'Kelly', 'Kerry', 'Kim', 'Kit', 'Lou', 'Micah', 'Morgan',
+  'Noor', 'Pat', 'Quinn', 'Reese', 'Remy', 'Riley', 'Robin', 'Rowan', 'Sam', 'Sasha', 'Stevie', 'Terry',
 ];
 
-/**
- * Surnames. Heavy on occupational and structural words — a sealed population
- * naming itself after the machinery it maintains.
- */
+/** Short, and none that belong to the people who run the other silos. */
 export const SURNAMES = [
-  'Voss', 'Corran', 'Rhee', 'Sayen', 'Fole', 'Verrin', 'Oss', 'Sant', 'Han',
-  'Mott', 'Ruun', 'Karst', 'Vane', 'Ashgrove', 'Beckwith', 'Calder',
-  'Dunmore', 'Eastley', 'Farrow', 'Gault', 'Halloway', 'Ingram', 'Joss',
-  'Kessler', 'Lindqvist', 'Marlowe', 'Nyholm', 'Ormond', 'Prewitt', 'Quist',
-  'Rennick', 'Stavros', 'Thorne', 'Ulvaeus', 'Vantry', 'Wexler', 'Ystad',
-  'Zaleski', 'Ardmore', 'Blackwood', 'Cordry', 'Delacroix', 'Ellender',
-  'Foxwell', 'Grimsby', 'Havelock', 'Ivers', 'Jarrow', 'Keening', 'Lowe',
-  'Mercer', 'Nadeau', 'Oakhurst', 'Pyle', 'Quarrier', 'Roswell', 'Sedgwick',
-  'Tarrow', 'Underhill', 'Vickers', 'Whitlock', 'Yarrow', 'Zorn',
-  'Ironside', 'Ladder', 'Bellows', 'Cindra', 'Draper', 'Ferrier', 'Girder',
-  'Hobb', 'Keel', 'Lathe', 'Millwright', 'Nail', 'Pitch', 'Rivet', 'Solder',
-  'Tinker', 'Vent', 'Wick', 'Anneal', 'Brine', 'Coil', 'Dross',
+  'Ashby', 'Barrow', 'Beck', 'Bellows', 'Birch', 'Boone', 'Bright', 'Brook', 'Calder', 'Carver', 'Cobb',
+  'Cotton', 'Cray', 'Dell', 'Draper', 'Dunn', 'Eddy', 'Farrow', 'Fenn', 'Gale', 'Garland', 'Gault', 'Goss',
+  'Grove', 'Hatch', 'Heath', 'Hook', 'Hurst', 'Ingram', 'Jarrow', 'Keen', 'Kettle', 'Ladder', 'Lamb',
+  'Latch', 'Lathe', 'Lowe', 'Lund', 'Marlow', 'Mills', 'North', 'Nye', 'Oakes', 'Orr', 'Pike', 'Pitch',
+  'Plum', 'Poole', 'Pryor', 'Pyle', 'Reeve', 'Ridge', 'Rivet', 'Rook', 'Rowe', 'Rudd', 'Sedge', 'Shaw',
+  'Slate', 'Stubbs', 'Swan', 'Tate', 'Tinker', 'Toft', 'Tull', 'Twigg', 'Winch', 'Yates', 'York', 'Zorn',
 ];
 
-/** The founding surnames — over-represented, because they got here first. */
-export const FOUNDER_SURNAMES = ['Voss', 'Halloway', 'Mercer', 'Thorne', 'Rennick', 'Keel', 'Wick'];
+/** The families that were here first. One person in four is one of them. */
+export const FOUNDER_SURNAMES = ['Voss', 'Hobb', 'Mercer', 'Thorne', 'Rennick', 'Keel', 'Wick'];
 
-/** Squad names the player can pick from. */
+/** Squads take these in turn. Each has to read well as "Kettle came home with 60 scrap". */
 export const SQUAD_NAMES = [
-  'Bell', 'Ladder', 'Sounding', 'Deadlight', 'Undertow', 'Ninth Hour',
-  'Long Shift', 'Cold Iron', 'Ash Detail', 'Hollow Point', 'Sump', 'Reach',
+  'Bell', 'Ladder', 'Lantern', 'Kettle', 'Badger', 'Thunder', 'Night Owl', 'Hammer', 'Old Boot', 'Top Step',
+  'Red Scarf', 'Long Spoon',
 ];
 
-/** Deterministic-name helper. Callers pass an Rng so results replay. */
-export function makeName(rng, gender) {
-  const pool =
-    gender === 'f' ? FIRST_NAMES_F : gender === 'm' ? FIRST_NAMES_M : FIRST_NAMES_N;
-  const first = rng.pick(pool);
-  // Founding families keep showing up. 1-in-4 of the population carries one.
+/** The caller passes the dice, so the same silo always has the same people. */
+/** Not a first name in `taken` if it can be helped: most lines about somebody use nothing else. */
+export function makeName(rng, gender, taken = null) {
+  const pool = gender === 'f' ? FIRST_NAMES_F : gender === 'm' ? FIRST_NAMES_M : FIRST_NAMES_N;
+  let first = rng.pick(pool);
+  for (let i = 0; i < 12 && taken?.has(first); i++) first = rng.pick(pool);
   const last = rng.chance(0.26) ? rng.pick(FOUNDER_SURNAMES) : rng.pick(SURNAMES);
   return { firstName: first, lastName: last };
 }

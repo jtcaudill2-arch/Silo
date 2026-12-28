@@ -1,26 +1,20 @@
 /**
- * save.js — IndexedDB persistence, schema migration, autosave.
+ * save.js: keeping silos on the phone, opening old ones, saving by itself.
  *
- * IndexedDB stores structured clones, not JSON, which matters: `Infinity` is
- * a legitimate resource cap (chits are uncapped) and survives a structured
- * clone intact where JSON would silently turn it into null. The export/import
- * path does have to go through JSON, so it encodes those explicitly.
- *
- * Three slots plus one rolling backup per slot (spec §3.1). The backup is
- * written *before* each save overwrites the primary, so a save that corrupts
- * mid-write still leaves the previous state recoverable.
+ * Silos live in IndexedDB: three slots, and one backup for each. The save before
+ * is rolled into the backup in the same transaction as the new one, so a write
+ * that goes wrong never costs the player both.
  *
  * A write to IndexedDB dies with the page that started it, so a page on its way
  * out also puts a copy in localStorage, which is done before it returns. The
  * copy only counts while nothing newer has landed. A save this version cannot
- * open is set aside under a key nothing writes to again.
+ * open is set aside under a key nothing writes to again, and so is the save a
+ * silo had before the rules were made simpler.
  */
 
 import { BAL, TIME } from '../config/balance.js';
 import { on } from './events.js';
-import { MIGRATIONS, latestVersion } from './migrations.js';
-import { rehydrate } from './newgame.js';
-import { simulateCycle } from '../sim/economy.js';
+import { MIGRATIONS, REBUILT_FROM, latestVersion } from './migrations.js';
 
 const DB_NAME = 'deepwater';
 const DB_VERSION = 1;
@@ -99,6 +93,7 @@ function wrap(request) {
 const primaryKey = (slot) => `slot:${slot}`;
 const backupKey = (slot) => `slot:${slot}:backup`;
 const keptKey = (slot, savedAt = '') => `slot:${slot}:kept:${savedAt}`;
+const beforeKey = (slot) => `slot:${slot}:before`; // as it was before the rules were made simpler
 const lastKey = (slot) => `deepwater:last:${slot}`; // in localStorage
 const SETTINGS_KEY = 'deepwater:settings'; // likewise
 
@@ -139,6 +134,7 @@ export async function saveGame(state, slot = state.meta.slot ?? 0) {
     const store = tx(db, STORE, 'readwrite');
     const prev = await wrap(store.get(primaryKey(slot)));
     if (prev && prev.savedAt !== now) store.put({ ...prev, key: backupKey(slot) });
+    if (prev && isBefore(prev)) await keepBefore(store, prev, slot); // never the last there is of an old silo
     await wrap(store.put(record));
   });
   const last = readLast(slot);
@@ -181,7 +177,8 @@ function dropLast(slot) {
  * Load a slot, migrating forward if it was written by an older build. The copy
  * a closing page left comes first if it is the newest, then the save, then the
  * backup. The newest of them that cannot be opened is set aside, and null means
- * that nothing could be. `usedBackup` is whether something newer was passed over.
+ * that nothing could be. `usedBackup` is whether something newer was passed over,
+ * and `converted` whether this is an old silo made again by the new rules.
  */
 export async function loadGame(slot = 0) {
   const last = readLast(slot);
@@ -189,7 +186,7 @@ export async function loadGame(slot = 0) {
     if (!last) throw err;
     return null;
   });
-  const read = async (key) => (db ? wrap(tx(db, STORE, 'readonly').get(key)) : null);
+  const read = async (key) => (db ? withDB((open) => wrap(tx(open, STORE, 'readonly').get(key))) : null);
   const primary = await read(primaryKey(slot)).catch(() => null);
   newest = Math.max(newest, last?.savedAt || 0, primary?.savedAt || 0);
 
@@ -203,11 +200,16 @@ export async function loadGame(slot = 0) {
       if (!record?.state) continue;
       const state = openRecord(record);
       // Set aside by an earlier version, and it opens after all.
-      if (db) await wrap(tx(db, STORE, 'readwrite').delete(keptKey(slot, record.savedAt))).catch(() => {});
-      return { state, savedAt: record.savedAt, usedBackup: failed };
+      if (db) await withDB((open) => wrap(tx(open, STORE, 'readwrite').delete(keptKey(slot, record.savedAt)))).catch(() => {});
+      const converted = isBefore(record);
+      if (converted) {
+        const raw = await get(); // afresh: opening it has changed the one that was opened
+        await withDB((open) => keepBefore(tx(open, STORE, 'readwrite'), raw, slot)).catch((e) => console.error('[save] no copy from before the change:', e));
+      }
+      return { state, savedAt: record.savedAt, usedBackup: failed, converted };
     } catch (err) {
       console.error('[save] could not be opened:', err);
-      if (!failed && db) await setAside(db, slot, get).catch((e) => console.error('[save] nor set aside:', e));
+      if (!failed && db) await setAside(slot, get).catch((e) => console.error('[save] nor set aside:', e));
       failed = true;
     }
   }
@@ -216,25 +218,25 @@ export async function loadGame(slot = 0) {
 
 /** A stored record as a silo that can be played. Throws if this version cannot. */
 function openRecord(record) {
-  const state = rehydrate(migrate(record.state, record.schemaVersion ?? 0));
-  // Ticks are seconds and everything else is in shifts. The shift is the one to
-  // believe: how many seconds are in it has changed four times, and a silo read
-  // on the wrong count opens weeks away from where it was left.
+  const state = migrate(record.state, record.schemaVersion ?? 0);
+  // Ticks are seconds and everything else is in parts of the day. The part is
+  // the one to believe: how many seconds are in it has changed before, and a
+  // silo read on the wrong count opens weeks away from where it was left.
   const { clock } = state;
   clock.tickOfCycle = Math.min(clock.tickOfCycle || 0, TIME.ticksPerCycle - 1);
   clock.tick = clock.cycle * TIME.ticksPerCycle + clock.tickOfCycle;
-  // Older saves left the last shift's flows out, and an empty one reads as no income.
-  if (!state.flows?.scrap) state.flows = simulateCycle(state).find((a) => a.type === 'FLOWS_SET').flows;
   summarise(state); // the title reads these before anything else does
   return state;
 }
 
 /** Read afresh: a migration that fails half way has already changed the one it was given. */
-async function setAside(db, slot, get) {
+async function setAside(slot, get) {
   const record = await get();
   const key = keptKey(slot, record.savedAt);
-  const store = tx(db, STORE, 'readwrite');
-  if (!(await wrap(store.get(key)))) await wrap(store.put({ ...record, key }));
+  await withDB(async (db) => {
+    const store = tx(db, STORE, 'readwrite');
+    if (!(await wrap(store.get(key)))) await wrap(store.put({ ...record, key }));
+  });
 }
 
 /** The newest save set aside here that the player has no copy of, or null. */
@@ -250,6 +252,36 @@ export async function exportKept(record) {
   return encode(record);
 }
 
+// ----------------------------------------------------- before the change ---
+
+const isBefore = (record) => (record.schemaVersion ?? 0) <= REBUILT_FROM;
+
+/** The old silo exactly as it was stored. Written once, before the new one is saved over it. */
+async function keepBefore(store, record, slot) {
+  if (!(await wrap(store.get(beforeKey(slot))))) await wrap(store.put({ ...record, key: beforeKey(slot), slot }));
+}
+
+/** The silo as it was before the rules were made simpler, or null: {savedAt, day, people}. */
+export async function beforeTheChange(slot = 0) {
+  const record = await readBefore(slot);
+  if (!record) return null;
+  const { clock, citizens } = record.state;
+  return { savedAt: record.savedAt, day: clock?.day ?? 0, people: Object.values(citizens || {}).filter((c) => c.status !== 'dead').length };
+}
+const readBefore = (slot) => withDB((db) => wrap(tx(db, STORE, 'readonly').get(beforeKey(slot))));
+
+/** That silo as a file, exactly as it was stored, or null. It can be exported as often as you like. */
+export async function exportBefore(slot = 0) {
+  const record = await readBefore(slot);
+  return record ? encode(record) : null;
+}
+
+/** That silo made again by the new rules, or null. Nothing is saved until the screen saves it. */
+export async function openBefore(slot = 0) {
+  const record = await readBefore(slot);
+  return record ? openRecord(record) : null;
+}
+
 export async function listSlots() {
   const db = await withDB((open) => open).catch(() => null);
   if (!db) return [];
@@ -258,7 +290,7 @@ export async function listSlots() {
     const rec = await wrap(tx(db, STORE, 'readonly').get(primaryKey(slot))).catch(() => null);
     out.push(
       rec
-        ? { slot, savedAt: rec.savedAt, schemaVersion: rec.schemaVersion, summary: rec.summary, empty: false }
+        ? { slot, savedAt: rec.savedAt, schemaVersion: rec.schemaVersion, summary: { people: rec.summary?.population, ...rec.summary }, empty: false } // an old one counted `population`
         : { slot, empty: true }
     );
   }
@@ -295,7 +327,7 @@ export function migrate(state, from) {
       continue;
     }
     state = step(state) || state;
-    v++;
+    v = v === REBUILT_FROM ? target : v + 1; // a silo built again is built by today's rules
   }
   state.meta.schemaVersion = target;
   return state;
@@ -308,34 +340,21 @@ export function summarise(state) {
   return {
     siloName: state.meta.siloName,
     day: state.clock.day,
-    year: state.clock.year,
-    population: state.citizenIds.length,
-    deaths: state.stats.deaths,
-    order: Math.round(state.order.value),
+    people: Object.keys(state.people).length,
+    levels: state.silo.floors.filter((f) => f.open).length,
     playedMs: state.meta.playedMs,
     gameOver: state.meta.gameOver,
   };
 }
 
-/**
- * Drop anything derived or transient before writing. Keeps saves small
- * (spec §3.5 budgets 500 KB at 200 population) and stops render-layer scratch
- * from ever reaching disk.
- */
-function strip(state) {
-  const out = {};
-  for (const [k, v] of Object.entries(state)) {
-    if (k.startsWith('__')) continue;
-    out[k] = v;
-  }
-  return out;
-}
+/** Leaves out whatever the picture has scribbled on the state (its names start with two underscores). */
+const strip = (state) => Object.fromEntries(Object.entries(state).filter(([k]) => !k.startsWith('__')));
 
 // -------------------------------------------------------------- settings ---
 
 /**
  * Sound, motion and text size belong to the player, so they are kept outside
- * any silo and laid over whichever one is opened. The speed is the silo's own.
+ * any silo and laid over whichever one is opened.
  */
 export function readSettings() {
   try {
@@ -411,11 +430,8 @@ export function importSave(text) {
 
 // ---------------------------------------------------------------- autosave --
 
-/**
- * A fight settled, a question answered, something paid for or won. The shift's
- * own arithmetic moves stores too, but does not announce it.
- */
-const WORTH_SAVING = ['RESOURCE_DELTA', 'DECISION_DONE', 'RAID_RESOLVED', 'SORTIE_DONE', 'EXPEDITION_FOUGHT'];
+/** Something paid for, answered, sent or moved, and every morning. The daily pay moves the stores too, but does not announce it. */
+const WORTH_SAVING = ['STORES', 'ROOM', 'REFIT', 'REFIT_UNDO', 'DIG', 'WAKE', 'PLACE', 'UNPLACE', 'STUDY', 'TRIP', 'ASK', 'MORNING', 'START_DAY'];
 
 export class Autosave {
   constructor(store, { intervalMs = BAL.meta.autosaveEveryTicks * BAL.time.TICK_MS } = {}) {
@@ -446,11 +462,11 @@ export class Autosave {
     window.addEventListener('pagehide', this._onHide);
     // A fight is written down the moment it is decided: closing the app on a
     // lost one must not bring it back to be fought again.
-    this._offBattle = on('action:BATTLE_SET', () => this.saveNow('battle'));
+    this._offFight = on('action:FIGHT', () => this.saveNow('fight'));
   }
 
   stop() {
-    this._offBattle?.();
+    this._offFight?.();
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     clearTimeout(this.soonTimer);
@@ -498,5 +514,3 @@ export class Autosave {
     }
   }
 }
-
-export default { saveGame, saveLast, loadGame, listSlots, deleteSlot, Autosave, exportSave, importSave };

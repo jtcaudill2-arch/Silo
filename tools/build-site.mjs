@@ -1,17 +1,10 @@
 #!/usr/bin/env node
 /**
- * build-site.mjs — assemble the deployable tree in dist/.
+ * build-site.mjs: put the files that ship into dist/. Nothing is bundled or
+ * changed: tools/, test/ and the pictures' sources are left behind, that is all.
  *
- * This is not a build step in the sense the spec forbids: nothing is bundled,
- * transpiled or minified, and `npm run serve` still serves the source tree
- * directly with no prior command. This only *selects* — it copies the files
- * that ship and leaves behind the ones that don't (tools/, test/, the art
- * pipeline), so a host isn't serving the workshop alongside the game.
- *
- * It also enforces the invariant that matters for a PWA: every path in the
- * service worker's PRECACHE list must exist in the shipped tree. A precache
- * entry that 404s stops the worker installing, so nobody can play offline and
- * nobody gets the update. Better to fail here, where someone is watching.
+ * Then it checks what would only show on a player's phone: a file in the
+ * offline list that is not there stops the game from installing or updating.
  *
  * Usage: node tools/build-site.mjs [--out dist]
  */
@@ -84,9 +77,7 @@ for (const f of FILES) {
   bytes += info.size;
 }
 
-/* GitHub Pages runs Jekyll unless told otherwise, and Jekyll silently drops
-   any path with a leading underscore. Nothing here starts with one today, but
-   the failure mode is a missing file on a live site, so we opt out for good. */
+/* Without this, Pages leaves out any file whose name starts with an underscore. */
 await writeFile(join(OUT, '.nojekyll'), '', 'utf8');
 
 /* ------------------------------------------------------------------ verify */
@@ -113,8 +104,7 @@ if (missing.length) {
   process.exit(1);
 }
 
-/* The reverse direction matters too: a module that ships but isn't precached
-   loads fine online and 503s the moment the player opens the game on a train. */
+/* And the other way: a file that ships but is not listed is not there with no signal. */
 const shipped = (await walk(OUT))
   .map((f) => './' + relative(OUT, f).split(sep).join('/'))
   .filter((f) => !/\/\.nojekyll$|\.txt$/.test(f))
@@ -128,18 +118,8 @@ if (unlisted.length) {
   process.exit(1);
 }
 
-/* And the version has to describe what is actually in the box.
- *
- * `VERSION` names the cache, and `sw.js` only differs between builds when its
- * generated content does — so a stale version is not a cosmetic problem, it is
- * a worker that never installs. Every returning player keeps the build they
- * already had. The list being right and the version being wrong is exactly the
- * state this catches: `npm run precache` writes both, and the checks above
- * pass without it.
- *
- * Recomputed the same way gen-precache computes it — over the precached files'
- * own bytes, in list order — so this is the same claim rather than a second
- * one that can disagree. */
+/* And the version has to be of these very files, or no phone that has the game
+   is told of the new one. Worked out as gen-precache.mjs does. */
 const swVersion = sw.match(/const VERSION = '([^']*)';/)?.[1];
 const digest = createHash('sha1');
 for (const entry of precache.filter((f) => f !== './')) {
@@ -149,13 +129,11 @@ for (const entry of precache.filter((f) => f !== './')) {
 const want = 'deepwater-' + digest.digest('hex').slice(0, 12);
 if (swVersion !== want) {
   console.error(`build-site: sw.js is versioned ${swVersion} and its contents hash to ${want}.`);
-  console.error('A stale version means the worker never installs, so returning players keep the');
-  console.error('build they already had. Run `npm run precache`.');
+  console.error('Anybody who has the game already would keep the old one. Run `npm run precache`.');
   process.exit(1);
 }
 
-/* Absolute same-origin URLs break a project site served from /Repo/. Relative
-   paths are the whole reason this deploys unmodified — keep it that way. */
+/* The game is served from a folder, where a path from the root is not found. */
 const absolute = [];
 for (const f of ['index.html', 'manifest.webmanifest', 'sw.js']) {
   const text = await readFile(join(OUT, f), 'utf8');

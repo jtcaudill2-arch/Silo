@@ -1,28 +1,34 @@
 /**
- * title.js - the door.
+ * title.js: the door.
  *
  * The first thing on screen at every launch, so nothing it needs may sit behind
  * an await. It says what the game is by showing it: evening over the ruins, the
  * bunker with its lamps on, and then a slow drift down past level after level
  * of people getting on with things.
  *
- * The silo behind the name is made up rather than loaded: a fixed arrangement
- * of floors, rooms and people in the shape the renderer reads, handed to the
- * same drawing the game uses, so the two can never look different. It takes
- * about a millisecond. It is never dispatched to and never saved, and its clock
- * stands at cycle -1 so the renderer's caches let go of it when the real silo
- * takes over.
+ * The silo behind the name is made up rather than loaded: a new one with most
+ * of its doors already open and people at work, handed to the same drawing the
+ * game uses, so the two can never look different. It is never dispatched to and
+ * never saved.
  */
 
 import { BAL } from '../config/balance.js';
-import { ROOMS, getRoom } from '../data/rooms.js';
-import { FLOOR_H, SLOTS, WORLD_W, syncPaletteFromCSS } from '../render/canvas.js';
+import { getRoom } from '../data/rooms.js';
+import { levelPlan } from '../data/levels.js';
+import { Rng } from '../core/rng.js';
+import { on } from '../core/events.js';
+import { createNewGame } from '../core/newgame.js';
+import { addRoom } from '../core/reducers.js';
+import { makePerson } from '../sim/people.js';
+import { placesIn } from '../sim/reckon.js';
+import { FLOOR_H, WORLD_W, syncPaletteFromCSS } from '../render/canvas.js';
 import { drawSilo } from '../render/floors.js';
 import { drawCitizens, citizensInView } from '../render/citizens.js';
 import * as scene from '../render/scene.js';
 import * as art from '../render/art.js';
 import { DIFFICULTIES } from '../data/briefing.js';
-import { el, button } from './dom.js';
+import { el } from './dom.js';
+import { people } from './words.js';
 
 const TOTAL = BAL.silo.totalFloors;
 
@@ -61,17 +67,14 @@ export function openTitle({ onFirstPaint } = {}) {
   const canvas = el('canvas.title-canvas', { 'aria-hidden': 'true' });
   const level = el('div.title-level', `LEVELS 001–${TOTAL}`);
 
-  const plate = el(
-    'div.title-plate',
-    el('div.title-eyebrow', "Mayor's office · Silo 12"),
-    nameplate(),
-    el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startExcavatedFloors} with the lights on.`)
-  );
+  const line = el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startFloors} with the lights on.`);
+  const plate = el('div.title-plate', nameplate(), line);
 
   const menu = el('div.title-menu');
 
   root.append(canvas, el('div.title-scrim', { 'aria-hidden': 'true' }), level, plate, menu);
   document.body.appendChild(root);
+  document.body.classList.add('at-door'); // sheets opened from here land on top of it
 
   // ---- the menu ------------------------------------------------------------
   // Nothing is offered until the save layer has answered. The gap is a few
@@ -90,13 +93,7 @@ export function openTitle({ onFirstPaint } = {}) {
   primary.append(primaryLabel, primarySub);
 
   const fresh = el('button.title-btn', { id: 'title-new', type: 'button', disabled: true, hidden: true });
-  fresh.append(
-    el('span.title-btn-label', 'New silo'),
-    el(
-      'span.title-btn-sub',
-      `${BAL.citizens.startPopulation} people, ${BAL.silo.startExcavatedFloors} of ${BAL.silo.totalFloors} levels lit.`
-    )
-  );
+  fresh.append(el('span.title-btn-label', 'New silo'));
 
   const settingsBtn = el('button.title-btn.ghost', { id: 'title-settings', type: 'button', disabled: true });
   settingsBtn.append(el('span.title-btn-label', 'Settings'));
@@ -131,9 +128,8 @@ export function openTitle({ onFirstPaint } = {}) {
   settingsBtn.addEventListener('click', () => onSettings?.());
 
   /**
-   * Replacing a silo that exists is the only destructive thing on this screen,
-   * so it asks, in the menu, in the game's own voice, rather than in a dialog
-   * that would have to fight this screen for the top of the stack.
+   * Replacing a silo that exists is the only thing on this screen that cannot
+   * be taken back, so it asks, in the menu, where the finger already is.
    */
   function confirmReplace() {
     if (settled || !save) return;
@@ -141,20 +137,16 @@ export function openTitle({ onFirstPaint } = {}) {
     menu.replaceChildren(
       el(
         'div.title-confirm',
-        el('div.title-confirm-q', 'Replace the silo in the slot?'),
-        el(
-          'div.title-confirm-a',
-          `Day ${save.day}, ${save.population} resident${save.population === 1 ? '' : 's'}. ` +
-            'There is no way back to it afterwards.'
-        )
+        el('div.title-confirm-q', 'Start a new silo?'),
+        el('div.title-confirm-a', lost(save) ? 'The one you lost goes for good.' : `${start(dayOf(save))}. All of it goes for good.`)
       ),
       hardness
     );
     const keep = el('button.title-btn', { type: 'button' });
-    keep.append(el('span.title-btn-label', 'Keep it'));
+    keep.append(el('span.title-btn-label', 'Keep my silo'));
     keep.addEventListener('click', () => restoreMenu());
     const replace = el('button.title-btn.warn', { type: 'button' });
-    replace.append(el('span.title-btn-label', 'Replace it'));
+    replace.append(el('span.title-btn-label', 'Start a new one'));
     replace.addEventListener('click', () => pick('new'));
     menu.append(keep, replace);
     replace.focus?.();
@@ -391,6 +383,9 @@ export function openTitle({ onFirstPaint } = {}) {
     (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false) ||
     readReducedMotionHint();
 
+  // Settings can be opened from here, and has to be obeyed here.
+  const offSet = on('action:SETTING_SET', (a) => { if ('reducedMotion' in a.settings) handle.setReducedMotion(a.settings.reducedMotion); });
+
   // The pictures come in one at a time; a still screen has to be told.
   const offArt = art.onArt(() => { dirty = true; });
   art.loadArt();
@@ -400,7 +395,7 @@ export function openTitle({ onFirstPaint } = {}) {
 
   // ---- handle --------------------------------------------------------------
   let closed = false;
-  return {
+  const handle = {
     node: root,
     firstPaint,
     state,
@@ -409,23 +404,10 @@ export function openTitle({ onFirstPaint } = {}) {
 
     setSave(summary) {
       save = summary || null;
-      if (save) {
-        // `gameOver` is also set by an ending that was won, until it is seen.
-        const lost = save.gameOver === 'deposed' || save.gameOver === 'extinction';
-        primaryLabel.textContent = lost ? 'Read the last log' : 'Continue';
-        primarySub.textContent = lost ? `${save.siloName || 'Silo 12'} was lost on day ${save.day}`
-          : `${save.siloName || 'Silo 12'} · Day ${save.day} · ` +
-            `${save.population} resident${save.population === 1 ? '' : 's'}`;
-        primarySub.hidden = false;
-        fresh.hidden = false;
-        fresh.disabled = false;
-      } else {
-        primaryLabel.textContent = 'New silo';
-        primarySub.textContent =
-          `${BAL.citizens.startPopulation} people, ${BAL.silo.startExcavatedFloors} of ${BAL.silo.totalFloors} levels lit.`;
-        primarySub.hidden = false;
-        fresh.hidden = true;
-      }
+      primaryLabel.textContent = !save ? 'New silo' : lost(save) ? 'How it ended' : 'Continue';
+      primarySub.textContent = !save ? '' : lost(save) ? `Lost on day ${save.day}` : start(dayOf(save));
+      fresh.hidden = fresh.disabled = !save;
+      if (save?.levels) line.textContent = `${TOTAL} levels. You have opened ${save.levels}.`;
       restoreMenu();
       primary.disabled = false;
       primary.focus?.();
@@ -434,8 +416,8 @@ export function openTitle({ onFirstPaint } = {}) {
     /** There is a save here this version cannot open. `another` is whether it could open one. */
     setKept(onExport, another) {
       kept.replaceChildren(
-        el('div.title-confirm-a', `${another ? 'Another save' : 'Your silo'} could not be opened by this version. It has been kept.`),
-        button('Export', { onclick: onExport })
+        el('div.title-confirm-a', `${another ? 'An older silo' : 'Your silo'} could not be opened. It is still here, and safe.`),
+        el('button.title-export', { type: 'button', onclick: onExport }, 'Export')
       );
       kept.hidden = false;
       root.classList.add('is-full');
@@ -471,6 +453,7 @@ export function openTitle({ onFirstPaint } = {}) {
       closed = true;
       cancelAnimationFrame(raf);
       offArt();
+      offSet();
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
       const instant = state.settings.reducedMotion;
@@ -478,6 +461,7 @@ export function openTitle({ onFirstPaint } = {}) {
       return new Promise((res) => {
         const done = () => {
           root.remove();
+          document.body.classList.remove('at-door');
           res();
         };
         if (instant) done();
@@ -485,7 +469,14 @@ export function openTitle({ onFirstPaint } = {}) {
       });
     },
   };
+  return handle;
 }
+
+/** "day 12, 34 people" */
+const dayOf = (save) => `day ${save.day}, ${people(save.people)}`;
+const start = (text) => text[0].toUpperCase() + text.slice(1);
+/** Nobody is left in it. `gameOver` is also set by an ending that was won, until it has been seen. */
+const lost = (save) => save.gameOver?.reason === 'empty';
 
 /** The name, in riveted enamel. Until the picture is there, or if it never comes, the word itself. */
 function nameplate() {
@@ -501,224 +492,65 @@ function nameplate() {
 
 // ---------------------------------------------------------------- the silo --
 
+const SEED = 0xdeb9a7e5;
+/** Early evening of a clear day, long before or after any the player will see. */
+const CLOCK = { day: 1, shift: 2, cycle: 2, tickOfCycle: 33, tick: 153 };
+
 /**
  * A hundred and forty-four levels of somewhere.
  *
  * Built to be read on the way past rather than to be played: the head of the
- * silo is dense and lit, the middle thins out, and the bottom is mostly shut
- * doors with the occasional light still burning in them. That gradient is the
- * whole argument the screen is making: it gets deeper, and it gets darker,
- * and there are still people down there.
+ * silo is busy and lit, the middle thins out, and the bottom is mostly shut
+ * doors with a light still burning here and there. It gets deeper, it gets
+ * darker, and there are still people down there.
  */
 function buildSilo() {
-  const rnd = seeded(0xdeb9a7e5);
-  const floors = [];
-  const rooms = {};
-  const citizens = {};
-  const citizenIds = [];
-  let nextRoom = 1;
-  let nextCitizen = 1;
-
-  for (let n = 1; n <= TOTAL; n++) {
-    const d = (n - 1) / (TOTAL - 1);
-    // Eased rather than linear. A straight ramp had the first screenful
-    // already halfway to derelict, and the head of the silo is the part that
-    // has to look inhabited: it is what is behind the name, in the three
-    // seconds most people give a title screen.
-    const e = Math.pow(d, 0.75);
-    // Sealed levels: none at the top, common at the bottom. Floor 144 is
-    // always dug so the shaft is drawn the whole way down.
-    const sealChance = n <= 8 || n === TOTAL ? 0 : Math.min(0.5, Math.max(0, e - 0.08) * 0.62);
-    const excavated = rnd() >= sealChance;
-    const floor = {
-      excavated,
-      slots: new Array(SLOTS).fill(null),
-      shored: true,
-      integrity: 100,
-      dugOnDay: 0,
-    };
-    floors.push(floor);
-    if (!excavated) continue;
-
-    // Dug, and nothing on it. Rhythm: a run of built floors reads as a silo,
-    // an unbroken column of them reads as a wall of machinery.
-    if (n > 6 && rnd() < 0.06 + e * 0.26) continue;
-
-    const fill = 0.76 - e * 0.48;
-    const litChance = 0.72 - e * 0.6;
-    // Every so often, deep down, one room that is definitely still running.
-    // An unbroken hundred floors of dark is a ruin; this is an inhabited silo.
-    const beacon = n > 60 && n % 13 === 0;
-
-    let slot = 0;
-    while (slot < SLOTS) {
-      if (rnd() > fill) {
-        slot += 1;
-        continue;
-      }
-      const type = pickType(rnd, d);
-      const def = getRoom(type);
-      const width = Math.min(def.width || 1, SLOTS - slot);
-      const lit = beacon && slot === 0 ? true : rnd() < litChance;
-      const id = String(nextRoom++);
-      const room = {
-        id,
-        type,
-        floor: n,
-        slot,
-        width,
-        level: 1 + (rnd() < 0.25 ? 1 : 0) + (rnd() < 0.08 ? 1 : 0),
-        condition: lit ? 70 + rnd() * 30 : 30 + rnd() * 55,
-        staff: [],
-        powered: lit,
-        contaminated: false,
-        buildingUntilCycle: -1, // this screen's clock stands at -1
-        upgradingUntilCycle: -1,
-      };
-      rooms[id] = room;
-      for (let s = slot; s < slot + width; s++) floor.slots[s] = id;
-      slot += width;
-
-      // Crew for the rooms that are running, so the lights have somebody in
-      // them. `roomCapability` reads these, and a room with nobody at the post
-      // draws as a dark shell however much power it has.
-      if (lit && def.staff) {
-        const crew = 2 + Math.floor(rnd() * Math.min(3, width * 2));
-        for (let i = 0; i < crew; i++) {
-          const c = makePerson(nextCitizen++, rnd, {
-            status: 'working',
-            job: { roomId: id, skill: def.staff.skill },
-            skill: def.staff.skill,
-          });
-          citizens[c.id] = c;
-          citizenIds.push(c.id);
-          room.staff.push(c.id);
-        }
-      }
+  const state = createNewGame({ seed: SEED, now: 0 }), rng = new Rng(SEED);
+  Object.assign(state.clock, CLOCK);
+  state.wait = null;
+  state.shown = {};
+  for (let n = BAL.silo.startFloors + 1; n <= TOTAL; n++) {
+    // Eased, so that the first screenful, which is what is behind the name, is
+    // still a place where people live.
+    const deep = Math.pow((n - 1) / (TOTAL - 1), 0.75);
+    if (n > 8 && n < TOTAL && rng.chance(Math.min(0.5, Math.max(0, deep - 0.08) * 0.62))) continue; // still sealed
+    state.silo.floors[n - 1].open = true;
+    const beacon = n > 60 && n % 13 === 0; // one light still on: a hundred levels of dark would be a ruin
+    for (const room of levelPlan(n, SEED)) {
+      const lit = rng.chance(0.8 - deep * 0.66) || (beacon && room.slot === 0);
+      addRoom(state, n, { ...room, lit, rank: 1 + rng.chance(0.25) + rng.chance(0.08) });
     }
   }
-
-  // Everybody who is not on shift. `idleFloor` deals them across every floor
-  // with a bed or a canteen on it, which is why those were scattered up there
-  // rather than stacked at the top.
-  // A few, or the canteen at the top is a crush.
-  const offShift = Math.round(citizenIds.length * 0.3);
-  for (let i = 0; i < offShift; i++) {
-    const c = makePerson(nextCitizen++, rnd, { status: 'idle', job: null });
-    citizens[c.id] = c;
-    citizenIds.push(c.id);
+  for (const room of Object.values(state.silo.rooms)) {
+    room.lit ||= room.floor < 4;
+    if (room.lit) crew(state, rng, room);
   }
-
-  return {
-    meta: { siloName: 'Silo 12', seed: 0, gameOver: null },
-    // Cycle -1 and not 0: the render layer keeps two caches keyed on the cycle
-    // number, and a real silo opens on cycle 0. Sharing it would hand the game
-    // this screen's bed and canteen floors on its first frame.
-    clock: { tick: 3, cycle: -1, shift: 6, day: 1, year: 0 }, // early evening, and fine
-    settings: { reducedMotion: false },
-    ui: { selectedRoom: null, cameraFloor: 1 },
-    silo: { floors, rooms, nextRoomId: nextRoom, powerPriority: [], excavating: null, shoring: {} },
-    citizens,
-    citizenIds,
-    world: {},
-    resources: {},
-    flows: {},
-  };
+  // And some who are not at work, for the homes and the canteens. A few, or it is a crush.
+  const working = Object.keys(state.people).length;
+  for (let i = 0; i < working * 0.3; i++) add(state, rng, rng.chance(0.2) ? { age: rng.float(4, 15) } : {});
+  state.rev++; // the sums are worked out afresh
+  return state;
 }
 
-/**
- * What tends to be on a level, by how far down it is.
- *
- * Weighted by repetition, and weighted warm on purpose. Sodium amber is what
- * an ordinary running room looks like in this game; verdigris belongs to the
- * few rooms that grow or mend things, and a silo drawn mostly out of clinics
- * and hydroponics racks comes out green, which is the wrong silo.
- */
-const BANDS = [
-  {
-    to: 0.06,
-    types: ['airlock', 'suit_bay', 'sheriffs_office', 'radio_room', 'residences', 'cafeteria',
-      'storage_depot', 'schoolhouse'],
-  },
-  {
-    to: 0.2,
-    types: ['residences', 'residences', 'residences', 'cafeteria', 'cafeteria', 'workshop',
-      'schoolhouse', 'storage_depot', 'sheriffs_office', 'recycling', 'clinic', 'hydroponics',
-      'generator_hall', 'water_reclaimer'],
-  },
-  {
-    to: 0.5,
-    types: ['residences', 'residences', 'workshop', 'workshop', 'recycling', 'foundry',
-      'storage_depot', 'storage_depot', 'barracks', 'armory', 'training_yard', 'cafeteria',
-      'maintenance_bay', 'munitions', 'air_filtration', 'hydroponics'],
-  },
-  {
-    to: 0.78,
-    types: ['foundry', 'foundry', 'recycling', 'heat_exchange', 'storage_depot', 'storage_depot',
-      'maintenance_bay', 'maintenance_bay', 'munitions', 'barracks', 'holding_cells', 'workshop',
-      'reactor'],
-  },
-  {
-    to: 1.01,
-    types: ['deep_mine', 'deep_mine', 'deep_mine', 'heat_exchange', 'storage_depot',
-      'storage_depot', 'maintenance_bay', 'maintenance_bay', 'foundry', 'reactor'],
-  },
-];
-
-function pickType(rnd, d) {
-  const band = BANDS.find((b) => d <= b.to) || BANDS[BANDS.length - 1];
-  const list = band.types.filter((t) => ROOMS[t]);
-  return list[Math.floor(rnd() * list.length)] || 'storage_depot';
+function add(state, rng, more) {
+  const p = makePerson(rng, state.nextPerson++, more);
+  state.people[p.id] = p;
+  return p;
 }
 
-/**
- * The fields the render layer actually reads off a citizen, and nothing else.
- *
- * Deliberately not `makeCitizen`: that rolls a name, seven skills, five stats
- * and traits for every one of a few hundred people, all of which are for
- * screens this one never opens. What they look like comes from the seed.
- */
-function makePerson(id, rnd, { status, job, skill }) {
-  const r = rnd();
-  const age = status === 'working'
-    ? 19 + rnd() * 42
-    : r < 0.17
-      ? 4 + rnd() * 12
-      : r < 0.29
-        ? 58 + rnd() * 24
-        : 18 + rnd() * 38;
-  return {
-    id,
-    portraitSeed: Math.floor(rnd() * 4294967296),
-    gender: rnd() < 0.5 ? 'm' : 'f',
-    age,
-    status,
-    job,
-    squadId: null,
-    health: 72 + rnd() * 28,
-    vitality: 70 + rnd() * 30,
-    morale: 50 + rnd() * 40,
-    radiation: 0,
-    traits: [],
-    skills: skill ? { [skill]: 35 + rnd() * 55 } : {},
-    deathTick: null,
-    deathSeen: true,
-  };
+/** Somebody at every other post at least, so the lights have people in them. */
+function crew(state, rng, room) {
+  const places = placesIn(room);
+  if (!places) return;
+  const n = room.type === 'generator_hall' ? places : rng.int(Math.ceil(places / 2), places);
+  while (room.staff.length < n) {
+    const p = add(state, rng, { talent: getRoom(room.type).talent });
+    p.room = room.id;
+    room.staff.push(p.id);
+  }
 }
 
 const pad3 = (n) => String(n).padStart(3, '0');
-
-/** mulberry32: small, fast, and the same silo every launch. */
-function seeded(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 // The setting itself lives in the save, which is not loaded yet when the first
 // frame goes up. This is a hint, not the truth: it is corrected by

@@ -1,103 +1,86 @@
 /**
- * briefing.js — what a new silo opens on, and the note in Settings.
- *
- * `COLD_OPEN` is said over the dark silo (ui/coldOpen.js): who you are and what
- * the job is. The teaching is done by the guide (data/tutorial.js).
- *
- * `BRIEFING` is the last mayor's note, six short pages, reopened from Settings.
- * Everything factual in it has to be true of the simulation.
- *
- * `DIFFICULTIES` is the choice on the title screen. The numbers behind it are
- * BAL.difficulty.
+ * briefing.js: the words that are said outside the days: on the front door,
+ * over the dark silo, and when the story ends. Everything here that can be
+ * counted has to be true of the rules, so the numbers come from balance.js.
  */
-
 import { BAL } from '../config/balance.js';
+import { asleepOn } from './levels.js';
+import { SILOS } from './silos.js';
 
-export const PREDECESSOR = { name: 'Halvard Sten', title: 'Mayor of Silo 12', years: 'fourteen years' };
+const COUNTED = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen'];
+COUNTED[20] = 'twenty';
+const inWords = (n) => COUNTED[n] || String(n);
+const start = (text) => text[0].toUpperCase() + text.slice(1);
 
-const SILO = {
-  people: BAL.citizens.startPopulation,
-  floors: BAL.silo.totalFloors,
-  lit: BAL.silo.startExcavatedFloors,
-};
-const NUMBERS = ['no', 'one', 'two', 'three', 'four', 'five', 'six'];
-
+/** What BAL.difficulty does, in one line each. */
 export const DIFFICULTIES = [
-  { id: 'calm', name: 'Calm', line: 'Small raids, slow wear and more to live on.' },
-  { id: 'standard', name: 'Standard', line: 'The silo as it was meant to be run.' },
-  { id: 'hard', name: 'Hard', line: 'Bigger raids, faster wear and thin stores.' },
+  { id: 'calm', name: 'Calm', line: 'Weaker raiders, and more in the stores.' },
+  { id: 'standard', name: 'Standard', line: 'The way it is meant to be.' },
+  { id: 'hard', name: 'Hard', line: 'Stronger raiders, and less in the stores.' },
 ];
 
 export const COLD_OPEN = {
   dark: [
-    `Silo 12 goes down ${SILO.floors} levels. Only ${NUMBERS[SILO.lit] || SILO.lit} still have people on them.`,
-    'The power went at four this morning. The mayor climbed up to see why, and did not come back.',
-    `${SILO.people} people are standing in the dark, and they have asked you.`,
+    `This silo goes down ${BAL.silo.totalFloors} levels.`,
+    `Only the top ${inWords(BAL.silo.startFloors)} still have lights.`,
+    `${start(inWords(BAL.people.start))} people are waiting in the dark for you.`,
   ],
-  button: 'Throw the breaker',
-  heading: 'You are the mayor now',
-  lit: ['Relight the silo. Defend it. Take or befriend the others. Time only passes while you play.'],
-  begin: 'Take the desk',
+  button: 'Turn on the lights',
+  heading: 'You are the mayor now.',
+  lit: ['Watch the orange card. Tap the room it shows.'],
+  begin: 'Start',
 };
 
-export const BRIEFING = [
-  {
-    id: 'first',
-    heading: 'What kills you first',
-    body: [
-      'Not raiders. Arithmetic.',
-      'Every room draws power. When the draw passes what the generators make, rooms go dark from the ' +
-        'bottom of your priority list, and a dark water plant makes no water.',
-      'Watch whether a store is rising or falling, not how full it is.',
-    ],
-  },
-  {
-    id: 'rooms',
-    heading: 'You restore, you do not build',
-    body: [
-      'Every room this silo needs is already down there behind a sealed door. Open a level, then restore ' +
-        'the rooms you have people for.',
-      'A room with nobody in it draws power and makes nothing.',
-      'If a level gives you the wrong rooms, refit one.',
-    ],
-  },
-  {
-    id: 'wear',
-    heading: 'Everything wears out',
-    body: [
-      'A room at zero condition does not slow down. It stops.',
-      'Repair a room while it is in the thirties. It costs far less than what stops with it.',
-    ],
-  },
-  {
-    id: 'people',
-    heading: 'People',
-    body: [
-      'They come to the door a few at a time, and you decide who comes in. Each one is a pair of hands ' +
-        'and a mouth.',
-      'They make friends at work. When somebody dies, the people close to them work worse for a while.',
-      'If order stays below twenty-five for three days, a rising starts.',
-    ],
-  },
-  {
-    id: 'outside',
-    heading: 'Outside',
-    body: [
-      'There are other silos. Some will trade, some will raid you, and any of them can be taken.',
-      'You need a squad before any of that matters. You need suits before anybody walks out of the door.',
-      'Clean people when they come back. What they carry in stays in.',
-    ],
-  },
-  {
-    id: 'close',
-    heading: 'What nobody told me',
-    body: [
-      'The log writes down everybody who dies here, by name, and what killed them. Read it.',
-      'There is a question underneath all of this. You will find the edges of it on the radio and in the ' +
-        'deep levels.',
-      'Halvard Sten, Mayor of Silo 12 for fourteen years.',
-    ],
-  },
-];
+// ------------------------------------------------------------- the endings ---
 
-export default BRIEFING;
+/** Other silos, by what they are to you, as you would say them in a sentence. */
+const which = (state, is) => SILOS.filter((s) => state.silos[s.id] && is(state.silos[s.id])).map((s) => s.name.replace(/^The /, 'the '));
+const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+/** Is anybody still asleep down there, behind an open door or a shut one? */
+const sleepers = (state) => state.silo.floors.some((f) => (f.open ? f.asleep : asleepOn(f.n, state.meta.seed)) > 0);
+
+/** `text(state)` is a list of short paragraphs. */
+export const ENDINGS = {
+  friends: {
+    title: 'The Ring',
+    text: (state) => {
+      const all = which(state, (s) => s.stance === 'friend'), [one = 'Selby', two = 'Quill'] = all;
+      return [
+        `${start(inWords(all.length))} silos talked on the radio last night, all at once. For as long as anybody can remember, each of them had been told that the others were dangerous.`,
+        `Somebody in ${one} read out a recipe for soup. Somebody in ${two} wanted to know if you could see the moon from your door.`,
+        'It got very late, and nobody in the Radio Room would go to bed.',
+      ];
+    },
+  },
+  taken: {
+    title: 'The Fist',
+    text: (state) => {
+      const all = which(state, (s) => s.taken);
+      return [
+        `${start(inWords(all.length))} silos do what you say now: ${list(all)}. Nobody from there will ever raid you again.`,
+        'Each of their doors opened the same way, with a great noise and then a long quiet.',
+        `This morning a small girl from ${all[0] || 'one of them'} asked your squad when they were going home. Nobody knew what to tell her.`,
+      ];
+    },
+  },
+  record: {
+    title: 'The Origin Record',
+    text: () => [
+      'The pages from the Scar are a list of names, made in one room in one long night. The sky was going bad, and there were beds for only a few.',
+      'Beside each name somebody wrote why: mends pumps, good with children, sings. Everybody who came down was told they had been chosen, and nobody was told about the rest.',
+      'The last page has the day the doors were meant to open again. It was forty years ago, and nobody was left who knew.',
+      'Last night your people stood in the open Airlock and read out every name. It took until morning.',
+    ],
+  },
+  empty: {
+    title: 'The silo is empty',
+    text: (state) => {
+      const { water, food } = state.short, out = water ? ['water', water] : food ? ['food', food] : null;
+      return [
+        `Nobody is left in ${state.meta.siloName}.${out ? ` The ${out[0]} ran out on day ${out[1]}, and it did not come back.` : ''}`,
+        'The beds are made, and the lamp over the door is still on.',
+        sleepers(state) ? 'Further down, behind doors you never got to, people are still asleep. They are waiting for somebody.' : null,
+      ].filter(Boolean);
+    },
+  },
+};

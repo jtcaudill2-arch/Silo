@@ -1,5 +1,5 @@
 /**
- * person.js - people, drawn as smooth shapes and moved at the joints.
+ * person.js: people, drawn as smooth shapes and moved at the joints.
  *
  * A figure is 100 units tall with the origin between its feet. Limbs are thick
  * lines that bend, so there are no frames: a pose is a set of angles worked
@@ -133,6 +133,11 @@ export const POSES = {
   cheer(t, s) {
     const j = abs(sin(t * 5 + s));
     return { sh: [-1.8 - sin(t * 10 + s) * 0.12, 1.9 + sin(t * 10 + s) * 0.12], el: [-0.62, 0.55], bob: j * 5, mouth: 0.9, look: 0.2, happy: 1 };
+  },
+  /** A child bouncing a ball. The ball is drawn by citizens.js, on the same beat: see BOUNCE. */
+  play(t, s) {
+    const k = abs(sin(t * 4 + s * 1.162));
+    return { sh: [0.62 + k * 0.5, -0.25], el: [0.45 + k * 0.35, 0.5], lean: 0.1, bob: k * 1.4, head: 0.16 - k * 0.16, look: 0.8, happy: 1, mouth: 0.3 };
   },
   held(t, s) {
     const k = sin(t * 4 + s);
@@ -318,8 +323,7 @@ const HATS = {
  */
 export function drawHead(ctx, look, outfit, e = {}, extra = {}) {
   const f = Math.max(-1, Math.min(1, e.look ?? 0));
-  const sick = extra.sick ? mixHex(look.skin, '#9fc45a', 0.38) : look.skin;
-  const skin = extra.pale ? mixHex(sick, '#d8d0d4', 0.35) : sick;
+  const skin = extra.pale ? mixHex(look.skin, '#d8d0d4', 0.35) : look.skin;
   const shade = darker(skin, 0.2), hair = look.hair, hs = darker(hair, 0.35), hl = lighter(hair, 0.22);
   const hat = extra.bare || (look.hatless && PEG.has(outfit.hat)) ? null : outfit.hat;
   const flat = hat && !['goggles', 'mask'].includes(hat); // a hat that presses the hair down
@@ -374,7 +378,6 @@ export function drawHead(ctx, look, outfit, e = {}, extra = {}) {
   }
   if ((look.glasses || outfit.glasses) && !full && !['mask'].includes(hat)) drawGlasses(ctx, f);
   if (hat && HATS[hat]) { ctx.save(); HATS[hat](ctx, f, look); ctx.restore(); }
-  if (extra.scar) { ctx.strokeStyle = darker(skin, 0.5); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(8 + f * 3, -15); ctx.lineTo(11 + f * 3, -8); ctx.moveTo(8 + f * 3, -10.4); ctx.lineTo(11.4 + f * 3, -12.4); ctx.stroke(); }
   if (extra.bandage) { ctx.save(); ctx.beginPath(); sk(ctx); ctx.clip(); ctx.rotate(-0.12); ctx.fillStyle = '#f3ead8'; ctx.fillRect(-24, -31, 48, 6.4); ctx.fillStyle = '#c8402f'; ctx.beginPath(); ctx.ellipse(6, -27.8, 2.8, 2, 0, 0, TAU); ctx.fill(); ctx.restore(); }
   if (hat === 'dome') {
     ctx.beginPath(); oval(0, -18, 22, 22.5)(ctx); ctx.fillStyle = 'rgba(190,235,240,.20)'; ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = LINE * 1.6; ctx.stroke();
@@ -489,7 +492,7 @@ export function drawFigure(ctx, o) {
   let hand = null;
   const arm = (i) => {
     const far = i === 1, x = (far ? S : -S) * turn + sin(p.lean) * 27, y = shY + (1 - cos(p.lean)) * 27;
-    const a = p.sh[i] + p.lean, e = a + p.el[i], c0 = cl.sleeve, fill = far ? darker(c0, 0.2) : c0, sk = o.extra?.sick ? mixHex(look.skin, '#9fc45a', 0.38) : look.skin;
+    const a = p.sh[i] + p.lean, e = a + p.el[i], c0 = cl.sleeve, fill = far ? darker(c0, 0.2) : c0, sk = look.skin;
     const l1 = 13.6 * (kid ? 0.88 : 1), l2 = 13 * (kid ? 0.88 : 1);
     if (cl.rolled) { limb(ctx, x, y, a, e, l1, l2, wA * 0.82, 0, far ? darker(sk, 0.16) : sk, darker(sk, 0.26)); limb(ctx, x, y, a, a, l1 * 0.6, l1 * 0.25, wA * 1.04, 0, fill, darker(c0, 0.36)); }
     else limb(ctx, x, y, a, e, l1, l2, wA, 0, fill, darker(c0, 0.36));
@@ -505,7 +508,7 @@ export function drawFigure(ctx, o) {
   // back, neck and head
   ctx.save(); ctx.translate(0, hy); ctx.rotate(p.lean);
   if (!(tool && p.tool !== 'hammer')) { /* far hand stays behind */ ctx.save(); ctx.rotate(-p.lean); ctx.translate(0, -hy); farHand(); ctx.restore(); }
-  ctx.save(); ctx.translate(f * 1.6, -30); limbNeck(ctx, look, o); ctx.restore();
+  ctx.save(); ctx.translate(f * 1.6, -30); limbNeck(ctx, look); ctx.restore();
   if (o.cache) o.cache.torso(ctx, outfit, look, f, o.role); else drawTorsoOf(ctx, outfit, look, f, o.role);
   ctx.translate(f * 2.4, -33.4 + (p.lie ? 0 : p.bob * 0.22)); ctx.rotate(p.head); ctx.scale(headK, headK);
   const face = { look: f, blink: p.blink, mouth: p.mouth, wince: p.wince, happy: p.happy, angry: o.action === 'fight', ...(o.face || {}) };
@@ -517,9 +520,8 @@ export function drawFigure(ctx, o) {
   nearHand();
   ctx.restore();
 }
-function limbNeck(ctx, look, o) {
-  const skin = o.extra?.sick ? mixHex(look.skin, '#9fc45a', 0.38) : look.skin;
-  shape(ctx, darker(skin, 0.24), rrect(-4.4, -8, 8.8, 12, 3));
+function limbNeck(ctx, look) {
+  shape(ctx, darker(look.skin, 0.24), rrect(-4.4, -8, 8.8, 12, 3));
 }
 
 /** Somebody asleep under a blanket, head to the left, lying on y = 0 with the bed's middle at x = 0. */
@@ -544,7 +546,7 @@ export function drawBust(ctx, o, px) {
   // shoulders: the trunk again, wide, with the tops of the sleeves
   ctx.save(); ctx.translate(32, 82); ctx.scale(1.18, 1.18);
   for (const x of [-1, 1]) limb(ctx, x * 13.4, -25, x * 0.12, x * 0.05, 12, 12, 9, 0, x > 0 ? darker(outfit.sleeve, 0.14) : outfit.sleeve, darker(outfit.sleeve, 0.34));
-  ctx.save(); ctx.translate(1, -31); limbNeck(ctx, look, o); ctx.restore();
+  ctx.save(); ctx.translate(1, -31); limbNeck(ctx, look); ctx.restore();
   drawTorsoOf(ctx, outfit, look, 0.3, o.role); ctx.restore();
   ctx.translate(33, kid ? 47.5 : 48.5); const k = kid ? 1.06 : 1.03; ctx.scale(k, k);
   drawHead(ctx, look, outfit, { look: 0.3, ...(o.face || {}) }, o.extra || {});

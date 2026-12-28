@@ -1,18 +1,12 @@
 /**
- * audio.js — WebAudio, synthesised rather than sampled.
+ * audio.js: every sound, made as it is needed from oscillators and filtered
+ * noise, so there is nothing to download and the game sounds the same offline.
  *
- * Every sound in Deepwater is generated at runtime from oscillators and
- * filtered noise. That is not a shortcut: this game is an offline-first PWA
- * where every byte has to be precached, and a silo's soundscape is machinery
- * — hum, relays, filtered air, alarms — which synthesis renders better and
- * for free than a folder of 128kbps loops would.
- *
- * Muted until the first user gesture (browsers require it, and so does
- * taste). The ambient bed is a continuous graph that responds to state: it
- * detunes and dims during a brownout, and picks up a Geiger tick when the
- * silo is contaminated.
+ * Silent until the first touch, which browsers insist on. Under everything is
+ * the hum of the silo, which works harder the more power is used and sags when
+ * there is not enough.
  */
-
+import { reckon } from '../sim/reckon.js';
 
 let ctx = null;
 let master = null;
@@ -166,10 +160,10 @@ function buildAmbient() {
   airSource.loop = true;
   const airFilter = ctx.createBiquadFilter();
   airFilter.type = 'bandpass';
-  airFilter.frequency.value = 620;
+  airFilter.frequency.value = 720;
   airFilter.Q.value = 0.8;
   const airGain = ctx.createGain();
-  airGain.gain.value = 0.11;
+  airGain.gain.value = 0.13;
   airSource.connect(airFilter);
   airFilter.connect(airGain);
   airGain.connect(ambientGain);
@@ -189,62 +183,17 @@ function buildAmbient() {
   nodes.hum2 = hum2;
   nodes.humGain = humGain;
   nodes.humFilter = humFilter;
-  nodes.airGain = airGain;
-  nodes.airFilter = airFilter;
-  nodes.buzzGain = buzzGain;
 }
 
-/**
- * Push silo state into the ambient bed once a cycle. The soundscape is a
- * readout: a browned-out silo sags in pitch and loses its air handling, and
- * a contaminated one ticks.
- */
+/** Let the hum follow the silo. Called now and then; it slides from one note to the next. */
 export function updateAmbient(state) {
   if (!started || !ctx) return;
-  const t = ctx.currentTime;
-  const gen = state.power?.generation || 0;
-  const demand = state.power?.demand || 0;
-  const load = gen > 0 ? Math.min(1.4, demand / gen) : 0;
-
-  // Generators labour under load, and sag when they're failing.
-  const humFreq = 44 + load * 7;
-  nodes.hum1?.frequency.setTargetAtTime(humFreq, t, 1.5);
-  nodes.hum2?.frequency.setTargetAtTime(humFreq * 1.013, t, 1.5);
-  nodes.humGain?.gain.setTargetAtTime(gen > 0 ? 0.5 : 0.08, t, 1.2);
-  nodes.humFilter?.frequency.setTargetAtTime(state.flags.brownout ? 90 : 180, t, 1.0);
-
-  // Air handling follows filtration quality, so bad air is audible.
-  const air = state.air?.quality ?? 100;
-  nodes.airGain?.gain.setTargetAtTime(0.03 + (air / 100) * 0.1, t, 1.5);
-  nodes.airFilter?.frequency.setTargetAtTime(380 + (air / 100) * 340, t, 1.5);
-
-  // The silo's average dose drives a Geiger tick.
-  let rad = 0;
-  const ids = state.citizenIds;
-  for (const id of ids) rad += state.citizens[id]?.radiation || 0;
-  const avgRad = ids.length ? rad / ids.length : 0;
-  setGeiger(avgRad);
-}
-
-// ---------------------------------------------------------------- geiger ---
-
-let geigerTimer = null;
-let geigerRate = 0;
-
-function setGeiger(avgRad) {
-  const rate = avgRad < 8 ? 0 : Math.min(9, avgRad / 9);
-  if (Math.abs(rate - geigerRate) < 0.2) return;
-  geigerRate = rate;
-  if (geigerTimer) {
-    clearInterval(geigerTimer);
-    geigerTimer = null;
-  }
-  if (rate <= 0) return;
-  geigerTimer = setInterval(() => {
-    if (muted || !started) return;
-    // Clicks are Poisson-ish, not metronomic — a regular tick sounds wrong.
-    if (Math.random() < 0.6) click(2400 + Math.random() * 900, 0.02, 0.05);
-  }, Math.max(90, 900 / rate));
+  const t = ctx.currentTime, { made, used } = reckon(state).power, short = used > made;
+  const freq = 44 + (made > 0 ? Math.min(1.4, used / made) : 0) * 7;
+  nodes.hum1?.frequency.setTargetAtTime(freq, t, 1.5);
+  nodes.hum2?.frequency.setTargetAtTime(freq * 1.013, t, 1.5);
+  nodes.humGain?.gain.setTargetAtTime(made > 0 ? 0.5 : 0.08, t, 1.2);
+  nodes.humFilter?.frequency.setTargetAtTime(short ? 90 : 180, t, 1.0);
 }
 
 // ------------------------------------------------------------------- sfx ---
@@ -421,10 +370,6 @@ export const SFX = {
     setTimeout(() => tone(900, 0.05, 0.04, 'square', 1300), 200);
   },
   transmit: () => tone(1400, 0.07, 0.05, 'sine', 700),
-
-  rad: () => {
-    for (let i = 0; i < 6; i++) setTimeout(() => click(2600, 0.02, 0.07), i * 55);
-  },
 };
 
 function hiss(duration = 1, gain = 0.09) {

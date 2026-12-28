@@ -1,270 +1,138 @@
 /**
- * settings.js — the settings sheet: audio, motion, and the save.
+ * settings.js: sound, text, movement, and the silo as a file.
  *
- * Export/import is plain JSON the player owns. A game with no server and no
- * account needs a way for somebody to move their silo between devices, or
- * keep it when they clear their browser storage, and a file is the only
- * honest answer to that.
+ * There is no server and no account, so a file is the only way to carry a silo
+ * to another phone, or to keep one safe when a browser is cleared out. Opened
+ * from the title too, where there may be no silo yet to save or to give up.
  */
-
-import { BAL } from '../config/balance.js';
-import { TUTORIAL } from '../data/tutorial.js';
+import { ui } from './ctx.js';
+import { el, openSheet, head, act, label, note, emblem } from './kit.js';
+import { toast } from './dom.js';
+import { openDiary } from './morning.js';
+import { people } from './words.js';
 import * as audio from '../audio/audio.js';
-import { exportSave, exportKept, importSave, saveGame, deleteSlot } from '../core/save.js';
-import { el, button, row, sectionLabel, modal, toast } from './dom.js';
+import { saveGame, deleteSlot, exportSave, exportKept, importSave, beforeTheChange, exportBefore } from '../core/save.js';
 
-export function openSettings(store, game, shell) {
-  let handle = null;
-  const rerender = () => {
-    handle?.close();
-    handle = show();
-  };
+let before = null; // the silo as it was under the old rules, if there is one: {day, people}
+let said = {}; // what a row has to say for itself once it has been pressed
 
-  function show() {
-    const s = store.state;
-    const body = el('div');
+const set = (settings) => ui.store.dispatch({ type: 'SETTING_SET', settings });
+/** Has anything happened in this silo yet? Behind the title there may be one nobody has asked for. */
+const begun = () => ui.state.meta.playedMs > 0 || ui.state.clock.day > 1;
 
-    // ---- audio ------------------------------------------------------------
-    body.appendChild(sectionLabel('Sound'));
-    body.appendChild(
-      toggleRow('Audio', s.settings.muted === false, 'A low hum, the machinery, and a short sound when something happens. On an iPhone the silent switch turns it off too.', async () => {
-        const next = s.settings.muted !== false ? false : true;
-        if (!next) await audio.start();
-        audio.setMuted(next);
-        store.dispatch({ type: 'SETTING_SET', settings: { muted: next } });
-        if (!next) audio.play('confirm');
-        rerender();
-      })
-    );
-    if (s.settings.muted === false) {
-      body.appendChild(
-        el(
-          'div.pad',
-          el('div.vital',
-            el('span.vital-k', 'Volume'),
-            el('input.slider', {
-              type: 'range', min: '0', max: '100',
-              value: String(Math.round((s.settings.volume ?? 0.6) * 100)),
-              oninput: (e) => {
-                const v = Number(e.target.value) / 100;
-                audio.setVolume(v);
-                store.dispatch({ type: 'SETTING_SET', settings: { volume: v } });
-              },
-            }),
-          )
-        )
-      );
-    }
-
-    // ---- motion & accessibility -------------------------------------------
-    body.appendChild(sectionLabel('Display'));
-    body.appendChild(
-      toggleRow('Reduced motion', !!s.settings.reducedMotion, 'No flicker, no gliding camera, no moving panels. Starts the way your phone is set.', () => {
-        const next = !s.settings.reducedMotion;
-        store.dispatch({ type: 'SETTING_SET', settings: { reducedMotion: next } });
-        document.body.classList.toggle('reduced-motion', next);
-        rerender();
-      })
-    );
-    body.appendChild(
-      toggleRow('Larger text', !!s.settings.largeText, 'One size up for every sentence in the panels.', () => {
-        const next = !s.settings.largeText;
-        store.dispatch({ type: 'SETTING_SET', settings: { largeText: next } });
-        document.documentElement.classList.toggle('large-text', next);
-        rerender();
-      })
-    );
-
-    // ---- the save ----------------------------------------------------------
-    body.appendChild(sectionLabel('This silo'));
-    body.appendChild(
-      row({
-        title: `${s.meta.siloName}, day ${s.clock.day}`,
-        sub:
-          `${s.citizenIds.length} residents · ${s.stats.deaths} dead · ` +
-          `${Math.round(s.meta.playedMs / 60000)} minutes played`,
-      })
-    );
-
-    body.appendChild(
-      el(
-        'div.settings-actions',
-        button('Save now', {
-          onclick: async () => {
-            await saveGame(store.state);
-            toast('Saved.');
-          },
-        }),
-        button('Export to a file', {
-          onclick: () => downloadSave(exportSave(store.state), store.state.clock.day),
-        }),
-        button('Import a file', {
-          onclick: () => uploadSave(store, game, shell, handle),
-        })
-      )
-    );
-
-    body.appendChild(
-      el(
-        'div.note',
-        'The game saves itself on this phone and nowhere else. An exported file is the only ' +
-          'copy that survives clearing your browser.'
-      )
-    );
-
-    // ---- the handover ------------------------------------------------------
-    // Both halves of the teaching are reopenable, because both of them are
-    // shown once, at the worst possible moment, to somebody who has not yet
-    // seen a silo. The note was already here; the guide was not, and it is the
-    // half that points at real controls.
-    body.appendChild(sectionLabel('The handover'));
-    body.appendChild(
-      el(
-        'div.pad',
-        button('Read the old mayor’s note', {
-          class: 'wide',
-          onclick: async () => {
-            handle?.close();
-            const resume = store.state.settings.speed ?? 1;
-            shell.setSpeed(0);
-            const { showBriefing } = await import('./briefing.js');
-            await showBriefing();
-            shell.setSpeed(resume || 1);
-          },
-        }),
-        button('Run the guide again', {
-          class: 'wide',
-          onclick: () => {
-            // Closed first: the guide hides itself behind any modal scrim, and
-            // this sheet is one.
-            handle?.close();
-            shell.onReplayGuide?.();
-          },
-        })
-      )
-    );
-    body.appendChild(
-      el(
-        'div.note',
-        'The note is what the last mayor learned the hard way. ' +
-          `The guide is ${TUTORIAL.length} steps on the real controls.`
-      )
-    );
-
-    // ---- start over --------------------------------------------------------
-    body.appendChild(sectionLabel('Start over'));
-    body.appendChild(
-      el(
-        'div.pad',
-        button('Start a new silo', {
-          class: 'danger wide',
-          onclick: () => confirmNewGame(store, shell, handle),
-        })
-      )
-    );
-
-    // ---- about -------------------------------------------------------------
-    body.appendChild(sectionLabel('About'));
-    body.appendChild(
-      el(
-        'div.note',
-        `Deepwater. ${BAL.silo.totalFloors} levels, and a sky that kills in under an hour. ` +
-          'Runs entirely on your device: no network, no account, no ads.'
-      )
-    );
-
-    return modal({
-      title: 'Settings',
-      body,
-      actions: [button('Close', { onclick: () => handle?.close() })],
-    });
-  }
-
-  handle = show();
-  return handle;
+export function openSettings() {
+  said = {};
+  const sheet = openSheet('settings', build, { label: 'Settings', onClose: () => { before = null; } });
+  beforeTheChange().then((b) => { before = b; sheet.refresh(); }).catch(() => {}); // no storage, so nothing kept in it
+  return sheet;
 }
 
-function toggleRow(label, on, desc, onclick) {
-  return el(
-    'button.policy' + (on ? '.active' : ''),
-    { type: 'button', role: 'switch', 'aria-checked': String(on), onclick },
-    el('div.switch', { 'aria-hidden': 'true' }),
-    el('div.policy-main', el('div.policy-name', label), el('div.policy-desc', desc))
-  );
+function build(sheet) {
+  const { settings: s, clock } = ui.state, on = !s.muted;
+  // The page is only told of a change on the next frame of play, and behind the title there is none.
+  const change = (settings) => { set(settings); sheet.refresh(); };
+  const tell = (what, words) => { said[what] = words; sheet.refresh(); };
+  return [
+    head('Settings'),
+    el('div.set-list',
+      flip('Sound', on, async () => {
+        const mute = !ui.state.settings.muted;
+        if (!mute) await audio.start();
+        audio.setMuted(mute);
+        change({ muted: mute });
+        if (!mute) audio.play('confirm');
+      }, 'No sound? Check the silent switch.'),
+      on ? el('label.set-row', el('span.set-name', 'Loudness'), el('input.set-slide', {
+        type: 'range', min: '0', max: '100', value: String(Math.round((s.volume ?? 0.6) * 100)),
+        oninput: (e) => { const volume = Number(e.target.value) / 100; audio.setVolume(volume); set({ volume }); },
+        onchange: () => audio.play('confirm'),
+      })) : null,
+      flip('Bigger text', !!s.largeText, () => change({ largeText: !ui.state.settings.largeText })),
+      flip('Less movement', !!s.reducedMotion, () => change({ reducedMotion: !ui.state.settings.reducedMotion }))),
+    label('Your silo'),
+    note('It only runs while you play. It saves by itself, on this phone and nowhere else.'),
+    el('div.set-list',
+      begun() ? [
+        row('What happened', `Day ${clock.day}`, () => openDiary()),
+        row('Save now', said.save, async () => tell('save', await save())),
+        row('Export to a file', said.file, () => { give(exportSave(ui.state), ui.state.clock.day); tell('file', 'Done'); }),
+      ] : null,
+      row('Import from a file', '', take),
+      before ? row('Export the old silo to a file', said.before || `Day ${before.day}`, async () => { const { day } = before, text = await exportBefore(); if (text) { give(text, `${day}-before`); tell('before', 'Done'); } }) : null),
+    begun() ? act('Start again', { kind: 'plain', onclick: startAgain }) : null,
+  ];
 }
 
-/** A save this version could not open, taken away as a file. */
+/** A line with a switch at the end of it. */
+const flip = (name, on, onclick, line = '') => el('button.set-row', { type: 'button', role: 'switch', 'aria-checked': String(on), onclick },
+  el('span.set-name', name, line && on ? el('small', line) : null), el(`span.switch${on ? '.on' : ''}`));
+
+/** A line that opens or does something. */
+const row = (name, said, onclick) => el('button.set-row', { type: 'button', onclick }, el('span.set-name', name), said ? el('span.set-said', said) : null, emblem('chevron', 16, 'set-go'));
+
+async function save() {
+  try { await saveGame(ui.state); audio.play('confirm'); return 'Saved'; } catch (err) { console.error('[save]', err); audio.play('cancel'); return 'It did not work'; }
+}
+
+// ------------------------------------------------------------ a silo as a file ---
+
+/** A silo this version could not open, taken away as a file. The title offers this. */
 export async function saveKept(record) {
-  downloadSave(await exportKept(record), record.summary?.day ?? 0);
+  give(await exportKept(record), record.summary?.day ?? 0);
+  toast('Your silo is in a file now.', 'good');
 }
 
-function downloadSave(text, day) {
-  const blob = new Blob([text], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `deepwater-day${day}.json`;
-  document.body.appendChild(a);
+function give(text, day) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = el('a', { href: url, download: `deepwater-day${day}.json` });
+  document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  toast('Save exported.');
 }
 
-function uploadSave(store, game, shell, parent) {
-  const input = el('input', {
-    type: 'file',
-    accept: 'application/json,.json',
-    onchange: async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const text = await file.text();
-        const state = importSave(text);
-        shell.onLeaving?.();
-        await saveGame(state, 0);
-        parent?.close();
-        toast('Imported. Reloading…');
-        setTimeout(() => location.reload(), 500);
-      } catch (err) {
-        console.error('[save] import failed:', err);
-        toast(err.message, 'bad');
-      }
-    },
-  });
-  input.style.display = 'none';
-  document.body.appendChild(input);
+function take() {
+  const input = el('input', { type: 'file', accept: 'application/json,.json', hidden: true, onchange: async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const state = importSave(await file.text());
+      ui.leaving?.(); // or the way out writes the old silo back
+      await saveGame(state, 0);
+      toast('That is your silo now. One moment.', 'good');
+      setTimeout(() => location.reload(), 500);
+    } catch (err) {
+      console.error('[save] import failed:', err);
+      toast(err.message, 'bad');
+    }
+  } });
+  document.body.append(input);
   input.click();
   setTimeout(() => input.remove(), 60000);
 }
 
-function confirmNewGame(store, shell, parent) {
-  const s = store.state;
-  const h = modal({
-    title: 'Abandon Silo 12?',
-    body: el(
-      'div',
-      el(
-        'div.note',
-        `${s.citizenIds.length} people live here. ${s.stats.deaths} have died under your administration. ` +
-          'None of that survives this.'
-      ),
-      el('div.note.warn', 'Export first if you want to keep it. This cannot be undone.')
-    ),
-    actions: [
-      button('Cancel', { onclick: () => h.close() }),
-      button('Begin again', {
-        class: 'danger',
-        onclick: async () => {
-          shell.onLeaving?.(); // or the way out writes the old silo back
-          await deleteSlot(0);
-          h.close();
-          parent?.close();
-          location.reload();
-        },
-      }),
-    ],
-  });
+// --------------------------------------------------------------- starting again ---
+
+/** Asked twice: there is no way back. */
+function startAgain() {
+  let sure = false;
+  openSheet('again', (sheet) => {
+    const n = Object.keys(ui.state.people).length;
+    return [
+      sure ? head('Are you sure?', 'There is no way back after this.') : head('Start again?', `${n === 1 ? 'One person lives' : `${n} people live`} here. All of it will be gone.`),
+      sure ? null : note('Export it to a file first if you want to keep it.'),
+      // The one to be sure about is not where the finger already is.
+      sure ? act('Yes, start again', { id: 'sure', kind: 'bad', onclick: leaveThem }) : act('Keep my silo', { id: 'keep', onclick: () => sheet.close() }),
+      sure ? act('Keep my silo', { id: 'keep', kind: 'plain', onclick: () => sheet.close() }) : act('Start again', { id: 'again', kind: 'plain', onclick: () => { sure = true; sheet.refresh(); } }),
+    ];
+  }, { label: 'Start again' });
+}
+
+async function leaveThem() {
+  ui.leaving?.(); // or the way out writes the old silo back
+  await deleteSlot(0).catch((err) => console.error('[save] could not let go of it:', err));
+  localStorage.setItem('deepwater:newgame', '1'); // the title starts with nothing to continue
+  location.reload();
 }
 
 export default openSettings;

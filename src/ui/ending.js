@@ -1,170 +1,153 @@
 /**
- * ending.js — the last screen.
- *
- * Three endings and one failure state, all presented the same way, because
- * they are the same kind of event: the log stops here and somebody reads back
- * what it said. No score, no stars, no "you achieved 3 of 5 objectives" —
- * the game has been a log the whole time and it finishes as one.
- *
- * The failure ending gets the same care as the three victories. A silo that
- * dies has still been a silo for however many days, and the numbers on this
- * screen are the only obituary the four hundred people in it get.
+ * ending.js: the last page. One picture, what happened in a few sentences, the
+ * silo in four numbers, and the names of whoever did not see it. The words are
+ * in data/briefing.js.
  */
-
 import { BAL } from '../config/balance.js';
-import { el, button, fmt, chip } from './dom.js';
-import { ENDINGS } from '../data/events.js';
-import { GOALS } from '../data/goals.js';
-import * as goals from '../sim/goals.js';
+import { ENDINGS } from '../data/briefing.js';
+import { el, act, emblem } from './kit.js';
+import { ui } from './ctx.js';
+import { canvas } from './pictures.js';
+import { face } from './face.js';
+import { people } from './words.js';
+import * as audio from '../audio/audio.js';
+import * as art from '../render/art.js';
+import * as scene from '../render/scene.js';
+import { WORLD_W } from '../render/canvas.js';
+import { drawFigure } from '../render/person.js';
+import { drawGrave } from '../render/creatures.js';
+import { lookOf } from '../render/look.js';
+import { citizenRole } from '../render/roles.js';
+import { isChild } from '../sim/people.js';
 
-/**
- * Show the ending full-screen. Resolves with 'close' or 'new' when the player
- * dismisses it.
- * @param {object} state    final game state
- * @param {object} opts     { onNewGame }
- */
-export function showEnding(state, { onNewGame } = {}) {
+const NAMED = 8; // faces before "and 4 more"
+const HIGH = 260; // the picture, in css pixels
+
+/** Show it over everything. Resolves 'on' to stay with them, or 'new' for another silo. */
+export function showEnding() {
+  const state = ui.state, id = ENDINGS[state.meta.ending] ? state.meta.ending : 'empty', { title, text } = ENDINGS[id];
+  const over = id === 'empty';
   return new Promise((resolve) => {
-    // document.body, not #modal-root. The wrap asks for z-index 80 so it sits
-    // above the toast rail at 70, and inside `.modal-root` — `position: fixed`
-    // with `z-index: 60` — it cannot: a stacking context clamps everything in
-    // it to its own layer, so 80 only ever meant "80 within 60". Screenshotted
-    // on a two-day return: three unlock toasts painted straight across the
-    // headline and the first two lines of the log, which is exactly the moment
-    // catch-up fires them. Ordinary modals stay in `.modal-root` on purpose;
-    // toasts are meant to be visible over those. This one owns the screen.
-    const root = document.body;
-    const ending = ENDINGS.find((e) => e.id === state.meta.ending) || null;
-    const won = !!ending;
-
-    const scrim = el('div.modal-scrim', { style: { pointerEvents: 'auto' } });
-    const body = el('div.report-body');
-    build(state, ending, body);
-
-    const closeBtn = button(won ? 'Keep playing' : 'Title screen', {
-      class: 'ghost',
-      onclick: () => finish(),
-    });
-    const newBtn = button('Begin again', {
-      class: 'primary',
-      onclick: () => {
-        finish('new');
-        onNewGame?.();
-      },
-    });
-
-    const panel = el(
-      'div.report.ending' + (won ? '.ending-won' : '.ending-lost'),
-      el(
-        'div.report-head',
-        el('div.report-eyebrow', won ? 'Silo 12, final entry' : 'Silo 12, the log ends'),
-        el('div.report-title', ending ? ending.name : state.meta.gameOver === 'deposed' ? 'They took the silo' : 'The silo is dark'),
-        el(
-          'div.report-headline',
-          ending
-            ? `Day ${state.clock.day}.`
-            : reasonLine(state)
-        )
-      ),
-      body,
-      el('div.report-foot', closeBtn, newBtn)
-    );
-
-    const wrap = el('div.report-wrap', scrim, panel);
-    root.appendChild(wrap);
-    requestAnimationFrame(() => newBtn.focus());
-
-    function finish(choice = 'close') {
-      wrap.remove();
-      document.removeEventListener('keydown', onKey);
-      resolve(choice);
-    }
-    const onKey = (e) => {
-      if (e.key === 'Escape' && won) finish();
+    const done = (choice) => { root.remove(); resolve(choice); };
+    const foot = el('div.end-foot');
+    const ask = () => foot.replaceChildren(...(over
+      ? [act('A new silo', { onclick: () => done('new') })]
+      : [act('Stay with them', { onclick: () => done('on') }), act('A new silo', { kind: 'plain', onclick: sure })]));
+    // One tap must never be the end of a silo that is still going.
+    const sure = () => {
+      foot.classList.add('asking');
+      foot.replaceChildren(
+        el('p.end-ask', `Leave ${people(Object.keys(state.people).length)} for good?`),
+        act('Stay with them', { onclick: () => done('on') }), act('Yes, a new silo', { kind: 'plain', onclick: () => done('new') }));
     };
-    document.addEventListener('keydown', onKey);
+    ask();
+
+    const root = el('section.ending', { role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabIndex: -1 },
+      el('div.end-page',
+        el('div.end-pic', picture(id, state)),
+        el('div.end-words',
+          el('div.end-day', `${state.meta.siloName}, day ${state.clock.day}`),
+          el('h1', title),
+          text(state).map((t) => el('p', t)),
+          el('div.end-sums',
+            tile('levels', `${state.silo.floors.filter((f) => f.open).length} of ${BAL.silo.totalFloors}`, 'levels opened'),
+            tile('population', state.stats.most, 'people at most'),
+            tile('squad', state.stats.won, state.stats.won === 1 ? 'fight won' : 'fights won'),
+            tile('door', state.stats.joined, state.stats.joined === 1 ? 'person joined' : 'people joined')),
+          remembered(state.graves))),
+      foot);
+    document.body.append(root);
+    root.focus({ preventScroll: true });
+    audio.play(over ? 'lost' : 'won');
   });
 }
 
-function reasonLine(state) {
-  if (state.meta.gameOver === 'extinction') {
-    return 'The last resident of Silo 12 is dead. The lights are still on.';
-  }
-  if (state.meta.gameOver === 'deposed') {
-    const days = state.order.daysBelowThreshold;
-    return `Order was under ${BAL.order.uprisingThreshold}${days > 1 ? ` for ${days} days` : ''}, and people rose up. ` +
-      'Next time, hold a feast when it falls, light a Sheriff’s Office, and find work for idle hands.';
-  }
-  return 'The administration of Silo 12 has ended.';
+const tile = (icon, n, words) => el('div.end-sum', emblem(icon, 30), el('b', String(n)), el('span', words));
+
+function remembered(graves) {
+  if (!graves.length) return el('p.end-none', 'Nobody died here. Not one.');
+  const last = graves.slice(-NAMED), more = graves.length - last.length;
+  return [
+    el('h2', 'We remember'),
+    el('div.end-names', last.map((g) => el('figure', face(g, null, 'portrait-sm'), el('figcaption', g.firstName, el('span', `Day ${g.day}`))))),
+    more ? el('p.end-more', `and ${more} more`) : null,
+  ];
 }
 
-function build(state, ending, body) {
-  // The ending's own prose first. It is the only thing on this screen that
-  // was written rather than counted, so it goes above the numbers.
-  if (ending) {
-    for (const para of paragraphs(ending.text)) {
-      body.appendChild(el('div.ending-prose', para));
-    }
-  }
+// ------------------------------------------------------------- the picture ---
 
-  const dug = state.silo.floors.filter((f) => f.excavated).length;
-  // The goal an ending completes is not marked until the next shift.
-  const reached = new Set(goals.check(state).map((a) => a.id));
-  const contacted = Object.values(state.world.silos).filter((s) => s.contact !== 'none').length;
-
-  body.appendChild(el('div.report-section', 'The administration in numbers'));
-  const stats = el('div.report-stats');
-  for (const [k, v] of [
-    ['Days', `${state.clock.day}`],
-    ['Living', fmt(state.citizenIds.length)],
-    ['Born', fmt(state.stats.births)],
-    ['Died', fmt(state.stats.deaths)],
-    ['Rooms', fmt(Object.keys(state.silo.rooms).length)],
-    ['Levels', `${dug}/${state.silo.floors.length}`],
-    ['Research', fmt(state.research.completed.length)],
-    ['Silos met', fmt(contacted)],
-    ['Fights won', fmt(state.stats.fightsWon || 0)],
-    ['Goals', `${GOALS.filter((g) => state.goals?.done?.[g.id] !== undefined || reached.has(g.id)).length}/${GOALS.length}`],
-    ['Jobs done', fmt(state.goals?.jobsDone || 0)],
-    ['Biggest crowd', fmt(state.stats.peakPopulation || 0)],
-  ]) {
-    stats.appendChild(el('div.report-stat', el('div.k', k), el('div.v.mono', v)));
-  }
-  body.appendChild(stats);
-
-  // Causes, then names. A count is a statistic; a list is a record, and
-  // §18's rule that no death is silent doesn't stop applying at the end.
-  const causes = Object.entries(state.stats.causes || {}).sort((a, b) => b[1] - a[1]);
-  if (causes.length) {
-    body.appendChild(el('div.report-section', 'Causes of death'));
-    const tally = el('div.report-tally');
-    for (const [cause, n] of causes) tally.appendChild(chip(`${cause} ×${n}`));
-    body.appendChild(tally);
-  }
-
-  const deaths = (state.log || []).filter((e) => e.kind === 'death').slice(-8);
-  if (deaths.length) {
-    body.appendChild(el('div.report-section', 'The last of them'));
-    for (const e of deaths) {
-      body.appendChild(
-        el('div.report-line.death', el('span.report-day.mono', `Day ${e.day}`), el('span', e.text))
-      );
-    }
-  }
-}
+const grown = (state) => Object.values(state.people).filter((p) => !isChild(p));
+const children = (state) => Object.values(state.people).filter(isChild);
+const roleOf = (state, p) => citizenRole({ ...p, out: null, hurt: 0 }, state.silo.rooms[p.room]?.type);
+/** Somebody from another silo: nobody we know, always the same face. */
+const stranger = (n, age = 34) => ({ portraitSeed: n * 7919 + 11, age, gender: n % 2 ? 'f' : 'm' });
 
 /**
- * Break the ending prose into paragraphs of three sentences, so a wall of
- * text becomes something you can actually read on a phone.
+ * Each stands in one of the places the game already has. `who(state)` is a list
+ * of [person, role, action, x, y, flip, more]: x and y are shares of the
+ * picture as painted, y at the feet.
  */
-function paragraphs(text) {
-  const sentences = text.split(/(?<=[.?!])\s+(?=[A-Z“"])/);
-  const out = [];
-  for (let i = 0; i < sentences.length; i++) {
-    if (i % 3 === 0) out.push(sentences[i]);
-    else out[out.length - 1] += ' ' + sentences[i];
-  }
-  return out;
+const STAGES = {
+  // Lights strung over a door like ours, and people from eight silos under them.
+  friends: { pic: 'battle_approach', at: 0.22, who: (s) => {
+    const [a, b, c] = grown(s), [kid] = children(s);
+    return [
+      [b, 'resident', 'talk', 0.17, 0.775], [stranger(9), 'medic', 'idle', 0.245, 0.78, true], [stranger(4), 'trader', 'talk', 0.44, 0.775], [stranger(12), 'mechanic', 'talk', 0.51, 0.785, true],
+      [a, 'resident', 'talk', 0.31, 0.865], [stranger(2), 'farmer', 'talk', 0.39, 0.87, true], [stranger(7, 9), 'child', 'hooray', 0.6, 0.87], [kid || stranger(5, 8), 'child', 'hooray', 0.665, 0.875, true],
+      [c, 'resident', 'cheer', 0.2, 0.9], [stranger(15, 66), 'elder', 'idle', 0.495, 0.9, true],
+    ];
+  } },
+  // Their front hall, our squad in it, and one of their children asking.
+  taken: { pic: 'battle_silo', at: 0.5, who: (s) => {
+    const squad = Object.values(s.people).filter((p) => s.silo.rooms[p.room]?.type === 'barracks'), [a, b, c, d] = [...squad, ...grown(s)];
+    return [
+      [a, 'militia', 'ready', 0.3, 0.8, true], [b, 'militia', 'ready', 0.7, 0.8], [c, 'militia', 'idle', 0.555, 0.87, true], [d, 'militia', 'idle', 0.65, 0.9, true],
+      [stranger(5, 8), 'child', 'talk', 0.45, 0.89],
+    ];
+  } },
+  // The Airlock with the door open, and somebody reading out the names.
+  record: { pic: 'battle_airlock', at: 0.92, who: (s) => {
+    const [a, b, c, d, e] = grown(s), [kid, two] = children(s);
+    return [
+      [b, null, 'idle', 0.5, 0.8], [c, null, 'idle', 0.6, 0.78], [d, null, 'idle', 0.93, 0.82, true],
+      [a, null, 'read', 0.77, 0.83, true], [e, null, 'idle', 0.565, 0.89], [kid || stranger(5, 8), 'child', 'idle', 0.665, 0.89], [two || stranger(6, 10), 'child', 'idle', 0.87, 0.9, true],
+    ];
+  } },
+};
+
+function picture(id, state) {
+  const w = Math.min(560, window.innerWidth), h = window.innerHeight < 700 ? 210 : HIGH;
+  const stage = STAGES[id];
+  if (!stage) return canvas(w, h, '', (ctx) => outside(ctx, state, w, h));
+  const who = stage.who(state).filter(([p]) => p).sort((a, b) => a[4] - b[4]);
+  return canvas(w, h, '', (ctx) => {
+    const img = art.pic(stage.pic);
+    if (!img) { ctx.fillStyle = '#4a2f3c'; ctx.fillRect(0, 0, w, h); return false; }
+    const k = Math.max(w / img.width, h / img.height), dw = img.width * k, dh = img.height * k, x0 = (w - dw) * stage.at, y0 = h - dh;
+    ctx.drawImage(img, x0, y0, dw, dh);
+    who.forEach(([p, role, action, x, y, flip], i) => {
+      ctx.save();
+      ctx.translate(x0 + x * dw, y0 + y * dh);
+      drawFigure(ctx, { look: lookOf(p), role: role || roleOf(state, p), action, gun: 'service_rifle', flip: !!flip, t: 1.3 + i * 0.7, seed: i, size: dh * 0.27 * (0.72 + (y - 0.75) * 1.6) });
+      ctx.restore();
+    });
+    return true;
+  });
+}
+
+/** Nobody left: our own door at night, with the lamps on over it, and the graves beside it. */
+function outside(ctx, state, w, h) {
+  const night = { ...state, clock: { ...state.clock, shift: 3, tickOfCycle: 20, tick: state.clock.tick - (state.clock.tick % 240) + 200, cycle: state.clock.cycle - (state.clock.cycle % 4) + 3 }, settings: { ...state.settings, reducedMotion: true }, people: {}, raids: { ...state.raids, coming: null } };
+  const scale = w / 300, cam = { camX: WORLD_W / 2, camY: 6 - h / scale, scale, w, h, dpr: 1, time: 0, worldTime: 0, state: night, viewWorldH: () => h / scale, visibleFloorRange: () => ({ from: 1, to: 1 }) };
+  cam.xL = cam.camX - w / scale / 2;
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.translate(-cam.xL, -cam.camY);
+  scene.drawSurface(ctx, night, cam, cam.xL);
+  scene.drawGround(ctx, night, cam);
+  state.graves.slice(-6).forEach((g, i) => { ctx.save(); ctx.translate(cam.xL + 26 + i * 15 + (i > 2 ? 160 : 0), -13 + (i % 2) * 5); drawGrave(ctx, { size: 30, seed: g.id, t: i, flip: i > 2 }); ctx.restore(); });
+  ctx.restore();
+  return !!(art.pic('hatch') && art.pic('sky_far') && art.pic('ground'));
 }
 
 export default showEnding;

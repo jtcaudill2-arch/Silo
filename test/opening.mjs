@@ -14,6 +14,7 @@ export async function takeTheDesk(page, press = (sel) => page.click(sel)) {
   await press('.cold-go');
   await page.waitForFunction(() => window.DEEPWATER.renderer.blackout === null && document.querySelector('.cold-open:not(.thrown) .cold-go.in'), null, { timeout: 10000 });
   said.heading = await page.textContent('.cold-lines h1');
+  await page.waitForTimeout(500); // two taps any closer together count as one (ui/twice.js)
   await press('.cold-go');
   await page.waitForSelector('.cold-open', { state: 'detached', timeout: 5000 });
   return said;

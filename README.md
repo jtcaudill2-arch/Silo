@@ -72,33 +72,25 @@ Whichever route: the save lives in IndexedDB keyed to the origin, so a silo
 started on the LAN address is a different silo from one started on the Pages
 URL. Settings ⚙ → *Export save* moves one across.
 
-## Your first ten minutes
+## How it plays
 
-The game opens in the dark. Throw the breaker, and a short guide walks through
-the first shift on the real controls (the steps are `TUTORIAL` in
-`src/data/tutorial.js`). It can be reopened from Settings ⚙, and so can the last
-mayor's note. The short version:
+Five things to keep: food, water, power, scrap and medicine. Fourteen rooms that
+each do one plain thing. Five buttons.
 
-1. **Follow the card at the top.** It says the one thing worth doing now, what
-   it costs, and has a button that does it. When there is nothing to do it says
-   what the silo is saving for.
-2. **Open a level, then light its rooms.** The plan of a level is on its door
-   before you pay. Light what you can staff, and lock the rest:
-   thieves hide in dark rooms.
-3. **Refit what you do not need.** Any room can be ripped out for another kind.
-   Rooms that help each other are better side by side, and the sheet says by how
-   much before you spend anything.
-4. **Get a squad.** Other silos raid the door. Pick a tactic, a front line and a
-   kit, watch the fight, and pull out if it goes wrong. Then go and take
-   something back.
-5. **Go outside.** Research needs parts that are only on the surface, and better
-   suits reach further.
+1. **Morning.** The clock is stopped. A card says what happened, what is new
+   today (never more than one thing) and who is coming.
+2. **Put things right.** The orange card names one need, says why, and has a
+   *Show me* button that goes to the room. It never does anything itself: you
+   tap the room, choose, and see which number that changed.
+3. **Start the day.** Four minutes, or *Skip to morning*. The clock also stops
+   whenever anything is open, and nothing happens while the game is closed.
+4. **Raiders come to the door**, with a day's warning. Pick one of three ways to
+   fight, watch, and pull back if it goes wrong. Later, send squads out, and deal
+   with the other silos.
 
-Time runs at one shift per thirty real seconds — eight shifts to the day, so a
-game day is four minutes. That figure is `TICKS_PER_CYCLE × TICK_MS` in
-`src/config/balance.js`, and the two places the game states it out loud derive
-it from there rather than repeating it. `1×/2×/4×` is over the bar at the bottom,
-the space bar pauses, and closing the tab stops the clock: the silo waits exactly as you left it.
+A new silo teaches this over its first weeks; the lessons are in
+`src/data/lessons.js`, what the card says in `src/sim/advice.js`, and what there
+is to aim for in `src/data/goals.js`.
 
 ## The art
 
@@ -146,53 +138,24 @@ is missing.
 
 ```bash
 npm test                        # every suite, a few at a time
-npm run test:sim                # only the ones with no browser (under a minute)
-npm run test:browser            # only the ones that open one
-node test/all.mjs rivals city   # just these
-node test/pacing.mjs --days=800
-node test/harness.mjs --days=300 --verbose
-node test/browser.mjs --shots   # real browser, incl. offline boot; writes .shots/
-node test/mobile.mjs            # a phone, by finger, served from /Silo/
-node test/update.mjs            # installing and updating as the connection comes and goes
-node test/saves.mjs             # closing, reloading, and saves that will not open
-node test/campaign.mjs --days=900     # two whole campaigns, checked every day
+npm run test:sim                # the ones that need no browser
+npm run test:browser            # the ones that open one
+node test/all.mjs rules saves   # just these
+node test/browser.mjs --shots   # and pictures of it, in .shots/
+npm run playthrough             # play by finger, doing only what the card says, and print it
 ```
 
-`test/browser.mjs`, `test/mobile.mjs`, `test/update.mjs`, `test/saves.mjs` and the last
-part of `test/goals.mjs` are the only ones that need anything installed (`npm i -D playwright`); the rest are pure Node.
+| Suite | What it asks |
+|---|---|
+| `rules` | Play many silos, sensibly and by pressing anything at all. Is anything ever untrue, stuck or unreachable? |
+| `convert` | Do silos from before the game was made simpler still open, with everybody in them? |
+| `art` | Is there a picture for everything the game can ask for? |
+| `browser` | The real page on three sizes of phone: the first morning, every sheet, the clock, a fight, a save. |
+| `mobile` | The built site, by finger, from a folder of its own the way Pages serves it, and with no signal. |
+| `update` | Installing and updating while the connection comes and goes. |
+| `saves` | Closing at a bad moment, reloading, and saves that will not open. |
 
-`mobile.mjs` covers what the desktop test structurally cannot: it builds
-`dist/`, serves it from a subpath the way GitHub Pages does, and drives it as
-a touch device. It caught the bug where `node.hidden = true` set the property
-correctly on every hidden resource counter and locked panel while all of them
-stayed on screen — `[hidden]` is a user-agent rule and loses to the author
-`display: flex` on `.res` and `.nav-btn`. The old assertion counted
-`!node.hidden` and passed throughout. Both tests now count what renders.
-
-`campaign.mjs` is the opposite of the others. They each ask a specific
-question; it asks the unspecific one — play two whole campaigns and see if
-anything comes apart — and re-checks the whole of state every day against
-things that should never be true: a citizen dead and still on the roster, a
-room staffed by somebody who does not exist, a resource gone NaN, an
-expedition days past its return, a raid still pending, a log line with
-"undefined" in it. It runs at 250 days in `npm test` and is worth running at
-900 by hand, because that is where balance faults show up: the raid rate was
-tuned inside a 400-day window and only a run to an ending revealed it had
-closed off the bottom twenty floors of the silo.
-
-`reachability.mjs` is the cheapest and the one to run first. It is a
-fixed-point solve over the research tree, the loot tables and the band suit
-gates — not a simulation — so it holds for every seed and every strategy. It
-exists because the game shipped for a while in a state where `env_suit_3`
-needed an artifact that only dropped in a band requiring `env_suit_3`, which
-made all three endings unreachable forever, and eight hundred days of played
-simulation could not tell you that.
-
-The headless harness runs two silos: a *sufficient* one that must survive 100
-days without diverging, and the real opening position, played by following the
-orders. Both
-assert the same invariants — no NaNs, caps hold, no citizen dies without a named
-cause in the log, no action dispatched without a reducer.
+Those that open a browser need `npm i -D playwright`; the rest are plain Node.
 
 ## Build tools
 
@@ -226,14 +189,14 @@ version or can play offline.
 index.html  sw.js  manifest.webmanifest
 src/
   config/balance.js    EVERY tunable number. No exceptions.
-  core/                loop, store, reducers, save, rng, events, game
-  sim/                 pure (state, ctx) -> actions. No DOM, no mutation.
-                       economy, jobs, build, layout, dig, research, goals,
-                       battle, rivals, raid, sorties, expedition, conquest,
-                       diplomacy, world, order, directives
-  render/              canvas, floors, citizens, depth gauge
-  ui/                  plain DOM panels
-  data/                rooms, research, silos, encounters, items, names, traits
+  core/                loop, store, reducers, save, convert, preview, rng, game
+  sim/                 pure (state) -> actions. No DOM, no mutation.
+                       reckon is the only arithmetic; build, people, daily,
+                       fights, raids, outside, rivals, research, questions,
+                       advice (the card), fixes (what would help)
+  render/              the silo, people, fights and the depth strip, on canvas
+  ui/                  the sheets, in plain DOM, out of the pieces in kit.js
+  data/                rooms, research, silos, lessons, goals, questions, names
 ```
 
 ### The rules this codebase actually enforces
@@ -257,7 +220,7 @@ src/
 ## Design
 
 1. Every decision costs somebody something.
-2. The world outside is real and mostly hostile.
+2. You should always be able to say why a number is moving.
 3. You are the mayor, not the hand of god.
 4. Time passes while you play, and stops when you stop.
 

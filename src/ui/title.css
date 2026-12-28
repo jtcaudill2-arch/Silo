@@ -1,5 +1,5 @@
 /* ============================================================================
-   title.css - the door.
+   title.css: the door.
 
    Three bands down a phone: the name in the sky, the silo sliding past behind
    everything, and the menu at the bottom under a thumb. The picture is the whole
@@ -12,8 +12,8 @@
   --t-shade: 28, 14, 24; /* plum, for the wash behind the menu */
   position: fixed;
   inset: 0;
-  /* Above the game (0) and its rails, below the modal root (60): Settings
-     opens the real sheet, and it has to land on top of this. */
+  /* Above the game and its sheets (20). Settings opens a real sheet from here,
+     and doors.css lifts that one over this. */
   z-index: 50;
   display: flex;
   flex-direction: column;
@@ -57,15 +57,6 @@
   align-items: center;
   padding: calc(env(safe-area-inset-top) + 46px) 18px 0;
   text-align: center;
-}
-.title-eyebrow {
-  font-family: var(--font-body);
-  font-weight: 600;
-  font-size: 14px;
-  line-height: 18px;
-  letter-spacing: 0.04em;
-  color: #ffd98e;
-  text-shadow: 0 1px 2px rgba(var(--t-shade), 0.9), 0 0 10px rgba(var(--t-shade), 0.6);
 }
 .title-word {
   position: relative;
@@ -185,7 +176,6 @@
   filter: saturate(0.45) brightness(0.8);
   cursor: default;
 }
-.title-btn[hidden] { display: none; }
 
 .title-btn-label {
   font-family: var(--font-display);
@@ -198,8 +188,8 @@
 .title-btn-sub {
   font-family: var(--font-body);
   font-weight: 500;
-  font-size: 13px;
-  line-height: 17px;
+  font-size: 14px;
+  line-height: 18px;
 }
 .title-btn-sub:empty { display: none; }
 
@@ -234,7 +224,10 @@
   box-shadow: inset 0 2px 0 #fffaf0, 0 5px 12px rgba(var(--t-shade), 0.45);
 }
 .title-kept { display: flex; align-items: center; gap: 12px; }
-.title-kept[hidden] { display: none; }
+.title-export {
+  flex: 0 0 auto; min-height: 44px; padding: 0 16px; border: 3px solid var(--t-ink); border-radius: 13px;
+  background: #f0a53a; color: var(--t-ink); font-family: var(--font-display); font-weight: 400; font-size: 16px;
+}
 .title-confirm-q {
   font-family: var(--font-display);
   font-weight: 400;
@@ -303,18 +296,17 @@
   box-shadow: 0 0 9px 2px rgba(240, 165, 58, 0.75);
 }
 .title-diff-name { font-family: var(--font-display); font-weight: 400; font-size: 16px; line-height: 20px; }
-.title-diff-line { font-family: var(--font-body); font-weight: 500; font-size: 13px; line-height: 17px; }
+.title-diff-line { font-family: var(--font-body); font-weight: 500; font-size: 14px; line-height: 18px; }
 
 /* Short screens: the name gives way before the menu does. */
 @media (max-height: 700px) {
   .title-plate { padding-top: calc(env(safe-area-inset-top) + 34px); }
-  .title-eyebrow { display: none; }
   .title-word { width: min(74vw, 36vh); margin-top: 0; }
   .title-sub { font-size: 14px; line-height: 18px; }
   .title-menu { gap: 8px; padding-bottom: calc(env(safe-area-inset-bottom) + 12px); }
   .title-btn { min-height: 50px; padding: 5px 16px 10px; }
   .title-btn.primary { min-height: 58px; }
-  .title-btn.ghost { min-height: 42px; }
+  .title-btn.ghost { min-height: 44px; }
   .title-diff { gap: 5px; }
   .title-diff-row { min-height: 46px; padding-top: 3px; padding-bottom: 5px; }
 }

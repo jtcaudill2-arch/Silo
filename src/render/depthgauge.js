@@ -1,20 +1,24 @@
 /**
- * depthgauge.js - the whole silo down the left edge.
+ * depthgauge.js: the whole silo down the left edge.
  *
- * One bar a floor: open floors lit as far as their rooms are, rock dark, and a
- * bright frame round what is on the glass, which can be dragged. Alerts pulse
- * at their floor.
- *
- * It is navigation, minimap and alarm panel in one object. Everything else in
- * the UI stays quiet so this can be loud.
+ * One bar a level: open ones bright as far as their rooms are lit, sealed ones
+ * dim, a mark at the next door, and a frame round what is on the glass, which
+ * can be dragged. Quiet unless somebody raises a flag at a level.
  */
 
 import { BAL } from '../config/balance.js';
 import { PALETTE } from './canvas.js';
 import { withAlpha } from './colour.js';
-import { isLit } from './lit.js';
+import { lampsOn, kept } from './lit.js';
+import { nextLevel } from '../sim/build.js';
 
 const BAR_H = BAL.render.depthGaugeBarHeight;
+
+/** The share of each open level that has its lamps on, and which door is next. */
+const reading = kept((state) => ({
+  next: nextLevel(state),
+  lit: state.silo.floors.map((floor) => floor.open && floor.slots.filter((id) => id != null && lampsOn(state, state.silo.rooms[id])).length / BAL.silo.slotsPerFloor),
+}));
 
 export class DepthGauge {
   constructor(canvas, store, siloRenderer) {
@@ -51,18 +55,11 @@ export class DepthGauge {
   }
 
   /**
-   * Flash a tick at a floor. Kinds: warn, rad, good, alert, focus.
-   *
-   * `focus` is the one the player asked for rather than one the silo raised:
-   * it fires when a tap on a line of text — an alert, a log entry, a standing
-   * order, a room in the resource breakdown — sends the camera somewhere. The
-   * cross-section eases toward the floor over several frames, and without a
-   * mark on the rail there is nothing to tell you where in a hundred and
-   * forty-four floors you have just been sent. It is drawn as a bracket rather than a wash, and
-   * it is deliberately short: it is a pointer, not a warning.
+   * Mark a level for a while. Kinds: 'alert', 'warn', 'good', and 'focus',
+   * a short bracket for a place the player asked to be taken to.
    */
   flag(floor, kind = 'alert', ms) {
-    const life = ms ?? (kind === 'focus' ? BAL.legibility.gaugeFocusMs : 9000);
+    const life = ms ?? (kind === 'focus' ? BAL.render.gaugeFocusMs : BAL.render.gaugeFlagMs);
     this.alerts.set(floor, { kind, until: this.time + life, life });
   }
 
@@ -80,15 +77,7 @@ export class DepthGauge {
     return Math.max(1, Math.min(total, Math.floor((y - pad) / step) + 1));
   }
 
-  /**
-   * The same thing without the snap, for dragging.
-   *
-   * The gauge is 144 floors in about 590 pixels — four pixels a floor — so
-   * rounding to a whole floor while the finger is still down means the silo
-   * lurches a floor at a time under a gesture that is moving smoothly. The
-   * integer is right for a tap, for the arrow keys and for the aria value; it
-   * is wrong for the thing following your thumb.
-   */
+  /** The same without the rounding, so the silo runs smoothly under a finger dragging. */
   exactFloorAtY(y) {
     const { pad, step, total } = this.layout();
     return Math.max(1, Math.min(total, (y - pad) / step + 1));
@@ -109,19 +98,26 @@ export class DepthGauge {
     // The shaft: a slot in the plate, rounded at both ends, with the rock showing through it.
     round('#120b10', left - 1.5, pad - 2, barW + 3, column + 3, 5);
     ctx.save(); ctx.beginPath(); ctx.roundRect(left, pad - 0.5, barW, column, 4); ctx.clip();
+    const { lit, next } = reading(state);
     for (let n = 1; n <= total; n++) {
-      const floor = state.silo.floors[n - 1], y = pad + (n - 1) * step;
-      if (!floor || !floor.excavated) { ctx.fillStyle = withAlpha(PALETTE.concrete, n % 2 ? 0.34 : 0.26); ctx.fillRect(left, y, barW, step); continue; }
-      const { filled, running } = floorOccupancy(state, floor);
-      ctx.fillStyle = filled === 0 ? PALETTE.concrete : '#6a5650';
+      const y = pad + (n - 1) * step;
+      if (lit[n - 1] === false) { ctx.fillStyle = withAlpha(PALETTE.concrete, n % 2 ? 0.34 : 0.26); ctx.fillRect(left, y, barW, step); continue; }
+      ctx.fillStyle = '#7d655a';
       ctx.fillRect(left, y, barW, barH);
-      // Rooms with the lights on, out of the whole width of the level.
-      if (running > 0) { ctx.fillStyle = PALETTE.sodium; ctx.fillRect(left, y, Math.max(2, barW * (running / BAL.silo.slotsPerFloor)), barH); }
+      if (lit[n - 1] > 0) { ctx.fillStyle = PALETTE.sodium; ctx.fillRect(left, y, Math.max(2, barW * lit[n - 1]), barH); }
     }
     const shade = ctx.createLinearGradient(left, 0, left + barW, 0);
     shade.addColorStop(0, 'rgba(255,240,210,.16)'); shade.addColorStop(0.3, 'rgba(255,240,210,0)'); shade.addColorStop(1, 'rgba(20,8,20,.35)');
     ctx.fillStyle = shade; ctx.fillRect(left, pad, barW, column);
     ctx.restore();
+
+    // The next door: a small arrow coming in from each side.
+    if (next) {
+      const y = pad + (next - 0.5) * step;
+      ctx.fillStyle = '#ffd9a0'; ctx.beginPath();
+      for (const [x, d] of [[0, 1], [this.w, -1]]) { ctx.moveTo(x, y - 3.4); ctx.lineTo(x + d * 5, y); ctx.lineTo(x, y + 3.4); ctx.closePath(); }
+      ctx.fill();
+    }
 
     // Where one depth tier gives way to the next.
     ctx.fillStyle = withAlpha(PALETTE.bone, 0.3);
@@ -132,8 +128,7 @@ export class DepthGauge {
       if (a.until < this.time) { this.alerts.delete(floor); continue; }
       const y = pad + (floor - 0.5) * step;
       if (a.kind === 'focus') {
-        // A bracket closing on the floor you were just sent to, fading as it
-        // goes. Never a wash: a wash reads as an alarm, and this is a pointer.
+        // A bracket closing on it, fading as it goes.
         const gone = Math.max(0, 1 - (a.until - this.time) / (a.life || 1)), arm = 4 + 5 * (1 - gone), up = step / 2 + 2;
         ctx.strokeStyle = withAlpha(PALETTE.bone, 0.9 * (1 - gone)); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
         ctx.beginPath();
@@ -143,7 +138,7 @@ export class DepthGauge {
       }
       const pulse = state.settings.reducedMotion ? 1 : 0.55 + 0.45 * Math.sin(this.time * 0.006);
       round(withAlpha(alertColour(a.kind), pulse), 1, y - 2.5, this.w - 2, 5, 2.5);
-      // An arrowhead on the edge, so the alert survives a colourblind read.
+      // An arrowhead as well, for anybody who cannot tell the colours apart.
       ctx.fillStyle = alertColour(a.kind); ctx.beginPath(); ctx.moveTo(this.w, y - 5); ctx.lineTo(this.w - 6, y); ctx.lineTo(this.w, y + 5); ctx.fill();
     }
 
@@ -159,25 +154,27 @@ export class DepthGauge {
     let dragging = false;
     // On the host, which reaches a thumb's width past the rail (see styles.css).
     const host = this.canvas.parentElement || this.canvas;
-    /**
-     * `live` is a finger still on the glass: the camera goes exactly where the
-     * gauge says, immediately and unrounded. A tap is the other case — there
-     * the eased glide is the point, because the eye needs to see which way it
-     * travelled to keep its bearings over a hundred and forty-four floors.
-     */
+    // A finger still down moves the camera at once; a tap glides, so the eye can see which way it went.
     const jump = (e, live) => {
       const rect = this.canvas.getBoundingClientRect();
       const y = e.clientY - rect.top;
       const exact = this.exactFloorAtY(y);
-      this.silo.focusFloor(live ? exact : this.floorAtY(y), live);
+      this.silo.focusFloor(live ? exact : this.floorAtY(y), live, BAL.feel.levelAt);
       host.setAttribute('aria-valuenow', String(Math.round(exact)));
     };
+    // A thumb meant for the edge of a room lands here too, so a tap does nothing:
+    // the strip has to be dragged before the silo moves.
+    let from = 0;
     host.addEventListener('pointerdown', (e) => {
-      dragging = true;
+      from = e.clientY;
       host.setPointerCapture?.(e.pointerId);
+    });
+    host.addEventListener('pointermove', (e) => {
+      if (!(e.buttons || e.pointerType === 'touch')) return;
+      if (!dragging && Math.abs(e.clientY - from) < BAL.feel.dragAfter) return;
+      dragging = true;
       jump(e, true);
     });
-    host.addEventListener('pointermove', (e) => dragging && jump(e, true));
     host.addEventListener('pointerup', (e) => {
       dragging = false;
       host.releasePointerCapture?.(e.pointerId);
@@ -203,27 +200,10 @@ export class DepthGauge {
   }
 }
 
-function floorOccupancy(state, floor) {
-  let filled = 0;
-  let running = 0;
-  const counted = new Set();
-  for (const id of floor.slots) {
-    if (id == null) continue;
-    filled++;
-    if (counted.has(id)) continue;
-    counted.add(id);
-    const room = state.silo.rooms[id];
-    if (room && isLit(state, room)) running += room.width;
-  }
-  return { filled, running };
-}
-
 function alertColour(kind) {
   switch (kind) {
     case 'warn':
       return PALETTE.rust;
-    case 'rad':
-      return PALETTE.toxin;
     case 'good':
       return PALETTE.verdigris;
     default:

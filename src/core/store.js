@@ -70,6 +70,7 @@ export class Store {
       return;
     }
     fn(this.state, action);
+    if (!action.quiet) this.state.rev = (this.state.rev || 0) + 1; // sim/reckon.js keeps its sums until this moves
     this.actionCount++;
     // `quiet` is for a write that changes nothing on screen.
     if (!action.quiet) this.dirty = true;

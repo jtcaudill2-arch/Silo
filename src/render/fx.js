@@ -1,11 +1,10 @@
-/** fx.js - sparks, steam and dust, and the numbers that rise off a room. Drawn only, never saved. */
+/** fx.js: sparks, steam and dust, and the numbers that rise off a room. Drawn only, never saved. */
 import { BAL } from '../config/balance.js';
-import { getRoom } from '../data/rooms.js';
-import { roomCapability } from '../sim/economy.js';
+import { getRoom, STORED } from '../data/rooms.js';
 import { drawIcon } from '../ui/icons.js';
 import { FONTS, SLOT_W, FLOOR_H } from './canvas.js';
 import { puff, shine, PARTICLE_MARKS } from './life.js';
-import { isLit, roomProgress } from './lit.js';
+import { isLit } from './lit.js';
 import * as art from './art.js';
 
 let seed = 1234567;
@@ -34,7 +33,7 @@ export function stepAmbient(state, rooms, dt, cam) {
     if (cam.blackout && !cam.blackout.has(r.floor)) continue; // nothing runs in the dark
     const x = r.slot * SLOT_W, y = (r.floor - 1) * FLOOR_H + BAL.render.roomTop, lit = isLit(state, r);
     if (!lit) { if (rnd() < 0.04 * r.width * k) emit(x + rnd() * r.width * SLOT_W, y + 2, 0, 4, 1000, '#7f9dc4', 0.6, 60); continue; } // a drip in the dark
-    const marks = art.roomMarks(r.type, r.width, r.level);
+    const marks = art.roomMarks(r.type, r.width, r.rank);
     for (let i = 0; i < marks.length; i++) {
       const m = marks[i];
       if (!PARTICLE_MARKS.has(m.k)) continue;
@@ -65,12 +64,31 @@ export function drawParticles(ctx, dt) {
 
 // ---- floating numbers -------------------------------------------------------
 const F = [];
-/** `wait` ms before it shows, so a floor of rooms counts off one by one. */
-export function float(x, y, n, res, good = true, wait = 0) {
-  if (F.length < BAL.render.fx.maxFloats) F.push({ x, y, n, res, good, t: -wait });
+const TONES = { good: '#ffd68a', bad: '#ff9a78', plain: '#f6e8c8' };
+/** What each supply is drawn as. */
+const PICTURE = { medicine: 'meds' };
+export const pictureFor = (supply) => PICTURE[supply] || supply;
+/**
+ * Words that rise off a place and go. `picture` is an icon to stand in front of
+ * them, or null. `wait` ms before they show, so a floor of rooms counts off one by one.
+ */
+export function float(x, y, text, picture = null, tone = 'good', wait = 0) {
+  if (F.length < BAL.render.fx.maxFloats) F.push({ x, y, text, picture, tone, t: -wait });
+}
+/** The middle of the part of a room that is on the glass, or null if hardly any of it is. */
+function middleOf(room, cam) {
+  const half = cam.w / cam.scale / 2, y = (room.floor - 1) * FLOOR_H;
+  const lo = Math.max(room.slot * SLOT_W, cam.camX - half), hi = Math.min((room.slot + room.width) * SLOT_W, cam.camX + half);
+  if (hi - lo < 20 || y + FLOOR_H / 2 < cam.camY || y + FLOOR_H / 2 > cam.camY + cam.viewWorldH()) return null;
+  return { x: (lo + hi) / 2, y: y + 9 + BAL.render.fx.floatRise }; // starts at head height, stops against the ceiling
+}
+/** The same, over a room. False if the room is not on the glass. */
+export function floatOver(room, cam, text, picture, tone, wait) {
+  const at = middleOf(room, cam);
+  if (at) float(at.x, at.y, text, picture, tone, wait);
+  return !!at;
 }
 export function clearFloats() { F.length = 0; }
-export function floatCount() { return F.length; }
 /** Drawn at one size on the glass, however close the camera is. */
 export function drawFloats(ctx, dt, still = false, scale = 1) {
   const { floatMs, floatRise } = BAL.render.fx;
@@ -81,29 +99,27 @@ export function drawFloats(ctx, dt, still = false, scale = 1) {
     const k = f.t / floatMs, rise = still ? 1 : 1 - (1 - k) ** 3, pop = still ? 1 : Math.min(1, 0.6 + k * 6) * (1 + 0.12 * Math.max(0, 1 - Math.abs(k * 9 - 1)));
     ctx.save(); ctx.translate(f.x, f.y - floatRise * rise); ctx.scale(pop / scale, pop / scale);
     ctx.globalAlpha = k < 0.75 ? 1 : (1 - k) / 0.25;
-    const text = `${f.good ? '+' : '-'}${f.n}`;
     ctx.font = `700 15px ${FONTS.num}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-    const w = 27 + (ctx.measureText(text)?.width || text.length * 8);
+    const lead = f.picture ? 21 : 4, w = lead + 6 + (ctx.measureText(f.text)?.width || f.text.length * 8);
     ctx.fillStyle = 'rgba(29,18,24,.88)'; ctx.beginPath(); ctx.roundRect(-w / 2 - 3, -11, w + 6, 22, 11); ctx.fill();
-    drawIcon(ctx, f.res, -w / 2, -9, 18);
-    ctx.fillStyle = f.good ? '#ffd68a' : '#ff9a78'; ctx.fillText(text, -w / 2 + 21, 1);
+    if (f.picture) drawIcon(ctx, f.picture, -w / 2, -9, 18);
+    ctx.fillStyle = TONES[f.tone] || TONES.good; ctx.fillText(f.text, -w / 2 + lead, 1);
     ctx.restore();
   }
   ctx.globalAlpha = 1;
 }
-/** Once a shift: what each room on screen just made. Returns how many made anything. Power is not a store, so it never floats. */
-export function floatHarvest(state, rooms) {
-  let i = 0;
-  for (const r of rooms) {
-    if (!isLit(state, r) || roomProgress(state, r)) continue; // its bar is already there
-    const cap = roomCapability(state, r);
-    const top = Object.entries(getRoom(r.type)?.produces || {}).find(([k]) => k !== 'power');
-    if (!top || top[1] * cap < 0.5) continue;
-    // Starts at head height and stops against the ceiling, clear of the faces.
-    float((r.slot + r.width / 2) * SLOT_W, (r.floor - 1) * FLOOR_H + 9 + BAL.render.fx.floatRise,
-      Math.round(top[1] * cap), top[0], true, 110 * i++);
-  }
-  return i;
+/**
+ * Once a part of the day: what the rooms on the glass just made. `paid` is room
+ * id -> amount. Power is not a store, so it never floats. Returns how many did.
+ */
+export function floatPaid(paid, rooms, cam) {
+  const made = rooms.filter((r) => STORED.includes(getRoom(r.type).makes) && Math.round(paid[r.id] || 0) >= 1 && middleOf(r, cam));
+  // Too many for the eye: the ones nearest the middle of the glass, still counted off from the top.
+  const mid = cam.camY + cam.viewWorldH() / 2, far = (r) => Math.abs((r.floor - 0.5) * FLOOR_H - mid);
+  const shown = new Set([...made].sort((a, b) => far(a) - far(b)).slice(0, BAL.render.fx.paidAtOnce));
+  const list = made.filter((r) => shown.has(r));
+  list.forEach((r, i) => floatOver(r, cam, `+${Math.round(paid[r.id])}`, pictureFor(getRoom(r.type).makes), 'good', 110 * i));
+  return list.length;
 }
 /** Dust and sparks when a room comes back. */
 export function burst(x, y, w, colour) {

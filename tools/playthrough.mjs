@@ -1,161 +1,197 @@
 #!/usr/bin/env node
 /**
- * playthrough.mjs — play the game by doing what it says, and print what it said.
+ * playthrough.mjs: play the game by finger, doing only what the orange card
+ * says, and print every card with what was done about it. It is meant to be
+ * read, start to finish, as the words a new player meets.
  *
- * `shots.mjs` photographs the game; this one plays it. Every round it takes the
- * standing order, carries it out, lets four days pass, and records the order it
- * is given next — so what comes out is the sequence of sentences a player
- * actually meets, in order, with the day, the population and what was done
- * about each one.
+ *   node tools/playthrough.mjs                 14 days
+ *   node tools/playthrough.mjs 30 --seed=7     thirty, in one particular silo
+ *   node tools/playthrough.mjs --shots         and pictures of it, in .shots/
  *
- * That is a different question from the one the suite asks. `obedient.mjs`
- * proves an obedient player survives, by calling the sim directly; this goes
- * through the real browser, the real DOM and the real buttons, and its output
- * is meant to be *read* rather than asserted on. Three defects came out of the
- * first run and none of them were things a test would have thought to ask:
- *
- *   - "Research Rack Density" arrived seven times in 120 days and was never
- *     carried out, because the order named a node and its button said "Open".
- *   - Its reason was the alloy paragraph, in a silo whose floors were sound —
- *     `gate === alloyGate` with both of them null.
- *   - After 120 days of doing exactly what it said: 78 people, no research.
- *
- * Building goes through the sim rather than the placement gesture, which
- * `mobile.mjs` already covers end to end; everything else is a real tap.
- *
- * Usage: node tools/playthrough.mjs [rounds]      (default 30, four days each)
+ * Exits with 1 if the page reports an error or a card cannot be reached.
  */
-
-import { takeTheDesk } from '../test/opening.mjs';
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { browserPath } from './chromium.mjs';
-
 import { fileURLToPath } from 'node:url';
+import { browserPath } from './chromium.mjs';
 import { freePort } from './port.mjs';
+import { takeTheDesk } from '../test/opening.mjs';
 
-const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
-const SHOTS = join(ROOT, '.shots');
-const PORT = await freePort();
-const ROUNDS = Number(process.argv[2] || 30);
-await mkdir(SHOTS, { recursive: true });
+const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..'), SHOTS = join(ROOT, '.shots');
+const args = process.argv.slice(2), DAYS = Number(args.find((a) => /^\d+$/.test(a)) || 14);
+const seed = Number(args.find((a) => a.startsWith('--seed='))?.slice(7)) || null;
+const pictures = args.includes('--shots');
+const TAPS = 12; // things to try in one morning before letting it go
 
-const server = spawn(process.execPath, [join(ROOT, 'tools/serve.mjs')], {
-  env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'],
+const port = Number(process.env.PORT) || await freePort();
+const server = spawn(process.execPath, [join(ROOT, 'tools/serve.mjs')], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
+await new Promise((yes, no) => { server.stdout.once('data', yes); server.once('exit', () => no(new Error('the server did not start'))); });
+const browser = await chromium.launch({ executablePath: browserPath(), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block', reducedMotion: 'reduce' });
+const page = await context.newPage(), wrong = [];
+page.setDefaultTimeout(8000);
+page.on('console', (m) => { if (m.type() === 'error') wrong.push(m.text()); });
+page.on('pageerror', (e) => wrong.push(e.message));
+
+const shot = async (name) => { if (pictures) await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
+const seen = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].some((n) => n.offsetParent), sel);
+const tap = async (sel) => { await page.locator(sel).first().tap(); await page.waitForTimeout(60); };
+const read = () => page.evaluate(() => {
+  const D = window.DEEPWATER, s = D.store.state, card = document.getElementById('card'), chips = [...document.querySelectorAll('.chip')].map((c) => `${c.dataset.key} ${c.innerText.replace(/\s+/g, ' ')}`);
+  return { day: s.clock.day, people: Object.keys(s.people).length, scrap: Math.floor(s.stores.scrap), card: card && { id: card.dataset.card, need: card.querySelector('.card-need').textContent, why: card.querySelector('.card-why').textContent, can: card.tagName === 'BUTTON' }, chips: chips.join(', '), over: !!s.meta.gameOver, fight: !!s.fight, wait: s.wait };
 });
-await new Promise((res, rej) => {
-  const t = setTimeout(() => rej(new Error('server did not start')), 8000);
-  server.stdout.on('data', (d) => { if (String(d).includes('http://')) { clearTimeout(t); res(); } });
-  server.on('error', rej);
-});
 
-const browser = await chromium.launch({
-  executablePath: browserPath(), headless: true,
-  args: ['--no-sandbox', '--disable-dev-shm-usage'],
-});
-const ctx = await browser.newContext({
-  viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3,
-});
-const page = await ctx.newPage();
-const errors = [];
-page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
-const shot = async (n) => { await page.screenshot({ path: join(SHOTS, n + '.png') }); process.stdout.write(`  shot ${n}\n`); };
+/** The button to press on the sheet that is open: the main one that can be pressed, unless the card means another. */
+const mainButton = (first, fresh) => page.evaluate(([want, more]) => {
+  const away = ['show', 'back', 'ok']; // these only go somewhere else
+  const top = [...document.querySelectorAll('#sheet-root .sheet')].at(-1);
+  const list = top ? [...top.querySelectorAll('.act')].filter((b) => b.offsetParent && !b.classList.contains('off')) : [];
+  for (const b of document.querySelectorAll('[data-try]')) delete b.dataset.try;
+  const off = top?.querySelector('.act.main.off .act-sub')?.textContent;
+  const b = list.find((x) => x.dataset.act === want) || list.find((x) => x.classList.contains('main') && !away.includes(x.dataset.act)) || (more && !off && list.find((x) => ['pick', 'raise', 'change'].includes(x.dataset.act))) || (top?.classList.contains('s-question') ? list[0] : null);
+  if (b) b.dataset.try = '1';
+  return { sheet: top ? [...top.classList].find((c) => c.startsWith('s-'))?.slice(2) : null, text: b?.querySelector('.act-label').textContent || null, off };
+}, [first, fresh]);
 
-await page.goto(`http://localhost:${PORT}/`, { waitUntil: 'load' });
-await page.waitForSelector('#title-primary:not([disabled])', { timeout: 20000 });
-await page.click('#title-primary');
-await page.waitForSelector('#title', { state: 'detached', timeout: 10000 });
-await page.waitForFunction(() => !document.getElementById('boot'), { timeout: 15000 });
-await takeTheDesk(page);
-await shot('10-first-morning');
-
-// The coach asks for a floor tap. Give it one, then take whatever exit it offers.
-await page.click('#silo-canvas', { position: { x: 195, y: 300 } }).catch(() => {});
-await page.waitForTimeout(200);
-await page.keyboard.press('Escape').catch(() => {});
-for (let i = 0; i < 10; i++) {
-  const skip = await page.$('.coach [role="button"], .coach button');
-  if (!skip) break;
-  await skip.click({ timeout: 1200 }).catch(() => {});
-  await page.waitForTimeout(120);
+/** Tap whatever is being pointed at: a place in the silo, a button along the bottom, or the face at the edge. */
+async function goThere() {
+  await page.waitForTimeout(500); // the picture is on its way there
+  const at = await page.evaluate(() => {
+    const D = window.DEEPWATER, r = D.renderer, t = r.pointed, s = D.store.state, { slotWidth: w, floorHeight: h } = D.BAL.render;
+    if (!t) return null;
+    const room = t.room != null ? s.silo.rooms[t.room] : null, box = r.canvas.getBoundingClientRect(), n = room ? room.floor : t.door ?? t.floor;
+    // The middle of as much of it as is on the glass.
+    const from = Math.max(8, r.screenX(room ? room.slot * w : 0)), to = Math.min(box.width - 8, r.screenX(room ? (room.slot + room.width) * w : 6 * w));
+    return { x: box.x + (from + to) / 2, y: box.y + r.screenY((n - 0.5) * h) };
+  });
+  if (at) await page.touchscreen.tap(at.x, at.y);
+  else if (await seen('.nav-btn.pointed')) await tap('.nav-btn.pointed');
+  else if (await seen('#caller')) await tap('#caller');
+  await page.waitForTimeout(420); // a tap on the picture holds off the next click for a moment
 }
-await shot('11-coach-cleared');
 
-const readOrder = () => page.evaluate(() => {
-  const s = window.DEEPWATER.store.state;
-  const d = document.getElementById('directive');
-  const o = d && !d.hidden ? {
-    eyebrow: d.querySelector('.directive-eyebrow')?.textContent?.trim(),
-    text: document.getElementById('directive-text')?.textContent?.trim(),
-    why: document.getElementById('directive-why')?.textContent?.trim(),
-    button: d.querySelector('.act-btn')?.textContent?.trim() || null,
-  } : null;
-  return { ...o, day: s.clock.day, pop: s.citizenIds.length,
-    research: s.research.completed.length, rooms: Object.keys(s.silo.rooms).length,
-    brownout: s.flags.brownout };
-});
-
-// Obey it: build through the sim (test/mobile.mjs already covers the placement
-// gesture), press the button otherwise, then let four days pass.
-const obey = () => page.evaluate(async () => {
-  const { topDirective } = await import('./src/sim/directives.js');
-  const { build, allPlacements } = await import('./src/sim/build.js');
-  const store = window.DEEPWATER.store;
-  const d = topDirective(store.state);
-  if (!d) return 'nothing';
-  if (d.wait) return 'held: ' + d.text;
-  if (d.room) {
-    const spot = allPlacements(store.state, d.room)[0];
-    if (!spot) return 'no bay for ' + d.room;
-    store.dispatchAll(build(store.state, spot.floor, spot.slot, d.room));
-    return 'built ' + d.room;
+/** Do what the card says: tap it, tap what it shows, and press the button that is there. Says what came of it. */
+async function obey(card) {
+  const into = /into an? ([A-Z][A-Za-z ]+)\./.exec(card.why)?.[1]; // the room it names, if it wants one changed
+  const first = { 'lesson-refit': 'change', 'lesson-friends': 'change', 'lesson-rank': 'raise' }[card.id] || (into ? 'change' : null);
+  await tap('#card');
+  await goThere();
+  const did = [];
+  for (let n = 0; n < 6; n++) {
+    let b = await mainButton(first, !did.length);
+    if (!b.sheet) break;
+    // Faces to pick, or cards: take the first until the button wakes up.
+    if (!b.text) {
+      for (const sel of [...(into ? [`.choice:has(b:text-is("${into}"))`] : []), '.people-list > *:not(.picked)', '.place:not(.shut)', '.choice:not(.picked):not([disabled]):not([aria-disabled])']) {
+        const one = page.locator(`#sheet-root .sheet:last-child ${sel}`).first();
+        if (!(await one.count()) || !(await one.isVisible())) continue;
+        await one.tap(); await page.waitForTimeout(60);
+        b = await mainButton(first, !did.length);
+        if (b.text) break;
+      }
+    }
+    if (!b.text && await seen('.sheet [data-act=show]')) { did.push('Show me'); await tap('.sheet [data-act=show]'); await goThere(); continue; }
+    if (!b.text) {
+      if (b.off) did.push(`cannot: ${b.off}`);
+      else if (!did.length) did.push(`nothing to press on "${b.sheet}"`);
+      break;
+    }
+    did.push(b.text);
+    await tap('[data-try]');
+    if (await page.evaluate(() => !!window.DEEPWATER.store.state.fight)) break;
   }
-  const btn = document.querySelector('#directive .act-btn');
-  if (btn) { btn.click(); return 'pressed ' + btn.textContent.trim(); }
-  return 'no action for ' + d.id;
-});
-
-const seen = [];
-const push = (o, did) => {
-  if (!o?.text) return;
-  if (seen.length && seen[seen.length - 1].text === o.text) return;
-  seen.push({ ...o, did });
-};
-push(await readOrder(), 'start');
-
-for (let r = 0; r < ROUNDS; r++) {
-  const did = await obey().catch((e) => 'error: ' + e.message);
-  await page.evaluate(() => window.DEEPWATER.game?.runDays?.(4));
-  await page.waitForTimeout(90);
-  push(await readOrder(), did);
-  if (r === 4) await shot('12-day20');
-  if (r === 14) await shot('13-day60');
-}
-await shot('14-end');
-
-const navs = await page.$$eval('.nav-btn', (ns) => ns.filter((n) => n.offsetParent !== null).map((n) => n.textContent.trim()));
-process.stdout.write(`\n  navbar: ${navs.join(' · ')}\n`);
-for (const label of navs) {
-  const el = await page.$(`.nav-btn:has-text("${label}")`);
-  if (!el) continue;
-  await el.click({ timeout: 2000 }).catch(() => {});
-  await page.waitForTimeout(200);
-  await shot('panel-' + label.toLowerCase().replace(/[^a-z]+/g, ''));
-  await page.keyboard.press('Escape').catch(() => {});
-  await page.waitForTimeout(80);
+  if (!did.length) did.push('NOTHING OPENED');
+  await page.evaluate(() => window.DEEPWATER.closeSheets());
+  await page.waitForTimeout(60);
+  return did.join(', ');
 }
 
-process.stdout.write('\n  ORDERS, in the sequence a player meets them:\n');
-for (const o of seen) {
-  process.stdout.write(`   d${String(o.day).padStart(3)} pop${String(o.pop).padStart(3)} rm${String(o.rooms).padStart(2)} r${o.research}` +
-    `${o.brownout ? ' BROWN' : '     '} [${o.eyebrow}] ${o.text}${o.button ? ` <${o.button}>` : ' (hold)'}   ← ${o.did}\n`);
-  if (o.why) process.stdout.write(`        ${o.why.slice(0, 160)}\n`);
+/** A fight: the first plan there is, and see it through. */
+async function fight() {
+  await page.waitForSelector('.s-fight, .fight-foot');
+  await shot(`day-${(await read()).day}-fight`);
+  if (await seen('[data-act=let]')) await tap('[data-act=let]');
+  else { await tap('.plan'); await tap('[data-act=fight]'); }
+  await page.waitForSelector('[data-act=back]', { timeout: 60000 });
+  await shot(`day-${(await read()).day}-after`);
+  const said = await page.evaluate(() => ['.fight-out', '.fight-lines'].map((c) => document.querySelector(c)?.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join('. '));
+  await tap('[data-act=back]');
+  return said;
 }
-process.stdout.write(`\n  console errors: ${errors.length ? errors.slice(0, 5).join(' | ') : 'none'}\n`);
-process.stdout.write(`  ended: ${JSON.stringify(await readOrder())}\n`);
 
-await browser.close();
-server.kill();
+let bad = 0;
+try {
+  if (pictures) await mkdir(SHOTS, { recursive: true });
+  await page.goto(`http://localhost:${port}/`);
+  await page.waitForSelector('#title-primary:not([disabled])', { timeout: 20000 });
+  await shot('title');
+  await page.evaluate(() => { const { feel } = window.DEEPWATER.BAL; feel.twiceMs = feel.strayMs = 0; }); // it taps faster than a person can
+  await tap('#title-primary');
+  if (seed) {
+    await page.waitForSelector('.cold-open');
+    await page.evaluate(async (n) => {
+      const { createNewGame } = await import('/src/core/newgame.js'), { game } = window.DEEPWATER, { settings } = game.state;
+      game.reset(Object.assign(createNewGame({ seed: n }), { settings }));
+    }, seed);
+  }
+  await takeTheDesk(page, (sel) => page.tap(sel));
+  await page.evaluate(() => { window.DEEPWATER.BAL.screen.saidMs = 300; }); // what the last choice did need not be read here
+
+  for (let d = 0; d < DAYS; d++) {
+    const at = await read();
+    if (at.over) { console.log(`\nDay ${at.day}: it is over.`); break; }
+    console.log(`\nDay ${at.day}. ${at.people} people. ${at.chips}`);
+    await shot(`day-${at.day}`);
+    if (await seen('.s-morning')) {
+      const lines = await page.evaluate(() => [...document.querySelectorAll('.morn-line, .morn-new, .morn-warn')].map((n) => n.innerText.replace(/\s+/g, ' ').trim()));
+      for (const l of lines) console.log(`   ${l}`);
+      await page.evaluate(() => window.DEEPWATER.closeSheets(true));
+    }
+    let last = '';
+    for (let n = 0; n < TAPS; n++) {
+      if (await page.evaluate(() => !!document.querySelector('.card.said'))) await page.waitForSelector('.card.said', { state: 'detached' });
+      const { card, scrap } = await read();
+      if (!card) { console.log('   (no card)'); break; }
+      const is = `${card.need} ${card.why} ${scrap}`;
+      if (is === last) break; // nothing moved, so there is no more to do about it today
+      last = is;
+      const did = card.can ? await obey(card) : 'nothing to show';
+      if (did === 'NOTHING OPENED') bad++;
+      console.log(`   [${card.need}] ${card.why}\n      ${did}`);
+      if ((await read()).fight) console.log(`      ${await fight()}`);
+      if (/^(cannot|nothing)/.test(did)) break;
+    }
+    if (!(await seen('#go'))) { console.log('   There is no way to start the day.'); bad++; break; }
+    await tap('#go');
+    // The rest of the day at once; a fight stops it.
+    for (let n = 0; n < 12; n++) {
+      const s = await read();
+      if (s.over) break;
+      if (s.fight) { console.log(`   A fight. ${await fight()}`); continue; }
+      if (s.wait === 'morning') break;
+      await page.evaluate(() => window.DEEPWATER.game.runParts(1));
+      await page.waitForTimeout(40);
+    }
+  }
+  // And every page there is a button for by then.
+  if (pictures) {
+    await page.evaluate(() => window.DEEPWATER.closeSheets(true));
+    for (const id of await page.$$eval('.nav-btn', (all) => all.map((n) => n.dataset.panel))) {
+      await tap(`.nav-btn[data-panel="${id}"]`);
+      await page.waitForTimeout(400);
+      await shot(`page-${id}`);
+    }
+  }
+} catch (err) {
+  bad++;
+  console.log(`\nStopped: ${err.message}`);
+  await page.screenshot({ path: join(SHOTS, 'stopped.png') }).catch(() => {});
+} finally {
+  await browser.close();
+  server.kill();
+}
+for (const w of [...new Set(wrong)]) console.log(`\nThe page said: ${w}`);
+console.log(wrong.length || bad ? `\n${wrong.length} errors, ${bad} cards that went nowhere.` : '\nNo errors, and every card led somewhere.');
+process.exitCode = wrong.length || bad ? 1 : 0;

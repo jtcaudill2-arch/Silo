@@ -2,7 +2,7 @@
  * art.js - the painted pictures: rooms, the stair, the surface, backdrops.
  *
  * Built by tools/art3d (see build.py there). `assets/art.json` lists them all.
- * Rooms come one file per type, `assets/rooms/<type>.pack`: every size, level
+ * Rooms come one file per type, `assets/rooms/<type>.pack`: every size, rank
  * and the dark version, end to end, with the offsets in the index. Everything
  * else is `assets/pics/<name>.webp`.
  *
@@ -84,8 +84,8 @@ export function pic(name) {
   return pics.get(name) || null;
 }
 
-/** Which of the three finishes a room of this level wears. */
-export const finish = (level) => (level >= BAL.silo.upgrade.maxLevel ? 3 : level >= 3 ? 2 : 1);
+/** Which of the three finishes a room of this rank wears. */
+export const finish = (rank) => Math.max(1, Math.min(3, rank || 1));
 
 /**
  * A room's picture: {bg, fg, shade, at, marks}. `bg` goes behind the people, `fg`
@@ -94,10 +94,10 @@ export const finish = (level) => (level >= BAL.silo.upgrade.maxLevel ? 3 : level
  * world units from the picture's top left corner. `small` asks for one half the
  * size, for standing well back. Null until it has loaded.
  */
-export function roomPic(type, width, level = 1, dark = false, small = false) {
+export function roomPic(type, width, rank = 1, dark = false, small = false) {
   const t = index?.rooms[type];
   if (!t) return null;
-  const which = `${Math.min(width, t.max)}:${dark ? 'd' : finish(level)}`;
+  const which = `${Math.min(width, t.max)}:${dark ? 'd' : finish(rank)}`;
   const key = `${type}:${which}${small ? ':s' : ''}`;
   const hit = rooms.get(key);
   if (hit) { rooms.delete(key); rooms.set(key, hit); return hit; } // most recently used last
@@ -114,16 +114,16 @@ export function roomPic(type, width, level = 1, dark = false, small = false) {
 }
 
 /** Something to show until roomPic has the right one: the same room at another size or finish. */
-export function standIn(type, width, level, dark, small) {
-  const t = index?.rooms[type], w = Math.min(width, t?.max), f = dark ? 'd' : finish(level);
+export function standIn(type, width, rank, dark, small) {
+  const t = index?.rooms[type], w = Math.min(width, t?.max), f = dark ? 'd' : finish(rank);
   if (t) for (const k of [f, ...[3, 2, 1, 'd'].filter((q) => q !== f)]) for (const s of small ? [':s', ''] : ['', ':s']) { const hit = rooms.get(`${type}:${w}:${k}${s}`); if (hit) return hit; }
   return null;
 }
 
 /** Where people stand, lie and sit in a room, whether or not its picture has loaded. */
-export function roomMarks(type, width, level = 1) {
+export function roomMarks(type, width, rank = 1) {
   const t = index?.rooms[type];
-  return t?.pics[`${Math.min(width, t.max)}:${finish(level)}`]?.marks || [];
+  return t?.pics[`${Math.min(width, t.max)}:${finish(rank)}`]?.marks || [];
 }
 
 async function loadRoom(type, key, entry, small) {

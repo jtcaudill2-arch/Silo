@@ -118,9 +118,12 @@ export class Loop {
     // has to move on. Passing only `dt` meant the people walked and worked at
     // wall-clock speed however fast the game was running: turn the clock up
     // and the numbers raced while the silo on screen carried on strolling.
-    const simDt = this.paused || this.held ? 0 : dt * this.speed;
-    if (!this.paused && !this.held) this.advance(simDt);
-    this.onFrame(dt, simDt);
+    //
+    // While the silo waits for the player the calendar stands still and the
+    // people do not: a building full of statues looks broken.
+    const running = !this.paused && !this.held;
+    if (running) this.advance(dt * this.speed);
+    this.onFrame(dt, this.paused ? 0 : dt * (running ? Math.min(this.speed, BAL.time.lifeSpeed) : 1));
     this.schedule();
   }
 

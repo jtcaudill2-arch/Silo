@@ -1,5 +1,5 @@
 /**
- * scene.js - everything that is not a room: the sky and the ruined city, the
+ * scene.js: everything that is not a room: the sky and the ruined city, the
  * ground and the bunker over the stair, the rock, the seal on the next level,
  * and the levels nobody has opened yet.
  *
@@ -8,11 +8,11 @@
  * when the hour has moved on enough to see. y = 0 is the ceiling of level 1.
  */
 import { BAL, TIME } from '../config/balance.js';
-import { manifestFor } from '../data/sections.js';
+import { levelPlan } from '../data/levels.js';
 import { SLOT_W, FLOOR_H, WORLD_W } from './canvas.js';
-import { lastExcavatedFloor, drawProgress } from './floors.js';
-import { digProgress } from './lit.js';
-import { threatKind } from './battleScene.js';
+import { lastOpenFloor } from './floors.js';
+import { digProgress, shiftFraction } from './lit.js';
+import { threatKind, GARRISON } from './battleScene.js';
 import { drawFigure, drawHead, OUTFITS } from './person.js';
 import { drawCreature, CREATURES } from './creatures.js';
 import { lookOf, mixHex } from './look.js';
@@ -36,33 +36,35 @@ const still = (state) => !!state.settings?.reducedMotion;
 
 // ---------------------------------------------------------------- the hour ---
 /**
- * One line for each shift of the day, starting in the dead of night.
+ * The light through one day. `at` is when, in parts of the day: 0 is the start
+ * of the morning, 1 the afternoon, 2 the evening, 3 the night, and 4 is morning
+ * again. In between, one runs smoothly into the next.
  * sky: top to horizon. on: the light falling on things. haze: the air between
  * here and the city. cloud: lit side, shaded side. lamps, stars: 0..1.
  */
 const HOURS = [
-  { sky: ['#0b1030', '#19214f', '#343a72', '#5a5488'], on: '#5f6cab', haze: '#2f3568', cloud: ['#4a5288', '#232a58'], lamps: 1, stars: 1 },
-  { sky: ['#161c4c', '#383a78', '#7f5a8c', '#d98a84'], on: '#7a74ac', haze: '#74608f', cloud: ['#a8789a', '#474678'], lamps: 1, stars: 0.55 },
-  { sky: ['#3d5596', '#92749f', '#ef9a72', '#ffd58c'], on: '#f0b59c', haze: '#f0ab84', cloud: ['#ffd3a0', '#a5688c'], lamps: 0.55, stars: 0.08 },
-  { sky: ['#4f97bd', '#8fc6cd', '#dfe2bd', '#ffeab4'], on: '#fff1da', haze: '#e2d8b6', cloud: ['#fff8e6', '#b7bfc0'], lamps: 0, stars: 0 },
-  { sky: ['#4a9dbf', '#8ccbcb', '#d6e3c0', '#f6e6b6'], on: '#ffffff', haze: '#d5d8bd', cloud: ['#ffffff', '#b4c4c8'], lamps: 0, stars: 0 },
-  { sky: ['#5b97b4', '#a9bfa6', '#efcf88', '#ffd98a'], on: '#ffe9c2', haze: '#ecca92', cloud: ['#fff0c8', '#c0a890'], lamps: 0, stars: 0 },
-  { sky: ['#343672', '#8a4c80', '#ea6f4e', '#ffc063'], on: '#ee9f7e', haze: '#dc7a5c', cloud: ['#ffb06a', '#7d4478'], lamps: 0.8, stars: 0.1 },
-  { sky: ['#121640', '#2b2c64', '#5c4478', '#a0637c'], on: '#6d68a4', haze: '#504576', cloud: ['#7a5a88', '#302f60'], lamps: 1, stars: 0.75 },
+  { at: 0, sky: ['#3d5596', '#92749f', '#ef9a72', '#ffd58c'], on: '#f0b59c', haze: '#f0ab84', cloud: ['#ffd3a0', '#a5688c'], lamps: 0.55, stars: 0.08 },
+  { at: 0.45, sky: ['#4f97bd', '#8fc6cd', '#dfe2bd', '#ffeab4'], on: '#fff1da', haze: '#e2d8b6', cloud: ['#fff8e6', '#b7bfc0'], lamps: 0, stars: 0 },
+  { at: 1.2, sky: ['#4a9dbf', '#8ccbcb', '#d6e3c0', '#f6e6b6'], on: '#ffffff', haze: '#d5d8bd', cloud: ['#ffffff', '#b4c4c8'], lamps: 0, stars: 0 },
+  { at: 1.95, sky: ['#5b97b4', '#a9bfa6', '#efcf88', '#ffd98a'], on: '#ffe9c2', haze: '#ecca92', cloud: ['#fff0c8', '#c0a890'], lamps: 0, stars: 0 },
+  { at: 2.55, sky: ['#343672', '#8a4c80', '#ea6f4e', '#ffc063'], on: '#ee9f7e', haze: '#dc7a5c', cloud: ['#ffb06a', '#7d4478'], lamps: 0.8, stars: 0.1 },
+  { at: 3, sky: ['#121640', '#2b2c64', '#5c4478', '#a0637c'], on: '#6d68a4', haze: '#504576', cloud: ['#7a5a88', '#302f60'], lamps: 1, stars: 0.75 },
+  { at: 3.45, sky: ['#0b1030', '#19214f', '#343a72', '#5a5488'], on: '#5f6cab', haze: '#2f3568', cloud: ['#4a5288', '#232a58'], lamps: 1, stars: 1 },
+  { at: 3.8, sky: ['#161c4c', '#383a78', '#7f5a8c', '#d98a84'], on: '#7a74ac', haze: '#74608f', cloud: ['#a8789a', '#474678'], lamps: 1, stars: 0.55 },
 ];
 /** What a day of ash or a storm does to all of it. */
 const MURK = { ash: { tone: '#c0a27c', by: 0.24 }, storm: { tone: '#574a4c', by: 0.55 } };
 
+const DAY = TIME.cyclesPerDay;
 function dayPhase(state) {
-  const c = state.clock;
-  return (c.shift + ((c.tick ?? 0) % TIME.ticksPerCycle) / TIME.ticksPerCycle) % 8;
+  return (state.clock.shift + shiftFraction(state)) % DAY;
 }
 
 let hour = null, hourKey = '';
 function hourAt(phase, kind) {
   const key = `${phase.toFixed(3)}${kind}`;
   if (key === hourKey) return hour;
-  const a = HOURS[floor(phase) % 8], b = HOURS[(floor(phase) + 1) % 8], t = ease(phase - floor(phase)), m = MURK[kind];
+  const i = HOURS.findLastIndex((h) => h.at <= phase), a = HOURS[i], b = HOURS[(i + 1) % HOURS.length], t = ease((phase - a.at) / ((b.at || DAY) - a.at)), m = MURK[kind];
   const dark = 1 - 0.75 * (a.stars + (b.stars - a.stars) * t); // a storm by night is not a brown one
   const tone = m && mixHex('#1c1d38', m.tone, dark);
   const col = (p, q, k = 1) => { const c = mixHex(p, q, t); return m ? mixHex(c, tone, m.by * k) : c; };
@@ -73,6 +75,8 @@ function hourAt(phase, kind) {
   });
 }
 const hourNow = (state) => hourAt(dayPhase(state), weatherOn(state.clock.day).kind);
+/** How much of the night has fallen, 0 to 1, for the lamps indoors. */
+export const nightNow = (state) => hourNow(state).dark;
 
 /** Weather is cosmetic and a pure function of the day, so it needs no save. */
 function weatherOn(day) {
@@ -163,20 +167,20 @@ function stars() {
 let shown = null, shownAt = 0;
 /** The clock moves in ticks; the sun should not. */
 function glide(phase, now, jump) {
-  const d = shown == null ? 9 : mod(phase - shown + 4, 8) - 4;
-  shown = jump || abs(d) > 0.6 || now < shownAt ? phase : mod(shown + d * (1 - Math.exp((shownAt - now) / 700)), 8); shownAt = now;
+  const d = shown == null ? 9 : mod(phase - shown + DAY / 2, DAY) - DAY / 2;
+  shown = jump || abs(d) > 0.3 || now < shownAt ? phase : mod(shown + d * (1 - Math.exp((shownAt - now) / 700)), DAY); shownAt = now;
   return shown;
 }
 function drawSun(ctx, h, phase, mid) {
-  // Up at the start of the third shift, down at the end of the seventh; the moon has the rest.
-  const day = (phase - 1.75) / 4.95;
+  // Up with the morning, down behind the city by the end of the evening; the moon has the rest.
+  const day = mod(phase + 0.14, DAY) / 2.9;
   if (day > 0 && day < 1) {
     const x = mid + (day - 0.5) * 250, up = sin(day * PI), y = -58 - up * 66, low = 1 - up;
     const c = mixHex('#fffdf0', '#ffe2a0', low);
     shine(ctx, mixHex('#ffd98a', '#ff6a34', low), x, y, 92 + 50 * low, 78, 0.34 + 0.24 * low); shine(ctx, mixHex('#fff0c4', '#ffa64a', low), x, y, 30, 30, 0.6);
     ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x, y, 9 + low * 4, 0, TAU); ctx.fill();
   }
-  const night = mod(phase - 6.5, 8) / 3.7;
+  const night = mod(phase - 2.72, DAY) / 1.4;
   if (night < 1) {
     const x = mid + (night - 0.5) * 230, y = -70 - sin(night * PI) * 56, k = min(1, h.stars * 1.6), r = 9.5;
     shine(ctx, '#a9bdf5', x, y, 60, 60, 0.42 * k);
@@ -235,7 +239,7 @@ function drawLightning(ctx, t, xL, vw) {
 export function drawSurface(ctx, state, cam, camX) {
   if (cam.camY > 0) return;
   const vw = cam.w / cam.scale, mid = camX + vw / 2, phase = dayPhase(state), kind = weatherOn(state.clock.day).kind, h = hourNow(state), top = min(-SKY_H, cam.camY); // the title looks higher up than the game can
-  const t = still(state) ? 0 : cam.time * 0.001, key = `${floor(phase * 12)}${kind}`;
+  const t = still(state) ? 0 : cam.time * 0.001, key = `${floor(phase * 24)}${kind}`;
   washesLeft = 1;
   const g = ctx.createLinearGradient(0, top, 0, -44);
   [0, 0.36, 0.74, 1].forEach((at, i) => g.addColorStop(at, h.sky[i]));
@@ -275,7 +279,7 @@ const spot = (x, back, up) => [WORLD_W / 2 + x * 10, -GROUND_H - (up * PITCH + b
 export function drawGround(ctx, state, cam) {
   if (cam.camY > 0) return;
   const vw = cam.w / cam.scale, xL = cam.camX != null ? cam.camX - vw / 2 : WORLD_W / 2 - vw / 2, xR = xL + vw + 1;
-  const h = hourNow(state), key = `${floor(dayPhase(state) * 12)}${weatherOn(state.clock.day).kind}`;
+  const h = hourNow(state), key = `${floor(dayPhase(state) * 24)}${weatherOn(state.clock.day).kind}`;
   // Soil behind and below the turf, so the cut runs straight on into the rock beside the silo.
   const earth = art.pic('rock0');
   if (earth) tileRock(ctx, earth, xL, xR, -14, 14, 178);
@@ -290,7 +294,7 @@ export function drawGround(ctx, state, cam) {
   else { ctx.fillStyle = '#8b7f70'; ctx.fillRect(-10, -12, WORLD_W + 20, 12); }
   if (headless) return;
 
-  const t = still(state) ? 0 : cam.time * 0.001, raid = !!state.world?.pendingRaid;
+  const t = still(state) ? 0 : cam.time * 0.001, raid = raidToday(state);
   const night = art.pic('hatch_night');
   const hut = wash('hatch', key + !!night, (q, _, w, h2) => {
     tint(q, 'multiply', h.on, w, h2);
@@ -351,27 +355,30 @@ function drawFire(ctx, x, y, size, t) {
   if (t) for (let i = 0; i < 6; i++) { const k = mod(t * 0.55 + i * 0.37, 1); shine(ctx, '#ffb04a', x + (sin(i * 5 + t * 1.6) * 5 + (roll(i) - 0.5) * 8) * size, y - (6 + k * 26) * size, 1.4, 1.4, (1 - k) * 1.2); }
 }
 
-function drawFoe(ctx, kind, x, y, size, t, i, action, flip, extra) {
+function drawFoe(ctx, kind, x, y, size, t, i, action, flip) {
   ctx.save(); ctx.translate(x, y);
   if (CREATURES[kind]) drawCreature(ctx, kind, { size, t, seed: i, action, flip });
-  else drawFigure(ctx, { look: lookOf({ portraitSeed: 7919 * (i + 3), age: 24 + ((i * 13) % 30), gender: i % 3 ? 'm' : 'f' }), role: kind, action, t, seed: i, size, flip, ...extra });
+  else drawFigure(ctx, { look: lookOf({ portraitSeed: 7919 * (i + 3), age: 24 + ((i * 13) % 30), gender: i % 3 ? 'm' : 'f' }), role: kind, outfit: kind === 'militia' ? GARRISON : undefined, action, t, seed: i, size, flip });
   ctx.restore();
 }
 
+/** They are coming this evening, or they are here: the alarms are going. */
+const raidToday = (state) => !!state.raids?.coming && state.clock.day >= state.raids.coming.day;
+
 let raidSeen = null;
-/** Raiders on the doorstep, sent by state.world.pendingRaid: half of them round a fire, half watching the door. */
+/** Raiders on the doorstep from the middle of the afternoon until the fight: half of them round a fire, half watching the door. */
 export function drawRaiders(ctx, state, cam) {
-  const raid = state.world?.pendingRaid;
-  if (!raid) { raidSeen = null; return; }
+  const raid = state.raids?.coming;
+  if (!raidToday(state) || (state.clock.day === raid.day && dayPhase(state) < BAL.render.raidersAt)) { raidSeen = null; return; }
   if (cam.camY > 0 || headless) return;
   raidSeen ??= cam.time;
-  const n = min(12, raid.count || 4 + Math.round((raid.strength || 0.3) * 8)), t = still(state) ? 0 : cam.time * 0.001;
-  const gone = still(state) ? 1e3 : (cam.time - raidSeen) * 0.001, fire = WORLD_W / 2 - 82, kinds = ['raider', 'raider', 'scrap', 'ash'], list = [];
+  const n = min(12, raid.count), t = still(state) ? 0 : cam.time * 0.001;
+  const gone = still(state) ? 1e3 : (cam.time - raidSeen) * 0.001, fire = WORLD_W / 2 - 82, list = [];
   for (let i = 0; i < n; i++) {
     const side = i % 2 ? 1 : -1, k = i >> 1, back = k % 2;
     const home = side < 0 ? fire + (k % 2 ? 1 : -1) * (15 + (k >> 1) * 15) + (back ? 3 : 0) : WORLD_W / 2 + 48 + k * 17;
     const start = WORLD_W / 2 + side * (230 + k * 22), walked = min(abs(start - home), gone * 21), x = start - side * walked, there = walked >= abs(start - home) - 0.01;
-    list.push({ i, x, y: -GROUND_H - 1 - back * 5.5, kind: kinds[(i * 3 + (i >> 2)) % 4], there, side, k, home });
+    list.push({ i, x, y: -GROUND_H - 1 - back * 5.5, kind: threatKind(raid.enemy, i), there, side, k, home });
   }
   list.sort((a, b) => a.y - b.y);
   const lit = list.some((r) => r.side < 0 && r.there);
@@ -384,14 +391,21 @@ export function drawRaiders(ctx, state, cam) {
   if (lit && !lain) drawFire(ctx, fire, -GROUND_H - 3, 1, t || 1);
 }
 
+const CAMP = 108; // world x of the fire
+/** How much of the level they have taken: round a fire if they are people, all over it if they are not. */
+export function campOf(them) {
+  if (CREATURES[threatKind(them.id, 0)]) return { x0: 0, x1: WORLD_W };
+  const far = 35 + ((min(9, them.count) - 1) >> 2) * 19;
+  return { x0: CAMP - far, x1: CAMP + far };
+}
 /** Whoever is living on a level that is not ours yet: people round a fire, or things standing in the dark. */
-export function drawOccupants(ctx, state, range, cam) {
+export function drawLodgers(ctx, state, range, cam) {
   if (headless) return;
   const t = still(state) ? 0 : cam.time * 0.001;
   for (let n = range.from; n <= range.to; n++) {
-    const occ = state.silo.floors[n - 1]?.occupied;
-    if (!occ) continue;
-    const ground = n * FLOOR_H - 4, count = min(9, occ.count), human = !CREATURES[threatKind(occ.enemy, 0)], fire = WORLD_W * 0.28;
+    const them = state.silo.floors[n - 1]?.lodgers;
+    if (!them) continue;
+    const ground = n * FLOOR_H - 4, count = min(9, them.count), human = !CREATURES[threatKind(them.id, 0)], fire = CAMP;
     if (human) shine(ctx, '#e8843a', fire, ground - 14, 104, 34, 0.42 + 0.05 * sin(t * 7) + 0.03 * sin(t * 17));
     else { ctx.fillStyle = 'rgba(8,12,16,.34)'; ctx.fillRect(0, (n - 1) * FLOOR_H + 2, WORLD_W, FLOOR_H - 4); }
     const order = [...Array(count).keys()].sort((a, b) => (a % 2) - (b % 2) || a - b); // back row first
@@ -402,7 +416,7 @@ export function drawOccupants(ctx, state, range, cam) {
       let x = human ? fire + side * (17 + (i >> 2) * 19 + (i % 2) * 8) : WORLD_W * (0.07 + 0.86 * ((i + 0.5) / count)) + beat * 15;
       if (abs(x - WORLD_W / 2) < 18) x = WORLD_W / 2 + (x < WORLD_W / 2 ? -20 : 20);
       const drift = cos(t * (0.23 + (i % 3) * 0.07) + i * 2.4); // which way it is wandering
-      const kind = threatKind(occ.enemy, i), size = min(23, (FLOOR_H - 8) / (CREATURES[kind]?.h || 1)); // the big ones have to fit under the ceiling
+      const kind = threatKind(them.id, i), size = min(23, (FLOOR_H - 8) / (CREATURES[kind]?.h || 1)); // the big ones have to fit under the ceiling
       drawFoe(ctx, kind, x, ground - back, size, t + i * 1.3, i, human ? ['idle', 'talk', 'work', 'idle'][i % 4] : t && abs(drift) > 0.35 ? 'walk' : 'idle', human ? side > 0 : drift < 0);
     });
     if (human && count < 2) drawFire(ctx, fire, ground - 1, 0.95, t || 1);
@@ -537,50 +551,48 @@ function drawCutter(ctx, x, top, y, t) {
 }
 /** The seal: two blast leaves meeting over the stair, on the frontier only. */
 function paintSeal(ctx, state, n, y, cam) {
-  const mid = WORLD_W / 2, job = state.silo.excavating ? digProgress(state) : null;
-  const gap = job ? job.k * 10 : 0, t = still(state) ? 0 : cam.time * 0.001; // they draw apart as the crew works
+  const mid = WORLD_W / 2, k = state.silo.digging?.floor === n ? digProgress(state) : null;
+  const gap = (k || 0) * 10, t = still(state) ? 0 : cam.time * 0.001; // they draw apart as the crew works
   drawRails(ctx, y);
-  if (headless) { if (job) drawProgress(ctx, 0, y + 4, WORLD_W, job); return; }
+  if (headless) return;
   ctx.fillStyle = ramp(ctx, mid - LEAF.w - gap - 12, 0, mid + LEAF.w + gap + 12, 0, 'rgba(10,6,14,0)', 'rgba(10,6,14,.85)', 'rgba(10,6,14,.85)', 'rgba(10,6,14,.85)', 'rgba(10,6,14,0)');
   ctx.fillRect(mid - LEAF.w - gap - 12, y + 1, (LEAF.w + gap + 12) * 2, FLOOR_H - 2);
-  if (gap) { ctx.fillStyle = '#0d0912'; ctx.fillRect(mid - gap - 1, y + 1, gap * 2 + 2, FLOOR_H - 3); shine(ctx, '#ffc46a', mid, y + FLOOR_H * 0.55, gap + 8, 26, 0.3 * job.k); }
+  if (gap) { ctx.fillStyle = '#0d0912'; ctx.fillRect(mid - gap - 1, y + 1, gap * 2 + 2, FLOOR_H - 3); shine(ctx, '#ffc46a', mid, y + FLOOR_H * 0.55, gap + 8, 26, 0.3 * k); }
   const pulse = still(state) ? 0.8 : 0.5 + 0.5 * sin(t * 2.4);
   for (const s of [-1, 1]) { drawLeaf(ctx, mid + s * gap, y + 1, s); shine(ctx, '#ff9a34', mid + s * (gap + 22.5), y + 16.2, 11, 11, 0.25 + 0.6 * pulse); }
-  if (!job) return;
-  drawProgress(ctx, 0, y + 4, WORLD_W, job);
-  if (t) for (const s of gap > 1 ? [-1, 1] : [0]) if (s >= 0) drawCutter(ctx, mid + s * gap, y + 4, y + 5 + job.k * (FLOOR_H - 12), t);
+  if (k != null && t) for (const s of gap > 1 ? [-1, 1] : [0]) if (s >= 0) drawCutter(ctx, mid + s * gap, y + 4, y + 5 + k * (FLOOR_H - 12), t);
 }
 
 // ------------------------------------------------------------ sealed levels ---
-const manifests = new Map();
-const man = (n) => { if (!manifests.has(n)) manifests.set(n, manifestFor(n)); return manifests.get(n); };
 const sealed = new Map(); // level*8+step -> {c, whole}
+let sealedSeed = null; // every silo has different rooms down there
 let paintedAt = -1, paints = 0;
 
 /** How well you can make a level out, by how far below the last open one it is. */
 const SEEN = [0, 0.96, 0.82, 0.68, 0.56, 0.46, 0.38, 0.3];
 export function drawSealed(ctx, state, n, cam) {
-  const y = (n - 1) * FLOOR_H, below = n - (cam.lastDug ?? lastExcavatedFloor(state)); // 1 = the frontier
+  const y = (n - 1) * FLOOR_H, below = n - lastOpenFloor(state); // 1 = the frontier
   if (headless) { ctx.fillStyle = PLAIN_ROCK[tierIndex(n)]; ctx.fillRect(0, y, WORLD_W, FLOOR_H); if (below === 1) paintSeal(ctx, state, n, y, cam); return; }
   // Everything but the door stands still: paint the level once, and again when its pictures are in.
-  const step = below < 1 ? (state.silo.floors[n - 1]?.excavated ? 1 : 3) : min(below, 7), key = n * 8 + step;
+  const step = below < 1 ? (state.silo.floors[n - 1]?.open ? 1 : 3) : min(below, 7), key = n * 8 + step;
   if (cam.time !== paintedAt) { paintedAt = cam.time; paints = still(state) ? 99 : 2; } // a few a frame, so scrolling stays smooth
+  if (sealedSeed !== state.meta.seed) { sealed.clear(); sealedSeed = state.meta.seed; }
   let s = sealed.get(key);
   if ((!s || !s.whole) && paints > 0) {
     const res = step === 1 ? 5 : step < 4 ? 3.5 : 2.5;
     if (!s) { for (const k of sealed.keys()) { if (sealed.size < 26) break; sealed.delete(k); } s = { c: surf(WORLD_W * res, FLOOR_H * res), whole: false, tried: -1e9 }; sealed.set(key, s); }
-    if (cam.time - s.tried > 160 || cam.time < s.tried) { paints--; s.tried = cam.time; const q = s.c.getContext('2d'); q.setTransform(res, 0, 0, res, 0, 0); s.whole = paintSealed(q, n, step); }
+    if (cam.time - s.tried > 160 || cam.time < s.tried) { paints--; s.tried = cam.time; const q = s.c.getContext('2d'); q.setTransform(res, 0, 0, res, 0, 0); s.whole = paintSealed(q, n, step, state.meta.seed); }
   }
   if (!s) { ctx.fillStyle = '#17111c'; ctx.fillRect(0, y, WORLD_W, FLOOR_H); return; }
   ctx.drawImage(s.c, 0, y, WORLD_W, FLOOR_H);
   if (below === 1) paintSeal(ctx, state, n, y, cam);
 }
 /** One shut level at 0, 0. Returns whether every picture it wanted was there. */
-function paintSealed(q, n, step) {
+function paintSealed(q, n, step, seed) {
   const see = SEEN[step], tier = tierIndex(n); let whole = !!art.pic('rock0');
   q.save(); q.translate(0, -(n - 1) * FLOOR_H); rockBehind(q, n, 0, WORLD_W); q.restore();
   q.fillStyle = 'rgba(12,8,16,.55)'; q.fillRect(0, 0, WORLD_W, FLOOR_H);
-  for (const r of man(n)) {
+  for (const r of levelPlan(n, seed)) {
     const x = r.slot * SLOT_W, w = r.width * SLOT_W, p = art.roomPic(r.type, r.width, 1, true);
     q.fillStyle = '#110c17'; q.fillRect(x, 1.5, w, 45); // nothing of the rock shows through a room
     if (p) { q.globalAlpha = see; q.drawImage(p.bg, x, 2, w, 44); if (p.fg) { const [fx, fy, fw, fh] = p.at; q.drawImage(p.fg, x + fx, 2 + fy, fw, fh); } q.globalAlpha = 1; } else {
