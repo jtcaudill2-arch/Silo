@@ -82,18 +82,30 @@ ok(now.y > was.y + 100, 'the strip down the side goes all the way down', `${was.
     return { who: Object.values(st.people).find((x) => x.room && st.silo.rooms[x.room].type === 'hydroponics').id };
   });
   await p.page.waitForTimeout(600);
-  const at = await p.do(async () => {
+  const look = () => p.do(async () => {
     const { personAt } = await import(new URL('./src/render/citizens.js', location.href)); const r = DEEPWATER.renderer, s = DEEPWATER.store.state, box = document.getElementById('silo-canvas').getBoundingClientRect();
-    for (let y = box.top + 10; y < box.bottom - 80; y += 5) for (let x = box.left + 10; x < box.right - 60; x += 5) { const h = r.hitTest(x, y); if (!h?.roomId || h.onStair) continue; const who = personAt(s, h.worldX, h.worldY, r); if (who?.room && who.room !== undefined) { // and a lit room with a place in it
-      for (let v = box.top + 20; v < box.bottom - 80; v += 12) for (let u = box.left + 20; u < box.right - 70; u += 12) { const k = r.hitTest(u, v), to = k?.roomId && s.silo.rooms[k.roomId]; if (to?.lit && to.id !== who.room && ['water_reclaimer', 'generator_hall', 'recycling', 'hydroponics'].includes(to.type)) return { x, y, u, v, who: who.id, to: to.id, name: who.firstName }; } } }
+    // Well clear of the strip down the side, which is wider to a finger than it looks.
+    for (let y = box.top + 10; y < box.bottom - 80; y += 5) for (let x = box.left + 50; x < box.right - 60; x += 5) { const h = r.hitTest(x, y); if (!h?.roomId || h.onStair) continue; const who = personAt(s, h.worldX, h.worldY, r); if (who?.room && who.room !== undefined) { // and a lit room with a place in it
+      for (let v = box.top + 20; v < box.bottom - 80; v += 12) for (let u = box.left + 20; u < box.right - 70; u += 12) { const k = r.hitTest(u, v), to = k?.roomId && s.silo.rooms[k.roomId]; if (to?.lit && to.id !== who.room && ['water_reclaimer', 'generator_hall', 'recycling', 'hydroponics'].includes(to.type)) {
+        // The first point to touch somebody is their very edge, and they may be walking: take the middle of them.
+        const all = []; for (let b = y - 40; b <= y + 40; b += 4) for (let a = x - 40; a <= x + 40; a += 4) { const q = r.hitTest(a, b); if (q && personAt(s, q.worldX, q.worldY, r)?.id === who.id) all.push([a, b]); }
+        const mid = (i) => all.reduce((n, one) => n + one[i], 0) / all.length;
+        return { x: mid(0), y: mid(1), u, v, to: to.id };
+      } } } }
     return null;
   });
+  let at = await look();
   if (ok(at, 'somebody at work can be found on the picture', JSON.stringify(plan))) {
-    await touch('touchStart', [[at.x, at.y]]); await p.page.waitForTimeout(450);
-    ok(await p.do(() => !!DEEPWATER.renderer.carry), 'a finger held on somebody picks them up');
+    // Whoever is there when the finger comes down. On a slow machine they may have walked off by then, so look again.
+    for (let n = 0; n < 4 && !at.who; n++) {
+      if (n) { await touch('touchEnd', []); await p.page.waitForTimeout(300); await p.do(() => DEEPWATER.closeSheets(true)); at = await look() || at; }
+      await touch('touchStart', [[at.x, at.y]]); await p.page.waitForTimeout(450);
+      at.who = await p.do(() => DEEPWATER.renderer.carry?.id);
+    }
+    ok(at.who, 'a finger held on somebody picks them up');
     for (let i = 1; i <= 8; i++) { await touch('touchMove', [[at.x + ((at.u - at.x) * i) / 8, at.y + ((at.v - at.y) * i) / 8]]); await p.page.waitForTimeout(16); }
     await touch('touchEnd', []); await p.page.waitForTimeout(300);
-    ok(await p.do(({ who, to }) => DEEPWATER.store.state.people[who].room === to, at), 'and they work where they are put down', JSON.stringify({ at, now: await p.do((id) => DEEPWATER.store.state.people[id].room, at.who) }));
+    ok(await p.do(({ who, to }) => DEEPWATER.store.state.people[who]?.room === to, at), 'and they work where they are put down', JSON.stringify({ at, now: await p.do((id) => DEEPWATER.store.state.people[id]?.room, at.who) }));
   }
 }
 none([...new Set(p.errors)], 'none of it made an error');
