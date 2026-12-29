@@ -2,15 +2,19 @@
  * art.js - the painted pictures: rooms, the stair, the surface, backdrops.
  *
  * Built by tools/art3d (see build.py there). `assets/art.json` lists them all.
- * Rooms come one file per type, `assets/rooms/<type>.pack`: every size, rank
- * and the dark version, end to end, with the offsets in the index. Everything
- * else is `assets/pics/<name>.webp`.
+ * Rooms come one file per type, `assets/rooms/<type>.pack`: every rank
+ * and the dark version, end to end, with the offsets in the index, and those with
+ * a sky once more in every rank for the night. Everything else is
+ * `assets/pics/<name>.webp`.
  *
  * Ask for a picture every frame; the first ask starts it loading and gets null.
  * The backdrops for fights are large, so they wait for a fight.
  * Nothing here is ever a reason not to draw: callers have a plain shape ready.
  */
 import { BAL } from '../config/balance.js';
+import { shine } from './life.js';
+
+const WIDE = BAL.render.floorWidth, HIGH = BAL.render.roomHeight;
 
 /** What a dim room is washed with. */
 export const SHADE = '#170f1c';
@@ -88,53 +92,76 @@ export function pic(name) {
 export const finish = (rank) => Math.max(1, Math.min(3, rank || 1));
 
 /**
+ * How wide the small pictures are, in dots: as wide as a level is on the glass
+ * when the whole of it shows. Then they go down dot for dot, which is sharp, and
+ * takes a fraction of the time that drawing a big picture small does.
+ */
+let farWide = 0;
+export const far = (wide) => { farWide = wide; };
+const drop = (key, v) => { held -= v.bytes; letGo(v.bg); letGo(v.fg); letGo(v.shade); rooms.delete(key); };
+/** Its memory back at once. Safari gives all canvases together only so much, and is slow to notice that one is no longer used. */
+const letGo = (p) => { if (p?.close) p.close(); else if (p?.getContext) p.width = p.height = 0; };
+
+/**
  * A room's picture: {bg, fg, shade, at, marks}. `bg` goes behind the people, `fg`
  * (may be null) in front, at [x, y, w, h]; `shade` is the shape of `fg` in the
  * colour of a dim room. `marks` are the lamps, posts, beds and moving parts, in
- * world units from the picture's top left corner. `small` asks for one half the
- * size, for standing well back. Null until it has loaded.
+ * world units from the picture's top left corner. `small` asks for one the size
+ * of the glass, with the glow of its lamps already on it. Null until it has loaded.
  */
-export function roomPic(type, width, rank = 1, dark = false, small = false) {
+export const roomPic = (type, rank = 1, dark = false, small = false) => picture(type, dark ? 'd' : String(finish(rank)), small);
+/** The same place by night, for one that has a sky, to be laid over it. Its marks are the lamps that are lit then. */
+export const nightPic = (type, rank = 1, small = false) => picture(type, `${finish(rank)}n`, small);
+
+function picture(type, which, small) {
   const t = index?.rooms[type];
   if (!t) return null;
-  const which = `${Math.min(width, t.max)}:${dark ? 'd' : finish(rank)}`;
   const key = `${type}:${which}${small ? ':s' : ''}`;
-  const hit = rooms.get(key);
-  if (hit) { rooms.delete(key); rooms.set(key, hit); return hit; } // most recently used last
-  const entry = t.pics[which];
+  const hit = rooms.get(key), entry = t.pics[which];
+  if (hit) { rooms.delete(key); rooms.set(key, hit); } // most recently used last
+  if (hit && !(small && farWide && hit.wide !== farWide && !hit.again)) return hit;
   if (!entry || headless) return null;
-  if (hit === undefined) {
-    rooms.set(key, null);
+  if (hit) hit.again = true; // the glass was turned, or draws fewer dots now: this one will do until there is one that fits
+  if (hit || hit === undefined) {
+    if (!hit) rooms.set(key, null);
     loadRoom(type, key, entry, small).catch((err) => {
       console.warn('[art] room failed', key, err);
-      setTimeout(() => { rooms.delete(key); packs.delete(type); arrived(); }, BAL.render.artRetryMs); // and try again
+      setTimeout(() => { const old = rooms.get(key); if (old) drop(key, old); else rooms.delete(key); packs.delete(type); arrived(); }, BAL.render.artRetryMs); // and try again
     });
   }
-  return null;
+  return hit || null;
 }
 
-/** Something to show until roomPic has the right one: the same room at another size or finish. */
-export function standIn(type, width, rank, dark, small) {
-  const t = index?.rooms[type], w = Math.min(width, t?.max), f = dark ? 'd' : finish(rank);
-  if (t) for (const k of [f, ...[3, 2, 1, 'd'].filter((q) => q !== f)]) for (const s of small ? [':s', ''] : ['', ':s']) { const hit = rooms.get(`${type}:${w}:${k}${s}`); if (hit) return hit; }
+/** Something to show until roomPic has the right one: the same place at another size or finish. */
+export function standIn(type, rank, dark, small) {
+  const t = index?.rooms[type], f = dark ? 'd' : finish(rank);
+  if (t) for (const k of [f, ...[3, 2, 1, 'd'].filter((q) => q !== f)]) for (const s of small ? [':s', ''] : ['', ':s']) { const hit = rooms.get(`${type}:${k}${s}`); if (hit) return hit; }
   return null;
 }
 
 /** Where people stand, lie and sit in a room, whether or not its picture has loaded. */
-export function roomMarks(type, width, rank = 1) {
-  const t = index?.rooms[type];
-  return t?.pics[`${Math.min(width, t.max)}:${finish(rank)}`]?.marks || [];
+export function roomMarks(type, rank = 1) {
+  return index?.rooms[type]?.pics[finish(rank)]?.marks || [];
 }
 
 async function loadRoom(type, key, entry, small) {
   if (!packs.has(type)) packs.set(type, fetch(`${base}rooms/${type}.pack`).then((r) => { if (!r.ok) throw new Error(`${type}: ${r.status}`); return r.blob(); }));
-  const pack = await packs.get(type);
-  const cut = async (span) => { if (!span) return null; const p = await decode(pack.slice(span[0], span[0] + span[1], 'image/webp')); return small ? halve(p) : p; };
-  const [bg, fg] = await Promise.all([cut(entry.bg), cut(entry.fg)]);
+  const pack = await packs.get(type), cut = async (span) => (span ? decode(pack.slice(span[0], span[0] + span[1], 'image/webp')) : null);
+  let [bg, fg] = await Promise.all([cut(entry.bg), cut(entry.fg)]), at = entry.fg?.slice(2);
+  const wide = small ? farWide || bg.width / 2 : 0;
+  if (small) {
+    const k = wide / WIDE; // dots to a world unit
+    bg = shrink(bg, [0, 0, WIDE, HIGH], k);
+    if (!key.includes(':d')) { const g = bg.p.getContext('2d'); g.scale(k, k); for (const m of entry.marks) if (m.k === 'lamp') shine(g, m.x, m.y, 9 + (m.r || 3) * 0.9, m.c || '#ffd9a0', 0.3); }
+    if (fg) { fg = shrink(fg, at, k); at = fg.at; }
+    bg = bg.p; fg = fg?.p || null;
+  }
   const size = (p) => (p ? p.width * p.height * 4 : 0), bytes = size(bg) + size(fg) * 2;
-  rooms.set(key, { bg, fg, shade: fg && shadeOf(fg), at: entry.fg?.slice(2), marks: entry.marks, bytes });
+  const old = rooms.get(key);
+  if (old) drop(key, old);
+  rooms.set(key, { bg, fg, shade: fg && shadeOf(fg), at, marks: entry.marks, bytes, wide });
   held += bytes;
-  for (const [k, v] of rooms) { if (held <= BAL.render.roomPictureBytes) break; if (v && k !== key) { held -= v.bytes; v.bg.close?.(); v.fg?.close?.(); rooms.delete(k); } }
+  for (const [k, v] of rooms) { if (held <= BAL.render.roomPictureBytes) break; if (v && k !== key) drop(k, v); }
   arrived();
 }
 
@@ -145,10 +172,21 @@ function shadeOf(p) {
   return c;
 }
 
-/** Half the size: two steps' worth of smoothing done once instead of every frame. */
-function halve(p) {
-  const c = document.createElement('canvas'); c.width = Math.round(p.width / 2); c.height = Math.round(p.height / 2);
-  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(p, 0, 0, c.width, c.height);
-  p.close?.();
-  return c;
+/**
+ * A picture that covers [x, y, w, h] of a level, at `k` dots to a world unit and
+ * on whole dots. All the smoothing is done once, here, instead of every frame.
+ */
+function shrink(img, [x, y, w, h], k) {
+  const x0 = Math.floor(x * k + 0.01), y0 = Math.floor(y * k + 0.01), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.ceil((x + w) * k - 0.01) - x0); c.height = Math.max(1, Math.ceil((y + h) * k - 0.3) - y0);
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high';
+  let from = img, sw = img.width, sh = img.height;
+  while (sw > w * k * 2) { // by halves first: no browser looks at every dot in one go
+    const half = document.createElement('canvas'); half.width = Math.ceil(sw / 2); half.height = Math.ceil(sh / 2);
+    const q = half.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(from, 0, 0, sw / 2, sh / 2);
+    letGo(from); from = half; sw /= 2; sh /= 2;
+  }
+  g.drawImage(from, 0, 0, sw, sh, x * k - x0, y * k - y0, w * k, h * k);
+  letGo(from);
+  return { p: c, at: [x0 / k, y0 / k, c.width / k, c.height / k] };
 }

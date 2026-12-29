@@ -4,12 +4,6 @@ export function withAlpha(colour, a) {
   return `rgba(${r},${g},${b},${a})`;
 }
 
-/** The three channels of any colour this module can read. */
-export function channels(colour) {
-  const { r, g, b } = parseColour(colour);
-  return [r, g, b];
-}
-
 export function mix(a, b, t) {
   const A = parseColour(a);
   const B = parseColour(b);

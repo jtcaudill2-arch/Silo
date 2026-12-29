@@ -105,7 +105,7 @@ const STAGES = {
       [stranger(5, 8), 'child', 'talk', 0.45, 0.89],
     ];
   } },
-  // The Airlock with the door open, and somebody reading out the names.
+  // The Gate with the door open, and somebody reading out the names.
   record: { pic: 'battle_airlock', at: 0.92, who: (s) => {
     const [a, b, c, d, e] = grown(s), [kid, two] = children(s);
     return [
@@ -149,5 +149,3 @@ function outside(ctx, state, w, h) {
   ctx.restore();
   return !!(art.pic('hatch') && art.pic('sky_far') && art.pic('ground'));
 }
-
-export default showEnding;

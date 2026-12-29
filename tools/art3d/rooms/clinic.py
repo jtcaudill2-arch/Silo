@@ -1,9 +1,10 @@
-"""clinic: white beds with mint covers, a round lamp on a long arm, a wall of coloured bottles and a scanner."""
-import kit
-from props import *
-from rooms.residences import books, bulbs, drape, many, mug, oval, picture
+"""clinic: a ward of white beds between mint curtains, a round scanner that hums, and a desk under a green cross."""
+from rooms.things import *
 
-LOOK = dict(wall='#e9efe4', dado='#7cc0ab', trim='#4a8b80', floor='#d9e2d6', plan='tiles', ceil='#b9c9c2', fill='#f6f4e6')
+LOOK = {1: dict(wall='#c9ccba', dado='#8fa394', trim='#5f7268', floor='#a9ad9f', plan='tiles', ceil='#8f988e', fill='#f6f4e6'),
+        2: dict(wall='#dbeade', dado='#7cc0ab', trim='#4a8b80', floor='#d9e2d6', plan='tiles', ceil='#b9c9c2', fill='#f6f4e6'),
+        3: dict(wall='#f2f1e2', dado='#54b698', trim='#2f7f6d', floor='#eae6d6', plan='tiles', ceil='#cfe2d8', fill='#f6f4e6')}
+WEAR = {1: .9, 2: .4, 3: .15}
 MEDS = ('#d9694f', '#e8a743', '#3f8fb8', '#5fae6a', '#8a68b0', '#efe2c4')
 
 
@@ -108,17 +109,6 @@ def monitor(x, y, z=0, tier=1, stand=True):
     mark('blink', x - .22, y - .24, z + .06, .05, 'red')
 
 
-def trolley(x, y=2.3, tier=1):
-    """Bandages, a kidney dish, lollipops for the brave."""
-    ch = mat('chrome', .25, .5)
-    for sx in (-1, 1):
-        for sy in (-1, 1): cyl(x + sx * .4, y + sy * .24, .1, .025, .95, ch); ball(x + sx * .4, y + sy * .24, .07, .06, 'rubber')
-    for z in (.36, .96): box(x, y, z, .92, .58, .05, mat('white', .3, coat=.4), .02); pipe([(x - .45, y - .29, z + .12), (x + .45, y - .29, z + .12)], .015, ch)
-    for k, c in enumerate(('white', '#f3e3d0', 'white')): cyl(x - .28 + k * .2, y, .41, .1, .16, mat(c, .9)); ball(x - .28 + k * .2, y - .02, .49, .02, 'ink')
-    cyl(x + .24, y, 1.01, .1, .2, glass('#d8f0f0', .3)); [(cyl(x + .24 + math.cos(a) * .05, y + math.sin(a) * .05, 1.04, .01, .28, 'white'), ball(x + .24 + math.cos(a) * .08, y + math.sin(a) * .06, 1.36 + .04 * (i % 2), .065, mat(c, .25, coat=.6))) for i, (a, c) in enumerate(((0, 'red'), (1.6, 'yellow'), (3.1, 'teal'), (4.6, 'orange')))]
-    o = cyl(x - .16, y - .08, 1.01, .14, .06, 'chrome', r2=.18); o.scale = (1.2, .7, 1); cyl(x - .16, y - .08, 1.05, .035, .3, 'white', axis='x'); bottles(x - .42, x - .22, y + .16, 1.01, .3, 3)
-
-
 def bones(x, tier, y=3.55, s=1.0):
     """Everybody calls him Clive."""
     b = mat('bone', .5, coat=.2); cyl(x, y, 0, .3, .06, 'wood_dark'); cyl(x, y + .1, 0, .025, 2.4, 'steel_dark')
@@ -151,39 +141,75 @@ def poster(x, z=2.0, kind='eyes'):
         ball(x - .1, g, z + .62, .15, 'red', sy=.06); ball(x + .1, g, z + .62, .15, 'red', sy=.06); slab([(x - .235, z + .58), (x + .235, z + .58), (x, z + .28)], g - .005, .012, 'red', 0); text('WASH', x, g, z + .9, .2, 'teal', .004); text('HANDS', x, g, z + .08, .19, 'teal', .004)
 
 
-def basin(x):
-    y = 3.85; box(x, y - .05, 1.0, .8, .6, .3, mat('white', .2, coat=.6), .1); oval(x, y - .1, 1.29, .28, .02, mat('sky', .2), 1, .7); cyl(x, y + .05, 0, .09, 1.0, 'white'); pipe([(x, y + .25, 1.3), (x, y + .25, 1.6), (x, y - .05, 1.6), (x, y - .05, 1.5)], .035, 'chrome', .1); ball(x + .15, y + .2, 1.36, .05, 'red'); ball(x - .15, y + .2, 1.36, .05, 'blue')
-    f = cyl(x, DEPTH - .05, 2.3, .42, .06, 'chrome', axis='y', seg=56); f = cyl(x, DEPTH - .09, 2.3, .36, .03, mat('#d4e8ea', .08, .5), axis='y', seg=56); box(x + .55, DEPTH - .06, 1.72, .4, .05, .05, 'chrome', .01); drape(x + .4, x + .7, DEPTH - .1, 1.0, 1.75, mat('mint', .9), folds=3, amp=.025)
+def tiles(W, tier):
+    """White tiles to head height. Some have come off in the old one."""
+    n = round(W / .4); rnd = random.Random(3); gone = .13 if tier == 1 else 0
+    many([(W * (i + .5) / n, DEPTH - .02, 1.47 + .22 + j * .4, W / n - .035, .035, .365, 0, 1 if tier == 3 and j == 1 and i % 2 else 0) for i in range(n) for j in range(2) if rnd.random() >= gone], [mat({1: '#dcdccb', 2: '#f4f5ec', 3: '#fbfcf4'}[tier], .25, wear={1: .6, 2: .1, 3: .05}[tier], coat=.4), mat('mint', .25, coat=.4)], .012)
+    box(W / 2, DEPTH - .04, 2.28, W, .08, .09, mat({1: '#7f9488', 2: 'teal', 3: 'brass'}[tier], .4), .02)
+    if tier == 3: box(W / 2, DEPTH - .02, 3.8, W, .04, H - 3.8, mat('#8fd8b8', .6), 0); box(W / 2, DEPTH - .05, 3.76, W, .1, .07, mat('brass', .35, .4), .015)
 
 
-def green_sign(x, tier, y=3.6, z=3.62):
-    """The cross over the door to the medicines."""
-    box(x, y, z, .66, .16, .66, mat('white', .35, coat=.4), .08); cross(x, y - .1, z + .33, .22, glow('#1fc46c', {1: .7, 2: .9, 3: 1.1}[tier], dark='#3f8a5c')); mark('blink', x, y - .12, z + .33, .28, '#5fe09a'); cyl(x, y, z + .6, .025, H - z - .6, 'chrome')
+def ward(x, i, tier, n=4, pitch=3.4):
+    """Four beds in a row with a curtain between each two, and what belongs beside a bed."""
+    c = {1: ['#a9b8a4', '#b8b49c'], 2: ['#6cc4a0', '#8fd4c8'], 3: ['#3fbf92', '#6fd0c4']}[tier][i % 2]
+    ward_bed(x, tier, cover={1: ['#a3b39a', '#b3a58a'], 2: ['mint', 'sky'], 3: ['#7fd8b4', '#8fd4ea']}[tier][i % 2])
+    y = DEPTH; c0 = 19.2 + (x + .05 - 19.2) * 1.063; nx = c0 - .95 if tier < 3 else c0 - 1.0      # the middle of what shows between two curtains
+    box(nx, y - .05, 2.55, .56, .06, .5, 'white', .04); text(str(i + 1), nx, y - .09, 2.67, .36, mat('teal', .6), .006)
+    if i < n - 1: screen_curtain(x + 1.3, x + 2.2, 2.55, 3.35, c, WEAR[tier])
+    # a locker by the head, and something on it
+    lx = x + 1.72 if i < n - 1 else x + 1.75
+    if tier > 1 or i % 2 == 0: box(lx, 3.75, 0, .66, .6, 1.0, mat('white', .4, wear=WEAR[tier]), .04); box(lx, 3.43, .56, .5, .04, .34, mat('mint', .4), .02)
+    # over the bed: a lamp on the wall, a picture, a drip
+    if tier == 2: cyl(c0 - .1, y - .1, 2.62, .05, .12, 'brass' if tier == 3 else 'chrome', axis='y'); pipe([(c0 - .1, y - .12, 2.62), (c0 - .1, y - .45, 2.75)], .03, 'brass' if tier == 3 else 'chrome'); cyl(c0 - .1, y - .5, 2.62, .26, .22, mat('teal' if tier == 2 else 'brass', .35, coat=.4), r2=.1); ball(c0 - .1, y - .5, 2.63, .1, glow('#fff0c8', 10)); light(c0 - .1, y - .75, 2.5, 13, '#ffeccc', .3, 'POINT'); mark('lamp', c0 - .1, y - .5, 2.62, .24, '#fff0c8')
+    if tier == 2 and i % 2 == 0: picture(c0 + .75, 2.6, .85, .66, ['flower', 'hills', 'boat', 'flower'][i], 'white')
+    if tier == 3: window(c0 + .3, 2.42, 1.35, .98, 3, '#f2c53d' if i % 2 else '#e08a94', i)
+    if i in (0, 2): drip(x - 1.2, 3.55, ['#e2574c', '', '#e8a743'][i])
+
+
+def front_desk(x, tier, y=2.75):
+    """Take a number. Or just sit down, she will see you."""
+    w = 3.1; m = mat({1: '#b9bdae', 2: 'white', 3: 'white'}[tier], .4, wear=WEAR[tier], coat=.3); g = mat({1: '#93a596', 2: 'mint', 3: '#54b698'}[tier], .4, wear=WEAR[tier], coat=.3); h = 1.1
+    box(x, y, 0, w, .85, h - .08, m, .08); box(x, y, h - .1, w + .16, 1.02, .12, g, .05)
+    for i in range(3): box(x + (i - 1) * 1.0, y - .44, .16, .86, .05, .72, g, .04)
+    cross(x, y - .49, .52, .2, mat('white', .5), .03)
+    books(x - 1.35, x - .75, y + .15, h, .36, .3, seed=4, colors=('white', 'teal', 'mint', 'cream')); mug(x - .5, y - .2, h, 'teal', 1.2); box(x + .05, y - .15, h, .5, .4, .03, 'paper', .005, rot=6)
+    if tier == 1: cyl(x + .9, y, h, .1, .26, glow('#ffd27a', 4)); cyl(x + .9, y, h + .26, .13, .06, 'steel_dark', r2=.05); light(x + .9, y - .3, h + .4, 9, '#ffcf80', .2, 'POINT')
+    else: screen(x + .85, y + .1, h, .56, .4, 'mint', 'white')
+    if tier == 3: cyl(x - .2, y + .2, h, .1, .26, mat('sky', .2, coat=.5), r2=.13); [(pipe([(x - .2, y + .2, h + .24), (x - .2 + q * .16, y + .15, h + .56 + .06 * (k % 2))], .012, 'green'), ball(x - .2 + q * .16, y + .13, h + .6 + .06 * (k % 2), .085, c)) for k, (q, c) in enumerate(((-1, 'red'), (-.3, 'yellow'), (.4, 'white'), (1, 'pink')))]
+
+
+def big_cross(x, tier, z=3.62, y=3.3, r=.42):
+    """What you look for from the stairs when somebody is bleeding."""
+    box(x, y, z - r - .16, r * 2 + .32, .22, r * 2 + .32, mat('white', .35, wear=WEAR[tier] * .6, coat=.4), .1); cross(x, y - .13, z, r, glow('#1fc46c', {1: .5, 2: 1.0, 3: 1.6}[tier], dark='#3f8a5c')); [cyl(x + s * r * .7, y, z + r + .1, .025, max(.05, H - z - r - .1), 'chrome') for s in (-1, 1)]
+    if tier > 1: mark('blink', x, y - .14, z, r * 1.1, '#5fe09a'); light(x, y - .6, z, 5 * tier, '#8ff0bc', .5, 'POINT')
 
 
 def build(bays, tier):
-    W, t = shell(bays, dict(LOOK, wall='#e9efe4' if tier == 1 else '#dbeade'), tier, panels=False)
-    n = round(W / .4); many([(W * (i + .5) / n, DEPTH - .02, 1.47 + .22 + j * .4, W / n - .035, .035, .365, 0, 0) for i in range(n) for j in range(2)], [mat('#f4f5ec', .25, wear=.35 if tier == 1 else .1, coat=.4)], .012); box(W / 2, DEPTH - .04, 2.28, W, .08, .09, mat('teal', .4), .02)
-    if bays == 1:
-        ward_bed(2.35, tier); arm_lamp(2.55, tier, reach=1.05); drip(4.05); cabinet(5.15, tier, 1.3); poster(1.15, 2.5); green_sign(5.1, tier)
-        post(2.85, 'tend', flip=True); post(4.2, 'read'); post(5.55, 'work', flip=True)
-    elif bays == 2:
-        screen_curtain(.3, .95); ward_bed(2.55, tier); arm_lamp(2.7, tier); drip(4.25); poster(4.0, 2.85, 'wash'); cabinet(5.35, tier, 1.5); green_sign(5.35, tier, z=3.4)
-        post(1.0, 'read'); post(3.5, 'tend', flip=True); post(4.95, 'work')
-        xray(7.75, 1.9); monitor(8.85, 3.6, tier=tier); scanner(10.45, tier); bones(12.2, tier); tube_lamp(9.9, 1.9, 2.4, '#f2fff2', 62)
-        trolley(8.0, 2.4, tier); post(7.55, 'talk'); post(8.95, 'work'); post(11.95, 'read', flip=True)
-    elif bays == 3:
-        screen_curtain(.3, 1.0); ward_bed(2.6, tier); arm_lamp(2.75, tier); drip(4.3); poster(4.15, 2.85, 'wash'); xray(5.35, 1.9)
-        post(1.1, 'read'); post(3.75, 'tend', flip=True); post(5.4, 'work')
-        cabinet(7.6, tier, 1.6); scanner(9.9, tier); monitor(11.6, 3.5, tier=tier); green_sign(7.4, tier, z=3.4); trolley(7.5, 2.3, tier); tube_lamp(9.6, 1.9, 3.0, '#f2fff2', 68); post(7.1, 'work'); post(8.55, 'talk', flip=True); post(11.4, 'work', flip=True)
-        bones(12.85, tier); poster(13.75, 2.0); ward_bed(16.1, tier, True, cover='sky'); arm_lamp(15.9, tier, flip=True); drip(14.35, c='#e8a743', d=-1); screen_curtain(18.0, 18.9, c='sky'); post(13.3, 'read'); post(14.75, 'tend'); post(17.75, 'talk', flip=True)
+    W, t = shell(bays, LOOK[tier], tier, panels=False, beams=False); tr = mat(t['trim'], .7, wear=WEAR[tier]); ribs((0, 8.05, 17.6, 20.8, W), tr); wash({1: 24, 2: 32, 3: 40}[tier], '#fbf8ea'); tiles(W, tier)
+    # treatment: two beds under the round lamps, and the scanner
+    for i, x in enumerate((2.95, 6.35)):
+        ward_bed(x, tier, cover={1: '#a3b39a', 2: 'mint', 3: '#7fd8b4'}[tier])
+        if tier > 1 or i == 0: arm_lamp(x + .15, tier)
+        else: bulb(x, 2.2, .7, 90, '#ffe6b8')
+    screen_curtain(4.3, 5.0, 2.6, 3.35, {1: '#b8b49c', 2: '#6cc4a0', 3: '#3fbf92'}[tier], WEAR[tier]); drip(7.85, 3.3)
+    scanner(10.45, tier); monitor(12.3, 3.4, tier=tier)
+    # the desk, the medicines, the cross
+    front_desk(15.3, tier); cabinet(14.4, tier, 1.5); cabinet(16.55, tier, 1.5) if tier > 1 else xray(16.4, 1.9); big_cross(15.45, tier)
+    # waiting, with the letters to read
+    settle(22.1, 1.4, 2.7, {1: '#8f8a74', 2: 'white', 3: 'white'}[tier], {1: None, 2: 'mint', 3: '#54b698'}[tier], back=tier > 1); poster(21.6, 2.45); poster(22.75, 2.45, 'wash') if tier > 1 else None
+    for i in range(4): ward(25.2 + i * 3.4, i, tier)
+    if tier == 1:
+        for x in (10.4, 15.3, 22.2, 26.9, 33.7): bulb(x, 1.8, .6, 88, '#ffe0a8')
+        box(12.9, 3.3, 0, .7, .7, .4, 'wood', .03)
+    elif tier == 2:
+        for x in (10.45, 22.2, 28.6, 34.0): tube_lamp(x, 1.8, 2.3, '#f6fff2', 78)
     else:
-        screen_curtain(.3, 1.0); ward_bed(2.6, tier); arm_lamp(2.75, tier); drip(4.3); poster(4.15, 2.85, 'wash'); xray(5.35, 1.9)
-        post(1.1, 'read'); post(4.0, 'tend', flip=True); post(5.5, 'work')
-        cabinet(7.55, tier, 1.6); scanner(9.85, tier); monitor(11.55, 3.5, tier=tier); green_sign(7.4, tier, z=3.4); trolley(7.5, 2.3, tier); tube_lamp(10.1, 1.9, 2.8, '#f2fff2', 68); post(7.1, 'work'); post(8.55, 'talk', flip=True); post(11.3, 'work', flip=True)
-        basin(13.6); cabinet(15.0, tier, 1.3); ward_bed(17.35, tier, cover='sky'); arm_lamp(17.5, tier); drip(18.95, c='#e8a743'); post(14.3, 'work', flip=True); post(17.6, 'tend', flip=True); post(19.0, 'read')
-        bones(20.0, tier); xray(21.1, 2.05, kind='hand'); ward_bed(22.95, tier, True); arm_lamp(22.7, tier, flip=True); screen_curtain(24.6, 25.3, c='sky'); post(20.7, 'tend'); post(24.5, 'read', flip=True)
-    for b in range(bays): light(b * BAY + 3.2, 1.1, H - .3, {1: 42, 2: 36, 3: 32}[tier], '#fbf6e4', 2.8)
-    if tier == 3:       # a line of soft light round the wall, and something green
-        cyl(W / 2, DEPTH - .1, 2.4, .03, W - .6, glow('#6fe8b4', 1.3), axis='x'); [light(b * BAY + 3.2, DEPTH - .5, 2.5, 3, '#c8ffe4', 5, size_y=.2, aim=(b * BAY + 3.2, DEPTH, 3.4)) for b in range(bays)]
-        for b in range(bays): potplant(*((5.9, 2.9) if b == 0 and bays > 1 else (b * BAY + .45, 3.0)), 0, 1.3, 'teal', seed=b)
+        for x in (10.45, 13.2, 21.5, 23.6, 26.9, 30.3, 33.7, 36.8): globe_lamp(x, 1.8, .62, .27, 62, '#fff2d6')
+        for x, y, k in ((1.0, 3.2, 1.6), (8.35, 3.5, 1.9), (21.0, 3.4, 2.0), (37.6, 3.0, 1.9)): potplant(x, y, 0, k, '#54b698', seed=round(x))
+        bones(13.0, tier)
+    if tier == 2: potplant(37.4, 3.1, 0, 1.7, 'teal', seed=2); potplant(8.4, 3.5, 0, 1.6, 'teal', seed=5)
+    front(potplant, 1.0, .25, 0, .8, 'teal' if tier < 3 else 'white', seed=3) if tier > 1 else None
+    post(4.55, 'tend', flip=True); post(13.7, 'work'); post(26.85, 'tend'); post(33.6, 'read', flip=True)
+    if tier > 1: post(12.05, 'work', flip=True); post(37.1, 'read', flip=True)
+    if tier > 2: post(1.4, 'work'); post(16.9, 'talk', flip=True)
+    spot(21.4, 'sit', 1.3); spot(22.9, 'sit', 1.3, flip=True); spot(8.6, 'idle'); spot(30.2, 'talk')

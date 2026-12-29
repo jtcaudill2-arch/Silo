@@ -25,10 +25,6 @@ const nodes = {};
 
 // --------------------------------------------------------------- lifecycle ---
 
-export function isReady() {
-  return started && !!ctx;
-}
-
 /** Is it really making sound? A phone call or another app can stop it at any time. */
 export const isRunning = () => ctx?.state === 'running';
 
@@ -119,10 +115,6 @@ export function setMuted(next) {
 export function setVolume(v) {
   volume = Math.max(0, Math.min(1, v));
   if (master && !muted) master.gain.setTargetAtTime(volume, ctx.currentTime, 0.05);
-}
-
-export function isMuted() {
-  return muted;
 }
 
 // ---------------------------------------------------------------- ambient ---
@@ -262,12 +254,10 @@ function thud(freq = 70, duration = 0.35, gain = 0.22) {
  * The sound bank. Twenty-odd cues, all synthesised, all named for what they
  * mean rather than what they sound like.
  */
-export const SFX = {
+const SFX = {
   tap: () => tone(720, 0.045, 0.05, 'triangle', 520),
   confirm: () => tone(660, 0.09, 0.07, 'square', 990),
   cancel: () => tone(420, 0.1, 0.06, 'square', 280),
-  panel: () => click(900, 0.05, 0.07),
-
   build: () => thud(80, 0.4, 0.2),
   complete: () => {
     tone(523, 0.1, 0.08, 'triangle');
@@ -284,16 +274,11 @@ export const SFX = {
     setTimeout(() => tone(330, 0.12, 0.05, 'triangle', 392), 60);
     setTimeout(() => tone(523, 0.22, 0.05, 'triangle'), 170);
   },
-  collect: () => click(2200, 0.025, 0.04),
   crate: () => {
     thud(150, 0.1, 0.1);
     setTimeout(() => tone(620, 0.07, 0.05, 'triangle', 930), 50);
   },
   lift: () => tone(380, 0.08, 0.05, 'sine', 560),
-  drop: () => {
-    thud(150, 0.12, 0.12);
-    tone(560, 0.07, 0.04, 'sine', 420);
-  },
   breaker: () => {
     thud(60, 0.5, 0.36);
     click(1400, 0.04, 0.14);
@@ -304,12 +289,6 @@ export const SFX = {
     setTimeout(() => tone(440, 0.12, 0.05, 'triangle'), 90);
   },
   day: () => tone(294, 0.35, 0.035, 'sine', 330),
-
-  research: () => {
-    tone(880, 0.08, 0.05, 'sine');
-    setTimeout(() => tone(1174, 0.14, 0.06, 'sine'), 80);
-  },
-
   alert: () => {
     tone(740, 0.16, 0.11, 'square');
     setTimeout(() => tone(740, 0.16, 0.11, 'square'), 220);
@@ -319,23 +298,11 @@ export const SFX = {
       setTimeout(() => tone(520, 0.22, 0.13, 'sawtooth', 400), i * 300);
     }
   },
-  brownout: () => tone(180, 0.7, 0.12, 'sawtooth', 60),
-  breach: () => {
-    thud(44, 0.9, 0.28);
-    setTimeout(() => tone(300, 0.5, 0.12, 'sawtooth', 90), 60);
-  },
-
   death: () => tone(196, 0.5, 0.08, 'sine', 147),
   birth: () => {
     tone(587, 0.12, 0.06, 'triangle');
     setTimeout(() => tone(880, 0.2, 0.06, 'triangle'), 110);
   },
-
-  airlock: () => {
-    thud(60, 0.5, 0.2);
-    setTimeout(() => hiss(1.1), 200);
-  },
-  decon: () => hiss(1.6),
   depart: () => {
     thud(70, 0.45, 0.18);
     setTimeout(() => tone(330, 0.3, 0.07, 'square', 220), 180);
@@ -344,52 +311,15 @@ export const SFX = {
     tone(330, 0.14, 0.07, 'square');
     setTimeout(() => tone(494, 0.22, 0.07, 'square'), 130);
   },
-
   shot: () => click(900 + Math.random() * 900, 0.035, 0.07),
   hit: () => thud(130, 0.09, 0.1),
-  boom: () => {
-    thud(46, 0.7, 0.3);
-    click(200, 0.25, 0.12);
-  },
   won: () => {
     [392, 523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.18, 0.08, 'triangle'), i * 110));
   },
   lost: () => {
     [330, 294, 247, 196].forEach((f, i) => setTimeout(() => tone(f, 0.26, 0.08, 'sine'), i * 170));
   },
-
-  combat: () => {
-    for (let i = 0; i < 5; i++) {
-      setTimeout(() => click(1100 + Math.random() * 700, 0.04, 0.09), i * 70 + Math.random() * 40);
-    }
-  },
-
-  radio: () => {
-    hiss(0.35, 0.06);
-    setTimeout(() => tone(1200, 0.05, 0.04, 'square', 900), 120);
-    setTimeout(() => tone(900, 0.05, 0.04, 'square', 1300), 200);
-  },
-  transmit: () => tone(1400, 0.07, 0.05, 'sine', 700),
 };
-
-function hiss(duration = 1, gain = 0.09) {
-  if (!started) return;
-  const t = ctx.currentTime;
-  const src = ctx.createBufferSource();
-  src.buffer = noiseBuffer(Math.max(0.5, duration));
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'highpass';
-  filter.frequency.value = 1400;
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(gain, t + 0.06);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-  src.connect(filter);
-  filter.connect(g);
-  g.connect(sfxGain);
-  src.start(t);
-  src.stop(t + duration + 0.05);
-}
 
 /** Play a named cue. Unknown names are ignored, never thrown. */
 export function play(name) {
@@ -426,5 +356,3 @@ function noiseBuffer(seconds) {
   noiseCache.set(key, buf);
   return buf;
 }
-
-export default { start, wake, isRunning, cues, play, setMuted, setVolume, updateAmbient, isReady, isMuted, SFX };

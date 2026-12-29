@@ -9,13 +9,13 @@
    it will be overwritten.
    ========================================================================= */
 
-const VERSION = 'deepwater-92efc17787cc';
+const VERSION = 'deepwater-79a67e7f5ace';
 const CACHE = `whole-${VERSION}`;
 
 /* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */
 const PRECACHE = {
-  './': 'sha256-wTUGhyXWhOtA2GXwjzrE4frcRs7ZRtftL3AMhHOku6A=',
-  './assets/art.json': 'sha256-QxisfzDsnxHRbdFeWwANKWjd2V3LP8eyvxaCF6LP71k=',
+  './': 'sha256-nu5oA3QnsFJ2dWhgfXjENEclwYSdFCQxPjDaplj5VAg=',
+  './assets/art.json': 'sha256-+pcttKe2G/xtlpsa5OXjYnsPRSCiUCOeMq4ZN0fJ9g0=',
   './assets/fonts/ConcertOne-Regular.woff2': 'sha256-PLMK10RY0zFRqeRZ8LmI5KYNah73k22xuFjao1TS5lk=',
   './assets/fonts/Nunito-ExtraBold.woff2': 'sha256-M5PUuhi5iMZDlUnLQRacZODk9UXd8ZJbV2QPlShLQMI=',
   './assets/fonts/Nunito-SemiBold.woff2': 'sha256-iuyRhyq1GRJKOqWdeHAPLlaFEKmvccbjn8lhQ+gyx+Q=',
@@ -50,124 +50,169 @@ const PRECACHE = {
   './assets/pics/stair.webp': 'sha256-HZETzZ+3NHUmHRDQ5l87q7Y3fG0yGr4Jsgc4LxHbCAU=',
   './assets/pics/stair_dark.webp': 'sha256-wme6mUakl/RKoxjhr6+/QSKbYjdEv7YB5BjLvPDo67U=',
   './assets/pics/title.webp': 'sha256-8vsInPJcIhtrOJy8PUqL8Akruc9XO6hZh2IdCgx1vng=',
-  './assets/rooms/airlock.pack': 'sha256-UQkScMcR9btIxttvSkT1WNogf4ixV3cX+i79QsK2VoU=',
-  './assets/rooms/armory.pack': 'sha256-UoIoeL2UbeYpeJE9kPzyIotTzl19k4iI8PyHlFIxnAU=',
-  './assets/rooms/barracks.pack': 'sha256-1yvTCnCBdfcau18RR7dtHhD2W6+vBAEZfdLjbISzAiU=',
-  './assets/rooms/cafeteria.pack': 'sha256-lobMOegKiju43cDPY25G8jRTALw88LnhNxgt+jAJoOg=',
-  './assets/rooms/clinic.pack': 'sha256-koII0PZvjaGTWJ7SzuPFKSoinCnx5y1FW7Fl88LAjX4=',
-  './assets/rooms/generator_hall.pack': 'sha256-KuLtFgGQieOP36LlpFwdG3OkfR3UezkT9wBpwTsT2qU=',
-  './assets/rooms/hydroponics.pack': 'sha256-cTptQnL5x5ADhaHLy/ZKBMkMDO02KZY7e+5INq+rLeE=',
-  './assets/rooms/laboratory.pack': 'sha256-t/1637YBg6wtGXozRecTAzFI5pcLyFNoktz2hvT/PA0=',
-  './assets/rooms/radio_room.pack': 'sha256-iKm64xY1GwlQlwrAaL6rLf7zSAUUaOQv5IMwONBffbw=',
-  './assets/rooms/recycling.pack': 'sha256-S4xPSiiKgFVKY2Q8J9ZAveezESnKg8UsRDjOu7PCdC0=',
-  './assets/rooms/residences.pack': 'sha256-VlLcr90ORDslwLbM5xCzJyARZTXFs/jHapzXXPJ0NQo=',
-  './assets/rooms/sheriffs_office.pack': 'sha256-vayqeX4HQCLG+VTAPz3CBHB8i8Wwc8VYOsC0EIIu95A=',
-  './assets/rooms/storage_depot.pack': 'sha256-/SJ5SxvGvlKQt6Bb0OD3WifL9o1hM0Sv3LTeKVZxv8I=',
-  './assets/rooms/water_reclaimer.pack': 'sha256-u1HYTBh4iMh2ZS6kkvAFkH8gpbIQ/zpbtQgRhGCKM8w=',
-  './index.html': 'sha256-wTUGhyXWhOtA2GXwjzrE4frcRs7ZRtftL3AMhHOku6A=',
-  './manifest.webmanifest': 'sha256-JD7BWVtgv47nqJvsARdCPh0782u39XFDhZfrWVhHTFQ=',
-  './src/audio/audio.js': 'sha256-ujYLBNrHN6TE0gWdGy/c1c/egI/5NWgO3H1S+AfYz6Q=',
-  './src/config/balance.js': 'sha256-SCKH5+xFR/gVxlga6IJ6d/ZY8oCl0Wc5PyecLsV3WhM=',
-  './src/core/convert.js': 'sha256-rYOmj0xqbsMYYtJg0CoZhn02Jp+W8+JXz6HoXWFmxaQ=',
-  './src/core/events.js': 'sha256-dF2OUTfS/zNXbO6/iSFXuI0Wy4b45blkJrkBWD0vydc=',
-  './src/core/game.js': 'sha256-EqnX3N3iC0SafTB/8IMaOrRzKaz3JsVTa7kdnthJucA=',
-  './src/core/loop.js': 'sha256-am5EsE0u6XOZp/YXqfdMO7q7DVkbFSh0IYEGC6HcbiE=',
-  './src/core/migrations.js': 'sha256-LeBla8fDzr2u15GyCBTqWKsRlEiiBlbls1dNUmfT2I4=',
-  './src/core/newgame.js': 'sha256-jDDwzovHF3RPaDiO8Hj/uROy5U79gCz5b7n8bKQz8BA=',
-  './src/core/preview.js': 'sha256-7pxX+MNwAPvV0l9CYE7WRJxYsVE6mh0pg8suMTRpwXc=',
-  './src/core/reducers.js': 'sha256-r/BJUklkCfSwBAYQVlWA12uZMBbrkY8Ykfx0DTfskzs=',
-  './src/core/rng.js': 'sha256-qwojqPrNISFCl6TXMnrHyyVC14MUSGNMZ8MP9bcpjpA=',
-  './src/core/save.js': 'sha256-oipH8d8muqW5sstTKbhJdcEAiAcfLjAqJv69NzNiQxg=',
-  './src/core/schema.js': 'sha256-JTZRkSLPtnWiJTT5NK0oIvUG8nPEFWUYZKBHmNK3xD0=',
-  './src/core/store.js': 'sha256-TTjfvAz5BfOZt5e2wy5iher1Gm0dz6e+1oeKFUy5lG8=',
-  './src/core/to25.js': 'sha256-5x3DFj/xA5cyhsQ9y9nZII+8Ke+T4JbaBwTbave8254=',
-  './src/data/about.js': 'sha256-4TgELklUNXaRdbo8PBepvcr9SuQYCb54czVrlnxkxg0=',
-  './src/data/briefing.js': 'sha256-89f61Nc017aEcA3nDy6+4meByHqKXDZm3rg91t7lgdY=',
-  './src/data/enemies.js': 'sha256-WkKTxEw8GOxdw13mqZt0H2T2QZNfJ1ZjMYSLtNjfjPk=',
-  './src/data/finds.js': 'sha256-JZE3nbC6MnkkMsxYZs55nH8Ykk/e+Z6kLMNdJEn8IVE=',
-  './src/data/legends.js': 'sha256-ZwG7XTZL3iqKSEKMvyl5NI6b21kGM7F2POJudtjvQQI=',
-  './src/data/lessons.js': 'sha256-k9G8KOQ5up3Sbxay2BpwKofozwrH1xRgvxeYBoiIT/A=',
-  './src/data/levels.js': 'sha256-ucy1ETClX4G3zE+GiggFRfG4JU7wh3r70VzWKwF3pII=',
-  './src/data/names.js': 'sha256-Ec88z51XC0m7hpd8WZDqibDfS1IHnwjgEjrMY1hd0ZE=',
-  './src/data/questions.js': 'sha256-vCTYvRDEQc92z9VPX16MVCH5kJHtP2w7JSNia4dKp4g=',
-  './src/data/research.js': 'sha256-tUoK82nRq/4TORI6UDZWMTKqeG7D6EY3CcUfo4LPtu0=',
-  './src/data/rooms.js': 'sha256-PJswB9RQbniQYCcKLcEzirokOGLNcpqAWxSVAONTB3E=',
-  './src/data/silos.js': 'sha256-YZCCRwZt4JvJpbcGnxxgDbRuoY3HnK7defGr+V7qtn0=',
-  './src/main.js': 'sha256-yhXoqvbVG6UAS/LLlbzEUlkNJx5nx4PIogffezTggFo=',
-  './src/render/art.js': 'sha256-oDY1MDKyiSQDYQ1FlabpMFA9xvTTqP89kcQji2qyHMg=',
-  './src/render/battleScene.js': 'sha256-Ns59oxibczO9IL0hDXfbLji3iH5Fl9RvPHRZY/9pLK8=',
-  './src/render/canvas.js': 'sha256-cGLMX61m6MlczhUEeWDohz0iM3PeBwSpARP6/GoyeAY=',
-  './src/render/citizens.js': 'sha256-LlPFssM6DAa+ak3A2//R7zpVWmqNZap+2cKfKEJtbgw=',
-  './src/render/colour.js': 'sha256-Gcfq2mstNmQJjUnjfeT+kQ4CveHz4tKYsNxBLvhLCV4=',
-  './src/render/comings.js': 'sha256-yaU3nq6KwsRE6KL28pKu/Nu/nlZ+UAKQYlvFHrlo4wY=',
+  './assets/rooms/airlock.pack': 'sha256-Fzls5MbHtxv4ma2AMOi8CIi6H4ZjaQGqXLZVtHcIGUw=',
+  './assets/rooms/barracks.pack': 'sha256-/jzHvTONUki9kmhgCNPZybM2yOd7VjYb8NsI73E+OJA=',
+  './assets/rooms/cafeteria.pack': 'sha256-zividlM5qJMF3OtdTcJYtP4ve9x4brr7EnNoIgPLYHQ=',
+  './assets/rooms/clinic.pack': 'sha256-+InBla56i65phr/itfkuTT5izt1R9PsybbmYy6EBKw8=',
+  './assets/rooms/empty.pack': 'sha256-36liIjUZW3UNIrdkGyh3by8WuH9WsvIExWMVYOO+R7A=',
+  './assets/rooms/generator_hall.pack': 'sha256-y9nRYK3c9nTwUjK/mFcUrojoTM9ZrUif3lxG5UnDmT0=',
+  './assets/rooms/hydroponics.pack': 'sha256-ceYyiLcM5Re3f5VDrN7sqs+Uuxpdx4ZHZ4+Ai7P119U=',
+  './assets/rooms/market.pack': 'sha256-IahMOxW3Sa6DVoRFR0Wl31Hzv4iTodnqYqHLBX5Kgsw=',
+  './assets/rooms/music_hall.pack': 'sha256-2DuXa0zUVwZNhjhwOU3nUrHy7aGVHp9ZPI1WsLWzoL0=',
+  './assets/rooms/park.pack': 'sha256-loIVmKoItncFxu8wnPc3qDrdfwQAJ7GACOjfI0yfgP8=',
+  './assets/rooms/radio_room.pack': 'sha256-Q0fYZpao4+CKe/vNuefC9hzQrp3kfaF4ObOAsEcr//Y=',
+  './assets/rooms/recycling.pack': 'sha256-GrAjVmNAKtYD9O/PGqOJVRI0eQPvwVHATMkO6GrViwg=',
+  './assets/rooms/residences.pack': 'sha256-stZbtBlQGrAjzf9WA8+tPGhkWptBKzQJ3nKc+XCv6+s=',
+  './assets/rooms/schoolhouse.pack': 'sha256-S4d2WvQMgWIYeequbAY5ZSswCne/v166XpHtv8Zitrs=',
+  './assets/rooms/water_reclaimer.pack': 'sha256-jO7LZbtuMUcbaZ6rJjNjzEK6F/aU3/0UnCpYUyHmjXM=',
+  './index.html': 'sha256-nu5oA3QnsFJ2dWhgfXjENEclwYSdFCQxPjDaplj5VAg=',
+  './manifest.webmanifest': 'sha256-JKiGEgm7fSwNvSCke/AhOzWO0HFQHO3T+RZpCI+MAIQ=',
+  './src/audio/audio.js': 'sha256-CYV2CvUjSIaDRbgHw5dBh+QB/S2Kz0HzKDPVMZBQGEk=',
+  './src/config/balance.js': 'sha256-0nCMz5rH8RefgvzLxb6Zn5Odn/dFX4LCu0nlKV6Zpy8=',
+  './src/core/events.js': 'sha256-bKgJQ21Ooki3wZzBMPmFe/9SCd9RViY9Smbm6n4k5d8=',
+  './src/core/game.js': 'sha256-EbRhE6iPuv2kNcI1btlr3psfgbV9pFSDpC6Ky50PN+4=',
+  './src/core/levels26.js': 'sha256-4Vbs152f/EjO4qSfN2qI2SA6HBkA+8QqdG2IGavnu3o=',
+  './src/core/loop.js': 'sha256-Z4HspE2iaYpNoP8Cp/R6eE3+qPkq8ltUtqi0vzasEI4=',
+  './src/core/migrations.js': 'sha256-CRWzcZrBWkMkk+C96wlefmVrrfvGdcHLH3M2SV4nXu4=',
+  './src/core/newgame.js': 'sha256-Et81L2kcb3JnvEZ4XDwyEcNK2lD3F5TG15fBXhCPhI0=',
+  './src/core/onePage.js': 'sha256-UlMoRtrm8+6G/LPFwIB7E+a+0274ErNN52Tg2ETCNH0=',
+  './src/core/preview.js': 'sha256-8wqOIMWlxrFOgfKOMZ0quusb2vdYZvQgfT9ZMUN/AHk=',
+  './src/core/reducers.js': 'sha256-D7fJ+ONBsugBbZuSv5kRJPspHt2VjXH2CoJI8u7dYQM=',
+  './src/core/rng.js': 'sha256-yQFubVMgmlEFLCUtEWhwSW0oSeryo2KwNfGsZmZRVfs=',
+  './src/core/save.js': 'sha256-ehBsQFTqiVEixyTS3UU8MdBuon8kxcn74moc0NZaqzQ=',
+  './src/core/schema.js': 'sha256-4zfsqvd+CC1J8TgPVcBE7ofm9vErTnWpIBl+5tdpDKU=',
+  './src/core/store.js': 'sha256-c57hjOlSU1PxOVMNqBoRwEVn8m1a9rjXCeXTRSF97v8=',
+  './src/core/to26.js': 'sha256-BYJH1JGAkPkcbGHFtVG3vSfokoRqrzanHzdrq/XIjsI=',
+  './src/data/about.js': 'sha256-enCdtIfMzHibD7DlU+kvY+uJxD/nJd7USNXMlmJ/OIw=',
+  './src/data/briefing.js': 'sha256-hCegmUW34gi429HquBwUK0v+fREbkxHa9L78S/yAOQ8=',
+  './src/data/enemies.js': 'sha256-zMNkKi3ZKCF+Go4bYTd0I2XUGf9H+2sfNnIWr/vsXK0=',
+  './src/data/legends.js': 'sha256-XzmyRcOfhdp2atGnM40sAWKyaV7CptXOJGVCj3qcf4w=',
+  './src/data/levelNames.js': 'sha256-B/xCYpxzt66A6bJiWVzzV6SgqOnSZ7b+y5EPBxeDcME=',
+  './src/data/levels.js': 'sha256-7U3IJeshsl/mAy1lgda6d1toiqNPVlTPiErF+ogfwW4=',
+  './src/data/names.js': 'sha256-gqVvojw2t+y+vd0u7Hs05/mu5xBlKWGqUOXKpHHCcjY=',
+  './src/data/questions.js': 'sha256-6jPaSSNJuDn6GfNS4xo0TnGNSJQN6Lx78fjj5C+aXIQ=',
+  './src/data/rooms.js': 'sha256-cbVpENyJnRmvdNVWfLQy39cOdmsT83p3pbLGPwXexDY=',
+  './src/data/silos.js': 'sha256-E9Ku84G/I6ujGhW0Dxh5A33vqU1/3tVpjoLFHPrqxAk=',
+  './src/main.js': 'sha256-SnUQe4LDwaWNaaG2oWQz6LRr8F1nTDUyr+AMwPG45Ic=',
+  './src/old25/config/balance.js': 'sha256-hZD1Ar3GcEeRgDkxRbwfbhoGvlxP8RnjtOtm1/zxW8Y=',
+  './src/old25/core/convert.js': 'sha256-2sEk48LxyvLo9OWUqDaSWjTgWkNbSo2qMEJ+Hbfv5ik=',
+  './src/old25/core/newgame.js': 'sha256-ciLD0B6OUWX3A5yylQ4LQd4bnZ7WlCvppjEmWDE2C9Y=',
+  './src/old25/core/reducers.js': 'sha256-dKtgXthjDdM9Zwq1IBYDq8TUCAibtBavzOCWL68qDwg=',
+  './src/old25/core/to25.js': 'sha256-1XB45qn8oDXc5vMOqYLeUzjOe1a89fbw28KgYNAl8+s=',
+  './src/old25/data/enemies.js': 'sha256-YwAfZqVAHKJIjckjbkVQIBpo9+4IFLLWQTfi5VmdmFg=',
+  './src/old25/data/levels.js': 'sha256-srbR8lPp/34MfEm7jEjNLN4ccZxkIuHN4cPfPH6N1oA=',
+  './src/old25/data/research.js': 'sha256-yiNAqxSXbLYcMiDxyjgnaD4doKkjaqBjMGMh0DlE4DU=',
+  './src/old25/data/rooms.js': 'sha256-vBgjYrACT4pdqASMvygOoNAYlAGUVWptuug6fbmgi6o=',
+  './src/old25/data/silos.js': 'sha256-/Klwoyy2cSpekbISaHmxH+ywKkJ2J090b//T05/xNB0=',
+  './src/old25/sim/fights.js': 'sha256-iLdGA87anCrlBksxcBp3uPi99t6FXnW0gG18h2LMdFw=',
+  './src/old25/sim/people.js': 'sha256-6FoYPY3v2XbCmUvIMzseLI86F0I/nlfk3I/3pqznfss=',
+  './src/old25/sim/raids.js': 'sha256-U8UKwA6FfIUKExeFwboqZRAyfjtAFjtMTDGTF5u0S08=',
+  './src/old25/sim/reckon.js': 'sha256-TBsowIv161wsPkTmJtwU3AnMm9WSWMq6KN4OICiNVy4=',
+  './src/old25/sim/spots.js': 'sha256-xKMKGE4v2GQJpcAkdLy5Q1p6AAJNiPv45sd/uBL+v0I=',
+  './src/render/acts.js': 'sha256-TvnoyKNuYN7YCNkhtFCSgiNgubncq1K0g2DKP/sLme8=',
+  './src/render/art.js': 'sha256-gQRnOFh/N/mPRQdPnkSK4vzp8h4bU0DJ6HImYcEr8ig=',
+  './src/render/battleScene.js': 'sha256-JrxZzKiyXxFoeFeN0VuCEIGhPvS1EA4JvUWQdGefP1k=',
+  './src/render/blueprint.js': 'sha256-WQ7JtgvcrEqU8WmWRfHdh0M5Wksp64+89CEwL/lPqBA=',
+  './src/render/canvas.js': 'sha256-knlu3KvvSnyLp/+1b08LuERrv2c3fFfbFe1jSx52c7w=',
+  './src/render/citizens.js': 'sha256-ybIYSDJ6Is17IpLzrW0/sdJEDZoDTUdMFDqLpz1Reyw=',
+  './src/render/colour.js': 'sha256-bRu47VI1SvA9s8mZJr2vonrSh/+iz8+M2taEbeFXsqQ=',
+  './src/render/comings.js': 'sha256-3Imd/CM/NO7yp+ipOumiQQbh9Z0vEAhfVssTeBX/6LY=',
   './src/render/creatures.js': 'sha256-/dgTVkde/hxYpQgq1QWtmAk7+A+4FMgH+iGOSW6WHX0=',
-  './src/render/depthgauge.js': 'sha256-mxhegG4TC5Z2UqZgHKg6nz1nhmrFIrYmJVg0lTg092s=',
-  './src/render/floors.js': 'sha256-1TPktNPXmnLynCteVCbAGNadE5fEKhIAHORB9g4F1sc=',
-  './src/render/fx.js': 'sha256-GJKTpl1QqMI1zMVEt+dNkIqsm8acSd3m/gQ6lpsYeP8=',
-  './src/render/life.js': 'sha256-wvEvkTGhAZ1PejyVLkAsksxCIaMemem+6Ewu+pfjWOE=',
-  './src/render/lit.js': 'sha256-meFbmKZK/ZcqOt2QlJfYu3gloSYjPRsuy2lTxxHOZS8=',
-  './src/render/look.js': 'sha256-BRQlqODbd9IySjQH7hCL1uCUeRVBxEM6khnfW3cVPSs=',
-  './src/render/people.js': 'sha256-QIknfrihcBVi6pT9ywDKX0HueEQ/bVOKVwqutrRurOk=',
-  './src/render/person.js': 'sha256-zJkuEjlXhYg604VyEESdGaEqgCakllH1MRdDApMc47Q=',
-  './src/render/pets.js': 'sha256-Dl623zDwEAaVEtyrwl1bV/QCH/HWNv+yUAV08q0lf3I=',
+  './src/render/crowd.js': 'sha256-lRFvCjETKD9068UH9Yt8V4VXj7QF+USsqMJi5VKH074=',
+  './src/render/dayplan.js': 'sha256-vm9h+4KJuAcFOucONvku01qH2Ln9BNx+mv93dNy0iBw=',
+  './src/render/depthgauge.js': 'sha256-hjmFbOHPuvnOpT4tOiziL6nvhVSr6A87M5Vh0sRox/E=',
+  './src/render/fingers.js': 'sha256-Z5uSjeIB8wDsLwlSncBHYjdQsHcb4Bzh7PVU+Rw6Bk0=',
+  './src/render/floors.js': 'sha256-b1ZEIl2K32T31rI1tHOl5kxOzb6nqm2RNcZT3Pl3mAk=',
+  './src/render/fx.js': 'sha256-bad8yqhT/up+xf1safxjNWzVk6nPa5ScYdwAnDd/a3c=',
+  './src/render/life.js': 'sha256-Q+CusxctT/iTq3C/PKS1fXGFJvxtpIhtlt0S81sWnwQ=',
+  './src/render/lit.js': 'sha256-H8dhkyhvqaV1OjwaP/yK2XoN+XBjeJTwkNlrt6RZCz0=',
+  './src/render/look.js': 'sha256-46R5+aFO5RtrGwESE6DapzuY33BAwVjOn5nl0Z4oj/M=',
+  './src/render/people.js': 'sha256-c9IjMtSLF7dPjRW1x1u4W90IJX169UYSiA013oYVpXc=',
+  './src/render/person.js': 'sha256-IqiSntCdsw0FXN0+nxG8lZjCT5x33xq2NcDoHwmWZyY=',
+  './src/render/pets.js': 'sha256-j9rtFtbUi2p1p/Cyozp0diZ46/1kaiOFb2chJvi2gIU=',
+  './src/render/plan.js': 'sha256-HfXaZ+PTMx0LPNOFUPbQJx7v4zY3q8c54GwduvX//6o=',
   './src/render/portraits.js': 'sha256-UAS81+kCYrJspX/XFFzoe9KUcRmk7rEoZrjcChMt7E8=',
-  './src/render/roles.js': 'sha256-i01GjPO4qCDGwENAb3d0UP4sggZ9bwNxon9OtJvAUj4=',
-  './src/render/scene.js': 'sha256-YLQ6o8tPa4aEylZMHccqvVsEAb0kvztCAhd1Lw/rPYY=',
-  './src/render/signs.js': 'sha256-wSAc5gCBL0zdUXA99xxCBNSscmbA238PVa/VVNvWPp8=',
-  './src/render/spots.js': 'sha256-wjNQaqiXKoagInRwRs/KgTMKz0ZXuugUROlizAvdeRg=',
-  './src/sim/advice.js': 'sha256-l593pgnAPWRv0FrDR5CtGuoCQPj592dCE9n37DGcfQg=',
-  './src/sim/behind.js': 'sha256-vldLTn74/YRuF44oaFlk9Y6vjPHcc/h55vws8J33mmQ=',
-  './src/sim/build.js': 'sha256-NvTnZpSjs1P/N7fbmZHraLhh4f2788RshG7JOgPz3gI=',
-  './src/sim/daily.js': 'sha256-YoPv+Hw5YcuYKxk+/XC/KyAQMf8xr3Xq+z4zf6dXjL4=',
-  './src/sim/endings.js': 'sha256-2Xd2t6kmXfeHcXPrRBXFj2oDneY5JhgVt+G9Vuvae6k=',
-  './src/sim/fights.js': 'sha256-kRq29E3kEuw4ukAYD0LlcuOrUTj6/xyHGNMH8gKcaGM=',
-  './src/sim/fixes.js': 'sha256-TjYbg0pi6ZisFgaLh23+9P/HxTYOfXcc8YZvRBKTNHA=',
-  './src/sim/index.js': 'sha256-1HIs1a6Qtzc1jPbt/7Ye6+vcbvAL3Ynyc+6hO0ZRlig=',
-  './src/sim/lives.js': 'sha256-BQ6S7+5VBzsNCD0ARCZNKZTja6nqaT15VfnBMWQCHYA=',
-  './src/sim/outside.js': 'sha256-Y3Im1X6MZDtCUubWd45be6tTswj/D2QWKyV0YYvaI4g=',
-  './src/sim/people.js': 'sha256-xTmn///eojvQXiGiJBHilywLHKGQ76/mVaa3tJNynjY=',
-  './src/sim/questions.js': 'sha256-oPW+4oTEof+pxxrmszPke1IZg0txUmW/eLNn97GpqD4=',
-  './src/sim/raids.js': 'sha256-fWlmQ9K8RhH3ty0+6etvEwQC0oDRNyI7WSlmfFnJKcY=',
-  './src/sim/reckon.js': 'sha256-Wh7hFIHrMdY/kkSUCyhi5Sn6OPFCw35+yEeAJ7UuQ80=',
-  './src/sim/research.js': 'sha256-xGBHvyoUw/Kc3pSqgrutoY9clbKvcCdda97Q/Pk+cAo=',
-  './src/sim/rivals.js': 'sha256-L63HNTH6HYobU/AvuMENHeO+1Hs2GCO5zmqfobAuy44=',
-  './src/sim/spots.js': 'sha256-oWMSq6+Jho9VUVDg04NL+2hyXlux5yPwNIElX6LgHYI=',
-  './src/sim/thieves.js': 'sha256-0Q+10tCTM+p3J3fxu3OUImokvpoGuYElXucJyH0V6xw=',
-  './src/ui/bestSpots.js': 'sha256-dsnMHuOtF4e3nkmeeCmFNrnq9ILaMNUqSaLM/5VGzYw=',
-  './src/ui/coldOpen.js': 'sha256-QJgPjwe5/OyrCYsDAsTiuFoDN4RIP9PiwbD1IQR4uLI=',
-  './src/ui/ctx.js': 'sha256-gA+BVH+sUUqwoY1tRFzcETAAHn2qD85O0j5ud+0UXi4=',
-  './src/ui/dom.js': 'sha256-9S6XOvznttWVdOyzqF5kysJcZEKYNUQN6zzcoymp4S8=',
-  './src/ui/doors.css': 'sha256-pwt1HS5Cu/PSdNZrdppVEMLYSUo/1dWqv3R3E5N0POY=',
-  './src/ui/ending.js': 'sha256-2UcNWVJmfla3LNq2VQNcEfKPMwnNPHiutlWw1+e/yPE=',
-  './src/ui/face.js': 'sha256-a1HzF803buSv6z1tRliyxKTpiMLaxjSJEQHlsAvCjIs=',
-  './src/ui/families.js': 'sha256-2pebsRYCz1fEgKhdySKRJHQvxDBIxaN88HnCGdZnWWc=',
-  './src/ui/fight.css': 'sha256-lF38e87WmkdCiztG8tC8mCNbqaszkbMtd7w5TiUY6dY=',
-  './src/ui/fightView.js': 'sha256-qOqTp7KI2fzCCljVTBNhl4bw8+eAIiM7DpUGwGWkGc0=',
-  './src/ui/hands.js': 'sha256-GmqYYX4S0uGTuJ0KXvkCsZPXRGLKjbeETjxTQT83K6Q=',
-  './src/ui/icons.js': 'sha256-kbisvjx/DMfQ4LnyVXxku2Tf3fygHJgZhZb0xfREzjQ=',
-  './src/ui/kit.js': 'sha256-6SrNXAws6Y/o9gU6pBBeXASakEh67ONa/HbT9gWAHpk=',
-  './src/ui/legends.js': 'sha256-G6Vqkk5Mw+8CvviCDiEEyekMecBwWGWxMl8upmZR3Yg=',
-  './src/ui/levelSheet.js': 'sha256-FmS3f3tq5DOcJx1Rdgs6mkgRcy6gZsLkl2U6h7BaqLI=',
-  './src/ui/nav.js': 'sha256-aimg420T+nS2HQxGZor5LQIujAagASG8I9yBRW4rnr8=',
-  './src/ui/people.css': 'sha256-2I2YPqNwbGBKcCQnQYeV1q+mMR/pfcvQrNIomqrgFxQ=',
-  './src/ui/people.js': 'sha256-lVG8ZN1g7n4s89ynTqT3dMA6eWYcg4bDhnAyosJ0BwM=',
-  './src/ui/pictures.js': 'sha256-rn4FX3lSeVqyfggMsa0gFjMpXEapJczfI5cbqH2Jfy4=',
-  './src/ui/question.js': 'sha256-9O0NI76GEVnlOcEXGI5MjVzIP+CTHd5vJOWX9qC+b9Q=',
-  './src/ui/researchPanel.js': 'sha256-3X/MtmhS+Sj7z0nxyhkTRVW0zNBExgJUVSKWMWqXey0=',
-  './src/ui/roomSheet.js': 'sha256-qcRaVe4PcYbfzYefWPotPJF5DnHMHK8vwKi5AITaYv4=',
-  './src/ui/rooms.css': 'sha256-MxwFGb8OUdsAsqCml0vlAx778dkmxgeNSFQ7U2UQWTs=',
-  './src/ui/settings.js': 'sha256-Pf60ik8X2u6UHhXeJYfzetkHhMR0t6oV2XSH/OzUQ3s=',
-  './src/ui/shell.js': 'sha256-Y8JI0OzUc4g/LQhH5TS1BhT+Nl80poyX19KhnPJ6GoE=',
-  './src/ui/squads.js': 'sha256-3RiYNNeGOtkx8OAxkFOP6eT07lilG1S7QATD7xGftTA=',
-  './src/ui/styles.css': 'sha256-2ejOzr1q1tQPCDZy5SxEvVFMAxoUz0sdHp2/vPBiupc=',
-  './src/ui/sums.js': 'sha256-Xim+pbng9W3+CoWD7Q66LWz6oJ67QboSZHUeWVC9Hf4=',
-  './src/ui/title.css': 'sha256-AIYypli5LCpfF3ovaWBJT+BoOfEf8Hllc81B57LY1X4=',
-  './src/ui/title.js': 'sha256-dpi1dyaERx5acBVdGWj7oQCSQx5Tkq0tp9dITUDD3ho=',
-  './src/ui/today.js': 'sha256-BwzftRuho+KuU3SCP5j12XHr+19SSsB+yz3saZ+bQHc=',
+  './src/render/roles.js': 'sha256-k00oSRsr8vYNOvKJ7qeFreBzHoAeZkkl/mCu9iCC/VM=',
+  './src/render/said.js': 'sha256-4o9zBzslpfT2JY2BK16C+qXOsVqvA/Qo386PtI7dRJs=',
+  './src/render/scene.js': 'sha256-nfHI+OuC6zzcLcXO2knzdnw9UvFp8wNlkp5Rn8w7pG8=',
+  './src/render/signs.js': 'sha256-A0OT3aqUcvMyKI5I82SeyrxU9O40phH8DjviRsupNF0=',
+  './src/render/spots.js': 'sha256-gi/7OJFmfZCZPMRI6VKwoKuZWywJeS4r0kmumXtlDss=',
+  './src/render/stamps.js': 'sha256-RjpQGJWmNNYtfMaj6SFwRtjRu4bqbDsMuMsQ7pFBTHo=',
+  './src/render/tags.js': 'sha256-Qc1Ak/4qRlkimft22tdEZo4nsPfoWzOvfeFpl+XQeyU=',
+  './src/render/thoughts.js': 'sha256-T6a4ICu6ilkTHqxIwxzhWk0Ka29MPY0UX4IYyQGaYxk=',
+  './src/render/works.js': 'sha256-xK1f0KtEAcJoLzauhP3CPtKUAUftUB6Syb7XyKxC/I4=',
+  './src/render/wrecks.js': 'sha256-P1mkRwJDvJNoObnlHNCBqh9UD5YYgOsSNHpD7/uhu8A=',
+  './src/sim/build.js': 'sha256-/hPRiYsJYUurzqEmwoiewrFqzeH0yhyLhbPp8NDySkI=',
+  './src/sim/comfort.js': 'sha256-RZdFxSjyptdkuohj7I2HvxY4OxyDTAoRCteg/9gxcnU=',
+  './src/sim/daily.js': 'sha256-fPjsu50cOcyecOSmcF/GdxnCOntnxP8T5KFh0bm+LPY=',
+  './src/sim/endings.js': 'sha256-cQmwS4oRvC3f0U3ev9Z8Ouj7po5RYt3L7L/5zntDm1E=',
+  './src/sim/fights.js': 'sha256-I8rCTrP9dN1Kr8taSzVZ+ofZbvPH7SmW+oYxdcwOLl8=',
+  './src/sim/groups.js': 'sha256-+clpEXAnadLI57h11kE0avH6UHFszkZK0NMVR5L1SCQ=',
+  './src/sim/guide.js': 'sha256-6cbunmuDRSCDkxc+wYK9XhCzBvzG4ZF08PzpxW6i1GQ=',
+  './src/sim/hands.js': 'sha256-tn7fnh7rmGmFgS+K7zkPIhEdubg2NyDTu8JhvlZW+bc=',
+  './src/sim/homes.js': 'sha256-X3/ykINJb8KZjEQk8pBe+rFrDKpJM3IDGe1JQSLCSIA=',
+  './src/sim/index.js': 'sha256-vIujfw6ABWWai9rjYkYjzb6w8xRumSgioiP9yzRmsI8=',
+  './src/sim/lives.js': 'sha256-fCGnSMJdccEt3U+g8pD1WqQKqOed7DGPrvqKeLY2bbE=',
+  './src/sim/needs.js': 'sha256-PLqhryzFsKalA48mU7PUk1/T3Nl9SFM+B+vw7I2zcmY=',
+  './src/sim/outside.js': 'sha256-roRbsOxvtIuUIAc5H3qKtkJE/iewNeTR2Nkp4lCTuE4=',
+  './src/sim/people.js': 'sha256-RrzSIIxEk1izBSVEnz4he+Fd8wYZG9twuCC12ilGBnY=',
+  './src/sim/questions.js': 'sha256-L70xwab2bvtvvr1qvtqnc0cDTKHMx9ElWcMT4cTeVqA=',
+  './src/sim/raids.js': 'sha256-jgMXL4NSZN2ePUkDySl8zu6qK/Ek7L3k8I5S20v56bw=',
+  './src/sim/reckon.js': 'sha256-vn5JALrYO1gN9yxmxHAAd2v8CCHcPJ0sTYvn74v3fqM=',
+  './src/sim/rivals.js': 'sha256-aYLFtyV1l+E5cz4nFFHUEhsanzn+CI0tHcfLL6aaW/M=',
+  './src/sim/spots.js': 'sha256-zRcvFQtZH3k9EFOqJeZAHgk8INd1D99lYEGW41kMb9o=',
+  './src/sim/thieves.js': 'sha256-TSOMhGMNpirAlrQbJvUHfsj4CvM/J+j5rvBjduoBiiE=',
+  './src/ui/build.js': 'sha256-DOAhrX7kGPGekpkZJpxQRZtSkhjZ/rZwYeNhrbQWffY=',
+  './src/ui/city.css': 'sha256-fYIKouBChdjXOniUB33Nfj7rAW57RR4ddMv6mBT0YeY=',
+  './src/ui/coldOpen.js': 'sha256-JwuqmuCpUNKaiCeZ1m3PZEWgqWPj+H8x0lxO6yuRtN4=',
+  './src/ui/crowd.js': 'sha256-wWp7ry8IpXBhkkJtMbLc80+d5y6ASRrg/qnI9Nc1Mgo=',
+  './src/ui/ctx.js': 'sha256-0BsnZGIF/YN/u5JTcISmbYwpExvEzCBspU5VO5JFwNs=',
+  './src/ui/dom.js': 'sha256-FJggthUYsWBtXYe8asnmXco2BMNQ2SXjJZ8nPERgXWM=',
+  './src/ui/doors.css': 'sha256-BaC4pxN5bkxLc5LlhW8c5qW8GUQY0WDJwDghyWw7zBw=',
+  './src/ui/ending.js': 'sha256-xpR6Ds/qm7Xg4L8oUzZnURa2eqvxAyM4shptO2h7/Ro=',
+  './src/ui/face.js': 'sha256-Ux83YBYDm9ZHCMM4FI30FD8PTwhrNhFwHNDsHO/8DNs=',
+  './src/ui/families.js': 'sha256-SNjdReTznAyLN3dZMFuluIrqkpto8PEJYeYzDRyz/Dk=',
+  './src/ui/fight.css': 'sha256-7CTfliTFpzWyzBGUAjwXttYPExryleEFBLMd9cx02Jg=',
+  './src/ui/fightView.js': 'sha256-2Tjk1yC+A7Z5gYtO7i1S7JWGhxubG4a8KUw0kTIskxw=',
+  './src/ui/gate.js': 'sha256-Me7VFxPq02bcFM2Tq7a2VON/GiGUL7vXh1CQUCFh2Fs=',
+  './src/ui/hands.js': 'sha256-Or/xE5D3q+54HByRBRP3n41huwIukdSafbjEnpoxOxQ=',
+  './src/ui/hello.js': 'sha256-2y8AZAVO9UKWQPk3y9nSGDLxw0+PENZPouI76EsFXtI=',
+  './src/ui/homeScreen.js': 'sha256-1MNK6IlUQdL8vKH4NpJAHGS4DA+epqI94QMNGgqYRJ4=',
+  './src/ui/hud.css': 'sha256-r9+8VKBzviiUCRPKHGzh0iSGh+ZdADdfsM7jnyJ/vNs=',
+  './src/ui/hud.js': 'sha256-XyxXEQTVuenO3UT4ULjNjUu0eeb6bnqnTmdqruaW/1M=',
+  './src/ui/icons.js': 'sha256-4bidq/NABojQaik3qjf6ft//Kymb+WapjYEW4ZBmzV0=',
+  './src/ui/kit.js': 'sha256-2a0Y2S0Aquz++rwtGj8TPx+iDqZeB/wSsYKkdv9LTx8=',
+  './src/ui/legends.js': 'sha256-hoZlbQrg5xGtCWBKjloUOHaUcZ1KaOwjU8MZZ1RTE2w=',
+  './src/ui/level.js': 'sha256-UPiqTYyZUV9PJWB9tLztpUDYsXvdpa++TnWAl7/P1h0=',
+  './src/ui/levelActs.js': 'sha256-SDJfP1yGPssbu9maH0ofVqzWANgEQRIpZ+ZNtqnPzcw=',
+  './src/ui/levelHomes.js': 'sha256-o8A+/oZtKY4j0e2xj4a1QZ5aIdlTHhzc3aCuRBPNbEU=',
+  './src/ui/levelShut.js': 'sha256-saeOljTSrtyU4NXIHmANVzpDF7M+803wgj5XwPaCwG0=',
+  './src/ui/minds.js': 'sha256-KsTzzkQmB7TPm88TiYFAZh6bPINxTLUsZkIiXSBVk3A=',
+  './src/ui/nav.js': 'sha256-NvkWJtrl/m9ncQWp1QOMxaX5s5QxcGFO4U7e/8hhdFw=',
+  './src/ui/needPages.js': 'sha256-vMeyCq8x1LpEaZUfYtH57xpuBOCE25u9gS0xF3DohWY=',
+  './src/ui/news.js': 'sha256-tLZFGWQ9IywwE3P+kbv1oZJh6ZWFqXvQSG+wWHA0W8M=',
+  './src/ui/pair.js': 'sha256-8BHXgZe91eZYKuxZfRR2knbF9XjsMVv2hOCcHP9KKt4=',
+  './src/ui/people.css': 'sha256-XVRd6qS//oaJAXOCrhL+qoXq29ciqv0xbEXb2eI9AHM=',
+  './src/ui/people.js': 'sha256-KaW99ATDs8Mjgba702V6EdBM2W1ptwGlu7Dw6T4aMWc=',
+  './src/ui/pictures.js': 'sha256-8GaVWdjsg2/BjkRRBaUn9Hd/4xFTma1VYAfg7Mtlo1c=',
+  './src/ui/question.js': 'sha256-Lnif/RplNfJArpsrvhp+TRDU1kGriRKzydsn59zP7rA=',
+  './src/ui/road.js': 'sha256-xO5jTeE8+UPk9Y1cudrEoVJLRPbF8NjfVNE6VSIhy60=',
+  './src/ui/rooms.css': 'sha256-a/bXP0z+XAxTHL26cdn5w2/rve8cCego/oqUnAV9HsQ=',
+  './src/ui/settings.js': 'sha256-LDtgh5xwisKo62WGIvn4UiTC/XdGs+gN+qksXQ8wrms=',
+  './src/ui/shell.js': 'sha256-te4e8ZvYQRo0z7/YngQqKlPOWBNBsiiAgZijJvVmBlc=',
+  './src/ui/siloName.js': 'sha256-3WEPzDFSXMelpIwboCqEyj1PByTOiudnXSB6uZyTaRU=',
+  './src/ui/speeds.js': 'sha256-iVqx+K9UaaU8lsguOZSJWRm5cZsaNsI0CihgnW9IjQQ=',
+  './src/ui/squads.js': 'sha256-IKdp3K2tw7rmj29ImToLyHhuJtwV6MhLKw3PZMD0lis=',
+  './src/ui/strip.js': 'sha256-uBlFD69F4+2uFZCcWdDZyMFpsRiwto9mn/jt8GnHai4=',
+  './src/ui/styles.css': 'sha256-EjBsMFu4v5iXXhu5FAX7oFhr0vUIe1dyEIK/hOVettY=',
+  './src/ui/title.css': 'sha256-xOg9gK16mBdH7qV/1CILf/CzSfd7YpLkleNzC4gnYgk=',
+  './src/ui/title.js': 'sha256-hzGN9NLffCnX3tDTDNYgE2MlpuqxDySP9pyerfyR9q8=',
+  './src/ui/today.js': 'sha256-C47Zu8JsGhobE+pv1MfPHsu8M2oeBhVcpOmhlqwK0pA=',
   './src/ui/twice.js': 'sha256-ho9OPfeT6B8TCOOGSP/ehooocc1f4pJR0KBOOSPjL70=',
-  './src/ui/ui.css': 'sha256-VXVKJNKNc1Hu4GzZOS0PvSUTb9a6Mgj/n4nmTT8jdWI=',
-  './src/ui/words.js': 'sha256-psdh+vCIc2Z5GusEzEIpRxFmYdjAc7/66dE7rgEDu+0=',
-  './src/ui/world.js': 'sha256-KAt4ZzdMIc1Z4wtlYA55VhdKV3TYL56XF0OeWhqZTyY=',
+  './src/ui/ui.css': 'sha256-JrkYjxE8zI+/+RqPPxB5AD3VecZ+omojTBZfggBXqEo=',
+  './src/ui/where.js': 'sha256-1YxLOIo3LLEc4uTlR4ZIFQ+v0me3xCW7oCBEHhE3RNg=',
+  './src/ui/words.js': 'sha256-HPc5e6YcS6hng4Bdxz3flo/RWR0dhN4xHjZWqqhMnY4=',
+  './src/ui/world.js': 'sha256-hjEUfa4BVQqdYtC7JCPojFlLMlr/MpXQVEWotw8zLII=',
 };
 /* ---- PRECACHE:END ---- */
 
@@ -176,6 +221,20 @@ const PRECACHE = {
    slip in. If anything is missing the install fails and the version in use
    carries on, its cache untouched. What did arrive is kept for the next try. */
 const TRIES = 3; // a phone drops the odd request
+const LANES = 8; // so that on a slow line some of them arrive, and not a little of each
+
+/* A new version can only take over once the one in use has nothing left to
+   answer, and a request on a line that has gone quiet never ends. So each is
+   given up on after a while, or as soon as a new version says that it is ready. */
+const LATE_MS = 60000;
+const out = new Set();
+function ask(what, init) {
+  const stop = new AbortController();
+  const end = () => { out.delete(end); stop.abort(); };
+  out.add(end);
+  setTimeout(end, LATE_MS);
+  return fetch(what, { ...init, signal: stop.signal });
+}
 
 /* A file that has not changed is already on the phone, in the version in use:
    the pictures are most of the game and rarely change. */
@@ -190,15 +249,22 @@ async function carried(url, integrity) {
 }
 
 async function fetchMissing(cache) {
-  const got = await Promise.allSettled(
-    Object.entries(PRECACHE).map(async ([url, integrity]) => {
-      if (await cache.match(url)) return;
-      const res = (await carried(url, integrity)) || (await fetch(url, { cache: 'reload', integrity }));
-      if (!res.ok) throw new Error(`${url}: ${res.status}`);
-      await cache.put(url, res);
-    })
-  );
-  return got.find((g) => g.status === 'rejected')?.reason;
+  const left = Object.entries(PRECACHE);
+  let missed;
+  await Promise.all(Array.from({ length: LANES }, async () => {
+    for (let next; (next = left.shift()); ) {
+      const [url, integrity] = next;
+      try {
+        if (await cache.match(url)) continue;
+        const res = (await carried(url, integrity)) || (await ask(url, { cache: 'reload', integrity }));
+        if (!res.ok) throw new Error(`${url}: ${res.status}`);
+        await cache.put(url, res);
+      } catch (err) {
+        missed = err;
+      }
+    }
+  }));
+  return missed;
 }
 
 self.addEventListener('install', (event) => {
@@ -221,9 +287,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const keys = await caches.keys();
-      await Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)));
-      await self.clients.claim();
+      await self.clients.claim(); // first: a page still loading starts again when it hears of this, see index.html
+      for (const name of await caches.keys()) if (name !== CACHE) await caches.delete(name);
     })()
   );
 });
@@ -241,7 +306,7 @@ self.addEventListener('fetch', (event) => {
       if (hit) return hit;
       // Not one of ours, so it is fetched and never kept.
       try {
-        return await fetch(req);
+        return await ask(req);
       } catch (err) {
         // Navigation offline with nothing cached for this exact URL: fall
         // back to the app shell so a deep link still boots the game.
@@ -258,18 +323,27 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
+const pages = async () => (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).length;
+
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') {
     event.waitUntil(
       (async () => {
         // Only for a page on its own: any other would go on running the old
-        // files with the new ones answering it.
-        const pages = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-        if (pages.length < 2) await self.skipWaiting();
+        // files with the new ones answering it. One that is closing is still
+        // counted for a moment, so it is looked at more than once.
+        for (let n = 0; (await pages()) > 1; n++) {
+          if (n === 10) return;
+          await new Promise((r) => setTimeout(r, 200));
+        }
+        const inUse = self.registration.active, taken = self.skipWaiting(); // not settled until this one is in charge
+        // Whether the one in use can go is only looked at when it finishes
+        // something, so it is given something to finish. One that does not know
+        // the word finishes that too.
+        inUse?.postMessage('LET_GO');
+        await taken;
       })()
     );
   }
-  if (event.data === 'VERSION') {
-    event.source?.postMessage({ type: 'VERSION', version: VERSION });
-  }
+  if (event.data === 'LET_GO') for (const end of out) end();
 });

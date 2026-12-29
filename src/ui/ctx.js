@@ -11,23 +11,26 @@ export const ui = {
 };
 
 let onSaid = () => {};
-/** The orange card listens here, so it can say what a choice did. */
+/** The card listens here, so it can say what a choice did. */
 export const whenSaid = (fn) => { onSaid = fn; };
+/** Say something there that is not about a choice: {title, line}. */
+export const say = (words) => onSaid(words);
 
 /**
  * The player has chosen `answer` (from sim/build.js and its friends).
- *   title  what happened, in a few words: "The Farm is lit."
+ *   title  what happened, in a few words: "A Farm on level 4."
  *   first  the number to name first
  *   line   words to use when no number moves
  *   sound  which cue
  *   buttons  [[text, what it does]] beside it, for as long as it is up
+ *   still    whether it is still worth saying, when that can change while it is up
  */
-export function choose(answer, { title = 'Done.', first = null, line = '', sound = 'confirm', quiet = false, buttons = null } = {}) {
+export function choose(answer, { title = 'Done.', first = null, line = '', sound = 'confirm', quiet = false, buttons = null, still = null } = {}) {
   if (!answer?.ok) { audio.play('cancel'); return false; }
   const moved = changes(preview(ui.state, answer.actions));
   if (!ui.game.choose(answer)) return false;
   audio.play(sound);
-  if (!quiet) onSaid({ title, moved, first, line, buttons });
+  if (!quiet) onSaid({ title, moved, first, line, buttons, still });
   ui.game.checkFight();
   return true;
 }

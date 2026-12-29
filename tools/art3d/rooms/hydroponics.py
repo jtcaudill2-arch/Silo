@@ -1,4 +1,4 @@
-"""hydroponics: a garden under grow lights: tomatoes, corn, beans on strings, fat lettuces, pumpkins."""
+"""hydroponics: one long garden under grow lights. A field of corn, tomatoes, towers of salad, a tractor, an arch of beans."""
 from props import *
 from rooms.foundry import ring
 
@@ -95,23 +95,6 @@ def corn(P, x, y, z, h=2.6, cobs=2):
         for d in (-.5, .5, 1.5): P.leaf('husk', (bx, y - .17, bz - .08), (0 if s > 0 else math.pi) - .6 + d * .5 * s, 62, .42, .1, 10, .5)
 
 
-def beans(P, x, y, z, h, w, n=5, pods=True):
-    """A row of climbing beans on strings from a trough up to a bar."""
-    r = P.r
-    for j in range(n):
-        sx = x - w / 2 + w * (j + .5) / n; top = h * r.uniform(.84, 1.0)
-        P.stem('paper', [(sx, y, z), (sx, y, z + h)], .012)
-        P.stem('stalk', [(sx + math.sin(k * .9 + j) * .06, y + math.cos(k * .9 + j) * .05, z + top * k / 16) for k in range(17)], .022)
-        m = int(top / .085)
-        for i in range(m):
-            zz = z + .1 + i * top / m; az = i * 2.4 + j * 1.3
-            P.leaf(r.choice(('leaf', 'bright', 'deep', 'leaf')), (sx, y, zz), az, 32, r.uniform(.34, .48), .21, 95, .25, k=.5)
-            if pods and i % 6 == 1:
-                px = sx + r.uniform(-.14, .14)
-                P.stem('husk', [(px, y - .2, zz + .06), (px + .03, y - .32, zz - .06), (px + .04, y - .34, zz - .2), (px, y - .32, zz - .34)], .04)
-            elif pods and i % 7 == 3: P.blob(r.choice(('flower', 'pink')), (sx + r.uniform(-.14, .14), y - .32, zz), .07)
-
-
 def sunflower(P, x, y, z, h, s=1.0, turn=0.0):
     P.stem('stalk', [(x, y, z), (x + .05, y, z + h * .4), (x - .02, y, z + h * .8), (x, y - .05, z + h), (x, y - .14, z + h + .02)], .05 * s)
     for i in range(int(h / .3)): P.leaf('deep' if i % 2 else 'leaf', (x, y, z + .2 + i * .3), (0 if i % 2 else math.pi) - .4 + (.8 if i % 2 == 0 else 0), 30, .46 * s, .17 * s, 85, .3)
@@ -160,24 +143,20 @@ def trough(x, y, z, w, d, tier, h=.42, m=None):
 
 def grow(x, y, z, w, tier, power=42):
     """A grow light in a white tin hood: pink and warm."""
-    c = '#ffc4e4'
+    c = '#ffdde6'
     slab([(x - w / 2, z), (x + w / 2, z), (x + w / 2 - .16, z + .2), (x - w / 2 + .16, z + .2)], y - .3, .6, mat('teal' if tier == 1 else 'white', .4, wear=.4), .03)
     for dy in ((0,) if tier == 1 else (-.13, .13)): cyl(x, y + dy, z - .015, .06, w - .2, glow(c, 9), axis='x')
-    light(x, y - .1, z - .08, power, '#ffd3e6', w - .3, size_y=.4); mark('lamp', x, y - .1, z, w / 2, c)
-
-
-def hang(x, y, z, w):
-    for s in (-1, 1): pipe([(x + s * w * .36, y, z + .2), (x + s * w * .36, y, H)], .018, 'steel')
+    light(x, y - .1, z - .08, power, '#ffeef0', w - .3, size_y=.4); mark('lamp', x, y - .1, z, w / 2, c)
 
 
 def rack(x, w, tier, top=2.0):
     """Two shelves of beds with a white board behind them to throw the light back."""
     y = 3.35
-    box(x, DEPTH - .12, .3, w, .06, 3.35, mat('#f0ead8', .6, wear=.5 if tier == 1 else .15), .03)
-    for s in (-1, 1): 
+    board(x, w, tier)
+    for s in (-1, 1):
         for yy in (2.82, 3.9): box(x + s * (w / 2 + .02), yy, 0, .11, .11, 3.62, mat('steel' if tier == 1 else 'white', .4, wear=.4), .03)
     a, b = trough(x, y, .3, w - .06, 1.15, tier), trough(x, y, top - .42, w - .06, 1.0, tier)
-    cyl(x, 2.98, top - .46, .055, w - .3, glow('#ffc4e4', 7), axis='x'); light(x, 3.0, top - .52, 15 + 6 * tier, '#ffd3e6', w - .4, size_y=.3); mark('lamp', x, 3, top - .47, w / 2, '#ffc4e4')
+    cyl(x, 2.98, top - .46, .055, w - .3, glow('#ffdde6', 7), axis='x'); light(x, 3.0, top - .52, 20 + 9 * tier, '#ffeef0', w - .4, size_y=.3); mark('lamp', x, 3, top - .47, w / 2, '#ffdde6')
     box(x, y, 3.62, w + .16, .16, .1, mat('steel' if tier == 1 else 'white', .4, wear=.4), .03)
     return a, b
 
@@ -203,92 +182,145 @@ def basket(P, x, y, z, kind=0):
     for i in range(6): P.blob(('pink', 'berry', 'petal')[kind % 3], (x + math.cos(i * 1.1 + 3) * .3, y - .2 - .05 * (i % 2), z + .3 - .08 * (i % 3)), .06)
 
 
-# ------------------------------------------------------------------ bays ---
-def bay_tomatoes(o, tier, P, flip=False):
-    X = (lambda d: o + BAY - d) if flip else (lambda d: o + d)
-    x, w = X(2.35), 3.5
-    a, b = rack(x, w, tier)
-    n = 5
+# ------------------------------------------------------------- the big things ---
+WORN = {1: .85, 2: .4, 3: .18}
+
+
+def board(x, w, tier, z=.3, h=3.35):
+    """White boards behind a bed, to throw the light back."""
+    box(x, DEPTH - .12, z, w, .06, h, mat('#d8d2b4' if tier == 1 else '#fbf6e2', .6, wear=.6 if tier == 1 else .12), .03)
+
+
+def field(x, w, tier, P):
+    """Corn, two rows deep, with pumpkins along the front."""
+    board(x, w, tier); z = trough(x, 3.25, 0, w, 1.6, tier, .62); n = round(w / .72)
+    for row, (y, k) in enumerate(((3.72, n), (3.2, n - 1))):
+        for i in range(k):
+            if tier == 1 and (i * 3 + row) % 4 == 0: continue
+            px = x - (k - 1) * .36 + i * .72; corn(P, px, y + .08 * (i % 2), z, (2.2, 2.6, 2.75)[tier - 1] + .2 * ((i * 2 + row) % 3) / 2, 1 if tier == 1 else 2)
+    k = {1: 4, 2: 7, 3: 9}[tier]
+    for i in range(k): pumpkin(P, x - w / 2 + .5 + (w - 1) * i / (k - 1), 2.75, z - .04, (.27, .36, .3, .4, .26)[i % 5] * (.85 if tier == 1 else 1), 'orange' if i % 3 == 1 else 'pumpkin')
+    for i in range(round(w / .42)): P.leaf(('leaf', 'deep')[i % 2], (x - w / 2 + .3 + i * .42, 2.82, z), i * 2.1 + 3.4, 40, .5, .17, 95, .3)
+    m = 3
+    for i in range(m): grow(x + (i - 1) * w / m, 2.95, 3.98, w / m - .25, tier, 34)
+
+
+def tomatoes(x, w, tier, P):
+    """A long rack: tomatoes above, salad below."""
+    a, b = rack(x, w, tier); n = round(w / .7)
+    for yy in (2.82, 3.9): box(x, yy, 0, .1, .1, 3.62, mat('steel' if tier == 1 else 'white', .4, wear=.4), .03)
     for i in range(n):
         px = x - w / 2 + w * (i + .5) / n
-        if tier == 1 and i == 3: lettuce(P, px, 3.15, b, .8, 'pale'); continue
-        tomato(P, px, 3.3, b, (1.0, 1.28, 1.38)[tier - 1] + .1 * (i % 2), 4 + tier)
-    for i in range(5):
-        px = x - w / 2 + w * (i + .5) / 5
-        if tier == 1 and i == 1: continue
-        lettuce(P, px, 3.0, a, 1.35, ('green', 'red', 'pale', 'green', 'red')[i])
-    grow(x, 3.2, 3.72, w - .2, tier, 46)
-    # corn in a tub, tall enough to touch the lights
-    cx = X(5.05); h = tub(cx, 3.2, .78, .8, tier, 'rust')
-    for i, (dx, dy) in enumerate(((-.34, .1), (.36, .15), (.02, -.3))[:2 + (tier > 1)]): corn(P, cx + dx, 3.2 + dy, h, 2.35 + .22 * (i % 2) + .08 * tier, 2)
-    for i in range(6): P.leaf('leaf', (cx, 3.2, h), i * 1.05 + .3, 30, .55, .12, 90, .3)
-    pumpkin(P, X(4.35), 2.35, 0, .3); 
-    if tier > 1: pumpkin(P, X(4.0), 2.75, 0, .22, 'orange')
-    bell_lamp(X(5.0), 1.9, .55, power=48, shade='rust' if tier < 3 else 'brass', r=.36)
+        if tier == 1 and i % 4 == 3: lettuce(P, px, 3.15, b, .8, 'pale')
+        else: tomato(P, px, 3.3, b, (.95, 1.28, 1.38)[tier - 1] + .1 * (i % 2), 3 + tier * 2 - (tier > 1))
+        if tier == 1 and i % 3 == 1: continue
+        lettuce(P, px, 3.0, a, 1.3, ('green', 'red', 'pale')[i % 3])
+    for s in (-1, 1): grow(x + s * w / 4, 3.2, 3.74, w / 2 - .2, tier, 36)
 
 
-def bay_beans(o, tier, P, flip=False):
-    X = (lambda d: o + BAY - d) if flip else (lambda d: o + d)
-    x, w = X(4.45), 3.0
-    box(x, DEPTH - .12, .3, w + .2, .06, 3.35, mat('#f0ead8', .6, wear=.5 if tier == 1 else .15), .03)
-    z = trough(x, 3.3, .22, w, 1.0, tier, .5)
-    beans(P, x, 3.35, z, 2.85, w - .3, 5 if tier == 1 else 6)
-    for s in (-1, 1): box(x + s * (w / 2 - .02), 3.35, .2, .1, .1, 3.45, mat('wood', .7, wear=.5), .03)
-    box(x, 3.35, 3.6, w + .16, .12, .1, mat('wood', .7, wear=.5), .03)
-    for i in range(4 if tier > 1 else 3): lettuce(P, x - w / 2 + .45 + i * .7, 2.98, z, .72, ('pale', 'red')[i % 2])
-    grow(x, 3.0, 3.86, w - .3, tier, 44)
-    # a mixing tank for the feed, and seedlings on a stand
-    tx = X(1.15); tank(tx, 3.3, .58, 1.75, 'verdigris' if tier < 3 else 'teal', z=.35, window='green', band='steel_dark' if tier == 1 else 'brass')
-    gauge(tx + .0, 2.68, 2.0, .17, -40); pipe([(tx, 3.3, 2.3), (tx, 3.3, 3.45), (X(2.7), 3.6, 3.45), (X(2.7), 3.6, 1.0), (X(3.05), 3.5, .55)], .075, mat('copper', .35, .5, wear=.3))
-    wheel(X(2.05), 3.62, 3.45, .17, 'red')
-    box(X(2.25), 3.1, 0, .85, .8, .72, mat('wood', .7, wear=.7), .05); box(X(2.25), 3.1, .72, .95, .9, .08, mat('wood_dark', .6, wear=.4), .03)
-    if tier == 1: carrots(P, X(2.25), 3.05, .84, .9); can(X(2.05), 2.9, .8, 'red', .0001)
-    else: pumpkin(P, X(2.28), 3.1, .8, .34)
-    for i in range(2): P.leaf('leaf', (X(2.3), 3.1, .82), i * 2 + 3.6, 20, .4, .1, 60, .3)
-    bell_lamp(X(1.6), 1.9, .55, power=46, shade='teal' if tier < 3 else 'brass', r=.36)
-
-
-def bay_towers(o, tier, P, flip=False):
-    """White pipes standing up, a plant in every pocket, and a potting bench."""
-    X = (lambda d: o + BAY - d) if flip else (lambda d: o + d)
-    n = 4; w = 3.5; x = X(2.5)
-    box(x, DEPTH - .12, .3, w + .2, .06, 3.35, mat('#8fb7a0', .6, wear=.5), .03)
-    z = trough(x, 3.35, .12, w, .95, tier, .42)
+def towers(x, w, tier, P):
+    """White pipes standing in a trough, a plant in every pocket."""
+    n = 6; board(x, w, tier); z = trough(x, 3.35, .1, w, .95, tier, .42)
     for i in range(n):
-        px = x - w / 2 + .48 + i * (w - .96) / (n - 1)
-        cyl(px, 3.4, z - .1, .17, 3.05, mat('#f6f1e2', .3, wear=.35 if tier == 1 else .1, coat=.5), bevel=.05); cyl(px, 3.4, z + 2.93, .2, .1, mat('teal' if tier < 3 else 'brass', .35, .2))
+        px = x - w / 2 + .5 + i * (w - 1) / (n - 1)
+        cyl(px, 3.4, z - .1, .18, 3.05, mat('#e6dfc6' if tier == 1 else '#fbf8ec', .3, wear=.5 if tier == 1 else .1, coat=.5), bevel=.05); cyl(px, 3.4, z + 2.93, .21, .1, mat('teal' if tier < 3 else 'brass', .35, .2))
         for k in range(6):
-            zz = z + .25 + k * .47; s = -1 if (k + i) % 2 else 1
-            for q, dx in ((0, s * .13), (1, -s * .05)):
-                cyl(px + dx, 3.2 - .03 * q, zz + q * .2, .075, .1, mat('#e8dfc8', .4), r2=.1, bevel=.02)
-                kind = (i + k // 2) % 4
-                if kind == 3 and tier > 1: berries(P, px + dx * 1.5, 3.12, zz + .1 + q * .2, .8)
-                elif not (tier == 1 and (i * 5 + k * 3 + q) % 9 == 0): lettuce(P, px + dx * 1.7, 3.1, zz + .08 + q * .2, .58, ('pale', 'red', 'green', 'pale')[kind])
-    pipe([(x - w / 2 + .3, 3.55, z + 3.05), (x + w / 2 - .3, 3.55, z + 3.05), (X(5.9), 3.75, z + 3.05), (X(5.9), 3.75, .2)], .07, mat('teal', .35, .3))
-    grow(x, 2.95, 3.9, w - .3, tier, 46); mark('drip', x, 3.1, 1.0, .5)
-    # potting bench under a shelf of seedlings
-    bx = X(5.15); table(bx, 3.35, 1.5, .85, 1.05, 'wood')
-    for i in range(3):
-        px = bx - .5 + i * .42; cyl(px, 3.2, 1.05, .13, .22, mat('rust', .7, wear=.4), r2=.17)
-        for k in range(7): P.leaf('bright', (px, 3.2, 1.27), k * .9, 60, .24, .06, 70, .2)
-    can(bx + .5 * (-1 if flip else 1) - .1, 3.4, 1.05, 'red', .95)
-    box(bx, 3.95, 2.35, 1.5, .4, .07, mat('wood_dark', .6), .02)
-    for i in range(4):
-        px = bx - .54 + i * .36; box(px, 3.92, 2.42, .28, .28, .2, mat(('teal', 'cream', 'amber', 'rust')[i], .6, wear=.4), .03)
-        for k in range(8): P.leaf(('bright', 'leaf')[k % 2], (px, 3.92, 2.62), k * .8, 62, .3 + .1 * (i % 2), .05, 80, .2)
-    pumpkin(P, bx - .3, 3.2, 0, .32); pumpkin(P, bx + .32, 3.0, 0, .24, 'orange')
-    bell_lamp(bx - .1, 1.9, .6, power=46, shade='amber' if tier < 3 else 'brass', r=.36)
+            zz = z + .22 + k * .47; s = -1 if (k + i) % 2 else 1
+            for q, dx in ((0, s * .14), (1, -s * .06)):
+                cyl(px + dx, 3.2 - .03 * q, zz + q * .2, .08, .1, mat('#e8dfc8', .4), r2=.105, bevel=.02); kind = (i + k // 2) % 4
+                if tier == 1 and (i * 5 + k * 3 + q) % 5 < 2: continue
+                if kind == 3 and tier > 1: berries(P, px + dx * 1.5, 3.12, zz + .1 + q * .2, .85)
+                else: lettuce(P, px + dx * 1.7, 3.1, zz + .08 + q * .2, .66 if tier > 1 else .56, ('pale', 'red', 'green', 'pale')[kind])
+    pipe([(x - w / 2 + .3, 3.55, z + 3.05), (x + w / 2 - .3, 3.55, z + 3.05)], .07, mat('teal', .35, .3)); mark('drip', x - 1.2, 3.1, 1.2, .3)
+    for s in (-1, 1): grow(x + s * w / 4, 2.95, 3.96, w / 2 - .25, tier, 36)
 
 
-def bay_field(o, tier, P, flip=False):
-    """A bed of corn and pumpkins the width of the bay."""
-    x, w = o + 3.2, 5.3
-    box(x, DEPTH - .12, .3, w, .06, 3.35, mat('#f0ead8', .6, wear=.5 if tier == 1 else .15), .03)
-    z = trough(x, 3.3, 0, w, 1.35, tier, .62)
-    for i in range(7 if tier > 1 else 6): corn(P, x - w / 2 + .5 + i * (4.3 / (6 if tier > 1 else 5)), 3.55 - .22 * (i % 2), z, 2.45 + .22 * ((i * 2) % 3) / 2, 2)
-    for i, (dx, r) in enumerate(((-2.1, .28), (-1.0, .36), (.35, .27), (1.45, .38), (2.25, .24))): pumpkin(P, x + dx, 2.93, z - .04, r, 'orange' if i % 2 else 'pumpkin')
-    for i in range(10): P.leaf(('leaf', 'deep')[i % 2], (x - 2.4 + i * .52, 2.95, z), i * 2.1 + 3.4, 40, .5, .17, 95, .3)
-    grow(x - 1.35, 3.0, 3.86, 2.3, tier, 36); grow(x + 1.35, 3.0, 3.86, 2.3, tier, 36)
+def arch(x, w, tier, P, h=3.86):
+    """A tunnel of climbing beans: hoops, and leaves all the way over."""
+    r = P.r; m = mat({1: 'wood', 2: 'white', 3: 'brass'}[tier], .45, .3 if tier == 3 else 0, wear=WORN[tier])
+    at = lambda t, k=1.0: (x + math.cos(t) * w / 2 * k, h * k * max(0, math.sin(t)) ** .72)
+    for y in (2.55, 3.25, 3.95): pipe([(at(math.pi * i / 30)[0], y, at(math.pi * i / 30)[1]) for i in range(31)], .055, m, .02)
+    for i in range(2, 15): q = at(math.pi * i / 16); pipe([(q[0], 2.5, q[1]), (q[0], 4.0, q[1])], .03, m)
+    n = {1: 70, 2: 170, 3: 200}[tier]
+    for y, frac in ((2.5, 1.0), (2.75, .5), (3.9, .4)):
+        for i in range(round(n * frac)):
+            t = math.pi * (i + r.random() * .8) / (n * frac); px, pz = at(t, r.uniform(.9, 1.05))
+            if tier == 1 and .9 < t < 1.5: continue
+            P.leaf(r.choice(('leaf', 'bright', 'deep', 'leaf', 'dark')), (px, y - r.random() * .12, pz + .05), r.uniform(0, 6.3), r.uniform(5, 60), r.uniform(.38, .56), .25, 95, .25, k=.5)
+            if y < 2.6 and i % (9 if tier == 1 else 7) == 1 and pz > .7:
+                P.stem('husk', [(px, y - .15, pz), (px + .03, y - .22, pz - .16), (px + .05, y - .22, pz - .34), (px + .01, y - .2, pz - .52)], .05)
+            elif y < 2.6 and tier > 1 and i % 6 == 3: P.blob('berry' if tier == 3 else 'flower', (px, y - .28, pz), .075 if tier < 3 else .09)
+    # what grows in its shade
+    board(x, w - 1.5, tier, .3, 2.6); z = trough(x, 3.55, 0, w - 1.3, .9, tier, .5); k = 5
+    for i in range(k):
+        px = x + (i - 2) * (w - 2) / k
+        if tier == 1 and i == 1: continue
+        (lettuce(P, px, 3.4, z, 1.35, ('green', 'red', 'pale')[i % 3]) if i % 2 == 0 else carrots(P, px, 3.3, z, 1.1))
+    if tier > 1: [sunflower(P, x + s * .95, 3.75, z, 1.3 + .15 * (s > 0), .85) for s in (-1, 1)]
+    if tier == 3: sunflower(P, x, 3.6, z, 1.68, 1.0)
+    grow(x, 3.3, 3.05, 2.2, tier, 32); [pipe([(x + s * .8, 3.3, 3.25), (x + s * .8, 3.3, at(math.pi / 2 - s * .35)[1])], .018, 'steel') for s in (-1, 1)]
+
+
+def tyre(x, y, z, r, d, hub='amber', wear=.3):
+    cyl(x, y, z, r, d, mat('rubber', .8, wear=.4), axis='y', bevel=.08); n = round(r * 22)
+    for i in range(n): a = i * math.tau / n; b = box(x + math.cos(a) * r, y, z + math.sin(a) * r - .05, .1, d * 1.02, .1, mat('rubber', .85), .03); b.rotation_euler.y = -a
+    cyl(x, y - d / 2, z, r * .56, .06, mat(hub, .4, wear=wear, coat=.3), axis='y'); cyl(x, y - d / 2 - .04, z, r * .2, .08, mat('steel', .35, .4), axis='y'); [cyl(x + math.cos(k * 1.257) * r * .38, y - d / 2 - .04, z + math.sin(k * 1.257) * r * .38, .035, .04, 'steel_dark', axis='y') for k in range(5)]
+
+
+def tractor(x, tier, y=2.75):
+    """The pride of the farm, when it goes. Nose to the right, 2.9 long."""
+    wr = WORN[tier]; red = mat({1: '#a5583c', 2: '#d9492c', 3: '#e2452a'}[tier], .35, wear=wr, coat=(tier - 1) * .35); dk = mat('#3d3a40', .5, .2, wear=wr); trim = mat('cream' if tier < 3 else 'brass', .35, .5 if tier == 3 else 0, wear=wr * .6)
+    box(x + .2, y, .5, 2.2, .55, .3, dk, .06)
+    bon = box(x + .72, y, .78, 1.35, .74, .62, red, .14); box(x + .72, y - .375, 1.0, 1.1, .02, .08, trim, .01); [box(x + .5 + i * .16, y - .38, 1.12, .07, .03, .16, dk, .01) for i in range(5)]
+    box(x + 1.42, y, .74, .1, .7, .66, trim, .05); [box(x + 1.48, y + (i - 2) * .12, .8, .02, .05, .54, dk, .01) for i in range(5)]
+    for s in (-1, 1): cyl(x + 1.45, y + s * .36, 1.24, .11, .1, trim, axis='x'); ball(x + 1.52, y + s * .36, 1.24, .085, glow('#fff0c0', 5) if tier > 1 else mat('white', .3), sx=.5)
+    cyl(x + .95, y + .1, 1.38, .055, .7, dk); cyl(x + .95, y + .1, 2.06, .07, .1, dk, r2=.09)
+    if tier > 1: mark('steam', x + .95, y, 2.2, .18)
+    box(x - .75, y, .72, .75, .8, .12, dk, .04); box(x - .78, y, .84, .5, .56, .14, mat('leather', .6, wear=wr), .06); b = box(x - 1.04, y, .9, .13, .56, .52, mat('leather', .6, wear=wr), .05); b.rotation_euler.y = math.radians(-12)
+    pipe([(x + .08, y, 1.3), (x - .22, y, 1.62)], .035, 'steel'); o = ring(x - .24, y, 1.64, .23, .03, 'ink', axis='x'); o.rotation_euler.y += math.radians(38)
+    # mudguard, wheels
+    pts = [(math.cos(a) * 1.0, math.sin(a) * 1.0) for a in [math.radians(20 + 12 * i) for i in range(12)]]; inn = [(px * .86, pz * .86) for px, pz in pts[::-1]]
+    slab([(x - .72 + px, .74 + pz) for px, pz in pts + inn], y - .66, .34, red, .03)
+    tyre(x - .72, y - .5, .8, .8, .38, 'amber' if tier > 1 else '#9a7a4a', wr); tyre(x - .72, y + .5, .8, .8, .38)
+    if tier == 1: crate(x + 1.0, y - .32, 0, .42); tyre(x + 1.75, y - .75, .4, .4, .22, '#9a7a4a', wr)
+    else: tyre(x + 1.0, y - .42, .42, .42, .26, 'amber'); tyre(x + 1.0, y + .42, .42, .42, .26)
+
+
+def trailer(x, tier, P, y=2.75):
+    """A cart with the harvest on it."""
+    wd = mat('wood' if tier < 3 else '#c98a4a', .6, wear=WORN[tier]); box(x, y, .52, 1.75, .95, .1, 'wood_dark', .03)
+    for k in range(2): box(x, y - .47, .64 + k * .22, 1.75, .07, .18, wd, .02); box(x, y + .47, .64 + k * .22, 1.75, .07, .18, wd, .02)
+    for s in (-1, 1): box(x + s * .86, y, .6, .07, .95, .46, wd, .02)
+    pipe([(x + .85, y, .5), (x + 1.35, y, .5)], .045, 'steel_dark'); tyre(x, y - .55, .36, .36, .2, 'amber' if tier > 1 else '#9a7a4a', WORN[tier])
+    if tier == 1:
+        for i in range(3): pumpkin(P, x - .5 + i * .5, y - .1, .62, .28)
+        return
+    for i, (dx, dz, r_, c) in enumerate(((-.58, 0, .32, 'pumpkin'), (0, .02, .36, 'orange'), (.56, 0, .31, 'pumpkin'), (-.3, .4, .29, 'orange'), (.3, .42, .31, 'pumpkin'), (0, .8, .26, 'orange'))[:4 if tier == 2 else 6]): pumpkin(P, x + dx, y - .12 + .1 * (i % 2), .64 + dz, r_, c)
+    for i in range(7): P.leaf('leaf' if i % 2 else 'bright', (x - .8 + i * .27, y - .42, .98), i * 1.7, 30, .4, .12, 110, .3)
+
+
+def garland(x0, x1, P, y=2.5, z=4.34):
+    """A vine that has found its own way along the ceiling, with little lamps in it."""
+    r = P.r; n = round((x1 - x0) / .11); f = lambda x: z - .13 * abs(math.sin((x - x0) * .75))
+    for i in range(n):
+        x = x0 + (x1 - x0) * i / n; P.leaf(r.choice(('leaf', 'deep', 'bright', 'dark')), (x, y + r.random() * .2, f(x) + .06), r.uniform(0, 6.3), r.uniform(-30, 30), r.uniform(.26, .4), .13, 90, .25, n=5, k=.5)
+        if i % 9 == 4: ball(x, y - .12, f(x) - .16, .06, glow('#ffe0a0', 9))
+
+
+def handtools(x, z=1.5, n=3):
+    """Fork, spade and hoe on the wall."""
+    y = DEPTH - .14; box(x, y + .06, z + 1.35, n * .42 + .2, .06, .1, 'wood_dark', .02)
+    for i in range(n):
+        px = x + (i - (n - 1) / 2) * .42; box(px, y - .04, z + .35, .05, .05, 1.15, 'wood', .02); m = mat('steel', .35, .4)
+        if i == 0: box(px, y - .04, z + .3, .3, .05, .06, m, .02); [box(px + (k - 1.5) * .08, y - .04, z - .05, .03, .04, .36, m, .01) for k in range(4)]
+        elif i == 1: slab([(px - .13, z + .38), (px + .13, z + .38), (px + .12, z + .08), (px, z - .05), (px - .12, z + .08)], y - .06, .04, m, .02); box(px, y - .04, z + 1.46, .2, .05, .05, 'wood_dark', .02)
+        else: box(px + .06, y - .04, z + .32, .3, .05, .09, m, .02)
+
+
+def feed(x, tier, y=3.3):
+    """The tank that feeds every bed."""
+    m = {1: 'steel', 2: 'teal', 3: 'teal'}[tier]; tank(x, y, .82, 2.05, m, z=.32, window='green', band='steel_dark' if tier == 1 else 'brass'); gauge(x + .5, y - .72, 2.0, .17, -40)
+    cyl(x, y, 2.75, .13, H - 2.75, mat('copper' if tier < 3 else 'brass', .35, .5, wear=.3)); wheel(x, y - .2, 3.35, .24, 'red')
 
 
 def harvest(P, x, y, s=.62):
@@ -305,33 +337,32 @@ def hat(x, z):
     cyl(x, y - .05, z, .3, .05, m, axis='y', bevel=.02); ball(x, y - .1, z, .17, m, sy=.9); ring(x, y - .1, z, .17, .03, 'red')
 
 
-def seeds(x, z, k=0):
-    """A poster of a very proud vegetable."""
-    y = DEPTH - .03
-    box(x, y, z, .74, .04, .95, mat('paper', .8, wear=.3), .01); box(x, y - .03, z + .06, .64, .02, .83, mat(('#e9b86a', '#9ccbb4', '#e8a08a')[k % 3], .8), .01)
-    c = ('tomato', 'pumpkin', 'aubergine')[k % 3]; ball(x, y - .05, z + .42, .22, mat(HUES[c], .6), sy=.12, sz=(.95, .8, 1.15)[k % 3])
-    for i in range(3): q = ball(x + (i - 1) * .08, y - .07, z + .67, .1, mat('leaf', .6), sx=.35, sy=.2); q.rotation_euler.y = (i - 1) * .7
-    box(x, y - .05, z + .11, .44, .01, .06, 'ink', 0)
-
-
 def build(bays, tier):
-    W, t = shell(bays, dict(THEMES['life'], wall='#c3d2ae', dado='#4f8a72', floor='#93a092', fill='#fff0cf'), tier)
-    plan = {1: 'T', 2: 'TB', 3: 'TVB', 4: 'BTVF'}[bays]
-    for b, k in enumerate(plan):
-        o = b * BAY; P = Patch(b * 7 + tier)
-        dict(T=bay_tomatoes, B=bay_beans, V=bay_towers, F=bay_field)[k](o, tier, P, flip=bays == 4 and k == 'B')
-        if tier == 3:
-            for i in range(2): sunflower(P, o + (5.85 if k != 'B' else 2.45) + (.0 if i else -.5), 2.62 if k != 'B' else 3.7, 0, 1.55 + .5 * i, .9)
-        if tier > 1:
-            for i, dx in enumerate(dict(T=(4.35, 5.75), B=(1.2,), V=(4.7, 5.6), F=())[k]):
-                if tier == 3 or i == 0: basket(P, o + (BAY - dx if bays == 4 and k == 'B' else dx), 3.1, 3.0 - .2 * i, i + b)
-        dict(T=lambda: hat(o + 5.9, 3.1), B=lambda: seeds(o + (.62 if bays != 4 else 5.75), 2.65, 1), V=lambda: hat(o + 5.9, 3.0), F=lambda: None)[k]()
-        # a crate of the crop at the glass, by the wall
-        was, Room.fg = Room.fg, True; Q = Patch(b)
-        if b == bays - 1: harvest(Q, W - .62, .2, .58)
-        elif b == 0 and tier > 1: harvest(Q, .62, .2, .5)
-        Q.done(); Room.fg = was
-        P.done()
-        light(o + 3.2, 1.2, H - .3, 46, '#fff0cc', 3.4, size_y=.6)
-        post(o + 1.3, 'tend'); post(o + 3.1, 'tend', flip=k != 'B'); post(o + 5.0, 'read', flip=b % 2 == 0)
-        mark('drip', o + 2.4, 2.8, 1.6, .2)
+    look = dict(THEMES['life'], wall=('#bcc09c', '#eaeac6', '#f6f3d4')[tier - 1], dado=('#6f8a64', '#5f9d5c', '#62ab58')[tier - 1], trim=('#4a5f48', '#2f6a45', '#2f7a48')[tier - 1], floor=('#8f907c', '#b5bd9c', '#d6d8b4')[tier - 1], ceil=('#7c8268', '#a9b78c', '#c3d09c')[tier - 1])
+    W, t = shell(bays, look, tier, dado=1.1, beams=False)
+    for x in (.14, W - .14): box(x, DEPTH - .16, 0, .28, .32, H, mat(t['trim'], .6, wear=.4), .05)
+    P = Patch(7 + tier)
+    # one pipe feeds the whole floor
+    main = mat({1: 'steel', 2: 'teal', 3: 'copper'}[tier], .35, .4, wear=WORN[tier]); pipe([(.2, 3.85, 4.2), (W - .2, 3.85, 4.2)], .1, main); [cyl(x, 3.85, 4.2, .15, .12, main, axis='x') for x in range(2, 38, 3)]
+    field(4.95, 6.9, tier, P); feed(9.75, tier); tomatoes(14.05, 5.9, tier, P)
+    towers(23.85, 5.0, tier, P); arch(34.4, 5.7, tier, P)
+    trailer(27.55, tier, P); tractor(29.95, tier)
+    box(28.8, 3.95, 2.35, 1.9, .4, .07, mat('wood_dark', .6), .02)
+    for i in range(5 if tier > 1 else 3):
+        px = 28.08 + i * .36; box(px, 3.92, 2.42, .28, .28, .2, mat(('teal', 'cream', 'amber', 'rust', 'mint')[i], .6, wear=.4), .03)
+        for k in range(8): P.leaf(('bright', 'leaf')[k % 2], (px, 3.92, 2.62), k * .8, 62, .32 + .1 * (i % 2), .05, 80, .2)
+    handtools(30.65, 1.75); hat(27.3, 2.75)
+    for i, x in enumerate((8.75, 10.9, 27.2, 31.1)):
+        if tier == 3 or (tier == 2 and i % 2 == 0): basket(P, x, 3.0, 3.05 - .12 * (i % 2), i)
+    for x, c in ((9.75, 'rust'), (28.4, 'amber'), (30.6, 'rust')): bell_lamp(x, 1.8, .6, power=52, shade=c if tier < 3 else 'brass', r=.38)
+    if tier == 3:
+        garland(1.2, 17.2, P); garland(21.2, 37.2, P)
+        for i, (x, h) in enumerate(((1.0, 2.2), (8.6, 2.0), (10.95, 1.9), (17.2, 2.1), (26.55, 2.1), (37.45, 2.3))): tub(x, 2.55, .3, .42, 3, 'rust'); sunflower(P, x, 2.55, .42, h, 1.0)
+    was, Room.fg = Room.fg, True; Q = Patch(3); harvest(Q, .7, .2, .52)
+    if tier > 1: harvest(Q, W - .7, .2, .58)
+    Q.done(); Room.fg = was; P.done()
+    for x in (3.4, 8.6, 14.0, 23.8, 29.0, 34.6): light(x, 1.2, H - .3, 44 if tier > 1 else 30, '#fff4d8', 3.4, size_y=.6)
+    A = [(2.2, 'tend', 1), (6.4, 'tend', 1), (9.8, 'read', 1), (13.0, 'tend', 1), (22.6, 'tend', 1), (26.3, 'carry', 1), (31.4, 'hammer', 1), (34.6, 'work', 1),
+         (4.3, 'carry', 2), (15.6, 'tend', 2), (24.6, 'tend', 2), (36.6, 'tend', 2), (8.1, 'work', 3), (17.1, 'carry', 3), (28.6, 'read', 3), (33.0, 'tend', 3)]
+    for x, a, least in A:
+        if tier >= least: post(x, a, flip=x in (6.4, 15.6, 24.6, 31.4, 36.6))

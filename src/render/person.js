@@ -26,6 +26,13 @@ export const OUTFITS = {
   deputy: { top: '#4a6288', sleeve: '#4a6288', legs: '#3a4258', boots: '#2d2a30', wear: ['collar', 'tie', 'badge', 'belt'], hat: 'peaked' },
   militia: { top: '#7c8246', sleeve: '#7c8246', legs: '#5b5a3c', boots: '#33302c', wear: ['armour', 'belt'], hat: 'helmet', gloves: '#3b3830' },
   scientist: { top: '#eef0ee', sleeve: '#eef0ee', legs: '#4a5a70', boots: '#3a3e46', wear: ['coat', 'pen'], hat: null, glasses: true },
+  // The city trades.
+  cook: { top: '#f6efe0', sleeve: '#f6efe0', legs: '#5a5560', boots: '#3b3436', wear: ['apron'], apron: '#d8553f', hat: 'toque', rolled: true },
+  grocer: { top: '#8fae5d', sleeve: '#f1e6c8', legs: '#5a4a3c', boots: '#4a3326', wear: ['apron', 'pocket'], apron: '#e58a2f', hat: 'cap', rolled: true },
+  teacher: { top: '#4f86b8', sleeve: '#4f86b8', legs: '#4a4456', boots: '#5a4032', wear: ['waistcoat'], waistcoat: '#c9643f', hat: null, glasses: true },
+  band: { top: '#6a3f86', sleeve: '#f4ecd8', legs: '#33293f', boots: '#241c22', wear: ['waistcoat'], waistcoat: '#7d469e', hat: 'trilby' },
+  gardener: { top: '#e8d9ae', sleeve: '#e8d9ae', legs: '#6b7f3f', boots: '#5b7a4a', wear: ['bib'], bib: '#6b7f3f', hat: 'straw', rolled: true, gloves: '#d99a35' },
+  builder: { top: '#c9d0d4', sleeve: '#c9d0d4', legs: '#4f5f78', boots: '#6b4a2e', wear: ['vest', 'belt'], hat: 'hardhat', gloves: '#8a5a34' },
   base: { top: '#5f86a0', sleeve: '#5f86a0', legs: '#5f86a0', boots: '#3d3a3c', wear: ['zip', 'patch'], hat: null },
   hazmat: { top: '#e9b23c', sleeve: '#e9b23c', legs: '#e9b23c', boots: '#3b3b3e', wear: ['suit'], hat: 'dome', gloves: '#3b3b3e', bulky: 1.14 },
   raider: { top: '#7a4a3a', sleeve: '#c08a5a', legs: '#4a4038', boots: '#2f2826', wear: ['straps'], hat: 'mask', rolled: true },
@@ -37,7 +44,7 @@ export const OUTFITS = {
 
 /** Clothes for this person in this role. Off shift, they wear their own. */
 const casual = new WeakMap();
-export function outfitOf(role, look) {
+function outfitOf(role, look) {
   if (look.wear && role !== 'hazmat') return look.wear; // somebody everybody has heard of keeps their own clothes on
   if (OUTFITS[role]) return OUTFITS[role];
   if (!casual.has(look)) casual.set(look, offShift(look));
@@ -151,6 +158,81 @@ export const POSES = {
     const k = abs(sin(t * 4 + s * 1.162));
     return { sh: [0.62 + k * 0.5, -0.25], el: [0.45 + k * 0.35, 0.5], lean: 0.1, bob: k * 1.4, head: 0.16 - k * 0.16, look: 0.8, happy: 1, mouth: 0.3 };
   },
+  // ---- company, and an evening out ----
+  /** Hearing somebody out. */
+  listen(t, s) {
+    const nod = Math.max(0, sin(t * 1.9 + s)) ** 6;
+    return { sh: [0.16, 0.34], el: [0.3, 1.15], bob: sin(t * 1.7 + s) * 0.4, head: nod * 0.13, look: 1, happy: nod > 0.4 ? 1 : 0 };
+  },
+  /** To the music, with somebody. `phase` keeps the two of them in step. */
+  dance(t, s, o = {}) {
+    const p = o.phase != null ? o.phase * TAU : t * 4.2, a = sin(p), b = cos(p);
+    return { hip: [a * 0.3 + 0.05, -a * 0.3], knee: [0.1 + Math.max(0, b) * 0.62, 0.1 + Math.max(0, -b) * 0.62], sh: [1.3 + a * 0.42, 1.15 - a * 0.42], el: [0.75 + b * 0.25, 0.85 - b * 0.25], lean: a * 0.08, bob: abs(b) * 2.6 - 1, head: -a * 0.1, look: 0.9, happy: 1, mouth: 0.25 };
+  },
+  /** To the music, from the side of the floor: a hand clap on the beat. */
+  sway(t, s) {
+    const a = sin(t * 4.2 + s * 0.2), clap = Math.max(0, sin(t * 8.4)) ** 3;
+    return { hip: [0.08, -0.06], knee: [Math.max(0, a) * 0.22, Math.max(0, -a) * 0.22], sh: [0.95, 0.85], el: [0.95 - clap * 0.35, 1.05 - clap * 0.2], lean: a * 0.05, bob: abs(a) * 1.2, head: a * 0.09, look: 0.95, happy: 1 };
+  },
+  /** On their feet with a bowl. */
+  eat(t, s, o = {}) {
+    if (o.phase != null) return { ...POSES.walk(t, s, o), sh: [0.62, 0.62], el: [1.25, 1.5], tool: 'bowl' };
+    const k = (t * 0.42 + s * 0.37) % 1, up = k < 0.55 ? 0 : sin(((k - 0.55) / 0.45) * Math.PI);
+    return { sh: [0.62 + up * 0.62, 0.62], el: [1.25 + up * 0.75, 1.5], head: 0.12 - up * 0.1, look: 0.7, mouth: up > 0.75 ? 0.5 : 0, bob: sin(t * 1.6 + s) * 0.3, tool: 'bowl' };
+  },
+  /** At a table with something on it. */
+  dine(t, s) {
+    const k = (t * 0.4 + s * 0.37) % 1, up = k < 0.5 ? 0 : sin(((k - 0.5) / 0.5) * Math.PI);
+    return { hip: [1.42, 1.3], knee: [1.42, 1.3], sh: [0.72 + up * 0.55, 0.66], el: [0.85 + up * 1.1, 0.95], lean: 0.06 - up * 0.04, head: 0.12 - up * 0.1, look: 0.85, mouth: up > 0.8 ? 0.45 : 0 };
+  },
+  /** Seated, and telling somebody about it. */
+  chat(t, s) {
+    const g = sin(t * 2.6 + s) * 0.5 + sin(t * 4.1 + s * 2) * 0.3;
+    return { hip: [1.42, 1.3], knee: [1.42, 1.3], sh: [0.7 + g * 0.35, 0.42], el: [1.15 + g * 0.45, 0.8], lean: 0.05, head: g * 0.08, look: 0.95, happy: 1, mouth: Math.max(0, sin(t * 9 + s) * sin(t * 2.3 + s)) };
+  },
+  /** At a desk, with the answer. */
+  ask(t, s) {
+    const g = sin(t * 7 + s) * 0.08;
+    return { hip: [1.42, 1.3], knee: [1.42, 1.3], sh: [2.85 + g, 0.55], el: [0.12, 0.9], lean: 0.02, bob: abs(g) * 6, head: -0.05, look: 0.7, happy: 1, mouth: 0.3 };
+  },
+  /** One of the band: a big stringed thing stood on the floor, the drums, or the front of the stage. */
+  strum(t, s) {
+    const a = sin(t * 8.4), k = sin(t * 2.1);
+    return { sh: [0.95 + a * 0.16, 2.1 + k * 0.2], el: [0.85 - a * 0.1, 0.75], lean: 0.07, head: 0.12 + k * 0.08, look: 0.7, bob: abs(a) * 0.5, blink: k > 0.6 ? 1 : 0, happy: 1 };
+  },
+  drum(t) {
+    const a = Math.max(0, sin(t * 8.4)), b = Math.max(0, -sin(t * 8.4));
+    return { sh: [0.7 + a * 0.75, 0.7 + b * 0.75], el: [1.05 + a * 0.3, 1.05 + b * 0.3], lean: 0.06, head: (a - b) * 0.09, look: 0.8, bob: a + b, happy: 1, tool: 'sticks' };
+  },
+  sing(t, s) {
+    const g = sin(t * 1.05), m = 0.35 + 0.6 * abs(sin(t * 4.2) * sin(t * 1.6 + 1));
+    return { sh: [1.05, -0.7 - g * 0.5], el: [1.75, -0.35], lean: -0.04 + g * 0.05, head: -0.08 + g * 0.06, look: 0.5, mouth: m, blink: g > 0.5 ? 1 : 0, happy: 1, bob: abs(sin(t * 4.2)) * 0.8, tool: 'mic' };
+  },
+  // ---- on the way somewhere ----
+  /** Walking, with a hand up to whoever is coming the other way. */
+  hail(t, s, o = {}) { return { ...POSES.walk(t, s, o), sh: [2.35, -0.2], el: [0.35 + sin(t * 9) * 0.3, 0.4], look: 0.7, happy: 1, mouth: 0.3 }; },
+  /** A bag in one hand. */
+  lug(t, s, o = {}) {
+    const w = o.phase != null ? POSES.walk(t, s, o) : POSES.idle(t, s);
+    return { ...w, sh: [(w.sh[0] || 0) * 0.35, w.sh[1]], el: [0.05, w.el[1]], lean: (w.lean || 0) - 0.05, tool: 'bag' };
+  },
+  /** Everything from one shelf of one home, in a box. */
+  haul(t, s, o = {}) { return { ...POSES.carry(t, s, o), tool: 'box' }; },
+  /** With somebody very small in both arms. */
+  cradle(t, s, o = {}) {
+    const w = o.phase != null ? POSES.walk(t, s, o) : { bob: sin(t * 1.4 + s) * 0.6, lean: sin(t * 1.4 + s) * 0.05 };
+    return { ...w, sh: [0.62, 0.55], el: [1.35, 1.45], head: 0.2, look: 0.75, happy: 1, tool: 'baby' };
+  },
+  /** Up or down to a bunk or a scaffold. */
+  climb(t, s, o = {}) {
+    const p = o.phase != null ? o.phase * TAU : t * 5, a = sin(p);
+    return { hip: [0.75 + a * 0.45, 0.75 - a * 0.45], knee: [1.05 + a * 0.4, 1.05 - a * 0.4], sh: [2.2 - a * 0.42, 2.2 + a * 0.42], el: [0.5 + a * 0.2, 0.5 - a * 0.2], lean: 0.05, look: 1, head: -0.12 };
+  },
+  /** Not long up, or up too late. */
+  yawn(t, s) {
+    const k = Math.max(0, sin(t * 1.1)) ** 1.5;
+    return { sh: [0.3 + k * 0.85, -0.1 - k * 0.5], el: [0.3 + k * 2, 0.25], head: -0.12 * k, look: 0.4, blink: k > 0.25 ? 1 : 0, mouth: k, bob: k * 0.8, lean: -0.05 * k };
+  },
   held(t, s) {
     const k = sin(t * 4 + s);
     return { hip: [0.35 + k * 0.12, -0.3 + k * 0.1], knee: [0.55, 0.45], sh: [1.9 + k * 0.1, -1.7 - k * 0.1], el: [0.5, -0.4], look: 0, mouth: 0.6 };
@@ -237,6 +319,7 @@ const TORSO = {
   sash(c, o, b, f) { c.strokeStyle = o.sash; c.lineWidth = 7; c.beginPath(); c.moveTo(-15, -33); c.lineTo(14, 2); c.stroke(); c.strokeStyle = '#f7e2a6'; c.lineWidth = 1.2; for (const d of [-2.8, 2.8]) { c.beginPath(); c.moveTo(-15 + d, -33 - d * 0.8); c.lineTo(14 + d, 2 - d * 0.8); c.stroke(); } },
   cape(c, o, b, f) { for (const s of [-1, 1]) { c.fillStyle = s > 0 ? darker(o.cape, 0.18) : o.cape; c.beginPath(); c.moveTo(s * 4, -35); c.lineTo(s * 24, -35); c.lineTo(s * 24, 26); c.lineTo(s * 12.4, 26); c.quadraticCurveTo(s * 7.5, -14, s * 4, -35); c.fill(); } c.fillStyle = '#f0c24a'; c.beginPath(); c.arc(f * 3, -30.4, 2.9, 0, TAU); c.fill(); },
   apron(c, o, b, f) { c.fillStyle = o.apron; c.beginPath(); c.roundRect(f * 2 - 9, -25, 18, 40, 3); c.fill(); c.strokeStyle = o.apron; c.lineWidth = 2.6; c.beginPath(); c.moveTo(f * 2 - 7.6, -24); c.lineTo(f * 2 - 5, -35); c.moveTo(f * 2 + 7.6, -24); c.lineTo(f * 2 + 5, -35); c.stroke(); c.strokeStyle = '#e6c15a'; c.lineWidth = 1; c.setLineDash([2, 1.6]); c.strokeRect(f * 2 - 5.4, -18, 10.8, 8); c.setLineDash([]); },
+  pocket(c, o, b, f) { c.fillStyle = lighter(o.apron, 0.22); c.beginPath(); c.roundRect(f * 2 - 6, -12, 12, 8, 1.6); c.fill(); c.fillStyle = '#6cae4a'; c.beginPath(); c.arc(f * 2 - 2, -13, 2.4, 0, TAU); c.arc(f * 2 + 2.4, -13.4, 2, 0, TAU); c.fill(); },
   waistcoat(c, o, b, f) { c.fillStyle = '#f4ecd8'; c.fillRect(-22, -36, 44, 44); c.fillStyle = o.waistcoat; c.beginPath(); c.moveTo(-22, -36); c.lineTo(f * 3 - 5, -34); c.lineTo(f * 3, -19); c.lineTo(f * 3, 8); c.lineTo(-22, 8); c.fill(); c.fillStyle = darker(o.waistcoat, 0.14); c.beginPath(); c.moveTo(22, -36); c.lineTo(f * 3 + 5, -34); c.lineTo(f * 3, -19); c.lineTo(f * 3, 8); c.lineTo(22, 8); c.fill(); c.fillStyle = '#3a2a22'; for (const y of [-15, -8, -1]) { c.beginPath(); c.arc(f * 3 - 1.8, y, 1, 0, TAU); c.fill(); } c.fillStyle = '#a8322a'; c.beginPath(); c.moveTo(f * 3, -30); c.lineTo(f * 3 - 5.4, -33); c.lineTo(f * 3 - 5.4, -27); c.closePath(); c.moveTo(f * 3, -30); c.lineTo(f * 3 + 5.4, -33); c.lineTo(f * 3 + 5.4, -27); c.closePath(); c.fill(); },
   scope(c, o, b, f) { c.strokeStyle = '#2d2a38'; c.lineWidth = 2.4; c.lineCap = 'round'; c.beginPath(); c.moveTo(f * 3 - 7, -34); c.bezierCurveTo(f * 3 - 9, -22, f * 3 - 4, -16, f * 3, -16); c.bezierCurveTo(f * 3 + 4, -16, f * 3 + 9, -22, f * 3 + 7, -34); c.moveTo(f * 3, -16); c.quadraticCurveTo(f * 3 + 1, -11, f * 3 + 4, -10); c.stroke(); c.fillStyle = '#e8edf0'; c.beginPath(); c.arc(f * 3 + 5, -9, 3.1, 0, TAU); c.fill(); c.strokeStyle = '#2d2a38'; c.lineWidth = 1; c.stroke(); },
   embers(c, o, b, f) { // a leather front with a little stove door in it, lit from behind
@@ -348,6 +431,9 @@ const HATS = {
   circlet(c, f) { c.strokeStyle = INK; c.lineWidth = 5; c.beginPath(); c.moveTo(-17, -25); c.quadraticCurveTo(f * 3, -31.5, 17, -25); c.stroke(); c.strokeStyle = '#f0c24a'; c.lineWidth = 2.6; c.stroke(); shape(c, '#f0c24a', oval(f * 5, -28.6, 4, 4.4), 1.3); shape(c, '#7fd8e8', oval(f * 5, -28.4, 2.2, 2.6), 0.6); },
   laurel(c, f) { for (const s of [-1, 1]) for (let i = 0; i < 5; i++) { const a = 0.42 + i * 0.27, x = s * 17.4 * cos(a - 0.2) + f * 1.6, y = -22 - 15 * sin(a - 0.2); for (const q of [-0.62, 0.62]) shape(c, i % 2 ? '#f0c24a' : '#ffdc7c', oval(x + s * 1.4 * (q > 0 ? 1 : -1), y - 1, 3.7, 1.75, s * (a + 0.7 + q)), 0.9); } },
   pencil(c, f) { const d = f >= 0 ? 1 : -1; c.save(); c.translate(-9 * d, -38); c.rotate(-0.62 * d); shape(c, '#f0c24a', rrect(-14, -1.7, 24, 3.4, 0.6), 1.3); shape(c, '#e2726a', rrect(-17, -1.9, 4, 3.8, 1.4), 1.1); shape(c, '#f3dfb8', (q) => { q.moveTo(10, -1.7); q.lineTo(15.4, 0); q.lineTo(10, 1.7); q.closePath(); }, 1); c.fillStyle = INK; c.beginPath(); c.arc(14.4, 0, 0.8, 0, TAU); c.fill(); c.restore(); },
+  toque(c, f) { shape(c, '#fbf6ea', (q) => { q.moveTo(-13, -29); q.lineTo(-13.4, -38); q.bezierCurveTo(-21, -42, -14, -52, -6, -49); q.bezierCurveTo(-3, -55, 6, -55, 8, -49); q.bezierCurveTo(17, -51, 20, -41, 13.4, -38); q.lineTo(13, -29); q.quadraticCurveTo(0, -33, -13, -29); q.closePath(); }); c.strokeStyle = 'rgba(120,90,80,.4)'; c.lineWidth = 1.2; c.beginPath(); for (const x of [-6, 0, 6]) { c.moveTo(x + f * 2, -34); c.lineTo(x + f * 2.4, -42); } c.stroke(); },
+  cap(c, f, l) { const tone = darker(l.mine, 0.06); shape(c, tone, (q) => { q.moveTo(-16.5, -26); q.bezierCurveTo(-18, -43, 18, -43, 16.5, -26); q.quadraticCurveTo(0, -31, -16.5, -26); q.closePath(); }); shape(c, darker(tone, 0.22), (q) => { q.moveTo(-10 + f * 9, -28); q.quadraticCurveTo(f * 14, -22, 11 + f * 11, -26.5); q.quadraticCurveTo(f * 9, -31.5, -10 + f * 9, -28); q.closePath(); }); },
+  trilby(c, f) { shape(c, '#3a2c4a', oval(f * 2, -29.4, 20.5, 4.4)); shape(c, '#51406a', (q) => { q.moveTo(-13, -30); q.bezierCurveTo(-13.6, -43, -5, -43.4, 0, -41); q.bezierCurveTo(5, -43.4, 13.6, -43, 13, -30); q.closePath(); }); c.fillStyle = '#f0a53a'; c.fillRect(-12.8, -33.8, 25.6, 3); },
   dome() {},
 };
 /** Hats that sit on the hair and leave it as it is. */
@@ -469,9 +555,27 @@ function drawGlasses(ctx, f) {
 // ------------------------------------------------------------------- tools ---
 const TOOLS = {
   hammer(c) { c.rotate(1.35); limbLine(c, 0, 0, 0, 17, 3, '#a8703f'); shape(c, '#8f9aa3', rrect(-6, 14, 12, 6.6, 1.6), 1.6); },
-  crate(c) { shape(c, '#b97f47', rrect(-5, -13, 21, 19, 2)); c.strokeStyle = darker('#b97f47', 0.35); c.lineWidth = 1.6; c.beginPath(); c.moveTo(-3, -7.4); c.lineTo(14, -7.4); c.moveTo(-3, 0.4); c.lineTo(14, 0.4); c.stroke(); },
+  crate(c, role) { GOODS[role]?.(c); shape(c, '#b97f47', rrect(-5, -13, 21, 19, 2)); c.strokeStyle = darker('#b97f47', 0.35); c.lineWidth = 1.6; c.beginPath(); c.moveTo(-3, -7.4); c.lineTo(14, -7.4); c.moveTo(-3, 0.4); c.lineTo(14, 0.4); c.stroke(); },
+  box(c) { limbLine(c, 6, -13, 8, -25, 2.2, '#e2b04a'); shape(c, '#f3dfa6', (q) => { q.moveTo(2, -24); q.lineTo(14, -26); q.lineTo(11.6, -33); q.lineTo(4.4, -32); q.closePath(); }, 1.4); shape(c, '#c9965c', rrect(-6, -14, 24, 21, 1.6)); c.fillStyle = darker('#c9965c', 0.2); c.fillRect(-6, -14, 24, 4.6); c.fillStyle = '#f1e3c0'; c.fillRect(4, -14, 4.4, 9); },
+  bag(c) { shape(c, '#8a5a34', rrect(-9, 5, 18, 15, 4), 1.8); c.strokeStyle = INK; c.lineWidth = 4; c.beginPath(); c.arc(0, 6, 5, Math.PI, TAU); c.stroke(); c.strokeStyle = '#c99a5a'; c.lineWidth = 2; c.stroke(); c.fillStyle = '#c99a5a'; c.fillRect(-9, 10, 18, 2.4); },
+  bowl(c) { shape(c, '#f0e6d0', (q) => { q.moveTo(-1, -5); q.lineTo(14, -5); q.quadraticCurveTo(12.4, 4, 6.5, 4); q.quadraticCurveTo(0.6, 4, -1, -5); q.closePath(); }, 1.5); c.fillStyle = '#d8653a'; c.beginPath(); c.ellipse(6.5, -5, 6.4, 1.7, 0, 0, TAU); c.fill(); },
+  sticks(c) { limbLine(c, 0, 0, 13, 7, 1.7, '#e6c58a'); },
+  mic(c) { limbLine(c, 0, 5, 2, -4, 2.4, '#3a3540'); shape(c, '#aeb6bd', oval(3, -8, 3.8, 4.2), 1.3); },
+  baby(c) { shape(c, '#f3ead8', (q) => { q.moveTo(-15, 5); q.bezierCurveTo(-19, -7, -8, -12, 3, -9); q.bezierCurveTo(13, -7, 15, 4, 8, 8); q.bezierCurveTo(1, 11, -11, 11, -15, 5); q.closePath(); }, 1.7); shape(c, '#e8b48c', oval(6, -4, 6.4, 6), 1.3); c.strokeStyle = INK; c.lineWidth = 1.2; c.beginPath(); c.arc(5, -3.6, 1.5, 0.2, 2.9); c.moveTo(11, -3.8); c.arc(9.6, -3.8, 1.4, 0.2, 2.9); c.stroke(); c.strokeStyle = '#7fb5ac'; c.lineWidth = 2.4; c.beginPath(); c.moveTo(-9, -8.4); c.quadraticCurveTo(-5, 1, -8, 9); c.stroke(); },
   board(c) { c.rotate(-0.35); shape(c, '#a8703f', rrect(-3, -13, 14, 18, 1.6), 1.6); c.fillStyle = '#f5ecd6'; c.fillRect(-1, -10, 10, 13); c.fillStyle = '#8f9aa3'; c.fillRect(1.4, -14, 5.4, 3.4); c.strokeStyle = '#8a8378'; c.lineWidth = 0.9; c.beginPath(); for (let i = 0; i < 4; i++) { c.moveTo(0.6, -7 + i * 2.7); c.lineTo(7.6, -7 + i * 2.7); } c.stroke(); },
 };
+/** What looks out over the edge of a crate says where it comes from. */
+const three = (c, cols, y, r, ry = r) => cols.forEach((col, i) => shape(c, col, oval(-0.6 + i * 6, y - (i % 2) * 1.6, r, ry), 1.3));
+const GOODS = {
+  farmer(c) { for (const [x, y] of [[-1, -20], [5, -22], [11, -20]]) limbLine(c, x + (5 - x) * 0.3, -13, x, y, 2.4, '#5fa845'); three(c, ['#e8763a', '#d8453a', '#e8763a'], -14, 3.6); },
+  gardener(c) { for (const [x, y] of [[-1, -19], [5, -22], [11, -19]]) { limbLine(c, 5, -12, x, y, 1.5, '#5fa845'); shape(c, y < -20 ? '#f4c542' : '#e87fa8', oval(x, y, 3.3, 3.1), 1.3); } },
+  cook(c) { three(c, ['#d9a05b', '#e2b06c', '#d9a05b'], -14.4, 4, 3); },
+  grocer(c) { shape(c, '#7f6bb5', rrect(-3, -19, 8, 8, 1.4), 1.3); shape(c, '#e2b04a', rrect(6, -17, 8, 7, 1.4), 1.3); },
+  mechanic(c) { limbLine(c, 10, -12, 12.6, -21, 2.6, '#8f9aa3'); shape(c, '#6fb3b8', oval(2, -14.4, 4.8, 4.6), 1.4); shape(c, '#3a6f78', oval(2, -14.8, 1.6, 1.6), 1); },
+  engineer(c) { shape(c, '#e2b04a', rrect(-2, -20, 13, 9, 1.4), 1.4); c.fillStyle = INK; c.fillRect(0.4, -22.4, 3, 2.6); c.fillRect(6, -22.4, 3, 2.6); },
+};
+/** Held in one hand, so the other is behind the back they are on. */
+const ONE_HAND = new Set(['hammer', 'bag', 'mic', 'sticks']);
 function limbLine(c, x0, y0, x1, y1, w, col) { c.lineCap = 'round'; for (const [s, q] of [[INK, w + 2.8], [col, w]]) { c.strokeStyle = s; c.lineWidth = q; c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1, y1); c.stroke(); } }
 
 /** Weapons, held level with the grip at 0,0 and pointing along x. */
@@ -548,11 +652,11 @@ export function drawFigure(ctx, o) {
   }
   const farHand = arm(1);
   const tool = p.tool && (p.tool === 'gun' ? GUNS[o.gun || 'service_rifle'] : TOOLS[p.tool]);
-  if (tool && p.tool !== 'hammer') farHand();
+  if (tool && !ONE_HAND.has(p.tool)) farHand();
   leg(1); leg(0);
   // back, neck and head
   ctx.save(); ctx.translate(0, hy); ctx.rotate(p.lean);
-  if (!(tool && p.tool !== 'hammer')) { /* far hand stays behind */ ctx.save(); ctx.rotate(-p.lean); ctx.translate(0, -hy); farHand(); ctx.restore(); }
+  if (!tool || ONE_HAND.has(p.tool)) { /* far hand stays behind */ ctx.save(); ctx.rotate(-p.lean); ctx.translate(0, -hy); farHand(); ctx.restore(); }
   ctx.save(); ctx.translate(f * 1.6, -30); limbNeck(ctx, look); ctx.restore();
   if (o.cache) o.cache.torso(ctx, outfit, look, f, o.role); else drawTorsoOf(ctx, outfit, look, f, o.role);
   ctx.translate(f * 2.4, -33.4 + (p.lie ? 0 : p.bob * 0.22)); ctx.rotate(p.head); ctx.scale(headK, headK);
@@ -561,7 +665,7 @@ export function drawFigure(ctx, o) {
   ctx.restore();
   // near arm last, over the chest, and what it holds
   const nearHand = arm(0);
-  if (tool && hand) { ctx.save(); ctx.translate(hand[0], hand[1]); if (p.tool === 'gun') { ctx.translate(4 - (p.kick || 0) * 4, -2); ctx.rotate(-0.04 - (p.kick || 0) * 0.16); } else if (p.tool === 'hammer') ctx.rotate(-hand[2]); tool(ctx); ctx.restore(); }
+  if (tool && hand) { ctx.save(); ctx.translate(hand[0], hand[1]); if (p.tool === 'gun') { ctx.translate(4 - (p.kick || 0) * 4, -2); ctx.rotate(-0.04 - (p.kick || 0) * 0.16); } else if (p.tool === 'hammer') ctx.rotate(-hand[2]); tool(ctx, o.role); ctx.restore(); }
   nearHand();
   ctx.restore();
 }
@@ -576,8 +680,15 @@ function roll(ctx, pts, w, fill) {
   for (const [tone, wide] of [[INK, w + LINE * 2], [fill, w]]) { ctx.strokeStyle = tone; ctx.lineWidth = wide; ctx.beginPath(); pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); }
 }
 
+/** What somebody has put down beside them. */
+export function drawBag(ctx, size) {
+  const k = size / 100;
+  ctx.save(); ctx.scale(k, k); ctx.fillStyle = 'rgba(24,8,26,.30)'; ctx.beginPath(); ctx.ellipse(0, 0, 13, 3, 0, 0, TAU); ctx.fill();
+  ctx.translate(0, -20); TOOLS.bag(ctx); ctx.restore();
+}
+
 /** In their first year: a cot that rocks, with somebody small in it. */
-export function drawCot(ctx, o) {
+function drawCot(ctx, o) {
   const { look, t = 0, seed = 0 } = o, k = (o.size || 24) / 100, cloth = BLANKET[seed % 5], wood = '#c08a50', b = sin(t * 1.3 + seed);
   const awake = sin(t * 0.21 + seed * 2.4) > 0.2, kick = awake ? sin(t * 5 + seed) : 0;
   ctx.save(); ctx.scale(o.flip ? -k : k, k);
@@ -597,7 +708,7 @@ export function drawCot(ctx, o) {
 }
 
 /** Not walking yet: off across the floor on hands and knees, or sitting on it with something to bang. */
-export function drawCrawler(ctx, o) {
+function drawCrawler(ctx, o) {
   const { look, t = 0, seed = 0 } = o, outfit = o.outfit || outfitOf(o.role, look), k = ((o.size || 24) / 100) * 0.92, going = o.phase != null || o.action === 'crawl';
   const cloth = outfit.top, skin = look.skin, far = darker(skin, 0.2);
   ctx.save(); ctx.scale(o.flip ? -k : k, k);

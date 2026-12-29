@@ -14,14 +14,14 @@
 
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
-import { levelPlan } from '../data/levels.js';
 import { Rng } from '../core/rng.js';
 import { on } from '../core/events.js';
 import { createNewGame } from '../core/newgame.js';
-import { addRoom } from '../core/reducers.js';
+import { addRoom, apply } from '../core/reducers.js';
+import { findHomes } from '../sim/homes.js';
 import { makePerson } from '../sim/people.js';
 import { placesIn } from '../sim/reckon.js';
-import { FLOOR_H, WORLD_W, syncPaletteFromCSS } from '../render/canvas.js';
+import { FLOOR_H, WORLD_W, syncFonts } from '../render/canvas.js';
 import { drawSilo } from '../render/floors.js';
 import { drawCitizens, citizensInView } from '../render/citizens.js';
 import * as scene from '../render/scene.js';
@@ -29,6 +29,7 @@ import * as art from '../render/art.js';
 import { DIFFICULTIES } from '../data/briefing.js';
 import { el } from './dom.js';
 import { people } from './words.js';
+import { keepNew } from './homeScreen.js';
 
 const TOTAL = BAL.silo.totalFloors;
 
@@ -60,14 +61,14 @@ const VEIL_MS = 700, VEIL_WAIT_MS = 1800;
  *   handle.close()         fades out and removes; resolves when it is gone
  */
 export function openTitle({ onFirstPaint } = {}) {
-  syncPaletteFromCSS();
+  syncFonts();
 
   const state = buildSilo();
   const root = el('div.title', { id: 'title', role: 'dialog', 'aria-label': 'Deepwater' });
   const canvas = el('canvas.title-canvas', { 'aria-hidden': 'true' });
   const level = el('div.title-level', `LEVELS 001–${TOTAL}`);
 
-  const line = el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startFloors} with the lights on.`);
+  const line = el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startOpen} with the lights on.`);
   const soon = el('div.title-soon', { hidden: true }); // what is about to happen to the people in there
   const plate = el('div.title-plate', nameplate(), line, soon);
 
@@ -214,8 +215,8 @@ export function openTitle({ onFirstPaint } = {}) {
     cam.h = Math.max(1, Math.round(rect.height));
     canvas.width = Math.round(cam.w * cam.dpr);
     canvas.height = Math.round(cam.h * cam.dpr);
-    // Close enough to see faces: about four bays across a phone.
-    cam.scale = Math.max(0.9, Math.min(2.4, cam.w / 284, cam.h / 330));
+    // Whole levels from wall to wall, as in the game.
+    cam.scale = Math.max(0.9, Math.min(2.4, cam.w / WORLD_W, cam.h / 330));
     // On a wide screen the name and the menu stand to the left of the silo.
     const wide = cam.w >= 900;
     cam.camX = WORLD_W / 2 - (wide ? (cam.w * 0.16) / cam.scale : 0);
@@ -298,7 +299,6 @@ export function openTitle({ onFirstPaint } = {}) {
 
   function draw() {
     if (!cam.w || !cam.h) return;
-    cam.drawn = 0;
     ctx.save();
     ctx.setTransform(cam.dpr, 0, 0, cam.dpr, 0, 0);
     ctx.imageSmoothingEnabled = true;
@@ -410,7 +410,8 @@ export function openTitle({ onFirstPaint } = {}) {
       fresh.hidden = fresh.disabled = !save;
       soon.hidden = !save || lost(save) || !next.length;
       soon.replaceChildren(el('b', 'Soon'), ...next.map((text) => el('span', text)));
-      if (save?.levels) line.textContent = `${TOTAL} levels. You have opened ${save.levels}.`;
+      if (!save && keepNew) line.textContent = keepNew;
+      if (save?.levels) line.textContent = `${save.siloName}. You have opened ${save.levels} of its ${TOTAL} levels.`;
       restoreMenu();
       primary.disabled = false;
       primary.focus?.();
@@ -420,7 +421,7 @@ export function openTitle({ onFirstPaint } = {}) {
     setKept(onExport, another) {
       kept.replaceChildren(
         el('div.title-confirm-a', `${another ? 'An older silo' : 'Your silo'} could not be opened. It is still here, and safe.`),
-        el('button.title-export', { type: 'button', onclick: onExport }, 'Export')
+        el('button.title-export', { type: 'button', onclick: onExport }, 'Save it as a file')
       );
       kept.hidden = false;
       root.classList.add('is-full');
@@ -496,6 +497,9 @@ function nameplate() {
 // ---------------------------------------------------------------- the silo --
 
 const SEED = 0xdeb9a7e5;
+/** The first screenful, which is what is behind the name, and what may be further down. */
+const HEAD = ['airlock', 'residences', 'park', 'market', 'residences', 'cafeteria', 'hydroponics', 'music_hall', 'generator_hall', 'schoolhouse', 'water_reclaimer'];
+const KINDS = ['residences', 'residences', 'residences', 'hydroponics', 'water_reclaimer', 'recycling', 'cafeteria', 'park', 'market', 'schoolhouse', 'music_hall', 'clinic', 'radio_room', 'barracks'];
 /** Early evening of a clear day, long before or after any the player will see. */
 const CLOCK = { day: 1, shift: 2, cycle: 2, tickOfCycle: 33, tick: 153 };
 
@@ -511,28 +515,22 @@ function buildSilo() {
   const state = createNewGame({ seed: SEED, now: 0 }), rng = new Rng(SEED);
   Object.assign(state.clock, CLOCK);
   state.wait = null;
-  state.shown = {};
-  for (let n = BAL.silo.startFloors + 1; n <= TOTAL; n++) {
+  state.people = {}; state.silo.rooms = {};
+  for (let n = 1; n <= TOTAL; n++) {
     // Eased, so that the first screenful, which is what is behind the name, is
     // still a place where people live.
     const deep = Math.pow((n - 1) / (TOTAL - 1), 0.75);
     if (n > 8 && n < TOTAL && rng.chance(Math.min(0.5, Math.max(0, deep - 0.08) * 0.62))) continue; // still sealed
     state.silo.floors[n - 1].open = true;
-    const beacon = n > 60 && n % 13 === 0; // one light still on: a hundred levels of dark would be a ruin
-    for (const room of levelPlan(n, SEED)) {
-      const lit = rng.chance(0.8 - deep * 0.66) || (beacon && room.slot === 0);
-      addRoom(state, n, { ...room, lit, rank: 1 + rng.chance(0.25) + rng.chance(0.08) });
-    }
+    const type = HEAD[n - 1] || (n % 9 === 0 ? 'generator_hall' : rng.pick(KINDS));
+    addRoom(state, n, type, type === 'generator_hall' ? 3 : 1 + rng.chance(0.5) + rng.chance(0.25));
   }
-  for (const room of Object.values(state.silo.rooms)) {
-    room.lit ||= room.floor < 4;
-    if (room.lit) crew(state, rng, room);
-  }
-  // And some who are not at work, for the homes and the canteens. A few, or it is a crush.
+  for (const room of Object.values(state.silo.rooms)) crew(state, rng, room);
+  // And some who are not at work. A few, or it is a crush.
   const working = Object.keys(state.people).length;
   for (let i = 0; i < working * 0.3; i++) add(state, rng, rng.chance(0.2) ? { age: rng.float(4, 15) } : {});
   state.rev++; // the sums are worked out afresh
-  return state;
+  return apply(state, findHomes(state)?.actions);
 }
 
 function add(state, rng, more) {
@@ -576,5 +574,3 @@ function writeReducedMotionHint(on) {
     /* private mode; the OS preference still applies */
   }
 }
-
-export default openTitle;

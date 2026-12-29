@@ -7,25 +7,23 @@ body.at-door .sheet-root { z-index: 55; }
 /* ------------------------------------------------------------- the opening --- */
 /* Everything round the picture waits for the lights. */
 body.cold :is(.strip, .card-row, .nav, .controls, .caller, .depth-gauge) { visibility: hidden; }
-body.cold :is(.app, .stage) { background: #140b11; }
-/* The bars above are hidden, so the picture fades in instead of starting at a hard edge. */
-body.cold .stage::after { content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; background: linear-gradient(#140b11, transparent 90px), linear-gradient(90deg, #140b11 var(--gauge-w), transparent 44px); }
+body.cold :is(.app, .stage, .top) { background: #140b11; box-shadow: none; }
+/* The bars round it are hidden, so the picture fades in instead of starting at a hard edge. */
+body.cold .stage::after { content: ''; position: absolute; inset: 0; z-index: 5; pointer-events: none; background: linear-gradient(#140b11, transparent 90px), linear-gradient(90deg, #140b11 var(--gauge-w), transparent 56px, transparent calc(100% - 34px), #140b11); }
 .cold-open {
   position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
   padding: calc(28px + env(safe-area-inset-top)) 22px calc(34px + env(safe-area-inset-bottom));
   transition: opacity .4s; -webkit-user-select: none; user-select: none;
 }
 .cold-open.gone { opacity: 0; pointer-events: none; }
-/* The dark behind the words, measured up from the button. It lifts while the lamps
-   catch, and comes back lower once there is less to say. */
-.cold-open::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to top, #140b11 285px, transparent 430px); transition: opacity .5s; }
-.cold-open.lit::before { background: linear-gradient(to top, #140b11 225px, transparent 350px); }
-.cold-open.thrown::before { opacity: 0; }
 .cold-mark { position: absolute; top: calc(28px + env(safe-area-inset-top)); left: 22px; font: 400 22px/26px var(--font-display); color: var(--sodium); }
-.cold-lines { display: grid; gap: 12px; width: 100%; max-width: 440px; margin-bottom: 28px; }
+/* The dark behind the words begins a little above the first of them, however many there are. It lifts with them while the lamps catch. */
+.cold-lines::before { content: ''; position: absolute; inset: -100px -50vw -100vh; z-index: -1; background: linear-gradient(transparent, #140b11 92px); }
+.cold-lines { position: relative; display: grid; gap: 12px; width: 100%; max-width: 440px; margin-bottom: 28px; }
 .cold-lines h1 { font: 400 32px/36px var(--font-display); color: var(--sodium); }
 .cold-lines p { margin: 0; font: 600 20px/28px var(--font-text); color: var(--bone); text-wrap: pretty; opacity: 0; transform: translateY(8px); transition: opacity .7s, transform .7s; }
 .cold-lines p.in { opacity: 1; transform: none; }
+.cold-name { display: flex; align-items: center; gap: 12px; font: 600 17px/22px var(--font-text); color: var(--bone-dim); }
 .cold-go {
   width: 100%; max-width: 440px; min-height: 66px; padding-bottom: 5px; border: 2px solid #1b0d0a; border-radius: 18px; background: var(--amber-face); color: #3a1d10;
   box-shadow: inset 0 2px 0 rgba(255, 248, 224, 0.85), inset 0 -6px 0 rgba(160, 78, 20, 0.5), 0 0 40px rgba(240, 165, 58, 0.35);
@@ -36,6 +34,9 @@ body.cold .stage::after { content: ''; position: absolute; inset: 0; z-index: 5;
 .cold-open.thrown :is(.cold-go, .cold-lines) { opacity: 0; pointer-events: none; transition: opacity .25s; }
 
 /* ------------------------------------------------------------ the settings --- */
+/* Somewhere to write a name. Selecting is off for the whole page, and an iPhone needs it in a field. */
+.silo-name { flex: 1; min-width: 0; height: 44px; padding: 0 14px 2px; border: 0; border-radius: 12px; background: #55434d; box-shadow: inset 0 0 0 2px #7a6a68; color: var(--bone); font: 400 20px/24px var(--font-display); -webkit-user-select: text; user-select: text; }
+.silo-name:focus { outline: none; box-shadow: inset 0 0 0 3px var(--sodium); }
 .s-settings { max-height: min(92vh, 720px); max-height: min(92dvh, 720px); }
 .set-list { display: grid; border-radius: 16px; background: var(--well); padding: 2px 14px; }
 .set-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 4px 0; text-align: left; }

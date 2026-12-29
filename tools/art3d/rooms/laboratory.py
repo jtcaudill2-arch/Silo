@@ -1,15 +1,19 @@
-"""laboratory: white and blue, a microscope taller than its keeper, and what it sees on a screen on the wall."""
-from props import *
-from rooms.foundry import ring
+"""laboratory: a great ring that hums, a microscope taller than its keeper, and a telescope aimed up a pipe at the stars."""
+from rooms.things import *
 
-THEME = dict(wall='#dbe7ea', dado='#4d86b0', trim='#2d5475', floor='#b4c2c9', plan='tiles', ceil='#93a6b0', fill='#fff6e6')
+THEME = {1: dict(THEMES['security'], wall='#a3a9a6', dado='#667a7c', trim='#46565a', floor='#8f9592', plan='slabs', ceil='#6f7a7a', fill='#fff2e0'),
+         2: dict(THEMES['security'], wall='#dfeaec', dado='#2b9ab6', trim='#1f5a6e', floor='#b4c6cc', plan='tiles', ceil='#8fa6ae', fill='#fbfaf2'),
+         3: dict(THEMES['security'], wall='#eef6f5', dado='#19a4c2', trim='#17586e', floor='#cfe0e3', plan='tiles', ceil='#9db8c0', fill='#fffaf0')}
+CYAN = '#5fe0f5'
 
 
 def white(tier):
-    return mat('#f3f4ee', .3, wear={1: .75, 2: .25, 3: .08}[tier], coat=.4)
+    return mat({1: '#c6c6bc', 2: '#eef1ec', 3: '#f8f9f4'}[tier], .3, wear={1: .75, 2: .25, 3: .08}[tier], coat=.4)
+
 
 def blue(tier):
-    return mat('#3a78b4', .35, wear={1: .7, 2: .3, 3: .12}[tier], coat=.4)
+    return mat({1: '#5a8088', 2: '#1f94b4', 3: '#16a2c4'}[tier], .35, wear={1: .7, 2: .3, 3: .12}[tier], coat=.4)
+
 
 def metal(tier):
     return mat('steel' if tier < 3 else 'brass', .3, .55, wear=.3 if tier == 1 else .1)
@@ -64,44 +68,6 @@ def graph(x, y, z, w=.9, h=.62, kind=0, tier=2, color='#173f5f'):
     mark('screen', x, f, z + .1 + h / 2, w / 2, c)
 
 
-def glovebox(x, tier, y=3.25, w=2.3):
-    """A sealed box with a pair of rubber gloves for hands, and something in it that glows."""
-    d = 1.1; f = y - d / 2; desk(x, y, w, 1.1, .98, tier); m = white(tier)
-    box(x, y + .06, .98, w, d - .1, .16, m, .04); box(x, y + .45, 1.1, w, .12, 1.15, m, .04); box(x, y + .06, 2.18, w, d - .1, .18, m, .06); box(x, y + .37, 1.16, w - .2, .03, 1.0, glow('#2f7fb4', 1.1), 0)
-    for s in (-1, 1): box(x + s * (w / 2 - .06), y + .06, 1.1, .12, d - .12, 1.1, m, .04)
-    # inside: a crystal growing out of a rock
-    ball(x, y + .02, 1.24, .3, mat('#5b5f72', .7, wear=.5), sx=1.4, sz=.6)
-    for i, (dx, h, t, r) in enumerate(((0, .62, 4, .13), (-.2, .44, -24, .1), (.22, .48, 26, .11), (-.38, .28, -42, .08), (.4, .28, 44, .08), (.08, .34, 12, .09))):
-        o = cyl(x + dx, y - .08 - .03 * (i % 2), 1.27, r, h, liquid(('#c77bff', '#f0a8ff')[i % 2], 2.2), r2=.015, bevel=.005, seg=6); o.rotation_euler.y = math.radians(t)
-    light(x, y - .2, 1.9, 7, '#d8b0ff', .5)
-    box(x, f + .06, 1.14, w - .2, .03, 1.04, glass('#d8f0fa', .16), .005)
-    for s in (-1, 1):       # ports and the gloves, hanging out for now
-        px = x + s * .52; ring(px, f + .02, 1.5, .25, .06, blue(tier)); cyl(px, f + .05, 1.5, .24, .04, 'ink', axis='y'); g = mat('#e07a30', .45, coat=.3)
-        pipe([(px, f, 1.5), (px, f - .16, 1.46), (px - s * .03, f - .2, 1.12)], .12, g, bend=.14); ball(px - s * .03, f - .2, .98, .14, g, sz=1.25, sy=.7)
-        for k in range(4): q = ball(px - s * .03 + (k - 1.5) * .068, f - .2, .8 - .03 * (k in (1, 2)), .042, g, sz=2.3)
-        q = ball(px - s * .19, f - .2, .98, .045, g, sz=2.0); q.rotation_euler.y = math.radians(35 * s)
-    for k in range(3): cyl(x + w / 2 - .3 - k * .18, f - .02, 2.27, .05, .05, glow(['red', 'amber', 'mint'][k], 4), axis='y')
-    gauge(x - w / 2 + .3, f + .02, 2.27, .1, 30); mark('blink', x + w / 2 - .3, f - .04, 2.27, .06, 'red')
-
-
-def whiteboard(x, z, w, h, tier, kind=0):
-    """The sums. They nearly add up."""
-    y = DEPTH - .05; f = y - .06; box(x, y, z, w, .1, h, 'steel', .03); box(x, y - .03, z + .06, w - .12, .07, h - .12, mat('#fbfcf8', .25, coat=.5), .02); box(x, y - .12, z - .02, w * .7, .2, .05, 'steel', .02)
-    for i, c in enumerate(('red', 'blue', 'green')): cyl(x - .3 + i * .24, y - .15, z + .055, .025, .18, c, axis='x')
-    L = x - w / 2; T = z + h; ink, red = mat('#26466b', .8), mat('red', .8)
-    if kind:        # the plan for the mouse
-        text('NO', L + .4, f - .02, T - .5, .28, red, .004); text('NO', L + .4, f - .02, T - .86, .28, red, .004); text('YES!', L + .42, f - .02, z + .2, .32, mat('green', .8), .004)
-        mx, mz, q = L + w * .66, z + h * .5, h * .33
-        for r in (1.0, .68, .36): pipe([(mx + math.cos(a) * q * r, f - .02, mz + math.sin(a) * q * r) for a in (r * 5 + i * 5.4 / 22 for i in range(23))], .018, ink, bend=.02)
-        ball(mx, f - .03, mz, .07, 'amber', sy=.3); pipe([(mx - q * 1.2, f - .02, mz - q * 1.02), (mx - q * .92, f - .02, mz - q * .74)], .018, red); ball(mx - q * 1.3, f - .03, mz - q * 1.06, .07, ink, sx=1.5, sy=.3)
-        return
-    text('2x + 9 = 24', L + w * .3, f - .02, T - .4, .22, ink, .004); text('x = 7.5', L + w * .27, f - .02, T - .72, .22, ink, .004); ring(L + w * .27, f - .02, T - .64, .28, .014, red).scale = (1.5, 1, .62)
-    text('WHY?', L + w * .26, f - .02, z + .2, .27, red, .004)
-    gx, gz = L + w * .58, z + .24; pipe([(gx, f - .02, z + h - .24), (gx, f - .02, gz), (L + w - .22, f - .02, gz)], .014, ink, bend=.01)
-    pipe([(gx + (w * .36) * u, f - .03, gz + .06 + (h - .7) * u ** 2.2) for u in (i / 10 for i in range(11))], .02, 'red', bend=.02)
-    for i in range(5): u = .15 + i * .19; ball(gx + w * .36 * u, f - .03, gz + .1 + (h - .7) * u ** 2.2 + (.08 if i % 2 else -.05), .032, 'blue', sy=.3)
-
-
 def jar(x, y, z, kind, s=1.0):
     """A specimen, pickled."""
     c = ('#e6e08a', '#a8e0c0', '#f0c890', '#a9d6ee', '#d8e88a')[kind % 5]; h = .52 * s; r = .185 * s
@@ -131,43 +97,6 @@ def jars(x, z, w, tier, rows=2, seed=0, gap=.78):
         light(x, DEPTH - .8, zz + .5, 6, '#e0f4ff', w * .8, size_y=.2)
 
 
-def computer(x, tier, y=3.55, w=2.5):
-    """A thinking machine: reels, lamps, a graph."""
-    m, b = white(tier), blue(tier); box(x, y, 0, w, 1.0, 3.0, m, .08); box(x, y - .04, 2.94, w + .06, 1.0, .18, b, .06); box(x, y - .02, 0, w + .04, 1.02, .2, b, .04); f = y - .5
-    for s in (-1, 1):
-        px = x + s * .5; box(px, f - .01, 1.98, .84, .06, .84, 'ink', .05); cyl(px, f - .06, 2.4, .34, .05, 'steel', axis='y'); cyl(px, f - .1, 2.4, .13, .05, 'red', axis='y')
-        for k in range(3): a = k * 2.094 + s; cyl(px + math.cos(a) * .22, f - .09, 2.4 + math.sin(a) * .22, .07, .04, 'ink', axis='y')
-    for r in range(3):
-        for i in range(9):
-            if (i * 5 + r * 3) % 4: cyl(x - .85 + i * .21, f - .02, 1.4 + r * .17, .05, .05, glow(['amber', 'mint', 'red', '#7fd6ff', 'cream'][(i * 2 + r) % 5], 3.5), axis='y', bevel=.015, seg=18)
-    mark('blink', x - .64, f - .05, 1.4, .06, 'amber'); mark('blink', x + .2, f - .05, 1.57, .06, 'mint'); mark('blink', x + .83, f - .05, 1.74, .06, 'red')
-    box(x, f - .02, .45, w - .5, .05, .7, mat('#dfe9ec', .35), .03)
-    for k in range(5): box(x, f - .05, .55 + k * .11, w - .8, .02, .04, 'ink', .01)
-    slab([(x - .3, 1.24), (x + .3, 1.24), (x + .26, .55), (x + .1, .48), (x - .1, .55), (x - .3, .46)], f - .1, .02, 'paper', 0)      # what it has to say so far
-
-
-def station(x, tier, y=2.95, w=2.2, n=2, k0=0):
-    """A desk with screens and a chair: somewhere to sit and type."""
-    desk(x, y, w, .8, .98, tier)
-    for i in range(n): graph(x + (i - (n - 1) / 2) * 1.08, y + .15, .98, .82, .56, i + k0, tier)
-    box(x - .1, y - .3, .98, .7, .24, .05, 'cream', .02); mx = x + w / 2 - .2; cyl(mx, y - .25, .98, .09, .17, mat('amber', .3, coat=.5)); ring(mx + .1, y - .25, 1.07, .055, .018, mat('amber', .3))
-
-
-def machine(x, tier, y=3.05, r=1.12, s=1.0):
-    """Nobody has written down what it is for. The orb is not touching anything."""
-    z = 2.12; m, b, g = white(tier), blue(tier), mat('brass', .25, .7)
-    cyl(x, y, 0, 1.25 * s, .22, 'steel_dark'); cyl(x, y, .2, 1.1 * s, .3, m, bevel=.08); cyl(x, y, .48, .95 * s, .1, g)
-    for k in range(7): a = math.pi * (1.12 + .76 * k / 6); ball(x + math.cos(a) * 1.1 * s, y + math.sin(a) * 1.1 * s, .36, .06, glow('#7fd6ff', 6))
-    ring(x, y, z, r, .17, m); ring(x, y - .02, z, r - .17, .04, glow('#66d9ff', 9)); ring(x, y, z, r + .17, .035, g)
-    for k in range(12):
-        a = k * math.pi / 6 + .26; o = cyl(x + math.cos(a) * r, y, z + math.sin(a) * r, .235, .2, mat('copper', .25, .6) if k % 2 else mat('#7a5fc0', .35, coat=.4), axis='x', bevel=.05); o.rotation_euler = (0, math.pi / 2 - a + math.pi / 2, 0)
-    for q in (-1, 1): box(x + q * .62 * s, y, .5, .26, .5, .72, m, .06)
-    ball(x, y, z, .4, glow('#e9a8ff', 4.5)); ball(x, y, z, .54, glass('#d59aff', .22)); light(x, y - 1.1, z, 26, '#d8a0ff', .7); light(x, y + .7, z, 14, '#8fdcff', .8)
-    for t, sx in ((25, 1.0), (-35, 1.0)): o = ring(x, y, z, .74, .018, glow('#ffffff', 5), axis='z'); o.rotation_euler = (math.radians(70), math.radians(t), 0)
-    for q in (-1, 1): pipe([(x + q * .3, y + .1, z + r + .1), (x + q * .3, y + .1, H - .25), (x + q * 1.3, y + .4, H - .25), (x + q * 1.3, y + .4, H)], .06, 'rubber', bend=.25)
-    box(x, y, z + r + .02, .9, .5, .3, m, .08); mark('spark', x, y - .3, z, .6, '#e9a8ff'); mark('lamp', x, y - .3, z, .6, '#e9a8ff'); mark('blink', x - .4, y - 1.1, .36, .08, '#7fd6ff')
-
-
 def tube_tank(x, tier, y=3.35, r=.62, c='#4fb8e8', what='fern'):
     """A tall lit cylinder with something alive in it."""
     cyl(x, y, 0, r + .12, .7, blue(tier), bevel=.06); cyl(x, y, .68, r + .04, .1, metal(tier)); cyl(x, y, 3.0, r + .08, .34, white(tier), bevel=.06); cyl(x, y, 3.3, .2, 1.1, metal(tier)); cyl(x, y + .02, .76, r - .04, 2.24, glass(c, .22), bevel=.01, seg=48)
@@ -184,44 +113,110 @@ def tube_tank(x, tier, y=3.35, r=.62, c='#4fb8e8', what='fern'):
             for i in range(6): pipe([(cx + (i - 2.5) * .1 * q + math.sin(j * 1.1 + i) * .04 * q, y - .12, zz - j * .13 * q) for j in range(7)], .02 * q, liquid(c2, 1.4), bend=.06)
 
 
-def mouse(x, y, z, tier):
-    """The assistant."""
-    box(x, y, z, .95, .6, .06, blue(tier), .02); box(x, y, z + .72, .95, .6, .05, blue(tier), .02)
-    for i in range(9): cyl(x - .44 + i * .11, y - .28, z + .05, .01, .68, 'chrome', seg=8, bevel=0)
-    ring(x + .14, y, z + .37, .28, .03, 'amber'); ring(x + .14, y + .14, z + .37, .28, .03, 'amber'); w = mat('#fbf6ee', .7)
-    ball(x + .12, y, z + .2, .11, w, sx=1.35); ball(x + .27, y - .02, z + .26, .075, w); ball(x + .34, y - .02, z + .25, .018, 'pink')
-    for s in (-1, 1): ball(x + .24, y - .02 + s * .05, z + .34, .04, 'pink', sx=.5)
-    ball(x + .29, y - .09, z + .28, .012, 'ink'); pipe([(x + .0, y, z + .16), (x - .12, y, z + .14), (x - .2, y, z + .24)], .012, 'pink')
+def scope_small(x, y, z, s=1.15):
+    box(x, y, z, .34 * s, .4 * s, .07 * s, 'ink', .03); box(x + .1 * s, y, z + .05 * s, .09 * s, .14 * s, .42 * s, 'chrome', .03); box(x - .02 * s, y, z + .2 * s, .3 * s, .26 * s, .04 * s, 'ink', .01); cyl(x - .06 * s, y, z + .3 * s, .06 * s, .4 * s, 'brass'); cyl(x - .06 * s, y, z + .7 * s, .075 * s, .06 * s, 'ink')
 
 
-def clock(x, z, r=.3):
-    y = DEPTH - .04; cyl(x, y, z, r, .1, mat('#2d5475', .4), axis='y'); cyl(x, y - .05, z, r * .85, .02, 'white', axis='y'); pipe([(x, y - .08, z), (x, y - .08, z + r * .6)], .018, 'ink'); pipe([(x, y - .08, z), (x + r * .42, y - .08, z - r * .2)], .018, 'ink')
+def great_ring(x, tier, y=3.0, z=2.42, r=1.36):
+    """Nobody has written down what it is for. The orb in the middle is not touching anything."""
+    m, b, g = white(tier), blue(tier), mat('brass' if tier > 1 else '#7d7466', .3, .6, wear=.3); lit = {1: 1.6, 2: 6, 3: 9}[tier]
+    cyl(x, y, 0, 1.55, .2, 'steel_dark'); cyl(x, y, .18, 1.38, .34, m, bevel=.08); cyl(x, y, .5, 1.2, .1, g)
+    for k in range(9): a = math.pi * (1.1 + .8 * k / 8); ball(x + math.cos(a) * 1.38, y + math.sin(a) * 1.38, .36, .07, glow(CYAN if (k * tier) % 3 or tier > 1 else '#4a6a70', lit * .7))
+    ring(x, y, z, r, .2, m); ring(x, y - .03, z, r - .2, .05, glow(CYAN, lit)); ring(x, y, z, r + .2, .04, g)
+    for k in range(12):
+        if tier == 1 and k in (2, 3, 7): continue
+        a = k * math.pi / 6 + .26; o = cyl(x + math.cos(a) * r, y, z + math.sin(a) * r, .28, .24, mat('copper', .28, .55, wear=.5 if tier == 1 else 0) if k % 2 else b, axis='x', bevel=.05); o.rotation_euler = (0, math.pi - a, 0)
+    for q in (-1, 1): box(x + q * .75, y, .5, .3, .55, .82, m, .06); pipe([(x + q * .4, y + .1, z + r + .1), (x + q * .4, y + .1, H - .2), (x + q * 1.75, y + .5, H - .2), (x + q * 1.75, y + .5, .3)], .08, 'copper' if q > 0 else 'rubber', bend=.25)
+    ball(x, y, z, .44, glow('#d8fbff', {1: .9, 2: 3, 3: 4.5}[tier])); ball(x, y, z, .6, glass('#8feaff', .25)); light(x, y - 1.2, z, {1: 12, 2: 34, 3: 46}[tier], '#9feaff', .8)
+    if tier > 1:
+        for t in ((25, -35) if tier == 2 else (25, -35, 85)): o = ring(x, y, z, .84, .022, glow('#ffffff', 4), axis='z'); o.rotation_euler = (math.radians(70), math.radians(t), 0)
+    else: slab([(x - 1.62, z + .1), (x - 1.05, z - .1), (x - .98, z + .34), (x - 1.5, z + .5)], y - .3, .03, mat('#c9a86a', .9), .01)
+    mark('spark', x, y - .3, z, .7, CYAN); mark('lamp', x, y - .3, z, .7, CYAN); mark('blink', x - .5, y - 1.3, .36, .08, CYAN)
+    # its control stand
+    cx = x + 2.35; box(cx, y + .2, 0, .95, .7, 1.15, m, .05); slab([(cx - .5, 1.15), (cx + .5, 1.15), (cx + .5, 1.72), (cx - .5, 1.72)], y - .12, .5, b, .06); gauge(cx - .24, y - .14, 1.44, .17, 40); gauge(cx + .22, y - .14, 1.44, .17, -30 if tier > 1 else -80)
+    for k in range(4): cyl(cx - .3 + k * .2, y - .17, .98, .055, .05, glow(['red', 'amber', 'mint', CYAN][k], 3 if tier > 1 or k == 0 else .3), axis='y')
+
+
+def blackboard(x, tier, z=1.92, w=4.7, h=2.05):
+    """The sums. They nearly add up."""
+    y = DEPTH - .06; f = y - .09; box(x, y, z, w, .12, h, mat('wood' if tier < 3 else 'brass', .4, .5 if tier == 3 else 0, wear=.4), .04); box(x, y - .05, z + .1, w - .2, .08, h - .2, mat({1: '#4a5450', 2: '#24504a', 3: '#1f564e'}[tier], .9, wear=.4), .01); box(x, y - .14, z - .03, w * .8, .2, .06, 'wood', .02)
+    ink, warm, cool = mat('#f2f0e2', .95), mat('#ffd27a', .95), mat('#8fe6f0', .95); L = x - w / 2; T = z + h
+    text('2 + 2 = 4', L + 1.15, f - .02, T - .62, .36, ink, .004); text('SO WHY?', L + 1.12, f - .02, T - 1.14, .32, warm, .004)
+    if tier > 1: pipe([(L + .5, f - .02, T - 1.25), (L + 1.75, f - .02, T - 1.22)], .018, warm)
+    cx, cz = L + w * .67, z + h * .53       # the solar system, from memory
+    ball(cx, f - .02, cz, .17, warm, sy=.2)
+    for k, (q, a, r, c) in enumerate(((.36, .7, .05, cool), (.6, 2.6, .075, ink), (.84, 5.4, .09, cool), (1.12, .35, .12, warm))):
+        if tier == 1 and k == 3: continue
+        pipe([(cx + math.cos(i * math.tau / 40) * q * 1.12, f - .02, cz + math.sin(i * math.tau / 40) * q * .74) for i in range(41)], .012, ink, bend=.02); ball(cx + math.cos(a) * q * 1.12, f - .03, cz + math.sin(a) * q * .74, r, c, sy=.2)
+    for i, c in enumerate(('#f2f0e2', '#ffd27a', '#8fe6f0')): cyl(x - .3 + i * .24, y - .18, z + .055, .028, .18, c, axis='x')
+    box(x + 1.1, y - .17, z + .03, .34, .12, .12, 'wood_dark', .03)
+
+
+def flask(x, y, z, c, s=1.0, tall=False):
+    """Something coloured, in glass."""
+    g = glass('#d8f4fa', .22)
+    if tall: cyl(x, y, z, .13 * s, .66 * s, g, bevel=.02); cyl(x, y, z + .03, .1 * s, .42 * s, liquid(c, 1.3), bevel=.01); cyl(x, y, z + .64 * s, .16 * s, .05 * s, g, bevel=.01)
+    else: cyl(x, y, z, .27 * s, .46 * s, g, r2=.08 * s, bevel=.02); cyl(x, y, z + .02, .235 * s, .26 * s, liquid(c, 1.3), r2=.13 * s, bevel=.01); cyl(x, y, z + .44 * s, .08 * s, .2 * s, g, bevel=.01); cyl(x, y, z + .62 * s, .1 * s, .04 * s, g, bevel=.01)
+
+
+def glassware(x, y, z, w, tier, seed=0):
+    """Two globes, a coil and a drip: a long way round to something small and blue."""
+    n = {1: 3, 2: 5, 3: 6}[tier]; cols = ['#5fe0f5', '#ff9a4a', '#8fe07a', '#ffd25a', '#ff8fb0', '#5fe0f5']
+    for i in range(n): flask(x - w / 2 + (i + .5) * w / n, y + (.12 if i % 2 else -.05), z, cols[(i + seed) % 6], 1.15, i % 3 == 1)
+
+
+def still(x, y, z, tier):
+    """The big glass: a globe on a stand, a coil, and a jug that fills."""
+    st = mat('steel_dark', .4); g = glass('#d8f4fa', .22)
+    for dx in (-.75, .75): cyl(x + dx, y + .1, z, .2, .05, st); cyl(x + dx, y + .1, z, .03, 1.5, st)
+    ball(x - .45, y, z + .72, .33, g); ball(x - .45, y, z + .68, .28, liquid('#ff9a4a', 1.4), sz=.8); cyl(x - .45, y, z + 1.0, .08, .34, g); cyl(x - .45, y, z + .02, .12, .2, 'brass'); ball(x - .45, y, z + .3, .08, glow('#ffb04a', 6), sz=1.6)
+    pipe([(x - .45, y, z + 1.3), (x - .3, y, z + 1.42), (x + .3, y, z + 1.3)], .045, glow('#bff2fa', .8)); pipe([(x + .3 + math.cos(i * .8) * .17, y + math.sin(i * .8) * .1, z + 1.28 - i * .018) for i in range(42)], .035, glow(CYAN, 1.6 if tier > 1 else .6), bend=.02)
+    pipe([(x + .4, y, z + .55), (x + .4, y, z + .4)], .04, glow(CYAN, 1)); flask(x + .4, y, z, CYAN, .95); mark('bubble', x - .45, y - .3, z + .7, .25, '#ffd2a0'); mark('steam', x - .45, y, z + 1.35, .1)
+
+
+def long_bench(x, w, tier, y=3.35, h=.98):
+    """White drawers for as far as they had wood."""
+    if tier == 1:
+        box(x, y, h - .1, w, .95, .12, mat('#8f7a60', .7, wear=.9), .02)
+        for s in (-1, 1): barrel(x + s * (w / 2 - .5), y, 0, .34, h - .12, '#6f8488') if s < 0 else box(x + s * (w / 2 - .5), y, 0, .8, .8, h - .1, mat('#8a7458', .8, wear=.9), .03)
+        box(x, y + .3, .3, w - 1.4, .06, .1, 'steel_dark', .02)
+    else: desk(x, y, w, .95, h, tier)
+
+
+def night(x, tier, z=3.2, r=.86):
+    """A hole in the hill, seventy feet long, with stars at the far end."""
+    y = DEPTH - .12; g = {1: .9, 2: 1.5, 3: 2.0}[tier]; pipe([(x, y - .05, z + r - .1), (x, y - .05, H)], .32, mat('#5b6f7e', .4, .3)); cyl(x, y, z, r, .3, blue(tier), axis='y', bevel=.06); ring(x, y - .16, z, r - .05, .08, metal(tier)); cyl(x, y - .15, z, r - .1, .04, glow('#23508f', g, dark='#1a2c44'), axis='y', bevel=0)
+    for i, (a, b, q) in enumerate(((-.4, .3, .05), (-.05, .5, .05), (-.15, .05, .035), (.3, -.12, .04), (-.45, -.2, .045), (.0, -.42, .05), (.42, -.4, .035), (-.2, .55, .03))): ball(x + a * r, y - .18, z + b * r, q, glow('#fff6d8', 4, dark='#7a8494'), sy=.2)
+    cyl(x + .34, y - .18, z + .3, .2, .02, glow('#fff0c0', 2.6, dark='#6a7484'), axis='y'); light(x, y - .8, z, 8 + 4 * tier, '#9fc8ff', .8)
+
+
+def telescope(x, tier, y=2.75):
+    """Longer than a bed, on a pier bolted to the rock. It points up the only pipe that sees the sky."""
+    m, b, g = white(tier), blue(tier), mat('brass' if tier > 1 else '#8d8068', .28, .65, wear=.3); a = math.radians(38); ux, uz = math.cos(a), math.sin(a); px, pz = x, 2.3; P = lambda u: (px + ux * u, y, pz + uz * u)
+    cyl(x, y, 0, .95, .16, 'steel_dark'); cyl(x, y, .14, .46, 1.45, m, r2=.3, bevel=.04); cyl(x, y, 1.0, .42, .1, b); cyl(x, y, 1.55, .42, .16, b, bevel=.04)
+    for s in (-1, 1): box(x, y + s * .5, 1.6, .5, .14, .95, m, .06); cyl(x, y + s * .6, pz, .2, .12, g, axis='y')
+    pipe([P(-1.15), P(1.35)], .4, m); pipe([P(1.25), P(2.05)], .5, b); pipe([P(2.0), P(2.1)], .54, g); pipe([P(-1.3), P(-1.12)], .45, g); pipe([P(-1.8), P(-1.25)], .24, 'ink'); pipe([P(-2.15), P(-1.75)], .15, g); pipe([P(-.1), P(.1)], .45, g); pipe([P(.95), P(1.1)], .45, g)
+    q = lambda u: (px + ux * u - uz * .56, y - .1, pz + uz * u + ux * .56); pipe([q(-.9), q(.5)], .1, b); pipe([q(.45), q(.62)], .14, g)      # the finder on top
+    ring(x + .1, y - .72, 1.95, .34, .045, g); [pipe([(x + .1 - math.cos(k * 1.05) * .34, y - .72, 1.95 - math.sin(k * 1.05) * .34), (x + .1 + math.cos(k * 1.05) * .34, y - .72, 1.95 + math.sin(k * 1.05) * .34)], .022, g) for k in range(3)]; cyl(x + .1, y - .72, 1.95, .08, .2, g, axis='y')
 
 
 def build(bays, tier):
-    W, t = shell(bays, THEME, tier); o = BAY; d = tier == 3
-    if bays == 1:
-        big_scope(1.75, tier); cells(3.3 if d else 4.1, 2.95 if d else 2.62, .95 if d else 1.7, .8 if d else .95, tier)
-        if d: machine(4.95, tier, r=.92, s=.8)
-        else: glovebox(4.75, tier, w=2.0)
-    elif bays == 2:
-        big_scope(1.75, tier); cells(3.95, 2.62, 1.7, 1.0, tier); glovebox(4.7, tier, w=2.2)
-        if d: machine(o + 2.1, tier); jars(o + 4.95, 2.5, 1.9, tier, 2); station(o + 4.8, tier, w=2.0)
-        else: whiteboard(o + 2.05, 2.05, 2.5, 1.6, tier); station(o + 2.0, tier, n=2 if tier > 1 else 1); jars(o + 4.95, 1.75, 1.9, tier, 3 if tier > 1 else 2, gap=.82); desk(o + 4.95, 3.6, 1.9, .9, .98, tier); mouse(o + 4.6, 3.45, .98, tier) if tier > 1 else scope_small(o + 4.6, 3.4, .98)
-    elif bays == 3:
-        big_scope(1.75, tier); cells(3.95, 2.62, 1.7, 1.0, tier); glovebox(4.7, tier, w=2.2)
-        computer(o + 1.75, tier); (machine(o + 4.6, tier) if d else (whiteboard(o + 4.65, 2.05, 2.5, 1.6, tier), station(o + 4.6, tier, n=2)))
-        tube_tank(2 * o + 1.2, tier); desk(2 * o + 3.7, 3.6, 3.3, .95, .98, tier); jars(2 * o + 3.7, 2.35, 3.2, tier, 2, gap=.86); mouse(2 * o + 4.6, 3.45, .98, tier); scope_small(2 * o + 2.8, 3.4, .98); potplant(2 * o + 3.7, 3.45, .98, .8, 'blue')
+    W, t = shell(bays, THEME[tier], tier, beams=False); ribs((0, 11.95, 17.4, 20.8, 30.2, W), mat(t['trim'], .6, wear={1: .8, 2: .3, 3: .1}[tier])); wash({1: 30, 2: 30, 3: 36}[tier], '#f6fbff')
+    # what is alive, what hums, and what it all means
+    tube_tank(2.0, tier, r=.72); tube_tank(4.35, tier, r=.72, c='#5a9af0', what='jelly') if tier > 1 else (crate(4.3, 3.4, 0, 1.1), crate(4.45, 3.4, 1.1, .8))
+    great_ring(8.3, tier); blackboard(14.6, tier); long_bench(14.6, 4.4, tier); glassware(13.6, 3.3, 1.0, 2.0, tier); graph(15.85, 3.35, 1.0, .9, .6, 2, max(tier, 2))
+    # looking at small things, and at far ones
+    long_bench(23.2, 4.0, tier); still(22.5, 3.3, 1.0, tier); glassware(24.4, 3.3, 1.0, 1.5, tier, 2) if tier > 1 else scope_small(24.4, 3.3, .98); jars(23.4, 2.75, 3.4, tier, 1) if tier == 1 else jars(23.4, 2.72, 3.6, tier, 2, gap=.74)
+    cells(26.9, 2.55, 1.8, 1.1, tier) if tier > 1 else picture(26.9, 2.6, 1.1, 1.0, 'face', 'wood'); big_scope(29.0, tier); telescope(32.7, tier); night(36.0, tier, 3.25, .9)
+    if tier == 1:
+        for x in (3.2, 11.95, 16.8, 21.4, 25.2, 31.0, 37.0): bulb(x, 1.8, .6, 74)
     else:
-        glovebox(1.65, tier, w=2.2); cells(1.7, 2.68, 1.7, .95, tier); big_scope(4.65, tier)
-        computer(o + 1.75, tier); (machine(o + 4.6, tier) if d else (whiteboard(o + 4.65, 2.05, 2.5, 1.6, tier), station(o + 4.6, tier, n=2)))
-        tube_tank(2 * o + 1.3, tier); desk(2 * o + 3.75, 3.6, 3.0, .95, .98, tier); jars(2 * o + 3.75, 2.35, 3.0, tier, 2, gap=.86); mouse(2 * o + 4.6, 3.45, .98, tier); scope_small(2 * o + 2.9, 3.4, .98); potplant(2 * o + 3.7, 3.45, .98, .8, 'blue')
-        whiteboard(3 * o + 1.95, 2.05, 2.5, 1.6, tier, 1); station(3 * o + 1.9, tier, n=2, k0=1); tube_tank(3 * o + 4.7, tier, r=.8, c='#5a86f0', what='jelly')
-    for b in range(bays):
-        x = b * BAY; tube_lamp(x + 1.75, 1.5, 1.7, color='#f4f6ff', power=50); tube_lamp(x + 4.65, 1.5, 1.7, color='#fff3dc', power=50)
-        post(x + 1.3, 'tend' if b % 2 == 0 else 'work'); post(x + 3.1, 'read'); post(x + 4.9, 'work', flip=b % 2 == 1)
-    front(potplant, W - .6, .3, 0, .95, 'blue', seed=2)
-
-
-def scope_small(x, y, z, s=1.15):
-    box(x, y, z, .34 * s, .4 * s, .07 * s, 'ink', .03); box(x + .1 * s, y, z + .05 * s, .09 * s, .14 * s, .42 * s, 'chrome', .03); box(x - .02 * s, y, z + .2 * s, .3 * s, .26 * s, .04 * s, 'ink', .01); cyl(x - .06 * s, y, z + .3 * s, .06 * s, .4 * s, 'brass'); cyl(x - .06 * s, y, z + .7 * s, .075 * s, .06 * s, 'ink')
+        for x in (5.4, 11.95, 17.25, 21.0, 25.1, 31.3, 37.4): bell_lamp(x, 1.8, .58, '#fff0d4', 60, '#1f94b4', .44) if tier == 2 else globe_lamp(x, 1.8, .55, .27, 62, '#ffecc8')
+    if tier == 3:
+        box(W / 2, DEPTH - .02, 4.03, W, .04, .4, mat('#19a4c2', .6), 0); box(W / 2, DEPTH - .06, 3.99, W, .1, .06, 'brass', .01); bulbs(25.7, 30.6, 2.3, 4.25, 10, .25, ('#ffd89a', '#bff2fa'))
+        box(W / 2, DEPTH - .1, 1.5, W, .08, .07, 'brass', .01); potplant(11.6, 3.3, 0, 1.7, 'amber', seed=4); potplant(37.5, 3.2, 0, 1.5, 'amber', seed=6); potplant(25.35, 3.4, 1.0, .9, 'amber', seed=2); runner(33.0, 1.5, 4.4, 1.0, '#1c86a2', 'cream'); runner(8.4, 1.4, 4.4, 1.0, '#1c86a2', 'cream')
+    front(potplant, .95, .3, 0, .9, 'amber', seed=2) if tier > 1 else front(crate, 1.0, .3, 0, .62)
+    front(crate, 37.4, .3, 0, .62) if tier < 3 else front(potplant, 37.6, .3, 0, .85, 'amber', seed=5)
+    post(6.2, 'tend'); post(11.6, 'work', flip=True); post(13.4, 'read'); post(16.4, 'work', flip=True); post(22.0, 'work'); post(26.6, 'tend'); post(30.2, 'read'); post(35.3, 'idle', flip=True)
+    if tier > 1: post(1.8, 'tend'); post(14.9, 'tend'); post(24.0, 'work', flip=True); post(33.4, 'work')
+    if tier > 2: post(4.0, 'read', flip=True); post(8.0, 'read'); post(28.2, 'read', flip=True); post(37.0, 'carry', flip=True)

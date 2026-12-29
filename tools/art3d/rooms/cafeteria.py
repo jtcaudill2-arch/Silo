@@ -1,9 +1,16 @@
-"""cafeteria: a striped awning over steaming pots, tables with checked cloths, and a piano."""
+"""cafeteria: a long counter under a striped awning, a range with a copper hood, a case of cakes, red booths and a piano."""
 import kit
 from props import *
-from rooms.residences import bulbs, many, mug, oval, picture, wireless
+from rooms.residences import bulbs, many, mug, picture, rug, wireless
 
-LOOK = dict(wall='#f7e4bb', dado='#bd4a35', trim='#6e3228', floor='#e6d3a8', plan='tiles', ceil='#a8876a', fill='#ffe0b0')
+FADE = {1: .8, 2: .35, 3: .12}
+
+
+def grown(k, x, y, make, *a, **kw):
+    """Make something, then make it k times as big, from the floor at x, y."""
+    was = set(bpy.context.scene.collection.objects); n = len(Room.marks); make(*a, **kw); o = Vector((x, y, 0))
+    for q in set(bpy.context.scene.collection.objects) - was: q.location = o + (q.location - o) * k; q.scale = [v * k for v in q.scale]
+    for i in range(n, len(Room.marks)): m = Room.marks[i]; Room.marks[i] = (m[0], o.x + (m[1] - o.x) * k, o.y + (m[2] - o.y) * k, m[3] * k, m[4] * k, *m[5:])
 
 
 def awning(x, w, y0=2.6, y1=4.15, z0=2.78, z1=3.42, colors=('red', 'cream'), wear=.4):
@@ -67,13 +74,13 @@ def counter(x, w, tier, pots):
     """The serving counter. Everything smells wonderful."""
     y = 3.3; n = round(w / .3); s = w / n
     box(x, y, 0, w, .95, .18, mat('wood_dark', .5), .04); box(x, y, .16, w, .9, .84, mat('cream', .5, wear=.5), .04)
-    many([(x - w / 2 + (i + .5) * s, y - .46, .32 + j * .27, s - .03, .05, .24, 0, 0 if (i + j) % 2 else 1) for i in range(n) for j in range(3)], [mat('teal', .3, wear=.35, coat=.4), mat('cream', .3, wear=.3, coat=.4)], .015)
+    many([(x - w / 2 + (i + .5) * s, y - .46, .32 + j * .27, s - .03, .05, .24, 0, 0 if (i + j) % 2 else 1) for i in range(n) for j in range(3)], [mat('teal', .3, wear=FADE[tier], coat=.4), mat('cream', .3, wear=FADE[tier], coat=.4)], .015)
     box(x, y - .04, 1.0, w + .16, 1.1, .1, mat('wood', .35, wear=.35, coat=.3), .035)
     z = 1.1; step = (w - .5) / max(1, len(pots)); px = x - w / 2 + .25 + step / 2
     for k in pots:
-        if k == 'big': pot(px, y, z, .36, .5, 'copper', 'orange')
-        elif k == 'pea': pot(px, y, z, .31, .4, 'steel', 'leaf')
-        elif k == 'lid': pot(px, y, z, .33, .4, 'red', lid=True)
+        if k == 'big': pot(px, y, z, .52, .74, 'copper', 'orange')
+        elif k == 'pea': pot(px, y, z, .42, .56, 'steel', 'leaf')
+        elif k == 'lid': pot(px, y, z, .46, .56, 'red', lid=True)
         elif k == 'bread':
             box(px, y, z, .8, .5, .1, mat('#b98a4e', .8), .04)
             for q, r in ((-.2, -10), (.2, 14)): loaf(px + q, y - .02, z + .07, 1.0, r)
@@ -129,7 +136,7 @@ def sign(x, w, tier):
     if tier == 3: mark('blink', x, y - .1, z + .25, w * .4, '#ffd98a')
 
 
-def table_set(x, w, tier, seed=0, y=1.75, cloth_c='red', posts=True, lamp='amber'):
+def table_set(x, w, tier, seed=0, y=1.75, cloth_c='red'):
     """A table with a checked cloth, dinner on it, a stool at each end and a bench behind."""
     h = .92; n = round(w / .2) // 2 * 2 + 1; s = w / n; rnd = random.Random(seed + 3)
     for sx in (-1, 1): box(x + sx * (w / 2 - .22), y, 0, .1, .62, h - .06, 'steel_dark', .02); box(x + sx * (w / 2 - .22), y, 0, .16, .8, .07, 'steel_dark', .02)
@@ -151,8 +158,6 @@ def table_set(x, w, tier, seed=0, y=1.75, cloth_c='red', posts=True, lamp='amber
     if w > 1.8: mug(x - w * .17, y - .2, z, 'mint'); cyl(x + w * .2, y + .22, z, .05, .24, mat('red', .3)); cyl(x + w * .2, y + .22, z + .24, .025, .07, 'cream')
     for sx in (-1, 1):
         stool(x + sx * (w / 2 + .32), 1.55, 'red' if cloth_c != 'red' else 'teal', .4)
-        if posts: post(x + sx * (w / 2 + .3), 'sit', 1.35, flip=sx > 0)
-    bell_lamp(x, 2.1, .85, power=70, shade=lamp, r=.46)
 
 
 def bunting(x0, x1, z=3.9, y=3.6, sag=.3, tier=1):
@@ -180,25 +185,78 @@ def piano(x, tier):
     cyl(x, 2.7, 0, .22, .05, 'steel_dark'); cyl(x, 2.7, 0, .05, .5, 'steel_dark'); cyl(x, 2.7, .48, .28, .12, mat('red', .6), bevel=.05)
 
 
-def cake_case(x, tier):
-    """Glass shelves of pies."""
-    y = 3.6; w = 2.2; box(x, y, 0, w, .85, .62, mat('verdigris', .45, wear=.4), .05)
-    n = 6; many([(x + (i - 2.5) * .35, y - .44, .32, .3, .05, .42, 0, 0) for i in range(n)], [mat(mixc('verdigris', 'cream', .35), .4, wear=.3)], .02)
-    for z in (.62, 1.2, 1.78): box(x, y, z, w, .8, .05, 'chrome' if z > .7 else 'cream', .02)
-    for s in (-1, 1): box(x + s * (w / 2 - .03), y - .37, .62, .06, .06, 1.2, 'chrome', .01); box(x + s * (w / 2 - .03), y + .37, .62, .06, .06, 1.2, 'chrome', .01)
-    box(x, y + .38, .66, w - .1, .03, 1.12, mat('cream', .5), 0); cyl(x, y - .3, 1.74, .035, w - .3, glow('#fff0cc', 9), axis='x'); cyl(x, y - .3, 1.17, .03, w - .3, glow('#fff0cc', 7), axis='x'); light(x, y - .3, 1.68, 14, '#ffeccc', 1.6, size_y=.2); light(x, y - .3, 1.12, 10, '#ffeccc', 1.6, size_y=.2)
-    for i in range(4): cake(x - .78 + i * .52, y - .05, .67, [0, 1, 0, 2][i], .88); cake(x - .78 + i * .52, y - .05, 1.25, [2, 0, 1, 0][i], .88)
-    box(x, y - .42, .64, w - .1, .02, 1.12, glass('#d8eef0', .12), 0)
-    urn(x - .55, y, 1.83); plates(x + .3, y, 1.83, 7, 'mint'); loaf(x + .78, y, 1.83, 1.0) 
+def cake_case(x, tier, w=2.9, y=3.45):
+    """Three glass shelves of cakes, lit like a jeweller's."""
+    v = mat(('#6f8f84', 'verdigris', 'verdigris')[tier - 1], .4, wear=FADE[tier], coat=.3); tr = 'chrome' if tier < 3 else mat('brass', .28, .6)
+    box(x, y, 0, w, .95, .62, v, .05); n = 7; q = (w - .2) / n; many([(x + (i - (n - 1) / 2) * q, y - .49, .32, q - .05, .05, .42, 0, 0) for i in range(n)], [mat(mixc('verdigris', 'cream', .35), .4, wear=.3)], .02)
+    lv = (.62, 1.28, 1.94, 2.6); tall = lv[-1] - .62; box(x, y + .43, .66, w - .1, .03, tall - .04, mat('#2f746d', .6), 0)
+    for z in lv: box(x, y, z, w, .9, .05, tr if z > .7 else 'cream', .02)
+    for s in (-1, 1): [box(x + s * (w / 2 - .03), y + d, .62, .07, .07, tall, tr, .01) for d in (-.42, .42)]
+    for z in lv[1:]: cyl(x, y - .34, z - .03, .032, w - .3, glow('#fff0cc', (4, 7, 9)[tier - 1]), axis='x'); light(x, y - .34, z - .08, (7, 11, 13)[tier - 1], '#ffeccc', 2.0, size_y=.2)
+    full = {1: (0, 2, 5, 7, 9), 2: range(12), 3: range(12)}[tier]
+    for i in range(12):
+        if i in full: cake(x - w * .37 + (i % 4) * w * .247, y - .05, lv[i // 4] + .05, (0, 1, 2, 1, 2, 0, 1, 2, 1, 2, 0, 1)[i], 1.02)
+    box(x, y - .47, .64, w - .1, .02, tall, glass('#d8eef0', .1), 0); mark('lamp', x, y - .5, 1.7, 1.2, '#ffeccc')
+    if tier == 3: grown(1.0, x, y, tall_cake, x, y, 2.65)
+    else: urn(x - .75, y, 2.65); plates(x + .3, y, 2.65, 7, 'mint')
+    if tier > 1: loaf(x + (.95 if tier < 3 else 1.05), y, 2.65, 1.1)
 
 
-def rack(x, tier, w=1.7):
-    """Plates standing on a wall rack, cups on hooks."""
-    for i, z in enumerate((2.15, 2.85)):
-        box(x, 4.02, z, w, .34, .07, mat('wood', .5, wear=.5), .02); box(x, 3.9, z + .16, w, .04, .04, 'wood_dark', .01)
-        for k in range(int(w / .36)): q = x - w / 2 + .24 + k * .36; cyl(q, 4.06, z + .25, .16, .04, mat(['cream', 'teal', 'cream', 'amber'][(k + i) % 4], .3, coat=.5), axis='y'); cyl(q, 4.03, z + .25, .1, .02, mat('white', .3, coat=.4), axis='y')
-    for k in range(int(w / .3)): q = x - w / 2 + .2 + k * .3; cyl(q, 3.94, 1.93, .065, .13, mat(['red', 'mint', 'blue'][k % 3], .3, coat=.5), bevel=.015); pipe([(q, 3.94, 2.15), (q, 3.94, 2.07)], .012, 'brass')
-    for s in (-1, 1): box(x + s * (w / 2 - .03), 4.05, 2.0, .07, .28, 1.35, mat('wood_dark', .5), .02)
+def tall_cake(x, y, z):
+    """Somebody is getting married."""
+    for k, (r, h, c) in enumerate(((.52, .34, 'white'), (.38, .3, 'pink'), (.25, .28, 'white'))):
+        zz = z + (0, .34, .64)[k]; cyl(x, y, zz, r, h, mat(c, .45, coat=.2), bevel=.04)
+        for i in range(12): a = i * math.tau / 12; ball(x + math.cos(a) * r, y + math.sin(a) * r, zz + .04, .05, mat('pink' if c == 'white' else 'white', .5)); 
+        if k < 2: [ball(x + math.cos(i * 1.05 + k) * (r - .07), y + math.sin(i * 1.05 + k) * (r - .07), zz + h + .03, .05, mat('red', .3, coat=.6)) for i in range(6)]
+    for d in (-.06, .06): ball(x + d, y, z + 1.0, .07, mat('red', .4, coat=.5), sz=1.1)
+
+
+def cooker(x, tier, w=3.7, y=3.3):
+    """The range: six rings, two ovens, one copper hood."""
+    e = mat(('#5f8580', '#2f8f86', '#23877f')[tier - 1], .32, wear=FADE[tier], coat=.4); br = mat('brass', .28, .6, wear=FADE[tier] * .5); cu = mat('copper', .28, .5, wear=FADE[tier]); f = y - .55
+    box(x, y, 0, w, 1.0, .14, 'ink', .03); box(x, y, .12, w, 1.1, .9, e, .06); box(x, y - .03, 1.0, w + .12, 1.2, .1, mat('#35323a', .35, .3), .03); cyl(x, f - .16, .93, .035, w - .1, br, axis='x'); [cyl(x + s * (w / 2 - .12), f - .08, .93, .03, .16, br, axis='y') for s in (-1, 0, 1)]
+    for s in (-1, 1):
+        q = x + s * w * .27; box(q, f - .02, .24, 1.35, .08, .52, mat(mixc('teal', 'ink', .35), .35, coat=.3), .05); box(q, f - .06, .34, .95, .04, .32, glow('#ff9434', (1.0, 1.5, 1.9)[tier - 1], dark='#2b2326'), .03); [box(q + k, f - .09, .34, .03, .02, .32, 'ink', 0) for k in (-.24, 0, .24)]; cyl(q, f - .12, .73, .025, 1.0, br, axis='x'); light(q, f - .4, .6, 7, '#ff9a4a', .5, 'POINT')
+    for i in range(6): cyl(x - w * .4 + i * w * .16, f - .03, .86, .055, .07, 'red' if i % 2 else 'cream', axis='y')
+    # on the rings
+    pot(x - 1.12, y - .1, 1.12, .62, .95, 'copper', 'orange'); pot(x + .2, y - .12, 1.12, .4, .42, 'red', lid=True); mark('steam', x - 1.0, y - .2, 2.2, .5)
+    px = x + 1.2; cyl(px, y - .12, 1.12, .4, .09, mat('#2f2c33', .4, .3), r2=.46); [cyl(px + a, y - .15 + b, 1.2, .16, .02, 'white') for a, b in ((-.16, -.05), (.18, .05))]; [ball(px + a, y - .15 + b, 1.225, .07, mat('#f7b52c', .3, coat=.6), sz=.6) for a, b in ((-.16, -.05), (.18, .05))]; pipe([(px + .4, y - .2, 1.19), (px + .95, y - .35, 1.25)], .04, 'wood_dark')
+    for q, r in ((x - 1.12, .5), (x + .2, .32), (px, .32)): [ball(q + math.cos(a) * r, y - .12 + math.sin(a) * r, 1.12, .05, glow('#5fb8e8', 2.5), sz=1.2) for a in [math.pi + k * math.pi / 6 for k in range(7)]]
+    # the hood
+    def make(bm):
+        lo = [bm.verts.new(p) for p in ((x - w / 2, y - .7, 2.86), (x + w / 2, y - .7, 2.86), (x + w / 2, DEPTH, 2.86), (x - w / 2, DEPTH, 2.86))]; hi = [bm.verts.new(p) for p in ((x - .62, y - .05, 3.8), (x + .62, y - .05, 3.8), (x + .62, DEPTH, 3.8), (x - .62, DEPTH, 3.8))]
+        for i in range(4): bm.faces.new((lo[i], lo[(i + 1) % 4], hi[(i + 1) % 4], hi[i]))
+        bm.faces.new(hi)
+    kit._add(kit._mesh('hood', make), cu, .04); box(x, y - .02, 2.66, w + .1, 1.42, .22, cu, .04); box(x, y - .74, 2.7, w + .02, .04, .05, br, .01); box(x, y - .74, 2.8, w + .02, .04, .05, br, .01); box(x, DEPTH - .42, 3.76, 1.3, .8, H - 3.76, cu, .04); box(x, DEPTH - .42, 3.78, 1.42, .92, .12, br, .03)
+    light(x, y - .3, 2.6, (22, 30, 36)[tier - 1], '#ffcf8a', 1.8, size_y=.4)
+    for i in range(5): q = x - w * .38 + i * w * .19; pipe([(q, y - .66, 2.66), (q, y - .66, 2.42)], .018, 'chrome'); ball(q, y - .66, 2.36, .085, 'chrome', sy=.6) if i % 2 else box(q, y - .66, 2.26, .13, .03, .2, 'chrome', .02)
+
+
+def divider(x, tier, sides=(-1, 1), y=1.95):
+    """The back two booths share, and the seats either side of it."""
+    c = ('#8e3f30', '#b93a2c', '#c63a2c')[tier - 1]; r = mat(c, .38, wear=FADE[tier], coat=.35); wd = mat('wood', .45, wear=FADE[tier] * .7, coat=.2)
+    box(x, y, 0, .26, 1.3, 1.95, wd, .05); [box(x + s * .1, y, .5, .2, 1.16, 1.3, r, .1) for s in sides]; box(x, y, 1.92, .4, 1.42, .1, wd, .04)
+    for s in sides:
+        box(x + s * .5, y, 0, .72, 1.2, .34, wd, .03); box(x + s * .52, y, .32, .8, 1.26, .2, r, .08)
+    if tier == 1 and x < 26: box(x - .02, y - .655, .9, .22, .02, .34, mat('cream', .9), .02)
+    if tier == 2: cyl(x, y - .5, 2.02, .1, .1, 'brass'); ball(x, y - .5, 2.24, .16, glow('#ffe2a8', 5)); mark('lamp', x, y - .5, 2.24, .3)
+    if tier == 3:
+        box(x, y, 2.02, .36, 1.3, .2, mat('copper', .3, .5), .03); rnd = random.Random(round(x))
+        for i in range(26): ball(x + rnd.uniform(-.24, .24), y - .55 + rnd.random() * 1.1, 2.24 + rnd.random() * .2, rnd.uniform(.08, .13), mat(('leaf', 'green')[i % 2], .6))
+        for i in range(9): ball(x + rnd.uniform(-.22, .22), y - .62 + rnd.random() * .3, 2.3 + rnd.random() * .2, .06, mat(('red', 'yellow', 'pink')[i % 3], .5))
+
+
+def booth_table(x, tier, seed=0, y=1.95, w=1.35):
+    h = .94; z = h + .01; box(x, y, h - .09, w, 1.0, .09, mat('wood', .45, wear=.4, coat=.2), .03); cyl(x, y, 0, .3, .07, 'steel_dark'); cyl(x, y, .05, .07, h - .1, 'steel_dark'); c = ['teal', 'amber', 'blue']
+    if tier > 1:
+        n = 7; s = w / n; m = [mat('red', .9), mat(mixc('red', 'cream', .45), .9), mat('cream', .9)]
+        many([(x - w / 2 + (i + .5) * s, y - .51 + (j + .5) * .255, h + .006, s, .255, .012, 0, (i % 2) + (j % 2)) for i in range(n) for j in range(4)] + [(x - w / 2 + (i + .5) * s, y - .515, h - .09 - j * .17, s, .012, .17, 0, (i % 2) + (j % 2)) for i in range(n) for j in range(2)], m, 0)
+    for e in (-1, 1): bowl(x + e * .42, y - .15, z, c[(seed + (e > 0)) % 3], ('orange', 'leaf')[(seed + (e > 0)) % 2], 1.15); mark('steam', x + e * .42, y - .15, z + .1, .1)
+    if tier > 1:
+        cyl(x, y + .1, z, .075, .22, mat('sky', .2, coat=.6), r2=.055)
+        for k, f in ((-.12, 'red'), (0, 'yellow'), (.12, 'pink')): pipe([(x, y + .1, z + .2), (x + k, y + .1, z + .46)], .013, 'moss'); ball(x + k, y + .08, z + .5, .075, f)
+    else: loaf(x, y, z, .9)
+    bell_lamp(x, 1.95, 1.25, power=(56, 66, 72)[tier - 1], shade='steel_dark' if tier == 1 else 'teal' if tier == 2 else 'brass', r=.5)
 
 
 def soup_sign(x, tier, z=3.1, r=.52):
@@ -209,28 +267,46 @@ def soup_sign(x, tier, z=3.1, r=.52):
     for k in (-1, 0, 1): pipe([(x + k * r * .28, g, z + r * .14), (x + k * r * .28 + .05, g, z + r * .28), (x + k * r * .28 - .03, g, z + r * .42), (x + k * r * .28 + .03, g, z + r * .56)], .02, pale, .06)
 
 
+def greens(x, y):
+    """This morning's box from the farm."""
+    box(x, y, 0, .9, .5, .4, mat('wood', .7, wear=.4), .03); box(x, y - .26, .16, .92, .03, .05, 'wood_dark', .01)
+    for i in range(9): ball(x - .32 + (i % 5) * .16, y - .1 + .2 * (i // 5), .44 + .05 * (i % 2), .115, mat(('red', 'leaf', 'orange', 'red', 'plum')[i % 5], .35, coat=.4))
+    for k in (-.1, 0, .1): pipe([(x + .3 + k * .5, y + .1, .4), (x + .3 + k * 1.6, y + .1, .72)], .035, 'leaf')
+
+
 def build(bays, tier):
-    W, t = shell(bays, LOOK, tier, panels=False)
-    # a band of tiles above the lower wall
-    n = round(W / .32); many([(W * (i + .5) / n, DEPTH - .02, 1.62, W / n - .03, .05, .24, 0, i % 2) for i in range(n)], [mat('teal', .35, wear=.4, coat=.4), mat('cream', .35, wear=.4, coat=.4)], .012)
-    if bays == 1:
-        counter(2.45, 3.3, tier, ['big', 'bread', 'pea']); sign(2.45, 1.5, tier); menu(5.35, tier=tier)
-        table_set(4.35, 1.3, tier, 0); post(1.45, 'work')
-    elif bays == 2:
-        counter(2.95, 4.3, tier, ['plates', 'big', 'bread', 'pea', 'fruit']); sign(2.95, 2.4, tier); post(1.2, 'work'); post(2.75, 'tend'); post(4.95, 'carry', flip=True)
-        menu(5.72, 1.85, .8, 1.3, tier)
-        piano(8.25, tier); soup_sign(8.6, tier, 3.2, .5); rack(10.9, tier, 2.0); table_set(10.35, 2.3, tier, 1, cloth_c='teal', lamp='red'); post(7.45, 'talk')
-    elif bays == 3:
-        piano(2.6, tier); picture(4.75, 2.2, .9, .7, 'hills'); picture(4.7, 3.1, .7, .6, 'flower'); table_set(3.75, 2.2, tier, 1, cloth_c='teal', lamp='red'); post(.95, 'talk')
-        counter(9.6, 6.0, tier, ['plates', 'big', 'bread', 'lid', 'pea', 'cakes']); sign(9.6, 2.6, tier); post(7.4, 'work'); post(9.7, 'tend'); post(11.9, 'work', flip=True)
-        menu(13.7, tier=tier); cake_case(15.6, tier); table_set(15.5, 2.2, tier, 2, cloth_c='amber', lamp='teal'); post(18.3, 'carry', flip=True); rack(17.75, tier, 1.3); 
-    else:
-        rack(1.75, tier); table_set(2.75, 2.0, tier, 1, cloth_c='teal', lamp='red')
-        counter(7.75, 6.2, tier, ['plates', 'big', 'bread', 'lid', 'pea', 'fruit']); sign(7.75, 2.6, tier); post(5.6, 'work'); post(7.9, 'tend'); post(10.2, 'work', flip=True)
-        menu(11.75, tier=tier); picture(13.7, 2.2, 1.0, .75, 'boat')
-        cake_case(15.75, tier); table_set(16.9, 2.2, tier, 2, cloth_c='red', lamp='amber'); post(14.1, 'talk'); post(11.6, 'carry', flip=True)
-        piano(20.2, tier); soup_sign(18.2, tier, 2.95, .58); picture(21.9, 2.3, .9, .7, 'hills'); table_set(21.4, 2.2, tier, 3, cloth_c='teal', lamp='red'); post(24.4, 'talk', flip=True); potplant(24.4, 3.6, 0, 1.6, 'red', seed=5)
-    for b in range(bays):
-        if tier > 1 or b != (0 if bays > 1 else 1): bunting(b * BAY + .3, (b + 1) * BAY - .3, 4.12, 3.7 if tier > 1 else 3.9, .28)
-        light(b * BAY + 3.2, 1.2, H - .3, 40, '#ffe0b0', 2.6)
-    if tier == 3: [bulbs(b * BAY + .3, (b + 1) * BAY - .3, 2.9, H - .15, 9, .22) for b in range(bays)]
+    look = dict(wall=('#d9c8a4', '#f3e3c0', '#fbecc9')[tier - 1], dado=('#8a4334', '#b23c2c', '#bd3e2d')[tier - 1], trim=('#55302a', '#65291f', '#6a2a20')[tier - 1], floor=('#bfae8c', '#e2cda2', '#ecd6aa')[tier - 1], plan='tiles', ceil=('#7a6552', '#a5826a', '#b89072')[tier - 1], fill='#ffe0b0')
+    W, t = shell(bays, look, tier, dado=1.3, panels=False, beams=False); rnd = random.Random(5); wood = mat('#6a2a20', .5, wear=.3)
+    for x in (.14, 17.2, 20.9, W - .14): box(x, DEPTH - .14, 0, .28, .28, H, wood, .05)
+    # the kitchen half is tiled to the ceiling, the other half has a band
+    ct = [mat(('#e6dabd', '#fff3d8', '#fff6e0')[tier - 1], .28, wear=FADE[tier] * .8, coat=.5), mat(('#cdbf9f', '#f0dfb8', '#f5e6c2')[tier - 1], .28, wear=FADE[tier] * .8, coat=.5), mat('brick', .3, wear=.3, coat=.4)]
+    many([(.5 + (i + (j % 2) * .5) * .46, DEPTH - .02, 1.5 + j * .27, .43, .05, .24, 0, 2 if tier > 1 and j == 1 else rnd.randrange(2)) for i in range(36) for j in range(11) if not (tier == 1 and rnd.random() < .16)], ct, .012)
+    n = round(17.2 / .3); many([(21.1 + 17.1 * (i + .5) / n, DEPTH - .02, 1.52 + j * .28, .27, .05, .25, 0, (i + j) % 2) for i in range(n) for j in range(1 if tier == 1 else 2) if not (tier == 1 and i % 9 == 4)], [mat('brick', .35, wear=.4, coat=.4), mat('cream', .35, wear=.4, coat=.4)], .012)
+    # left: the counter and the range
+    counter(5.55, 9.0, tier, (['plates', 'big', 'bread', 'pea', 'lid'], ['plates', 'big', 'bread', 'lid', 'big', 'pea', 'fruit'], ['cakes', 'big', 'bread', 'lid', 'big', 'pea', 'fruit'])[tier - 1]); sign(6.3, 2.8, tier); cooker(13.55, tier); menu(16.25, 1.95, .95, 1.5, tier)
+    table_set(10.75, 1.7, tier, 1 if tier < 3 else 2, cloth_c='teal')
+    # right: cakes, booths, and somewhere to sing
+    cake_case(22.85, tier)
+    for x, sd in ((24.4, (1,)), (27.8, (-1, 1)), (31.2, (-1,))): divider(x, tier, sd)
+    booth_table(26.1, tier, 0); booth_table(29.5, tier, 1); soup_sign(28.65, tier, 3.25, .72)
+    grown(1.18, 35.2, 3.75, piano, 35.2, tier)
+    if tier > 1: picture(25.75, 2.62, .95, .75, 'boat'); picture(31.75, 2.62, .95, .75, 'hills'); potplant(37.75, 3.3, 0, 1.75, 'red', seed=5); potplant(32.9, 3.6, 0, 1.5, 'teal', seed=2); rug(34.9, 1.5, 1.9, ('red', 'cream', 'teal', 'amber'), sy=.4)
+    else: picture(31.75, 2.62, .95, .75, 'hills')
+    if tier > 1: bunting(20.95, W - .2, 4.2, 3.9, .32); bunting(10.4, 17.4, 4.2, 3.9, .3)
+    if tier == 3:
+        for a, b in ((.3, 9.0), (9.0, 17.6), (20.6, 29.2), (29.2, W - .3)): bulbs(a, b, 3.0 if b < 18 else 2.3, H - .12, 11, .26)
+        for x in (32.3, 36.4): basket(x, 2.2, 3.0)
+        for i in range(24): ball(.98 + i * 9.14 / 23, 2.56, 2.86, .065, glow('#ffe0a0', 9))
+        potplant(16.7, 2.7, 0, 1.3, 'teal', seed=3)
+    bell_lamp(35.0, 1.9, .8, power=(50, 60, 66)[tier - 1], shade='steel_dark' if tier == 1 else 'teal' if tier == 2 else 'brass')
+    for x in (3.0, 7.5, 13.5, 22.8, 28.0, 34.6): light(x, 1.0, H - .28, (32, 42, 50)[tier - 1], '#ffebcf', 3.0, size_y=.6, aim=(x, 3.6, 1.4))
+    front(greens, .8, .32)
+    P = [(3.2, 'tend', 1, 0), (13.9, 'work', 1, 1), (21.9, 'work', 1, 0), (33.6, 'type', 1, 0), (4.9, 'work', 2, 0), (15.5, 'carry', 2, 1), (1.6, 'carry', 3, 0), (32.0, 'carry', 3, 1)]
+    S = [(6.6, 'idle', 1, 1), (23.5, 'idle', 1, 1), (35.2, 'talk', 1, 0), (36.9, 'talk', 1, 1), (8.1, 'idle', 2, 1), (17.0, 'read', 2, 1)]
+    for x, a, least, f in P:
+        if tier >= least: post(x, a, flip=bool(f))
+    for x, a, least, f in S:
+        if tier >= least: spot(x, 'dance' if a == 'talk' and tier == 3 else a, flip=bool(f))
+    for x in (10.75, 26.1, 29.5):
+        d = 1.15 if x < 20 else .95
+        for e in (-1, 1): spot(x + e * d, 'sit', 1.35, flip=e > 0)

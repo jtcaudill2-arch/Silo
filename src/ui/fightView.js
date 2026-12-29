@@ -38,7 +38,7 @@ function whoText({ id, count }) {
   return `${count} ${count === 1 ? e.one : e.name}`;
 }
 function whereText(f) {
-  if (f.where === 'door') return 'At the door';
+  if (f.where === 'door') return 'At the Gate';
   if (f.where === 'level') return `Level ${f.floor}`;
   return f.from ? getSilo(f.from).name : PLACES[f.place].name;
 }
@@ -107,6 +107,7 @@ function begin(done) {
 
   function frame(now) {
     if (!canvas.isConnected) return;
+    raf = requestAnimationFrame(frame); // first: whatever goes wrong in the picture, the fight has to end
     const dt = Math.min(0.05, last ? (now - last) / 1000 : 0); // a late frame loses time and never skips the fight
     last = now;
     if (phase === 'watch' && !asking) {
@@ -117,7 +118,6 @@ function begin(done) {
       if (over && t > film.length + (calm ? 0 : LINGER)) finish();
     } else if (phase === 'end') t += dt; // they are still cheering
     scene.draw(t, now);
-    raf = requestAnimationFrame(frame);
   }
 
   /** Us and them as two numbers and one bar. */
@@ -135,7 +135,7 @@ function begin(done) {
     const pay = fight.where === 'door' ? payOff(s, fight) : null;
     const payAct = (kindOf) => act(`Pay them ${pay.cost} scrap to go away`, { id: 'pay', kind: kindOf, off: pay.why, onclick: payThem });
     if (!crew.length) {
-      say.append(el('p.bad', `Nobody is at home to stop them. They will take ${wouldTake(s, fight)}${fight.soft ? '' : ' and wreck a room'}.`));
+      say.append(el('p.bad', `Nobody is at home to stop them. They will take ${wouldTake(s, fight)}${fight.soft ? '' : ' and wreck a level'}.`));
       return [say, null, null, [payAct('main'), act('Let them in', { id: 'let', kind: 'plain', onclick: letIn })]];
     }
     say.append(el('p.dim', fight.enemy.count === 1 ? 'There is only one, and it is hard to hurt.' : kind.line));
@@ -234,7 +234,7 @@ function begin(done) {
   }
 
   function outcome() {
-    if (fight.where === 'door') return res.won ? 'You held the door' : 'They got in';
+    if (fight.where === 'door') return res.won ? 'You held the Gate' : 'They got in';
     if (res.pulledOut) return 'You pulled them back';
     if (fight.where === 'level') return res.won ? 'They are gone' : 'They are still there';
     return res.won ? (fight.take ? 'You took the silo' : 'You won') : 'You were beaten';

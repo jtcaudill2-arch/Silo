@@ -11,17 +11,19 @@
  *   text      at most 35 words. {a} is their first name, {b} the other's.
  *   answers   exactly two: {
  *       label   at most 6 words
- *       cost    {food: 5}: what it takes from the stores, shown on the button
+ *       cost    {scrap: 5}: what it takes, shown on the button. Every amount of
+ *               scrap here is for a silo of forty people and grows with it
+ *               (sim/questions.js), so the words never name a number of it.
  *       effect  see sim/questions.js
  *       say     what happened, one or two sentences, in the past tense
  *       risk    {in10: 3, effect, say}: how often it goes the other way, shown on the button
- *       later   {days: 3, effect, say}: told on a morning card
+ *       later   {days: 3, effect, say}: told in the news some mornings later
  *     }
  *
  * `say` stays on that person's page for good. What is said later does not, so a
  * `later` about somebody also has a `note` for their page.
  */
-import { reckon, inUse } from '../sim/reckon.js';
+import { reckon, anyRunning } from '../sim/reckon.js';
 import { everybody, hurtPeople, isChild } from '../sim/people.js';
 import { getRoom } from './rooms.js';
 
@@ -29,8 +31,7 @@ import { getRoom } from './rooms.js';
 const all = (...tests) => (s) => tests.every((t) => t(s));
 const once = (id) => (s) => !s.questions.asked[id];
 const beds = (n) => (s) => reckon(s).freeBeds >= n;
-const lit = (type) => (s) => Object.values(s.silo.rooms).some((r) => r.type === type && inUse(s, r));
-const medicine = (s) => !!s.shown.medicine; // nobody is asked for it before they have met it
+const has = (type) => (s) => anyRunning(s, type);
 const kids = (s) => everybody(s).filter((p) => isChild(p) && p.age > 5 && !p.hurt);
 const talks = (id) => (s) => s.silos[id].met && !s.silos[id].taken && s.silos[id].stance !== 'enemy';
 
@@ -45,18 +46,18 @@ export const QUESTIONS = [
   // ------------------------------------------------------------- small things ---
   {
     id: 'cake', who: oldest, when: once('cake'),
-    text: '{a} is the oldest person here and has never had a birthday cake. Nobody knows the right day. The neighbours say today would do.',
+    text: '{a} is the oldest person here and has never had a birthday cake. Nobody knows the right day. The neighbors say today would do.',
     answers: [
-      { label: 'Bake the cake', cost: { food: 12 }, effect: { mood: [4, 'Cake for the oldest person here', 3] }, say: '{a} blew out one candle, because nobody dared to count. There was no cake left by supper.' },
-      { label: 'Sing, and save the flour', effect: { mood: [2, 'Singing at somebody’s door', 2] }, say: 'Everybody sang at {a}’s door. {a} shouted that it was far too late, and then asked for another one.' },
+      { label: 'Bake the cake', cost: { scrap: 12 }, effect: { mood: [4, 'Cake for the oldest person here', 3] }, say: '{a} blew out one candle, because nobody dared to count. There was no cake left by supper.' },
+      { label: 'Only sing', effect: { mood: [2, 'Singing at somebody’s door', 2] }, say: 'Everybody sang at {a}’s door. {a} shouted that it was far too late, and then asked for another one.' },
     ],
   },
   {
     id: 'wedding', from: 8, who: 'pair:partner', when: once('wedding'),
     text: '{a} and {b} want to be married on the stair, with everybody there and a second helping each. They have been practising the walk.',
     answers: [
-      { label: 'Everybody comes, everybody eats', cost: { food: 25 }, effect: { mood: [6, 'A wedding, with second helpings', 4] }, say: '{a} and {b} were married halfway down the stair. {b} cried first, and still says it was dust.' },
-      { label: 'Keep it small', cost: { food: 5 }, effect: { mood: [2, 'A small wedding', 3] }, say: '{a} and {b} were married with two friends and one bun, cut in four. {a} kept the paper it came in.' },
+      { label: 'Everybody comes, everybody eats', cost: { scrap: 25 }, effect: { mood: [6, 'A wedding, with second helpings', 4] }, say: '{a} and {b} were married halfway down the stair. {b} cried first, and still says it was dust.' },
+      { label: 'Keep it small', cost: { scrap: 5 }, effect: { mood: [2, 'A small wedding', 3] }, say: '{a} and {b} were married with two friends and one bun, cut in four. {a} kept the paper it came in.' },
     ],
   },
   {
@@ -76,14 +77,14 @@ export const QUESTIONS = [
     answers: [
       {
         label: 'Let the beans grow', say: 'People learned to step over the beans. {a} gave every boot a name.',
-        later: { days: 4, effect: { stores: { food: 25 }, note: 'The beans were ready. There was a bowl for everybody.' }, say: '{a}’s beans were ready this morning. There was a bowl for everybody, and nobody has asked for the boots back.' },
+        later: { days: 4, effect: { mood: [5, 'Beans from the stair', 3], note: 'The beans were ready. There was a bowl for everybody.' }, say: '{a}’s beans were ready this morning. There was a bowl for everybody, and nobody has asked for the boots back.' },
         risk: { in10: 3, effect: { mood: [-3, 'Boots all over the stair', 2] }, say: 'Somebody came down in the dark, met six boots, and woke the whole silo. {a} had cleared the stair by breakfast.' },
       },
-      { label: 'Move them to the Farm', effect: { stores: { food: 10 } }, say: '{a} carried the boots to the Farm two at a time. The Farm says they are the best beans it has.' },
+      { label: 'Move them to the Farm', effect: { mood: [2, 'A clear stair', 3] }, say: '{a} carried the boots to the Farm two at a time. The Farm says they are the best beans it has.' },
     ],
   },
   {
-    id: 'stair_song', who: 'anybody', when: lit('recycling'),
+    id: 'stair_song', who: 'anybody', when: has('recycling'),
     text: 'Every night when the lights go down, {a} sings on the stair. Half the silo loves it. The other half would love some sleep. Both halves have come to see you.',
     answers: [
       { label: 'Let {a} sing', effect: { mood: [4, 'Singing on the stair', 3] }, say: '{a} sang until late. Two people came to breakfast with pillows still tied over their ears.' },
@@ -102,7 +103,7 @@ export const QUESTIONS = [
     id: 'rain', who: 'child', when: once('rain'),
     text: '{a} wants to know what rain is. {a} has asked nine people, had nine different answers, and would like to feel it, please, just once.',
     answers: [
-      { label: 'Make it rain', cost: { water: 15 }, effect: { mood: [5, 'Rain, indoors', 3] }, say: 'Fifteen buckets went down the middle of the stair. {a} stood underneath with both arms out and asked for it again.' },
+      { label: 'Make it rain', cost: { scrap: 15 }, effect: { mood: [5, 'Rain, indoors', 3] }, say: 'Fifteen buckets went down the middle of the stair. {a} stood underneath with both arms out and asked for it again.' },
       { label: 'Ask all nine to draw it', effect: { mood: [2, 'Pictures of rain on the wall', 3] }, say: 'Nine pictures of rain went up outside {a}’s door. In one of them it has teeth.' },
     ],
   },
@@ -112,17 +113,17 @@ export const QUESTIONS = [
     answers: [
       {
         label: 'Captain can stay', effect: { mood: [4, 'A mouse called Captain', 4] }, say: 'Captain sleeps in {a}’s left boot. People who never used to stop and talk now stop to ask after him.',
-        risk: { in10: 3, effect: { stores: { food: -15 } }, say: 'Captain turned out to be somebody’s mother. {a} had eleven mice by morning, and there was a hole in the flour.' },
+        risk: { in10: 3, effect: { stores: { scrap: -15 } }, say: 'Captain turned out to be somebody’s mother. {a} had eleven mice by morning, and they had eaten a good many wires.' },
       },
       { label: 'Swap Captain for a ball', cost: { scrap: 10 }, effect: { mood: [2, 'A ball that gets everywhere', 3] }, say: '{a} thought about it for an hour and shook your hand. The ball went down every stair there is, and into somebody’s soup.' },
     ],
   },
   {
-    id: 'stay_in_bed', who: (s, rng) => rng.pick(hurtPeople(s).filter((p) => !isChild(p))), when: medicine,
+    id: 'stay_in_bed', who: (s, rng) => rng.pick(hurtPeople(s).filter((p) => !isChild(p))), when: has('clinic'),
     text: '{a} is meant to be in bed. {a} has been caught on the stair twice, carrying other people’s buckets, and says that lying down is the part that hurts.',
     answers: [
-      { label: 'Give {a} the strong medicine', cost: { medicine: 4 }, effect: { heal: 'a' }, say: '{a} was up by supper, and carried ten buckets to make a point.' },
-      { label: 'Take away {a}’s boots', effect: { mood: [2, 'Visitors round a bed', 3] }, say: '{a} stayed in bed with no boots and had a dozen visitors. One of them brought a bucket, to be kind.' },
+      { label: 'Give {a} the strong medicine', cost: { scrap: 4 }, effect: { heal: 'a' }, say: '{a} was up by supper, and carried ten buckets to make a point.' },
+      { label: 'Take away {a}’s boots', effect: { mood: [2, 'Visitors around a bed', 3] }, say: '{a} stayed in bed with no boots and had a dozen visitors. One of them brought a bucket, to be kind.' },
     ],
   },
   {
@@ -132,7 +133,7 @@ export const QUESTIONS = [
       { label: 'Take the brass bed', effect: { stores: { scrap: 25 } }, say: 'The brass bed made more scrap than anybody expected. {a} sleeps on the floor and says it is wonderful.' },
       {
         label: 'Take the bag of seeds', say: '{a} gave you a bag of seeds, would not say what they were, and smiled a great deal.',
-        later: { days: 5, effect: { stores: { food: 40 }, note: 'The seeds came up. They were pumpkins.' }, say: 'The seeds {a} gave you have come up. They are pumpkins, and there is no stopping them.' },
+        later: { days: 5, effect: { mood: [6, 'More pumpkins than anybody can eat', 4], note: 'The seeds came up. They were pumpkins.' }, say: 'The seeds {a} gave you have come up. They are pumpkins, and there is no stopping them.' },
       },
     ],
   },
@@ -144,7 +145,7 @@ export const QUESTIONS = [
         label: 'Let {a} cut hair', effect: { mood: [4, 'Everybody looks very smart', 3] }, say: 'By supper there was a line down two levels. {a} only knows one haircut, and it suited nearly everybody.',
         risk: { in10: 4, effect: { mood: [-2, 'Four terrible haircuts', 3] }, say: 'All four have asked for hats. {a} says that hair grows, and has put the scissors somewhere safe.' },
       },
-      { label: 'The Farm needs the scissors', effect: { stores: { food: 10 } }, say: '{a} trimmed beans all afternoon. They had never looked so tidy, and two of them had a parting.' },
+      { label: 'The Farm needs the scissors', effect: { mood: [2, 'Very tidy beans', 3] }, say: '{a} trimmed beans all afternoon. They had never looked so tidy, and two of them had a parting.' },
     ],
   },
   {
@@ -162,7 +163,7 @@ export const QUESTIONS = [
     id: 'eats_alone', who: 'newcomer',
     text: '{a} is new here and eats alone on the stair every night. {a} says it is fine. It does not look fine.',
     answers: [
-      { label: 'Ask {a} to cook for everybody', cost: { food: 15 }, effect: { mood: [4, 'A supper nobody could name', 3] }, say: '{a} cooked something from memory. Nobody knew what it was, and nobody left any.' },
+      { label: 'Ask {a} to cook for everybody', cost: { scrap: 15 }, effect: { mood: [4, 'A supper nobody could name', 3] }, say: '{a} cooked something from memory. Nobody knew what it was, and nobody left any.' },
       {
         label: 'Give {a} time', say: '{a} sat on the same step again. Somebody had left a cushion on it.',
         later: { days: 3, effect: { mood: [3, 'Supper with everybody', 3], note: 'Did not eat alone. There were seven of them on one step.' }, say: '{a} did not eat alone last night. There were seven of them on one step, and nobody could get past.' },
@@ -177,7 +178,7 @@ export const QUESTIONS = [
       { label: 'Build {a} a thick wall', cost: { scrap: 25 }, effect: { mood: [4, 'Quiet nights', 4] }, say: '{a} sleeps behind the thickest wall in the silo now. If you put a cup to it, it still hums.' },
       {
         label: 'Give out bits of cloth', effect: { mood: [2, 'A good night’s sleep', 3] }, say: 'Everybody slept with cloth in their ears. {a} asked for some too, and says the noise had been terrible.',
-        risk: { in10: 3, effect: { stores: { food: -10 } }, say: 'Everybody slept with cloth in their ears, so nobody heard {a} shouting that the porridge was on fire.' },
+        risk: { in10: 3, effect: { stores: { scrap: -10 } }, say: 'Everybody slept with cloth in their ears, so nobody heard {a} shouting that a pan was on fire.' },
       },
     ],
   },
@@ -199,10 +200,10 @@ export const QUESTIONS = [
     text: 'One corner of the Farm grows twice as fast as the rest, and nobody knows why. {a} wants to dig it up and find out.',
     answers: [
       {
-        label: 'Dig it up', effect: { stores: { food: 30 } }, say: '{a} found a warm pipe under the corner, and bent it to reach three more. There was so much food that people carried it home in hats.',
+        label: 'Dig it up', effect: { stores: { scrap: 30 } }, say: '{a} found a warm pipe under the corner, and a chest of old tools leaning on it. The chest made good scrap, and the pipe is still warm.',
         risk: { in10: 4, say: 'There was only dirt under the corner. It grows as slowly as the rest now, and {a} has said sorry to it.' },
       },
-      { label: 'Leave it alone', effect: { stores: { food: 12 } }, say: 'The corner got a little fence of its own. {a} says good morning to it.' },
+      { label: 'Leave it alone', effect: { mood: [3, 'A lucky corner of the Farm', 3] }, say: 'The corner got a little fence of its own. {a} says good morning to it.' },
     ],
   },
   {
@@ -211,9 +212,9 @@ export const QUESTIONS = [
     answers: [
       {
         label: 'Mend the pipe', cost: { scrap: 20 }, say: '{a} mended the pipe in an hour, and then sat for a while and listened to nothing.',
-        later: { days: 3, effect: { stores: { water: 40 }, note: 'Misses the drip, and taps the tune out on the rail.' }, say: 'The tank has been filling since {a} mended the pipe. {a} misses the tune, and taps it out on the rail.' },
+        later: { days: 3, effect: { stores: { scrap: 40 }, note: 'Misses the drip, and taps the tune out on the rail.' }, say: 'With the pipe mended, {a} could take the old pump apart, and it made a cartload of scrap. {a} misses the tune, and taps it out on the rail.' },
       },
-      { label: 'Get a bigger bucket', effect: { stores: { water: 12 } }, say: '{a} has three buckets now, all different sizes. On a good day it is nearly a song.' },
+      { label: 'Get a bigger bucket', effect: { mood: [2, 'A tune in the Water Plant', 3] }, say: '{a} has three buckets now, all different sizes. On a good day it is nearly a song.' },
     ],
   },
   {
@@ -221,30 +222,30 @@ export const QUESTIONS = [
     text: '{a} wants to paint the Generator yellow. It will not run any better. {a} says people take care of a thing that somebody has painted.',
     answers: [
       { label: 'Paint it yellow', cost: { scrap: 15 }, effect: { mood: [4, 'A yellow Generator', 4] }, say: 'The Generator is very yellow. {a} also got some on the floor, the ceiling and two other people.' },
-      { label: 'Melt the paint tins down', effect: { stores: { scrap: 15 } }, say: '{a} handed over the paint tins. One was already open, and there is a small yellow patch round the back.' },
+      { label: 'Melt the paint cans down', effect: { stores: { scrap: 15 } }, say: '{a} handed over the paint cans. One was already open, and there is a small yellow patch around the back.' },
     ],
   },
   {
-    id: 'peaches', who: 'worker', when: all(once('peaches'), lit('storage_depot')),
-    text: '{a} has counted the Store Room twice. There are thirty tins in there that nobody ever wrote down. The labels all say PEACHES.',
+    id: 'peaches', who: 'worker', when: all(once('peaches'), has('recycling')),
+    text: '{a} has found a cupboard that nobody knew about. There are thirty tins in it, and {a} has counted them twice. The labels all say PEACHES.',
     answers: [
       { label: 'Open them tonight', effect: { mood: [5, 'Peaches', 3] }, say: 'Nobody here had ever eaten a peach. {a} washed out one of the tins and keeps pencils in it.' },
-      { label: 'Save them for later', effect: { stores: { food: 30 } }, say: 'The peaches went on the top shelf. {a} goes and looks at them sometimes.' },
+      { label: 'Trade them for scrap', effect: { stores: { scrap: 30 } }, say: 'The peaches went out through the Gate, and a cart of scrap came back. {a} kept one tin, and goes and looks at it sometimes.' },
     ],
   },
   {
     id: 'piano', from: 8, who: 'room:recycling', when: once('piano'),
-    text: '{a} has found a piano in the scrap heap. It has most of its keys. Melted down, it is worth forty scrap. {a} has already played you something.',
+    text: '{a} has found a piano in the scrap heap. It has most of its keys. Melted down, it is worth a good deal. {a} has already played you something.',
     answers: [
       { label: 'Keep the piano', effect: { mood: [6, 'A piano that nearly works', 4] }, say: 'It takes six people to move the piano, and they have moved it four times. {a} knows three songs, and one of them is good.' },
-      { label: 'Melt it down', effect: { stores: { scrap: 40 } }, say: 'The piano made forty scrap. {a} kept one white key, and carries it everywhere.' },
+      { label: 'Melt it down', effect: { stores: { scrap: 40 } }, say: 'The piano made a lot of scrap and one last long note. {a} kept one white key, and carries it everywhere.' },
     ],
   },
   {
-    id: 'night_school', from: 12, who: wasted, when: all(medicine, lit('clinic')),
-    text: '{a} wants to learn medicine at night, after work, from an old book with the last chapter missing. It takes practice, and practice uses up medicine.',
+    id: 'night_school', from: 12, who: wasted, when: has('clinic'),
+    text: '{a} wants to learn medicine at night, after work, from an old book with the last chapter missing. It takes practice, and practice uses up bandages.',
     answers: [
-      { label: 'Lend {a} the Clinic', cost: { medicine: 4 }, effect: { talent: 'medicine' }, say: '{a} can stitch a cut and set a bone, and is good at medicine now. Nobody knows what was in the last chapter.' },
+      { label: 'Lend {a} the Clinic', cost: { scrap: 4 }, effect: { talent: 'medicine' }, say: '{a} can stitch a cut and set a bone, and is good at medicine now. Nobody knows what was in the last chapter.' },
       { label: 'Sleep is worth more', effect: { stores: { scrap: 20 } }, say: '{a} slept well and did the work of two people. The book is still under the pillow.' },
     ],
   },
@@ -252,8 +253,8 @@ export const QUESTIONS = [
     id: 'not_soup', from: 18, who: 'room:cafeteria',
     text: '{a} has made soup every day since the Canteen opened, and would like, just once, to make something else. It needs a great deal of flour.',
     answers: [
-      { label: 'Let {a} loose', cost: { food: 25 }, effect: { mood: [5, 'Something that was not soup', 3] }, say: 'It had layers. {a} stood at the Canteen door and watched everybody take the first bite.' },
-      { label: 'People like soup', effect: { stores: { food: 12 } }, say: '{a} made soup. It was very good soup, and it was put down quite hard.' },
+      { label: 'Let {a} loose', cost: { scrap: 25 }, effect: { mood: [5, 'Something that was not soup', 3] }, say: 'It had layers. {a} stood at the Canteen door and watched everybody take the first bite.' },
+      { label: 'People like soup', effect: { mood: [1, 'Very good soup', 2] }, say: '{a} made soup. It was very good soup, and it was put down quite hard.' },
     ],
   },
 
@@ -263,8 +264,8 @@ export const QUESTIONS = [
     text: 'Something behind the wall knocks three times, and stops, and knocks again. {a} says it is only a pipe. {a} also says that pipes do not usually wait for an answer.',
     answers: [
       {
-        label: 'Cut a hole in the wall', cost: { scrap: 15 }, effect: { join: 1, how: 'Came out of a wall, after a wrong turn.' }, say: 'Somebody was in there, two days into a wrong turn on the way to our door. {a} gave them soup and drew them a map.',
-        risk: { in10: 4, effect: { stores: { water: -20 } }, say: 'It was only a pipe. It is two pipes now, and {a} is very wet.' },
+        label: 'Cut a hole in the wall', cost: { scrap: 15 }, effect: { join: 1, how: 'Came out of a wall, after a wrong turn.' }, say: 'Somebody was in there, two days into a wrong turn on the way to our Gate. {a} gave them soup and drew them a map.',
+        risk: { in10: 4, effect: { stores: { scrap: -20 } }, say: 'It was only a pipe. It is two pipes now, and {a} is very wet.' },
       },
       { label: 'Knock back', effect: { mood: [2, 'A friendly knock in the wall', 3] }, say: 'You knocked three times, and it knocked four. {a} has moved to a bed by the stair.' },
     ],
@@ -278,7 +279,7 @@ export const QUESTIONS = [
         risk: { in10: 3, effect: { hurt: 'a' }, say: '{a} came back late, on one good foot. The light was a broken window with the moon in it.' },
       },
       {
-        label: 'Put a lamp in our door', cost: { scrap: 10 }, say: '{a} hung a lamp in the door, facing the ruins, and sat under it until bedtime.',
+        label: 'Hang a lamp at the Gate', cost: { scrap: 10 }, say: '{a} hung a lamp at the Gate, facing the ruins, and sat under it until bedtime.',
         later: { days: 3, effect: { mood: [4, 'A light that answered', 3], note: 'The light in the ruins blinked twice. Blinked back.' }, say: 'Last night the light in the ruins blinked twice. {a} blinked ours twice back.' },
       },
     ],
@@ -287,7 +288,7 @@ export const QUESTIONS = [
     id: 'the_sea', from: 18, who: alone, when: once('the_sea'),
     text: '{a} wants to walk to the sea. Nobody knows how far it is, or if it is still there. {a} has packed a bag, and has come to ask you properly.',
     answers: [
-      { label: 'Let {a} go, with food', cost: { food: 10 }, effect: { leave: 'a', mood: [6, 'Somebody set off for the sea', 4] }, say: '{a} set off at first light and turned round to wave twice. Everybody had put something in the bag.' },
+      { label: 'Let {a} go, with food', cost: { scrap: 10 }, effect: { leave: 'a', mood: [6, 'Somebody set off for the sea', 4] }, say: '{a} set off at first light and turned round to wave twice. Everybody had put something in the bag.' },
       {
         label: 'Ask {a} to stay', effect: { mood: [2, 'The sea, painted on a wall', 4] }, say: '{a} unpacked, and painted the sea on the stair wall instead. People have started to walk past it slowly.',
         risk: { in10: 4, effect: { leave: 'a', mood: [-4, 'Somebody left without a goodbye', 3] }, say: '{a} was gone by morning. The bed was made, and there was a drawing of the sea on the pillow.' },
@@ -299,23 +300,23 @@ export const QUESTIONS = [
     text: '{a} has found a lever under a lot of old paint. There is no label. {a} has cleaned it, and is standing there with one hand on it.',
     answers: [
       {
-        label: 'Pull it', effect: { stores: { water: 45 } }, say: 'Something deep down woke up, and the tank began to fill. {a} has tied a ribbon on the lever.',
-        risk: { in10: 4, effect: { stores: { water: -25 } }, say: 'Something deep down went glug, and it was your water. {a} has painted over the lever again, twice.' },
+        label: 'Pull it', effect: { stores: { scrap: 45 } }, say: 'Something deep down woke up, and a hatch came open with a cartload of pipe behind it. {a} has tied a ribbon on the lever.',
+        risk: { in10: 4, effect: { stores: { scrap: -25 } }, say: 'Something deep down fell off, and it took a day and a lot of scrap to mend. {a} has painted over the lever again, twice.' },
       },
       { label: 'Take it off the wall', effect: { stores: { scrap: 15 } }, say: 'The lever made good scrap. {a} says that the hole it left is humming.' },
     ],
   },
   {
-    id: 'rattling_box', from: 14, icon: 'crate', when: medicine,
-    text: 'A man with a cart is at the door. He has one box, nailed shut. He swears it is medicine. He wants thirty food for it. It rattles.',
+    id: 'rattling_box', from: 14, icon: 'crate', when: has('clinic'),
+    text: 'Somebody with a cart is at the Gate. They have one box, nailed shut. They swear it is medicine, and want a good price for it. It rattles.',
     answers: [
       {
-        label: 'Buy the box', cost: { food: 30 }, effect: { stores: { medicine: 12 } }, say: 'It was medicine, and good medicine. He had packed it in buttons, which explained the rattle.',
+        label: 'Buy the box', cost: { scrap: 30 }, effect: { mood: [6, 'Good medicine for everybody', 4] }, say: 'It was medicine, and good medicine. It was packed in buttons, which explained the rattle.',
         risk: { in10: 4, effect: { mood: [2, 'A box of buttons', 3] }, say: 'It was four hundred buttons, all different. The children say it was the best day of the year.' },
       },
       {
-        label: 'Give him supper instead', cost: { food: 5 }, say: 'He ate two bowls and fell asleep in the chair. By morning he had swept the doorway and gone.',
-        later: { days: 4, effect: { stores: { scrap: 25 } }, say: 'The man with the cart came past in the night. He left a crate of scrap at the door, with SOUP written on it.' },
+        label: 'Give them supper instead', cost: { scrap: 5 }, say: 'They ate two bowls and fell asleep in the chair. By morning they had swept the whole Gate, and gone.',
+        later: { days: 4, effect: { stores: { scrap: 25 } }, say: 'The cart came past again in the night. There was a crate of scrap at the Gate this morning, with SOUP written on it.' },
       },
     ],
   },
@@ -337,12 +338,12 @@ export const QUESTIONS = [
     text: '{a} asks for one extra supper every night, and will not say who it is for.',
     answers: [
       {
-        label: 'Let {a} have it', cost: { food: 6 }, say: '{a} said thank you and was gone before you could ask again.',
+        label: 'Let {a} have it', cost: { scrap: 6 }, say: '{a} said thank you and was gone before you could ask again.',
         later: { days: 3, effect: { join: 1, how: 'Was hidden here for a while, on one extra supper a night.', note: 'Had been hiding somebody. They came out and asked for work.' }, say: '{a} has been hiding somebody. They came out this morning, said sorry, and asked for work.' },
       },
       {
         label: 'Follow {a} tonight', effect: { join: 1, how: 'Was found asleep in a cupboard, holding a spoon.' }, say: '{a} led you to a cupboard with somebody asleep in it, holding a spoon. They start work tomorrow.',
-        risk: { in10: 4, effect: { mood: [-3, 'You were seen following somebody', 3] }, say: '{a} walked round the silo for two hours, ate the supper on the stair, and said good night to you by name.' },
+        risk: { in10: 4, effect: { mood: [-3, 'You were seen following somebody', 3] }, say: '{a} walked around the silo for two hours, ate the supper on the stair, and said good night to you by name.' },
       },
     ],
   },
@@ -356,19 +357,19 @@ export const QUESTIONS = [
       },
       {
         label: 'Do not say where we are', say: '{a} crossed out the address and let the balloon go. It went up and up, and then there was only sky.',
-        later: { days: 5, effect: { mood: [4, 'A letter came back', 4], note: 'A balloon came back. It said that they were well too.' }, say: 'A balloon came down by the door this morning, with a letter for {a}. They are well too, and do not say where.' },
+        later: { days: 5, effect: { mood: [4, 'A letter came back', 4], note: 'A balloon came back. It said that they were well too.' }, say: 'A balloon came down by the Gate this morning, with a letter for {a}. They are well too, and do not say where.' },
       },
     ],
   },
   {
-    id: 'reading_class', from: 8, who: 'anybody', when: all(once('reading_class'), lit('storage_depot'), (s) => kids(s).length > 1),
-    text: '{a} wants to teach the children to read, every morning, in the quiet end of the Store Room. They would need a lamp and a lot of old paper.',
+    id: 'reading_class', from: 8, who: 'anybody', when: all(once('reading_class'), has('recycling'), (s) => !has('schoolhouse')(s) && kids(s).length > 1),
+    text: '{a} wants to teach the children to read, every morning, in the quiet end of the Scrapyard. They would need a lamp and a lot of old paper.',
     answers: [
       {
         label: 'Give {a} the lamp', cost: { scrap: 20 }, say: '{a} got the lamp, the paper, and a row of children sitting on crates. The first word they wanted to spell was BOTTOM.',
         later: { days: 4, effect: { mood: [5, 'A letter from the children', 4], note: 'The class wrote its first letter. It was about the stairs.' }, say: '{a}’s class has written you a letter. It says thank you, and that the stairs are too big.' },
       },
-      { label: 'The children can pick beans', effect: { stores: { food: 15 } }, say: 'The children picked beans all morning and ate half of them. {a} taught them to count the rest.' },
+      { label: 'The children can pick beans', effect: { mood: [2, 'Children in the bean rows', 3] }, say: 'The children picked beans all morning and ate half of them. {a} taught them to count the rest.' },
     ],
   },
   {
@@ -384,25 +385,25 @@ export const QUESTIONS = [
   },
   {
     id: 'borrow', from: 9, who: 'anybody', when: once('borrow'),
-    text: '{a} would like to borrow thirty food, and will pay back more. {a} will not say what it is for, and has a very honest face.',
+    text: '{a} would like to borrow some scrap, and will pay back more. {a} will not say what it is for, and has a very honest face.',
     answers: [
       {
-        label: 'Lend {a} the food', cost: { food: 30 }, say: '{a} wrote it down, signed it twice, and asked if you had a bigger bag.',
-        later: { days: 4, effect: { stores: { food: 45 }, note: 'Paid it all back, and more. It was a bet about pies.' }, say: '{a} has paid you back, and half as much again. It was a bet about pies, and {a} won.' },
+        label: 'Lend {a} the scrap', cost: { scrap: 30 }, say: '{a} wrote it down, signed it twice, and asked if you had a bigger bag.',
+        later: { days: 4, effect: { stores: { scrap: 45 }, note: 'Paid it all back, and more. It was a bet about pies.' }, say: '{a} has paid you back, and a good bit more. It was a bet about pies, and {a} won.' },
       },
-      { label: 'Give {a} ten, to keep', cost: { food: 10 }, effect: { mood: [3, 'You gave somebody a present', 3] }, say: '{a} looked at you for a while and said that this was not how borrowing works. There was pie at your door by supper.' },
+      { label: 'Give {a} a little, to keep', cost: { scrap: 10 }, effect: { mood: [3, 'You gave somebody a present', 3] }, say: '{a} looked at you for a while and said that this was not how borrowing works. There was pie at your door by supper.' },
     ],
   },
   {
-    id: 'sore_feet', from: 13, icon: 'people', when: all(medicine, beds(5)),
-    text: 'Four people are at the door with very sore feet. They have a sister two days away. They ask for two nights and a wash, and then they will walk on.',
+    id: 'sore_feet', from: 13, icon: 'people', when: all(has('clinic'), beds(5)),
+    text: 'Four people are at the Gate with very sore feet. They have a sister two days away. They ask for two nights and a wash, and then they will walk on.',
     answers: [
       {
-        label: 'Two nights, and a bath', cost: { food: 8, water: 20 }, say: 'They slept for twelve hours. The bath water had to be carried out by two people, who would not talk about it.',
-        later: { days: 3, effect: { stores: { medicine: 10 } }, say: 'The four with sore feet have gone on to their sister. They left the blankets folded, and a box of medicine on top.' },
+        label: 'Two nights, and a bath', cost: { scrap: 14 }, say: 'They slept for twelve hours. The bath water had to be carried out by two people, who would not talk about it.',
+        later: { days: 3, effect: { stores: { scrap: 10 } }, say: 'The four with sore feet have gone on to their sister. They left the blankets folded, and a bag of good screws on top.' },
       },
       {
-        label: 'Ask them to stay for good', cost: { food: 10 }, effect: { join: 4, how: 'Came in with sore feet, and stayed.' }, say: 'They talked about it all night. In the morning they asked which beds were theirs, and if the sister could write.',
+        label: 'Ask them to stay for good', cost: { scrap: 10 }, effect: { join: 4, how: 'Came in with sore feet, and stayed.' }, say: 'They talked about it all night. In the morning they asked which beds were theirs, and if the sister could write.',
         risk: { in10: 4, say: 'They thanked you, and looked at the stair for a long time. Then they put their boots on and went to find the sister.' },
       },
     ],
@@ -414,7 +415,7 @@ export const QUESTIONS = [
     text: 'Selby has left its front door open again. Anne Fole says it is friendly. {a} says it is asking to be robbed, and would like to fit a lock.',
     answers: [
       { label: 'Send {a} with a lock', cost: { scrap: 25 }, effect: { liking: [6, 12] }, say: '{a} fitted the lock and came home from Selby with six pies. Selby has left the key in it.' },
-      { label: 'Help yourself to some food', effect: { stores: { food: 40 }, liking: [6, -10], mood: [-2, 'You took food from Selby', 2] }, say: '{a} carried four sacks out through the open door. Somebody in Selby held it for them.' },
+      { label: 'Help yourself to some scrap', effect: { stores: { scrap: 40 }, liking: [6, -10], mood: [-2, 'You took scrap from Selby', 2] }, say: '{a} carried four sacks out through the open door. Somebody in Selby held it for them.' },
     ],
   },
   {
@@ -425,47 +426,47 @@ export const QUESTIONS = [
         label: 'Sign both papers', effect: { liking: [17, 12] }, say: 'Both mayors of Hollis have your paper in a frame. Each of them thinks it is the only one.',
         risk: { in10: 4, effect: { liking: [17, -10] }, say: 'The two mayors of Hollis compared papers. It is the first thing they have done together in years.' },
       },
-      { label: 'Send each a basket instead', cost: { food: 20 }, effect: { liking: [17, 8] }, say: 'You sent the same basket to each. They have stopped arguing about who is real, and argue about who got more bread.' },
+      { label: 'Send each a basket instead', cost: { scrap: 20 }, effect: { liking: [17, 8] }, say: 'You sent the same basket to each. They have stopped arguing about who is real, and argue about who got more bread.' },
     ],
   },
   {
     id: 'brackwater_pump', who: 'room:radio_room', when: talks(4),
-    text: 'Tomas Rhee of Brackwater has talked on the radio for an hour about nothing. {a} thinks he wants to borrow a pump, and cannot bring himself to ask.',
+    text: 'Tomas Rhee of Brackwater has talked on the radio for an hour about nothing. {a} thinks it is really about borrowing a pump.',
     answers: [
       {
         label: 'Send a pump, say nothing', cost: { scrap: 40 }, effect: { liking: [4, 15] }, say: 'The pump went off on a cart. The radio was quiet for a long time, and then it said good night to {a}.',
-        later: { days: 4, effect: { stores: { water: 50 }, note: 'Brackwater sent water. It said this was not a thank you.' }, say: 'Six barrels of water came from Brackwater. The note to {a} says that they are not a thank you.' },
+        later: { days: 4, effect: { stores: { scrap: 50 }, note: 'Brackwater sent scrap. It said this was not a thank you.' }, say: 'Six barrels of scrap came from Brackwater. The note to {a} says that they are not a thank you.' },
       },
       {
-        label: 'Wait for him to ask', say: '{a} talked about our stairs for an hour, to keep him company.',
-        later: { days: 3, effect: { liking: [4, 6], note: 'Tomas Rhee asked for the pump. It took him eleven minutes.' }, say: 'Tomas Rhee has asked for a pump, which took him eleven minutes. {a} said yes before he had finished.' },
+        label: 'Wait to be asked', say: '{a} talked about our stairs for an hour, to be good company.',
+        later: { days: 3, effect: { liking: [4, 6], note: 'Tomas Rhee asked for the pump. It took eleven minutes.' }, say: 'Tomas Rhee has asked for a pump, which took eleven minutes. {a} said yes after two of them.' },
       },
     ],
   },
   {
-    id: 'quill_dreams', who: 'anybody', when: all(talks(18), medicine),
-    text: 'Quill will pay ten medicine for a week of {a}’s dreams, written down every morning. They will not say why. {a} does not mind, but is asking you.',
+    id: 'quill_dreams', who: 'anybody', when: talks(18),
+    text: 'Quill will pay for a week of {a}’s dreams, written down every morning. They will not say why. {a} does not mind, but is asking you.',
     answers: [
-      { label: 'Sell the dreams', effect: { stores: { medicine: 10 }, liking: [18, 4] }, say: 'Quill sent the medicine, and one question: who is the man with the ladder? {a} has not dreamed about him since.' },
+      { label: 'Sell the dreams', effect: { stores: { scrap: 30 }, liking: [18, 4] }, say: 'Quill sent a crate of scrap, and one question: who is it on the ladder? {a} has not dreamed about the ladder since.' },
       { label: 'Dreams are not for sale', effect: { mood: [4, 'Some things are not for sale', 3] }, say: '{a} reads the dreams out at breakfast instead. The one about the goat is very good.' },
     ],
   },
   {
     id: 'ferrous_squeak', icon: 'radio', when: talks(19),
-    text: 'Foreman Karst of Ferrous can hear our stair squeak over the radio. He will send somebody to mend it for thirty water. He cannot stop thinking about it.',
+    text: 'Foreman Karst of Ferrous can hear our stair squeak over the radio. Karst will send somebody to mend it, for a price, and cannot think about anything else.',
     answers: [
-      { label: 'Pay him thirty water', cost: { water: 30 }, effect: { liking: [19, 12], mood: [3, 'The stair does not squeak', 4] }, say: 'A woman came from Ferrous with an oil can. It took her four minutes, and she stayed for supper.' },
-      { label: 'Tell him we like it', effect: { liking: [19, -6], mood: [2, 'A stair with its own tune', 3] }, say: 'There was a long silence. Since then he has asked twice, quite lightly, if it is still doing it.' },
+      { label: 'Pay the price', cost: { scrap: 30 }, effect: { liking: [19, 12], mood: [3, 'The stair does not squeak', 4] }, say: 'Somebody came from Ferrous with an oil can. It took them four minutes, and they stayed for supper.' },
+      { label: 'Say that we like it', effect: { liking: [19, -6], mood: [2, 'A stair with its own tune', 3] }, say: 'There was a long silence. Since then Karst has asked twice, quite lightly, if it is still doing it.' },
     ],
   },
   {
     id: 'ninefold_wave', who: 'anybody', when: talks(11),
     text: 'Nine days ago {a} saw somebody from Ninefold in the ruins, and waved. Today the Council of Nine has written. It has decided to wave back.',
     answers: [
-      { label: 'Invite all nine to supper', cost: { food: 35 }, effect: { liking: [11, 15], mood: [3, 'Nine guests at supper', 3] }, say: 'The nine of them took an hour to agree where to sit. {a} was put in the middle, and was asked nine questions.' },
+      { label: 'Invite all nine to supper', cost: { scrap: 35 }, effect: { liking: [11, 15], mood: [3, 'Nine guests at supper', 3] }, say: 'The nine of them took an hour to agree where to sit. {a} was put in the middle, and was asked nine questions.' },
       {
         label: 'Wave again', effect: { liking: [11, 3] }, say: '{a} went out to the same spot and waved at nobody, very politely.',
-        later: { days: 9, effect: { stores: { water: 20 }, liking: [11, 4], note: 'Ninefold waved back again. It took nine days.' }, say: 'The Council of Nine has met, and waves back to {a}. It has sent a barrel of water, in case waving is thirsty work.' },
+        later: { days: 9, effect: { stores: { scrap: 20 }, liking: [11, 4], note: 'Ninefold waved back again. It took nine days.' }, say: 'The Council of Nine has met, and waves back to {a}. It has sent a barrel of scrap, in case waving is hard on the arms.' },
       },
     ],
   },

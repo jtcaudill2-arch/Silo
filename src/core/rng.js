@@ -27,7 +27,7 @@ export function mulberry32(seed) {
 }
 
 /** FNV-1a over a string → uint32. Used to fold labels into seeds. */
-export function hashString(str) {
+function hashString(str) {
   let h = 0x811c9dc5;
   for (let i = 0; i < str.length; i++) {
     h ^= str.charCodeAt(i);
@@ -55,12 +55,10 @@ export class Rng {
   constructor(seed) {
     this.seed = seed >>> 0;
     this._next = mulberry32(this.seed);
-    this.draws = 0;
   }
 
   /** Raw float in [0,1). */
   next() {
-    this.draws++;
     return this._next();
   }
 
@@ -106,19 +104,6 @@ export class Rng {
     return items[items.length - 1];
   }
 
-  /** Box-Muller. Consumes exactly two draws so the stream stays aligned. */
-  gaussian(mean = 0, sd = 1) {
-    const u1 = Math.max(1e-12, this.next());
-    const u2 = this.next();
-    const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-    return mean + z * sd;
-  }
-
-  /** Gaussian clamped to a range — the combat roll uses this. */
-  gaussianClamped(mean, sd, lo, hi) {
-    return Math.max(lo, Math.min(hi, this.gaussian(mean, sd)));
-  }
-
   /** Fisher-Yates on a copy. */
   shuffle(arr) {
     const out = arr.slice();
@@ -135,11 +120,6 @@ export class Rng {
   sample(arr, n) {
     return this.shuffle(arr).slice(0, Math.max(0, Math.min(n, arr.length)));
   }
-
-  /** Derive a child stream. Deterministic from this stream's seed + label. */
-  derive(...parts) {
-    return new Rng(mixSeed(this.seed, ...parts));
-  }
 }
 
 /**
@@ -153,14 +133,7 @@ export function streamFor(worldSeed, label, ...parts) {
   return new Rng(mixSeed(worldSeed, label, ...parts));
 }
 
-/** Convenience for a one-shot roll where building a stream is overkill. */
-export function rollChance(worldSeed, p, label, ...parts) {
-  return streamFor(worldSeed, label, ...parts).chance(p);
-}
-
 /** A seed for a brand-new game, from the clock. Only called on new-game. */
 export function freshSeed() {
   return mixSeed(Date.now(), Math.floor(Math.random() * 0xffffffff));
 }
-
-export default { Rng, streamFor, mixSeed, hashString, mulberry32, rollChance, freshSeed };

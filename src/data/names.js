@@ -78,5 +78,3 @@ export function pickGender(rng) {
   if (r < 0.97) return 'm';
   return 'n';
 }
-
-export default { makeName, pickGender, SURNAMES, SQUAD_NAMES };

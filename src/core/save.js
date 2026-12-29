@@ -9,12 +9,14 @@
  * out also puts a copy in localStorage, which is done before it returns. The
  * copy only counts while nothing newer has landed. A save this version cannot
  * open is set aside under a key nothing writes to again, and so is the save a
- * silo had before the rules were made simpler.
+ * silo had before each time the rules changed.
  */
 
 import { BAL, TIME } from '../config/balance.js';
 import { on } from './events.js';
-import { MIGRATIONS, REBUILT_FROM, latestVersion } from './migrations.js';
+import { haveSilo } from './onePage.js';
+import { reckon } from '../sim/reckon.js';
+import { MIGRATIONS, REBUILT_FROM, after, latestVersion } from './migrations.js';
 
 const DB_NAME = 'deepwater';
 const DB_VERSION = 1;
@@ -88,6 +90,16 @@ function wrap(request) {
   });
 }
 
+/** A full phone answers every request and then throws the lot away, so only the end of it counts. */
+function landed(transaction) {
+  const end = new Promise((yes, no) => {
+    transaction.oncomplete = yes;
+    transaction.onabort = () => no(transaction.error || new Error('The save did not land'));
+  });
+  end.catch(() => {}); // whoever asked may have given up already
+  return end;
+}
+
 // ------------------------------------------------------------------ keys ---
 
 const primaryKey = (slot) => `slot:${slot}`;
@@ -95,6 +107,7 @@ const backupKey = (slot) => `slot:${slot}:backup`;
 const keptKey = (slot, savedAt = '') => `slot:${slot}:kept:${savedAt}`;
 const beforeKey = (slot, version) => `slot:${slot}:before${version > REBUILT_FROM ? `:${version}` : ''}`; // as it was before the rules changed
 const lastKey = (slot) => `deepwater:last:${slot}`; // in localStorage
+const markKey = (slot) => `deepwater:saved:${slot}`; // likewise: when the save in the database was made
 const SETTINGS_KEY = 'deepwater:settings'; // likewise
 
 /**
@@ -131,15 +144,31 @@ export async function saveGame(state, slot = state.meta.slot ?? 0) {
   // transaction: both land or neither does, and a page being closed only has
   // to get one of them started.
   await withDB(async (db) => {
-    const store = tx(db, STORE, 'readwrite');
+    const store = tx(db, STORE, 'readwrite'), done = landed(store.transaction);
     const prev = await wrap(store.get(primaryKey(slot)));
     if (prev && prev.savedAt !== now) store.put({ ...prev, key: backupKey(slot) });
     if (prev && isBefore(prev)) await keepBefore(store, prev, slot); // never the last there is of an old silo
-    await wrap(store.put(record));
+    store.put(record);
+    await done;
   });
   const last = readLast(slot);
   if (last && last.savedAt < now) dropLast(slot);
+  try {
+    localStorage.setItem(markKey(slot), now);
+  } catch {
+    /* no storage, and only another page would miss it */
+  }
   return record.summary;
+}
+
+/** The slot again, if another page has saved it since `savedAt`: a title can be up for days. Otherwise null, at once. */
+export async function loadSince(savedAt, slot = 0) {
+  try {
+    const at = Math.max(Number(localStorage.getItem(markKey(slot))), readLast(slot)?.savedAt || 0);
+    return at > savedAt ? await loadGame(slot) : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The whole silo, written before this returns. For a page about to go away. */
@@ -192,6 +221,9 @@ export async function loadGame(slot = 0) {
 
   const tries = [() => read(primaryKey(slot)), () => read(backupKey(slot))];
   if (last && !(primary?.savedAt >= last.savedAt)) tries.unshift(async () => ({ ...decode(last.text), slot, savedAt: last.savedAt }));
+  const [front, ...others] = await Promise.all(tries.map((get) => get().catch(() => null)));
+  const further = others.findIndex((r) => leftBehind(front, r));
+  if (further >= 0) tries.unshift(...tries.splice(further + 1, 1));
 
   let failed = false;
   for (const get of tries) {
@@ -216,6 +248,10 @@ export async function loadGame(slot = 0) {
   return null;
 }
 
+/** Has this been written by an older version still open in another tab, over the same silo further on in this one? */
+const leftBehind = (record, by) => !!record?.state && !!by?.state && isBefore(record) && !isBefore(by)
+  && record.state.meta?.seed === by.state.meta?.seed && record.state.clock?.cycle < by.state.clock?.cycle;
+
 /** A stored record as a silo that can be played. Throws if this version cannot. */
 function openRecord(record) {
   const state = migrate(record.state, record.schemaVersion ?? 0);
@@ -225,7 +261,10 @@ function openRecord(record) {
   const { clock } = state;
   clock.tickOfCycle = Math.min(clock.tickOfCycle || 0, TIME.ticksPerCycle - 1);
   clock.tick = clock.cycle * TIME.ticksPerCycle + clock.tickOfCycle;
-  summarise(state); // the title reads these before anything else does
+  // The title and the rules read these before anything else does. What they
+  // cannot read would stop the game on the title, with no way past it.
+  summarise(state);
+  reckon(state);
   return state;
 }
 
@@ -246,11 +285,11 @@ export async function keptSave(slot = 0) {
   return kept.filter((r) => !r.exported).sort((a, b) => b.savedAt - a.savedAt)[0] || null;
 }
 
-/** That save as a file, exactly as it was stored. Not offered again after this. */
-export async function exportKept(record) {
-  await withDB((db) => wrap(tx(db, STORE, 'readwrite').put({ ...record, exported: true })));
-  return encode(record);
-}
+/** That save as a file, exactly as it was stored. */
+export const exportKept = (record) => encode(record);
+
+/** The player has it as a file now, so it is not offered again. */
+export const letKeptGo = (record) => withDB((db) => wrap(tx(db, STORE, 'readwrite').put({ ...record, exported: true })));
 
 // ----------------------------------------------------- before the change ---
 
@@ -281,32 +320,12 @@ export async function exportBefore(slot = 0, version = REBUILT_FROM) {
   return record ? encode(record) : null;
 }
 
-export async function listSlots() {
-  const db = await withDB((open) => open).catch(() => null);
-  if (!db) return [];
-  const out = [];
-  for (let slot = 0; slot < BAL.meta.saveSlots; slot++) {
-    const rec = await wrap(tx(db, STORE, 'readonly').get(primaryKey(slot))).catch(() => null);
-    out.push(
-      rec
-        ? { slot, savedAt: rec.savedAt, schemaVersion: rec.schemaVersion, summary: { people: rec.summary?.population, ...rec.summary }, empty: false } // an old one counted `population`
-        : { slot, empty: true }
-    );
-  }
-  return out;
-}
-
 export async function deleteSlot(slot) {
   dropLast(slot);
   await withDB(async (db) => {
     await wrap(tx(db, STORE, 'readwrite').delete(primaryKey(slot)));
     await wrap(tx(db, STORE, 'readwrite').delete(backupKey(slot)));
   });
-}
-
-export async function hasAnySave() {
-  const slots = await listSlots();
-  return slots.some((s) => !s.empty);
 }
 
 // ------------------------------------------------------------- migration ---
@@ -326,7 +345,7 @@ export function migrate(state, from) {
       continue;
     }
     state = step(state) || state;
-    v = v === REBUILT_FROM ? target : v + 1; // a silo built again is built by today's rules
+    v = after(v);
   }
   state.meta.schemaVersion = target;
   return state;
@@ -430,7 +449,7 @@ export function importSave(text) {
 // ---------------------------------------------------------------- autosave --
 
 /** Something paid for, answered, sent or moved, and somebody new. The daily pay moves the stores too, but does not announce it. */
-const WORTH_SAVING = ['STORES', 'ROOM', 'REFIT', 'REFIT_UNDO', 'DIG', 'WAKE', 'PLACE', 'UNPLACE', 'STUDY', 'TRIP', 'ASK', 'JOIN', 'DOOR', 'FAMILY', 'LESSON', 'LESSON_DONE'];
+const WORTH_SAVING = ['STORES', 'ROOM', 'BUILD', 'BUILD_UNDO', 'SWAP', 'DIG', 'PLAN', 'PLACE', 'UNPLACE', 'TRIP', 'ASK', 'JOIN', 'GROUP', 'DOOR', 'GUIDE_DONE', 'GAME_OVER', 'KEEP_PLAYING'];
 
 export class Autosave {
   constructor(store, { intervalMs = BAL.meta.autosaveEveryTicks * BAL.time.TICK_MS } = {}) {
@@ -441,13 +460,12 @@ export class Autosave {
     this.listening = [];
     this.saving = false;
     this.again = false;
-    this.lastError = null;
     this.onSaved = null;
     this.onFailed = null; // told every time nothing at all could be written
     this._onHide = (e) => {
       // A backgrounded tab may never get another timer, so save now. On
       // pagehide some browsers still report the page as visible.
-      if (e?.type !== 'pagehide' && document.visibilityState !== 'hidden') return;
+      if ((e?.type !== 'pagehide' && document.visibilityState !== 'hidden') || !haveSilo()) return;
       saveLast(this.store.state); // done, even if the page is gone before the next line is
       this.saveNow('visibility');
     };
@@ -491,16 +509,15 @@ export class Autosave {
       this.again = true;
       return null;
     }
+    if (!haveSilo()) return null;
     this.saving = true;
     try {
       const summary = await saveGame(this.store.state);
-      this.lastError = null;
       this.onSaved?.(summary, reason);
       return summary;
     } catch (err) {
       // A failed autosave must never interrupt play. Leave the other kind of
       // copy, which is as good, and say so only if that fails as well.
-      this.lastError = err;
       console.error('[save] autosave failed:', err);
       if (!saveLast(this.store.state)) this.onFailed?.(err);
       return null;

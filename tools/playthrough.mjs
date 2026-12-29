@@ -1,190 +1,66 @@
 #!/usr/bin/env node
 /**
- * playthrough.mjs: play the game by finger, doing only what the orange card
- * says, and print every card with what was done about it. It is meant to be
- * read, start to finish, as the words a new player meets.
+ * playthrough.mjs: somebody plays the game (test/sensible.mjs), and this says
+ * how it went. No browser.
  *
- *   node tools/playthrough.mjs                 14 days
- *   node tools/playthrough.mjs 30 --seed=7     thirty, in one particular silo
- *   node tools/playthrough.mjs --shots         and pictures of it, in .shots/
- *
- * Exits with 1 if the page reports an error or a card cannot be reached.
+ *   node tools/playthrough.mjs                      one silo for 30 days, to be read like a book
+ *   node tools/playthrough.mjs 60 --seed=7 --kind=plain
+ *   node tools/playthrough.mjs 60 --table           how fast silos grow, for every kind of player
+ *   node tools/playthrough.mjs 60 --table --kind=sensible,none --silos=12
  */
-import { chromium } from 'playwright';
-import { spawn } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { browserPath } from './chromium.mjs';
-import { freePort } from './port.mjs';
-import { takeTheDesk } from '../test/opening.mjs';
+import { TIME } from '../src/config/balance.js';
+import { titleOf } from '../src/data/rooms.js';
+import { reckon, emptyLevels } from '../src/sim/reckon.js';
+import { needs } from '../src/sim/needs.js';
+import { moodOf, wants } from '../src/sim/comfort.js';
+import { newSilo, play, measure, KINDS } from '../test/sensible.mjs';
 
-const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..'), SHOTS = join(ROOT, '.shots');
-const args = process.argv.slice(2), DAYS = Number(args.find((a) => /^\d+$/.test(a)) || 14);
-const seed = Number(args.find((a) => a.startsWith('--seed='))?.slice(7)) || null;
-const pictures = args.includes('--shots');
-const TAPS = 6; // things to try in one part of a day before letting it go
-const TIMES = ['morning  ', 'afternoon', 'evening  ', 'night    '];
+const args = process.argv.slice(2), flag = (name, or) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? or;
+const DAYS = Number(args.find((a) => /^\d+$/.test(a)) || 30), P = TIME.cyclesPerDay, PARTS = ['morning  ', 'midday   ', 'evening  ', 'night    '];
 
-const port = Number(process.env.PORT) || await freePort();
-const server = spawn(process.execPath, [join(ROOT, 'tools/serve.mjs')], { env: { ...process.env, PORT: String(port) }, stdio: ['ignore', 'pipe', 'inherit'] });
-await new Promise((yes, no) => { server.stdout.once('data', yes); server.once('exit', () => no(new Error('the server did not start'))); });
-const browser = await chromium.launch({ executablePath: browserPath(), args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, serviceWorkers: 'block', reducedMotion: 'reduce' });
-const page = await context.newPage(), wrong = [];
-page.setDefaultTimeout(8000);
-page.on('console', (m) => { if (m.type() === 'error') wrong.push(m.text()); });
-page.on('pageerror', (e) => wrong.push(e.message));
+// --------------------------------------------------------------- one silo ---
 
-const shot = async (name) => { if (pictures) await page.screenshot({ path: join(SHOTS, `${name}.png`) }); };
-const seen = (sel) => page.evaluate((s) => [...document.querySelectorAll(s)].some((n) => n.offsetParent), sel);
-const tap = async (sel) => { await page.locator(sel).first().tap(); await page.waitForTimeout(60); };
-const read = () => page.evaluate(() => {
-  const D = window.DEEPWATER, s = D.store.state, card = document.getElementById('card'), chips = [...document.querySelectorAll('.chip')].map((c) => `${c.dataset.key} ${c.innerText.replace(/\s+/g, ' ')}`);
-  return { day: s.clock.day, people: Object.keys(s.people).length, scrap: Math.floor(s.stores.scrap), card: card && { id: card.dataset.card, need: card.querySelector('.card-need').textContent.replace(/^New/, 'New: '), why: card.querySelector('.card-why').textContent, can: card.tagName === 'BUTTON' }, chips: chips.join(', '), over: !!s.meta.gameOver, fight: !!s.fight, wait: s.wait };
-});
-
-/** The button to press on the sheet that is open: the main one that can be pressed, unless the card means another. */
-const mainButton = (first, fresh) => page.evaluate(([want, more]) => {
-  const away = ['show', 'back', 'ok']; // these only go somewhere else
-  const top = [...document.querySelectorAll('#sheet-root .sheet')].at(-1);
-  const list = top ? [...top.querySelectorAll('.act')].filter((b) => b.offsetParent && !b.classList.contains('off')) : [];
-  for (const b of document.querySelectorAll('[data-try]')) delete b.dataset.try;
-  const off = top?.querySelector('.act.main.off .act-sub')?.textContent;
-  const b = list.find((x) => x.dataset.act === want) || list.find((x) => x.classList.contains('main') && !away.includes(x.dataset.act)) || (more && !off && list.find((x) => ['pick', 'raise', 'change'].includes(x.dataset.act))) || (top?.classList.contains('s-question') ? list[0] : null);
-  if (b) b.dataset.try = '1';
-  return { sheet: top ? [...top.classList].find((c) => c.startsWith('s-'))?.slice(2) : null, text: b?.querySelector('.act-label').textContent || null, off };
-}, [first, fresh]);
-
-/** Tap whatever is being pointed at: a place in the silo, a button along the bottom, or the face at the edge. */
-async function goThere() {
-  await page.waitForTimeout(500); // the picture is on its way there
-  const at = await page.evaluate(() => {
-    const D = window.DEEPWATER, r = D.renderer, t = r.pointed, s = D.store.state, { slotWidth: w, floorHeight: h } = D.BAL.render;
-    if (!t) return null;
-    const room = t.room != null ? s.silo.rooms[t.room] : null, box = r.canvas.getBoundingClientRect(), n = room ? room.floor : t.door ?? t.floor;
-    // The middle of as much of it as is on the glass.
-    const from = Math.max(8, r.screenX(room ? room.slot * w : 0)), to = Math.min(box.width - 8, r.screenX(room ? (room.slot + room.width) * w : 6 * w));
-    return { x: box.x + (from + to) / 2, y: box.y + r.screenY((n - 0.5) * h) };
-  });
-  if (at) await page.touchscreen.tap(at.x, at.y);
-  else if (await seen('.nav-btn.pointed')) await tap('.nav-btn.pointed');
-  else if (await seen('#caller')) await tap('#caller');
-  await page.waitForTimeout(420); // a tap on the picture holds off the next click for a moment
+function book(seed, kind) {
+  const game = newSilo({ seed }), kinds = {};
+  const head = (s) => {
+    const r = reckon(s), m = moodOf(s);
+    console.log(`\nDay ${s.clock.day}. ${r.people} people, room for ${r.room}. ${m.word} (${m.value}: ${m.why.slice(0, 4).map((w) => `${w.n > 0 ? '+' : ''}${w.n} ${w.text}`).join(', ')}). ${Math.floor(s.stores.scrap)} scrap, ${Math.round(r.scrap)} a day. ${s.silo.floors.filter((f) => f.open).length} levels, ${emptyLevels(s).length} empty.`);
+    console.log(`   ${needs(s).filter((n) => n.level !== 'good').map((n) => `${n.name} ${n.level}: ${n.line} ${n.more}`).join(' | ') || 'Nothing is short.'}${wants(s).length ? `  Wants: ${wants(s).slice(0, 2).map((w) => w.text).join(' ')}` : ''}`);
+  };
+  head(game.state);
+  let did = 0;
+  play(game, DAYS, kind, (s) => {
+    const part = PARTS[(s.clock.cycle + P - 1) % P];
+    const bought = game.did.slice(did).map((d) => `${d.what} ${d.cost}`); did = game.did.length;
+    if (bought.length) console.log(`   ${part} BUYS ${bought.join(', ')}`);
+    if (s.clock.shift) return;
+    // The day as the player can read it: the page called Today.
+    for (const n of s.diary.find((d) => d.day === s.clock.day - 1)?.news || []) { kinds[n.kind] = (kinds[n.kind] || 0) + 1; console.log(`   - ${n.text}`); }
+    head(s);
+  }, (text) => console.log(`   FIGHT ${text}`));
+  const s = game.state;
+  console.log(`\n${Object.values(s.silo.rooms).sort((a, b) => a.floor - b.floor).map((r) => `${r.floor} ${titleOf(r)}`).join(', ')}`);
+  console.log(`\nLines of news a day, by kind: ${Object.entries(kinds).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${(n / DAYS).toFixed(1)}`).join(', ')}`);
 }
 
-/** Do what the card says: tap it, tap what it shows, and press the button that is there. Says what came of it. */
-async function obey(card) {
-  const into = /into an? ([A-Z][A-Za-z ]+)\./.exec(card.why)?.[1]; // the room it names, if it wants one changed
-  const first = { 'lesson-refit': 'change', 'lesson-rank': 'raise' }[card.id] || (into ? 'change' : null);
-  await tap('#card');
-  if (await seen('.spots-btn.pointed')) { await page.waitForTimeout(400); await tap('#spots'); return (await page.evaluate(() => document.querySelector('.card.said')?.innerText.replace(/\s+/g, ' '))) || 'NOTHING OPENED'; }
-  if (!(await seen('.sheet.s-meet'))) await goThere();
-  const did = [];
-  for (let n = 0; n < 6; n++) {
-    let b = await mainButton(first, !did.length);
-    if (!b.sheet) break;
-    // Faces to pick, or cards: take the first until the button wakes up.
-    if (!b.text) {
-      for (const sel of [...(into ? [`.choice:has(b:text-is("${into}"))`] : []), '.people-list > *:not(.picked)', '.place:not(.shut)', '.choice:not(.picked):not([disabled]):not([aria-disabled])']) {
-        const one = page.locator(`#sheet-root .sheet:last-child ${sel}`).first();
-        if (!(await one.count()) || !(await one.isVisible())) continue;
-        await one.tap(); await page.waitForTimeout(60);
-        b = await mainButton(first, !did.length);
-        if (b.text) break;
-      }
-    }
-    if (!b.text && await seen('.sheet [data-act=show]')) { did.push('Show me'); await tap('.sheet [data-act=show]'); await goThere(); continue; }
-    if (!b.text) {
-      if (b.off) did.push(`cannot: ${b.off}`);
-      else if (!did.length) did.push(`nothing to press on "${b.sheet}"`);
-      break;
-    }
-    did.push(b.text);
-    await tap('[data-try]');
-    if (await page.evaluate(() => !!window.DEEPWATER.store.state.fight)) break;
+// ------------------------------------------------------------- many of them ---
+
+const SEE = [3, 5, 10, 15, 22, 30, 45, 60, 90, 120].filter((d) => d <= DAYS);
+const at = (list, q) => { const l = [...list].sort((a, b) => a - b); return l[Math.min(l.length - 1, Math.floor(q * l.length))] ?? 0; };
+const mean = (list) => list.reduce((a, b) => a + b, 0) / Math.max(1, list.length);
+
+function table(kinds, silos) {
+  console.log(`${silos} silos of each kind, ${DAYS} days. People on day ...`);
+  console.log(`${''.padEnd(10)}${SEE.map((d) => String(d).padStart(5)).join('')} | mood ${SEE.map((d) => String(d).padStart(3)).join('')} low | buys a day, longest wait | raids     | left  died born | levels, scrap in days`);
+  for (const kind of kinds) {
+    const began = Date.now(), all = Array.from({ length: silos }, (_, i) => measure(1 + i * 7, kind, DAYS)), f = (g) => mean(all.map(g));
+    const row = (q, name) => console.log(`${name.padEnd(10)}${SEE.map((d) => String(at(all.map((x) => x.people[d] ?? 0), q)).padStart(5)).join('')} |      ${SEE.map((d) => String(at(all.map((x) => x.mood[d] ?? 0), q)).padStart(3)).join('')} ${String(at(all.map((x) => x.low), q)).padStart(3)}${q === 0.5 ? ` | ${[[0, 10], [10, 25], [25, 45], [45, 999]].filter(([a]) => a < DAYS).map(([a, b]) => (f((x) => x.did.filter((d) => d.cycle >= a * P && d.cycle < b * P).length) / (Math.min(b, DAYS) - a)).toFixed(1)).join(' ')}, ${f((x) => x.gap).toFixed(1)} days | ${f((x) => x.state.raids.won).toFixed(1)} of ${f((x) => x.state.raids.count).toFixed(1)} | ${f((x) => x.state.stats.left).toFixed(0).padStart(4)} ${f((x) => x.state.stats.deaths).toFixed(1)} ${f((x) => x.state.stats.families).toFixed(0)} | ${f((x) => x.state.silo.floors.filter((y) => y.open).length).toFixed(0)}, ${f((x) => at(x.heap, 0.5)).toFixed(1)} | ${((Date.now() - began) / 1000).toFixed(0)}s` : ''}`);
+    if (silos > 3) row(0.1, '');
+    row(0.5, kind);
+    if (silos > 3) row(0.9, '');
   }
-  if (!did.length) did.push('NOTHING OPENED');
-  await page.evaluate(() => window.DEEPWATER.closeSheets());
-  await page.waitForTimeout(60);
-  return did.join(', ');
 }
 
-/** A fight: the first plan there is, and see it through. */
-async function fight() {
-  await page.waitForSelector('.s-fight, .fight-foot');
-  await shot(`day-${(await read()).day}-fight`);
-  if (await seen('[data-act=let]')) await tap('[data-act=let]');
-  else { await tap('.plan'); await tap('[data-act=fight]'); }
-  await page.waitForSelector('[data-act=back]', { timeout: 60000 });
-  await shot(`day-${(await read()).day}-after`);
-  const said = await page.evaluate(() => ['.fight-out', '.fight-lines'].map((c) => document.querySelector(c)?.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean).join('. '));
-  await tap('[data-act=back]');
-  return said;
-}
-
-let bad = 0;
-try {
-  if (pictures) await mkdir(SHOTS, { recursive: true });
-  await page.goto(`http://localhost:${port}/`);
-  await page.waitForSelector('#title-primary:not([disabled])', { timeout: 20000 });
-  await shot('title');
-  await page.evaluate(() => { const { feel } = window.DEEPWATER.BAL; feel.twiceMs = feel.strayMs = 0; }); // it taps faster than a person can
-  await tap('#title-primary');
-  if (seed) {
-    await page.waitForSelector('.cold-open');
-    await page.evaluate(async (n) => {
-      const { createNewGame } = await import('/src/core/newgame.js'), { game } = window.DEEPWATER, { settings } = game.state;
-      game.reset(Object.assign(createNewGame({ seed: n }), { settings }));
-    }, seed);
-  }
-  await takeTheDesk(page, (sel) => page.tap(sel));
-  await page.evaluate(() => { Object.assign(window.DEEPWATER.BAL.screen, { saidMs: 300, undoMs: 300, newsMs: 300 }); }); // what the last choice did need not be read here
-
-  await page.evaluate(async () => { window.NEWS = []; (await import('/src/core/events.js')).on('news', (n) => window.NEWS.push(n.text)); });
-  const tried = new Map(); // a card -> when it was last tried, so that one nothing can be done about is not pressed all day
-  for (let part = 0; part < DAYS * 4; part++) {
-    const at = await read();
-    if (at.over) { console.log(`\nDay ${at.day}: it is over.`); break; }
-    if (part % 4 === 0) { console.log(`\nDay ${at.day}. ${at.people} people. ${at.chips}`); await shot(`day-${at.day}`); }
-    let last = '';
-    for (let n = 0; n < TAPS; n++) {
-      if (await page.evaluate(() => !!document.querySelector('.card.said, .card.news'))) await page.waitForFunction(() => !document.querySelector('.card.said, .card.news'), null, { timeout: 20000 });
-      const { card, scrap } = await read();
-      if (!card) { if (part % 4 === 0) console.log('   (no card)'); break; }
-      const is = `${card.need} ${card.why} ${scrap}`;
-      if (is === last || part - (tried.get(card.id) ?? -9) < 4) break; // nothing moved, so there is no more to do about it today
-      last = is;
-      const did = card.can ? await obey(card) : 'nothing to show';
-      if (did === 'NOTHING OPENED') bad++;
-      console.log(`   ${TIMES[part % 4]} [${card.need}] ${card.why}\n      ${did}`);
-      if ((await read()).fight) console.log(`      ${await fight()}`);
-      if (/^(cannot|nothing)/.test(did)) { tried.set(card.id, part); break; }
-    }
-    if ((await read()).wait === 'start') { console.log('   The clock has not started.'); if (part) { bad++; break; } }
-    // The rest of this part at once; a fight stops it.
-    await page.evaluate(() => { window.NEWS.length = 0; window.DEEPWATER.game.runParts(1); });
-    await page.waitForTimeout(40);
-    for (const text of await page.evaluate(() => window.NEWS)) console.log(`   ${TIMES[part % 4]}  - ${text}`);
-    if ((await read()).fight) console.log(`   A fight. ${await fight()}`);
-  }
-  // And every page there is a button for by then.
-  if (pictures) {
-    await page.evaluate(() => window.DEEPWATER.closeSheets(true));
-    for (const id of await page.$$eval('.nav-btn', (all) => all.map((n) => n.dataset.panel))) {
-      await tap(`.nav-btn[data-panel="${id}"]`);
-      await page.waitForTimeout(400);
-      await shot(`page-${id}`);
-    }
-  }
-} catch (err) {
-  bad++;
-  console.log(`\nStopped: ${err.message}`);
-  await page.screenshot({ path: join(SHOTS, 'stopped.png') }).catch(() => {});
-} finally {
-  await browser.close();
-  server.kill();
-}
-for (const w of [...new Set(wrong)]) console.log(`\nThe page said: ${w}`);
-console.log(wrong.length || bad ? `\n${wrong.length} errors, ${bad} cards that went nowhere.` : '\nNo errors, and every card led somewhere.');
-process.exitCode = wrong.length || bad ? 1 : 0;
+const kind = flag('kind', null);
+if (args.includes('--table')) table(kind ? kind.split(',') : Object.keys(KINDS), Number(flag('silos', 6)));
+else book(Number(flag('seed', 3)), kind || 'sensible');

@@ -1,10 +1,13 @@
-"""armory: a lit gun wall behind a cage, armour on stands, and a counter with a grinder."""
+"""armory: a lit rack behind a steel gate, a target as tall as a person, and a grinding wheel throwing sparks."""
 from mathutils import Matrix
 
-from props import *
+from rooms.things import *
 
-THEME = dict(THEMES['security'], wall='#86a6cc', dado='#3d5686', trim='#28324e', floor='#6b7080', ceil='#4c5a72')
-WEAR = {1: .85, 2: .5, 3: .25}
+THEME = {1: dict(THEMES['security'], wall='#7d7a76', dado='#5c5450', trim='#38322f', floor='#6a625a', plan='slabs', ceil='#4c4844'),
+         2: dict(THEMES['security'], wall='#73818f', dado='#8a332e', trim='#2c343d', floor='#747a82', plan='slabs', ceil='#49525c'),
+         3: dict(THEMES['security'], wall='#7f90a0', dado='#9c332d', trim='#2a323c', floor='#8a8f96', plan='tiles', ceil='#525e6a')}
+FRAME = {1: '#5d5a56', 2: '#3d4854', 3: '#3a4653'}
+WEAR = {1: .85, 2: .45, 3: .2}
 
 
 def spin(objs, x, y, deg):
@@ -39,7 +42,7 @@ def rifle(x, y, z, s=1.0, kind=0, flip=False):
 
 def cage(x, w, tier, y0=3.0, h=3.55, cols=2, sign=None):
     """The hero: rifles on a lit board, behind steel mesh with its gate slid open."""
-    f = mat('#33466a', .4, .2, wear=WEAR[tier]); yb = DEPTH - .1
+    f = mat(FRAME[tier], .4, .2, wear=WEAR[tier]); yb = DEPTH - .1
     box(x, yb, .3, w, .1, h - .35, mat('#ecd3a0', .6, wear=WEAR[tier] * .5), .02)
     rows = 4; n = 0; s = min(.92, w / cols / 2.55)
     for r in range(rows):
@@ -53,9 +56,9 @@ def cage(x, w, tier, y0=3.0, h=3.55, cols=2, sign=None):
     g = x - w / 2 + w * .22
     for px in (x - w / 2, x + w / 2, g): box(px, y0, 0, .14, .14, h, f, .03)
     box(x, y0, h - .02, w + .36, .22, .3, f, .05); box(x, (y0 + yb) / 2, h + .02, w + .2, yb - y0, .1, f, .02)
-    if sign: text(sign, x, y0 - .13, h + .06, .2, mat('cream', .5))
+    box(x, y0 - .16, h + .02, 3.3, .1, .52, mat({1: '#8a7a66', 2: '#a3322c', 3: '#b5342c'}[tier], .5, wear=WEAR[tier]), .04); text(sign, x, y0 - .24, h + .12, .36, mat('#f4e6c8' if tier > 1 else '#2c2622', .5), .012)
     # the gate, slid back over the first fifth
-    mx0, mx1 = x - w / 2 + .05, g - .05; ww = mx1 - mx0; wire = mat('#6f83a6', .35, .4); n = max(3, round(ww / .2))
+    mx0, mx1 = x - w / 2 + .05, g - .05; ww = mx1 - mx0; wire = mat('#8a94a0', .35, .4); n = max(3, round(ww / .2))
     for i in range(1, n): cyl(mx0 + ww * i / n, y0, .1, .02, h - .1, wire, bevel=0, seg=8)
     for i in range(1, 8): box((mx0 + mx1) / 2, y0, .1 + i * (h - .1) / 8, ww, .035, .035, wire, 0)
     cyl(g, y0 - .1, 1.75, .09, .06, 'brass', axis='y')
@@ -104,7 +107,7 @@ def vice(x, y, z):
 
 def counter(x, w, tier, y=2.35, h=1.0, grind=True):
     """The issue counter: thick wooden top, boxes stowed under it."""
-    f = mat('#4a5c7e', .4, wear=WEAR[tier]); box(x, y, h - .12, w, .8, .13, mat('wood', .4, wear=.5, coat=.3), .04)
+    f = mat(FRAME[tier], .4, wear=WEAR[tier]); box(x, y, h - .12, w, .8, .13, mat('wood', .4, wear=.5, coat=.3), .04)
     for s in (-1, 1): box(x + s * (w / 2 - .1), y, 0, .14, .66, h - .12, f, .03)
     box(x, y + .26, 0, w - .2, .08, h - .12, f, .02); box(x, y, .08, w - .25, .6, .07, f, .02)
     n = int((w - .3) / .56); rnd = random.Random(round(w * 7))
@@ -117,7 +120,7 @@ def bench(x, w, tier):
     """The smith's bench: grinder, vice and tools on a board."""
     counter(x, w, tier, y=3.3, h=1.05, grind=False)
     grinder(x + w * .28, 3.25, 1.06); vice(x - w * .32, 3.2, 1.06)
-    box(x, DEPTH - .06, 1.75, w - .1, .08, 1.35, mat('#c9793a', .6, wear=WEAR[tier] * .7), .03)
+    box(x, DEPTH - .06, 1.75, w - .1, .08, 1.35, mat({1: '#8d6a48', 2: '#c9793a', 3: '#d6853e'}[tier], .6, wear=WEAR[tier] * .7), .03)
     rnd = random.Random(2); y = DEPTH - .16; st = mat('chrome', .3, .6)
     n = int(w / .42)
     for i in range(n):
@@ -133,7 +136,7 @@ def bench(x, w, tier):
 
 def boxes(x, w, tier, rows=3, seed=1):
     """Heavy racking for ammunition."""
-    f = mat('#33466a', .4, wear=WEAR[tier]); h = .2 + rows * .78; y = 3.6; rnd = random.Random(seed)
+    f = mat(FRAME[tier], .4, wear=WEAR[tier]); h = .2 + rows * .78; y = 3.6; rnd = random.Random(seed)
     for s in (-1, 1): box(x + s * w / 2, y, 0, .1, .8, h + .25, f, .02)
     for r in range(rows):
         z = .18 + r * .78; box(x, y, z, w, .8, .08, f, .02); n = int((w - .1) / .56)
@@ -144,86 +147,91 @@ def boxes(x, w, tier, rows=3, seed=1):
             if rnd.random() < .3: ammo_box(px, y - .1, z + .43, c, .75, b)
 
 
-SETS = [('olive', '#8d9a5a', 'orange'), ('#7a4030', '#b5654a', 'cream'), ('#3f5272', '#7f95b5', 'yellow'), ('#8a6a3a', '#d0a24a', 'red')]
+SETS = [('#7a2f2a', '#b5483a', 'cream'), ('#46525f', '#8c9caa', 'yellow'), ('olive', '#8d9a5a', 'orange'), ('#8a6a3a', '#d0a24a', 'red')]
 
 
 def banner(x, y, i, z=1.75, w=.95, h=2.0):
-    a, b = [('orange', 'cream'), ('teal', 'amber'), ('red', 'yellow'), ('amber', 'red')][i % 4]
+    a, b = [('#a3322c', 'cream'), ('#3f4d5c', 'amber'), ('#a3322c', 'amber'), ('amber', 'red')][i % 4]
     slab([(x - w / 2, z + .3), (x, z), (x + w / 2, z + .3), (x + w / 2, z + h), (x - w / 2, z + h)], y - .05, .04, mat(a, .85), .01); cyl(x, y - .06, z + h, .04, w + .16, 'brass', axis='x')
     for k in range(2): slab([(x - w / 2, z + .5 + k * .25), (x, z + .2 + k * .25), (x + w / 2, z + .5 + k * .25), (x + w / 2, z + .62 + k * .25), (x, z + .32 + k * .25), (x - w / 2, z + .62 + k * .25)], y - .08, .03, mat(b, .85), 0)
 
 
 def display(x, n, tier, first=0, y=3.45):
     """Armour stood on a chest of drawers, a little lamp over each."""
-    w = n * 1.4 + .15; h = 1.4; f = mat('#4a6394', .4, wear=WEAR[tier])
+    w = n * 1.4 + .15; h = 1.4; f = mat(FRAME[tier], .4, wear=WEAR[tier]); g = mat({1: '#7a7268', 2: '#94403a', 3: '#a83c34'}[tier], .4, wear=WEAR[tier] * .7)
     box(x, y, 0, w, 1.0, h, f, .05); box(x, y, h - .04, w + .1, 1.1, .1, mat('wood', .45, wear=.4, coat=.3), .03)
     for i in range(n):
         cx = x + (i - (n - 1) / 2) * 1.4
-        for r in range(3): box(cx, y - .5, .14 + r * .41, 1.2, .05, .33, mat('#6480b4', .4, wear=WEAR[tier] * .7), .03); box(cx, y - .55, .28 + r * .41, .34, .05, .06, 'brass', .02)
+        for r in range(3): box(cx, y - .5, .14 + r * .41, 1.2, .05, .33, g, .03); box(cx, y - .55, .28 + r * .41, .34, .05, .06, 'brass', .02)
         armour(cx, y, h - .42, *SETS[(first + i) % 4]); cyl(cx, y, h + .05, .34, .06, 'steel_dark')
         cyl(cx, y - .05, 3.72, .17, .22, mat('brass', .3, .6), r2=.08); cyl(cx, y - .05, 3.93, .02, H - 3.93, 'rubber'); cyl(cx, y - .05, 3.7, .12, .03, glow('#ffd694', 10))
-        if tier == 3: box(cx, y - .5, h - .1, 1.2, .06, .05, glow('#ffc060', 5), .01); banner(cx, DEPTH - .05, i + first)
+        if tier > 1: banner(cx, DEPTH - .05, i + first)
         light(cx, y - .7, 3.6, 15, '#ffd8a0', .25, aim=(cx, y, 1.9)); mark('lamp', cx, y - .05, 3.7, .2, '#ffd694')
-
-
-def mark_board(x, z=2.55):
-    """A shot-up paper target pinned to the wall."""
-    y = DEPTH - .07; box(x, y, z, .95, .05, 1.15, mat('paper', .8, wear=.4), .01)
-    for r, c in ((.42, 'red'), (.31, 'paper'), (.2, 'red'), (.09, 'yellow')): cyl(x, y - .03 - (.42 - r) * .1, z + .58, r, .03, mat(c, .7), axis='y', bevel=0)
-    for dx, dz in ((.05, .62), (-.12, .5), (.2, .8), (.02, .53), (.3, .4)): cyl(x + dx, y - .1, z + dz, .03, .02, 'ink', axis='y', bevel=0)
-
-
-def cat(x, y, z, m='#e08a3a'):
-    """Asleep, nose under tail."""
-    f = mat(m, .85); w = mat('cream', .85)
-    ball(x, y, z + .15, .3, f, sx=1.15, sy=.8, sz=.58); ball(x - .22, y - .16, z + .15, .16, f, sz=.88); ball(x - .25, y - .27, z + .11, .07, w, sy=.6)
-    for s in (-1, 1): cyl(x - .22 + s * .09, y - .15, z + .25, .055, .12, f, r2=.012, bevel=0)
-    pipe([(x + .3, y, z + .08), (x + .2, y - .26, z + .07), (x - .08, y - .3, z + .07)], .055, f); ball(x - .1, y - .3, z + .07, .06, w)
 
 
 def helmets(x, z, w, y=DEPTH - .3):
     """A plank of helmets, painted by their owners."""
     box(x, y, z, w, .5, .08, mat('wood', .5, wear=.5), .02); n = int(w / .62)
     for s in (-1, 1): box(x + s * w * .4, y + .1, z - .2, .07, .3, .22, 'steel_dark', .02)
-    for i in range(n): cx = x + (i - (n - 1) / 2) * .62; helmet(cx, y, z + .09, ['olive', '#b5502b', 'cream', 'steel_blue', 'olive'][i % 5], .23); (box(cx, y - .24, z + .16, .09, .03, .09, 'red', .01) if i % 2 else None)
+    for i in range(n): cx = x + (i - (n - 1) / 2) * .62; helmet(cx, y, z + .09, ['olive', '#b5352b', 'cream', 'steel_blue', '#d99a3c'][i % 5], .23); (box(cx, y - .24, z + .16, .09, .03, .09, 'red', .01) if i % 2 else None)
 
 
-def mug(x, y, z, c='red'):
-    cyl(x, y, z, .075, .16, mat(c, .3, coat=.5), seg=20, bevel=.015); ring(x + .09, y, z + .08, .045, .015, mat(c, .3, coat=.5)); mark('steam', x, y, z + .2, .1)
+def target(x, tier, z=2.62, r=1.36, y=DEPTH - .2):
+    """The big round one, straw at the back and paint at the front. Nobody has moved it in years."""
+    cyl(x, y, z, r + .1, .3, mat({1: '#a8895a', 2: '#c99f5c', 3: '#dab068'}[tier], .95, wear=.4), axis='y', bevel=.08); red = {1: '#8a4038', 2: '#b8352c', 3: '#c8382e'}[tier]; pale = {1: '#c9bca2', 2: '#efe2c6', 3: '#f8edd6'}[tier]
+    for k, (f, c) in enumerate(((1, red), (.8, pale), (.6, red), (.4, pale), (.2, '#f0b83c'))): cyl(x, y - .16 - k * .012, z, r * f, .03, mat(c, .75, wear=.5 if tier == 1 else .1), axis='y', bevel=0, seg=64)
+    if tier == 1: slab([(x - .95, z - .5), (x - .35, z - .62), (x - .3, z - .2), (x - .9, z - .1)], y - .26, .03, mat('#b98a54', .9), .01); [cyl(x + a, y - .28, z + b, .035, .03, 'steel', axis='y') for a, b in ((-.88, -.45), (-.4, -.55), (-.36, -.26), (-.85, -.16))]
+    for a, b, c in ((.1, .06, '#3f8fa8'), (-.3, .5, '#f0b83c'), (.62, -.28, '#3f8fa8'))[:2 if tier == 1 else 3]:
+        pipe([(x + a, y - .18, z + b), (x + a + .12, y - .85, z + b + .16)], .025, 'wood')
+        for s in (-1, 1): slab([(x + a + .1, z + b + .13), (x + a + .1 + s * .13, z + b + .2 + .06 * s), (x + a + .15 + s * .13, z + b + .34 + .06 * s), (x + a + .15, z + b + .24)][::s], y - .8, .02, mat(c, .7), 0)
+    for s in (-1, 1): pipe([(x + s * r * .55, y, z + r * .9), (x + s * r * .55, y, H - .1)], .035, 'steel_dark')
+    light(x, y - 1.6, z + .9, {1: 9, 2: 20, 3: 26}[tier], '#ffe6b8', .7, aim=(x, y, z))
 
 
-def heavy(x, y, z=0):
-    """A tripod gun, pointed at nothing."""
-    st = mat('#39424c', .35, .4)
-    for a in (-.9, .1, 1.0): pipe([(x, y, z + 1.05), (x + math.sin(a) * .7, y - math.cos(a) * .45, z)], .06, 'steel_dark')
-    box(x - .1, y, z + 1.0, 1.0, .34, .4, mat('olive', .4, wear=.5), .06); cyl(x + .85, y, z + 1.22, .11, 1.0, st, axis='x'); cyl(x + 1.4, y, z + 1.22, .15, .14, st, axis='x')
-    for k in range(5): cyl(x + .5 + k * .16, y, z + 1.22, .14, .05, st, axis='x')
-    ammo_box(x - .1, y - .35, z + 1.05, 'olive', .8)
-    for s in (-1, 1): box(x - .68, y + s * .12, z + 1.12, .1, .06, .3, 'wood', .03)
+def wheel_stone(x, tier, y=2.75, r=.98):
+    """The great grinding wheel, with somebody's pride in every edge it makes."""
+    f = mat(FRAME[tier], .4, .2, wear=WEAR[tier]); st = mat({1: '#8b8378', 2: '#a59d90', 3: '#b3aa9b'}[tier], .95, wear=.5); z = 1.5; red = mat({1: '#7a4a40', 2: '#a8342c', 3: '#b83a30'}[tier], .4, wear=WEAR[tier], coat=.3)
+    for dy in (-.3, .3):
+        for s in (-1, 1): pipe([(x + s * .75, y + dy, .05), (x, y + dy, z)], .075, f)
+        cyl(x, y + dy * 1.25, z, .17, .12, red, axis='y')
+    box(x, y, .02, 1.9, .9, .12, f, .03); cyl(x, y, z, r, .34, st, axis='y', bevel=.06, seg=56); ring(x, y - .175, z, r * .62, .03, f)
+    cyl(x, y - .36, z, .1, .3, 'brass', axis='y'); pipe([(x - 1.12, y, z - .25), (x - 1.12, y, z + .5), (x - .6, y, z + 1.12), (x + .1, y, z + 1.2)], .1, red, bend=.4)
+    box(x + 1.25, y, z - .22, .75, .5, .1, f, .03); box(x + 1.45, y, 0, .14, .3, z - .2, f, .03); pipe([(x + r * .98, y - .1, z + .02), (x + 1.9, y - .16, z + .1)], .045, mat('chrome', .25, .7)); box(x + 1.95, y - .16, z + .06, .4, .1, .12, 'wood', .03)
+    if tier > 1:
+        rnd = random.Random(8); g = glow('#ff9a30', 3)
+        for k in range(14 if tier == 2 else 20): a = rnd.uniform(-.1, 1.25); q = rnd.uniform(.12, 1.1); px = x + r * 1.0 + math.cos(a) * q * .75; pz = z + .1 + math.sin(a) * q; pipe([(px, y - .34, pz), (px + math.cos(a) * .2, y - .34, pz + math.sin(a) * .2)], .015, g)
+        light(x + r + .3, y - .7, z + .3, 10, '#ffb04a', .3, 'POINT')
+    mark('spark', x + r + .1, y - .34, z + .1, .4)
+
+
+def chests(x, tier, y=3.35, tall=3, seed=1):
+    """Wooden crates with rope handles, stacked by somebody careful."""
+    rnd = random.Random(seed); z = 0
+    for k in range(tall):
+        w = 1.75 - k * .28; h = .74 - k * .05; dx = rnd.uniform(-.1, .1); c = mat({1: '#8a6d4c', 2: '#b5824a', 3: '#c48c4c'}[tier], .8, wear=WEAR[tier]); d = mat({1: '#5f4c3a', 2: '#7f3430', 3: '#96362f'}[tier], .6, wear=WEAR[tier])
+        box(x + dx, y, z, w, .95, h, c, .03); [box(x + dx + s * (w / 2 - .12), y - .02, z, .16, .98, h + .02, d, .02) for s in (-1, 1)]; box(x + dx, y - .48, z + h * .44, w - .3, .04, .035, d, 0)
+        pipe([(x + dx - .22, y - .5, z + h * .72), (x + dx - .16, y - .56, z + h * .56), (x + dx + .16, y - .56, z + h * .56), (x + dx + .22, y - .5, z + h * .72)], .03, '#d9c08c', bend=.08); z += h
+    return z
 
 
 def build(bays, tier):
-    W, t = shell(bays, THEME, tier)
-    plan = {1: ['small'], 2: ['cage', 'armour'], 3: ['cage', 'bench', 'armour'], 4: ['cage', 'bench', 'store', 'armour']}[bays]
-    for y, z, r, c in ((DEPTH - .25, 4.12, .1, 'steel_blue'),): pipe([(0, y, z), (W, y, z)], r, mat(c, .35, .4, wear=.4))
-    if tier > 1: box(W / 2, 1.62, 0, W - .8, .09, .014, mat('yellow', .6, wear=.6), 0); box(W / 2, 1.8, 0, W - .8, .04, .014, mat('yellow', .6, wear=.6), 0)
-    for b, what in enumerate(plan):
-        o = b * BAY
-        if what == 'small':
-            cage(2.45, 2.75, tier, cols=1, sign='SIGN IT OUT'); counter(2.55, 2.6, tier); display(4.85, 1, tier)
-            post(1.45, 'work'); post(3.15, 'hammer', flip=True); post(4.95, 'read', flip=True)
-        elif what == 'cage':
-            cage(o + 2.95, 4.3, tier, sign='SIGN IT OUT'); counter(o + 3.0, 4.0, tier); mark_board(o + 5.75, 2.35)
-            for k in range(2): ammo_box(o + 5.75, 3.5, k * .4, ['olive', '#8a5a34'][k], 1.3, 'yellow')
-            cat(o + 5.75, 3.45, .9) if tier > 1 else helmet(o + 5.75, 3.4, .92, '#b5502b', .26); mug(o + 1.35, 2.2, 1.01)
-            post(o + 1.3, 'work'); post(o + 3.1, 'work'); post(o + 4.8, 'hammer', flip=True)
-        elif what == 'bench':
-            bench(o + 3.2, 3.9, tier); helmets(o + 3.2, 3.32, 3.2); mug(o + 2.55, 3.05, 1.06, 'cream'); post(o + 1.5, 'hammer'); post(o + 3.2, 'work'); post(o + 4.9, 'work', flip=True)
-        elif what == 'store':
-            boxes(o + 2.3, 2.9, tier, 4, 3); heavy(o + 4.75, 3.2); mark_board(o + 5.0, 2.45)
-            post(o + 1.4, 'carry'); post(o + 3.2, 'tend', flip=True); post(o + 5.0, 'read', flip=True)
-        else:
-            boxes(o + .95, 1.25, tier, 3, 5); helmets(o + .95, 3.05, 1.25); display(o + 3.75, 3, tier)
-            post(o + 1.4, 'read'); post(o + 3.1, 'work'); post(o + 4.9, 'talk', flip=True)
-        if tier > 1: cage_lamp(o + {'small': 3.95, 'cage': 5.3, 'bench': .7, 'store': 4.1, 'armour': .95}[what], 3.45, power=14)
-        tube_lamp(o + 3.2, 1.6, 2.2, color='#ffe6c4', power=115)
+    W, t = shell(bays, THEME[tier], tier, beams=False); ribs((0, 11.75, 17.4, 20.8, 29.45, W), mat(t['trim'], .6, wear=WEAR[tier])); wash({1: 48, 2: 64, 3: 78}[tier], '#fff0dc')
+    pipe([(0, DEPTH - .22, 4.2), (W, DEPTH - .22, 4.2)], .08, mat('#a3322c' if tier > 1 else '#6a5a50', .4, wear=.4))
+    # the stores: ammunition, the gate, the armour
+    boxes(1.95, 2.7, tier, 3 if tier == 1 else 4, 3); cage(7.6, 6.9, tier, h=3.42, cols=3, sign='SIGN IT OUT'); counter(9.0, 3.4, tier, y=2.1, grind=False)
+    open_book(9.75, 1.95, 1.0, 1.0); mug(10.35, 1.9, 1.0, 'cream', 1.2); display(14.35, 2, tier)
+    # the workshop: the wheel, the bench, the target
+    wheel_stone(22.9, tier); bench(27.1, 3.7, tier); helmets(27.1, 3.3, 3.2 if tier > 1 else 2.0); target(32.0, tier); top = chests(35.6, tier, tall=2 if tier == 1 else 3)
+    if tier > 1:
+        cat(35.6, 3.2, top); mug(26.5, 3.0, 1.06, 'cream', 1.2); box(W / 2, 1.58, 0, W - .8, .09, .014, mat('amber', .6, wear=.6), 0)
+        for x in (4.0, 11.75, 21.4, 25.0, 29.45, 34.4): bell_lamp(x, 1.8, .58, '#ffe0ac', 84 if tier == 2 else 92, '#a3322c' if tier == 2 else 'brass', .44)
+    else:
+        for x in (3.4, 11.75, 16.6, 21.4, 25.0, 29.45, 34.4): bulb(x, 1.8, .6, 78)
+    if tier == 3:
+        box(W / 2, DEPTH - .1, 1.5, W, .08, .07, 'brass', .01); [ball(32.0 + math.cos(a) * 1.56, DEPTH - .3, 2.62 + math.sin(a) * 1.56, .055, glow('#ffd88a', 9)) for a in [k * math.tau / 26 for k in range(26)]]
+        potplant(12.15, 3.4, 0, 1.9, 'brass', seed=4); potplant(30.1, 3.5, 0, 1.7, 'brass', seed=6); banner(24.75, DEPTH - .05, 1, w=.8, h=1.9); banner(34.35, DEPTH - .05, 0, z=2.1, w=.8, h=1.7)
+        runner(9.0, 1.2, 3.8, .9, '#8a2f2a', 'amber')
+    front(ammo_box, 1.0, .3, 0, '#7a3a30', 1.5); front(ammo_box, 37.3, .3, 0, 'olive', 1.5)
+    post(3.6, 'tend', flip=True); post(7.2, 'work'); post(10.9, 'read', flip=True); post(14.4, 'tend'); post(25.0, 'work', flip=True); post(26.7, 'hammer'); post(33.7, 'idle', flip=True); post(35.2, 'carry')
+    if tier > 1: post(5.4, 'read'); post(16.3, 'read', flip=True); post(21.45, 'tend'); post(28.5, 'work', flip=True)
+    if tier > 2: post(1.8, 'carry'); post(12.6, 'work', flip=True); post(30.1, 'read'); post(36.9, 'tend', flip=True)

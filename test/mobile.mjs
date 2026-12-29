@@ -1,126 +1,143 @@
 /**
- * mobile.mjs: the game as a phone gets it. Built, served from a folder of its
- * own as GitHub Pages does (/Silo/, not /), kept by the service worker, opened
- * with no signal, and moved about with one finger and two.
+ * mobile.mjs: every screen there is, on the four sizes of phone, on the first
+ * day, the fifth, the twenty-second and the forty-fifth. On each of them, in
+ * the usual text and in bigger text, everything has to fit, be big enough to
+ * read and to press, and make sense. What the buttons do is in browser.mjs.
+ *
+ *   node test/mobile.mjs                         all of it
+ *   node test/mobile.mjs --only=tiny --day=22    one phone, one day
+ *   node test/mobile.mjs --shots                 and a picture of each, in .shots
  */
-import { spawn } from 'node:child_process';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { MET } from '../src/data/enemies.js';
 import { ok, none, finish } from './harness.mjs';
-import { start, phone, enter, show, silos, faults, ROOT } from './page.mjs';
+import { start, phone, show, silos, moments, shut, watcher, FAULTS, STILL, PHONES } from './page.mjs';
 
-const MOUNT = '/Silo/';
-const run = (args) => new Promise((done, no) => {
-  const p = spawn(process.execPath, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
-  let out = '';
-  for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { out += d; });
-  p.on('close', (code) => (code === 0 ? done(out) : no(new Error(out))));
-});
+const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+const DAYS = [1, 5, 22, 45].filter((d) => !flag('day') || d === Number(flag('day')));
+const AGES = silos(DAYS);
+/** Somebody at the Gate, somebody famous, a question and a raid, to put into a silo of any age: they are the same page on every day. */
+const VISITS = moments({ group: (s) => s.group?.people.length >= 8, few: (s) => s.group, door: (s) => s.door, question: (s) => s.questions.open?.a != null, raid: (s) => s.raids.coming });
 
-await run([join(ROOT, 'tools/build-site.mjs')]);
-ok(true, 'it builds, and every file on the offline list is there');
-
-// A change to any one file has to give the worker a new version, or nobody who has the game is ever sent it.
-{
-  const copy = await mkdtemp(join(tmpdir(), 'deepwater-'));
-  for (const f of ['src', 'assets', 'index.html', 'manifest.webmanifest', 'sw.js', 'tools/gen-precache.mjs']) await cp(join(ROOT, f), join(copy, f), { recursive: true });
-  const version = async () => (await readFile(join(copy, 'sw.js'), 'utf8')).match(/const VERSION = '([^']*)';/)?.[1];
-  const make = () => run([join(copy, 'tools/gen-precache.mjs')]);
-  const file = join(copy, 'src/ui/dom.js'), text = await readFile(file, 'utf8'), a = await version();
-  await writeFile(file, `${text}\n// touched\n`); await make();
-  const b = await version();
-  await writeFile(file, text); await make();
-  ok(a && b !== a && (await version()) === a, 'one changed file is a new version, and the same files are the same version', `${a}, ${b}, ${await version()}`);
-  await rm(copy, { recursive: true, force: true });
+/** What stands in the silo that is looked at, so that every sort of level is there to be opened. */
+function furnish(state, day) {
+  const s = JSON.parse(JSON.stringify(state)), shut = s.silo.floors.find((f) => !f.open).n, F = s.silo.floors;
+  s.group = s.door = s.questions.open = s.raids.coming = s.silo.digging = null;
+  if (day === 1) { s.flags.lit = true; return s; }
+  for (let n = shut; n < shut + 6; n++) Object.assign(F[n - 1], { open: true, opened: day });
+  F[shut - 1].asleep = 12; F[shut].thief = 41;
+  for (const [i, [id, story]] of MET.level.entries()) F[shut + 1 + i].lodgers = { id, story, count: 14, strength: 60 };
+  s.silo.digging = { floor: shut + 6, to: shut + 8, since: s.clock.cycle, until: s.clock.cycle + 1, plans: { [shut + 6]: { to: 'park', paid: 50 } } };
+  s.silo.rooms[2].name = 'The Long Rest by the St'; // as long as a name can be
+  return s;
 }
 
-const host = await start(['--root', 'dist', '--base', MOUNT]);
-const p = await phone(host, { path: MOUNT, worker: true });
-const cdp = await p.ctx.newCDPSession(p.page);
-const touch = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id, radiusX: 12, radiusY: 12, force: 1 })) });
-const swipe = async (x, from, to, steps = 8) => { await touch('touchStart', [[x, from]]); for (let i = 1; i <= steps; i++) { await touch('touchMove', [[x, from + ((to - from) * i) / steps]]); await p.page.waitForTimeout(12); } await touch('touchEnd', []); };
+const host = await start();
 
-const mani = await p.do(async () => { const link = document.querySelector('link[rel=manifest]').href, m = await (await fetch(link)).json(); const at = (u) => new URL(u, link); return { start: at(m.start_url).pathname, scope: at(m.scope || './').pathname, display: m.display, icons: await Promise.all(m.icons.map(async (i) => (await fetch(at(i.src))).status)) }; });
-ok(mani.start.startsWith(MOUNT) && mani.scope === MOUNT && mani.display === 'standalone' && mani.icons.length && mani.icons.every((s) => s === 200), 'it can be put on the home screen', JSON.stringify(mani));
-
-await enter(p);
-none([...new Set(p.errors)], 'it opens from a folder of its own with nothing missing');
-
-const look = await p.do(() => { const css = (n) => getComputedStyle(document.querySelector(n)); const box = (n) => document.querySelector(n).getBoundingClientRect(); return { over: getComputedStyle(document.documentElement).overscrollBehaviorY + getComputedStyle(document.body).overscrollBehaviorY, canvas: css('#canvas-wrap').touchAction, held: css('#silo-canvas').userSelect, gauge: css('#depth-gauge').touchAction, share: box('#stage').height / innerHeight }; });
-ok(/none/.test(look.over) && look.canvas === 'none' && look.gauge === 'none' && look.held === 'none', 'a pull at the top does not start the page again, and drags belong to the game', JSON.stringify(look));
-ok(look.share > 0.6, 'the silo has most of the glass', `${Math.round(look.share * 100)}%`);
-
-await show(p, silos([30])[30]); await p.do(() => DEEPWATER.closeSheets(true));
-none(await faults(p), 'day 30 fits');
-const share = await p.do(() => document.getElementById('stage').getBoundingClientRect().height / innerHeight);
-ok(share > 0.55, 'and the silo still has most of the glass with every number and button there', `${Math.round(share * 100)}%`);
-
-// ---- one finger, and two ------------------------------------------------------
-const mid = [p.width / 2, p.height * 0.62], cam = () => p.do(() => ({ y: DEEPWATER.renderer.camY, zoom: DEEPWATER.renderer.zoom, scale: DEEPWATER.renderer.scale }));
-let was = await cam();
-await swipe(mid[0], mid[1], mid[1] - 220);
-const let_go = await cam(); await p.page.waitForTimeout(500); let now = await cam();
-ok(let_go.y > was.y + 20, 'a finger drags the silo', `${was.y} then ${let_go.y}`);
-ok(now.y > let_go.y + 1, 'and a flick runs on after it lets go', `${let_go.y} then ${now.y}`);
-ok(await p.do(() => scrollY === 0 && !document.querySelector('.sheet')), 'without moving the page or opening anything');
-was = await cam();
-await touch('touchStart', [[mid[0] - 40, mid[1]], [mid[0] + 40, mid[1]]]);
-for (let i = 1; i <= 8; i++) { await touch('touchMove', [[mid[0] - 40 + i * 4, mid[1]], [mid[0] + 40 - i * 4, mid[1]]]); await p.page.waitForTimeout(16); }
-await touch('touchEnd', []); await p.page.waitForTimeout(400); now = await cam();
-ok(now.scale !== was.scale, 'two fingers step back from it', `${was.scale} then ${now.scale}`);
-const g = await p.do(() => { const r = document.getElementById('depth-gauge').getBoundingClientRect(); return { x: r.x + r.width / 2, top: r.top, bottom: r.bottom }; });
-was = await cam(); await swipe(g.x, g.top + 30, g.bottom - 60); await p.page.waitForTimeout(300); now = await cam();
-ok(now.y > was.y + 100, 'the strip down the side goes all the way down', `${was.y} then ${now.y}`);
-
-// Somebody picked up and carried to another room.
-{
-  const s = silos([12])[12]; await show(p, s);
-  const plan = await p.do(() => {
-    DEEPWATER.closeSheets(true); const st = DEEPWATER.store.state, r = DEEPWATER.renderer;
-    r.setZoom?.(0);
-    return { who: Object.values(st.people).find((x) => x.room && st.silo.rooms[x.room].type === 'hydroponics').id };
-  });
-  await p.page.waitForTimeout(600);
-  const look = () => p.do(async () => {
-    const { personAt } = await import(new URL('./src/render/citizens.js', location.href)); const r = DEEPWATER.renderer, s = DEEPWATER.store.state, box = document.getElementById('silo-canvas').getBoundingClientRect();
-    // Well clear of the strip down the side, which is wider to a finger than it looks.
-    for (let y = box.top + 10; y < box.bottom - 80; y += 5) for (let x = box.left + 50; x < box.right - 60; x += 5) { const h = r.hitTest(x, y); if (!h?.roomId || h.onStair) continue; const who = personAt(s, h.worldX, h.worldY, r); if (who?.room && who.room !== undefined) { // and a lit room with a place in it
-      for (let v = box.top + 20; v < box.bottom - 80; v += 12) for (let u = box.left + 20; u < box.right - 70; u += 12) { const k = r.hitTest(u, v), to = k?.roomId && s.silo.rooms[k.roomId]; if (to?.lit && to.id !== who.room && ['water_reclaimer', 'generator_hall', 'recycling', 'hydroponics'].includes(to.type)) {
-        // The first point to touch somebody is their very edge, and they may be walking: take the middle of them.
-        const all = []; for (let b = y - 40; b <= y + 40; b += 4) for (let a = x - 40; a <= x + 40; a += 4) { const q = r.hitTest(a, b); if (q && personAt(s, q.worldX, q.worldY, r)?.id === who.id) all.push([a, b]); }
-        const mid = (i) => all.reduce((n, one) => n + one[i], 0) / all.length;
-        return { x: mid(0), y: mid(1), u, v, to: to.id };
-      } } } }
-    return null;
-  });
-  let at = await look();
-  if (ok(at, 'somebody at work can be found on the picture', JSON.stringify(plan))) {
-    // Whoever is there when the finger comes down. On a slow machine they may have walked off by then, so look again.
-    for (let n = 0; n < 4 && !at.who; n++) {
-      if (n) { await touch('touchEnd', []); await p.page.waitForTimeout(300); await p.do(() => DEEPWATER.closeSheets(true)); at = await look() || at; }
-      await touch('touchStart', [[at.x, at.y]]); await p.page.waitForTimeout(450);
-      at.who = await p.do(() => DEEPWATER.renderer.carry?.id);
+async function everything(size, calm) {
+  const p = await phone(host, { size, calm }), { bad, see } = watcher(p, size), shots = process.argv.includes('--shots');
+  let n = 0;
+  await p.page.addScriptTag({ content: `window.faults = ${FAULTS}; window.still = ${STILL}` });
+  // Nobody is playing here, so nothing has to wait: not for a finger, and not for a sheet to come up.
+  await p.page.addStyleTag({ content: '*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; }' });
+  await p.do(() => { DEEPWATER.BAL.feel.twiceMs = 0; DEEPWATER.BAL.feel.strayMs = 0; });
+  /** Look at it as it is, and again in bigger text. */
+  const look = async (where) => {
+    n++;
+    for (const large of shots ? [false, true] : [null]) {
+      const [plain, big] = await p.do(async (large) => {
+        const big = (on) => document.documentElement.classList.toggle('large-text', on), at = async (on) => { big(on); await still(); return faults(); };
+        const got = large === null ? [await at(false), await at(true)] : large ? [[], await at(true)] : [await at(false), []];
+        if (large === null) big(false);
+        return got;
+      }, large);
+      for (const f of plain) bad.push(`${where}: ${f}`);
+      for (const f of big) bad.push(`${where}, bigger text: ${f}`);
+      if (shots) await see(`${where}${large ? '-large' : ''}`, false);
     }
-    ok(at.who, 'a finger held on somebody picks them up');
-    for (let i = 1; i <= 8; i++) { await touch('touchMove', [[at.x + ((at.u - at.x) * i) / 8, at.y + ((at.v - at.y) * i) / 8]]); await p.page.waitForTimeout(16); }
-    await touch('touchEnd', []); await p.page.waitForTimeout(300);
-    ok(await p.do(({ who, to }) => DEEPWATER.store.state.people[who]?.room === to, at), 'and they work where they are put down', JSON.stringify({ at, now: await p.do((id) => DEEPWATER.store.state.people[id]?.room, at.who) }));
+    if (shots) await p.do(() => document.documentElement.classList.remove('large-text'));
+  };
+  /** Press something, on the sheet that is open or anywhere. False when it is not there. */
+  const press = (sel) => p.do((sel) => { const b = document.querySelector(sel); b?.click(); return !!b; }, sel);
+  const tap = (sel) => press(sel.split(', ').map((s) => `#sheet-root .sheet:last-child ${s}`).join(', '));
+  /** Open something from its own module, as whatever leads to it does, and look at it. */
+  const page = async (where, file, name, ...args) => {
+    await p.do(async ([file, name, args]) => { (await import(`/src/${file}.js`))[name](...args); }, [file, name, args]);
+    await look(where);
+  };
+
+  await look('the title');
+  await press('#title-settings'); await look('settings, at the title'); await shut(p);
+  await press('#title-primary'); await p.page.waitForSelector('.cold-go.in'); await look('the dark');
+  await press('.cold-go'); await p.page.waitForSelector('.cold-open.lit .cold-go.in'); await look('the lights');
+  await press('.cold-go'); await p.page.waitForSelector('.cold-open', { state: 'detached' });
+  await look('the first card');
+  await p.do(() => DEEPWATER.game.stop()); // the picture is not looked at here, and it is most of the work
+
+  for (const day of DAYS) {
+    const d = `day ${day}`, silo = furnish(AGES[day], day), put = (more) => show(p, { ...silo, ...more });
+    await put(); await p.do(() => DEEPWATER.setSpeed(0)); await look(`${d}, the silo`);
+    for (const id of ['mood', 'scrap', 'day', 'gear', ...(await p.do(() => document.getElementById('next').hidden) ? [] : ['next'])]) { await press(`#${id}`); await look(`${d}, ${id}`); if (await tap('.more')) await look(`${d}, all of ${id}`); await shut(p); }
+    for (const id of await p.do(() => [...document.querySelectorAll('.need')].map((x) => x.dataset.need))) { await press(`.need[data-need=${id}]`); await look(`${d}, ${id}`); if (await tap('.froms .more[data-act=all]')) await look(`${d}, all of ${id}`); await shut(p); }
+
+    // Build: nothing picked, something picked, and in place of something else.
+    await press('.nav-btn[data-panel=build]'); await look(`${d}, build`);
+    if (await tap('[data-act=all-levels]')) await look(`${d}, build, all levels`);
+    await tap('.kind'); await look(`${d}, build, picked`); await shut(p);
+    await page(`${d}, change a level`, 'ui/build', 'openBuild', { floor: 2 }); await tap('.kind[data-type=park]'); await look(`${d}, change a level, picked`); await shut(p);
+
+    // Every sort of level.
+    const levels = await p.do(() => { const s = DEEPWATER.store.state, by = new Map(); for (const r of Object.values(s.silo.rooms)) by.set(`${r.type} ${r.rank}`, r.floor); return [...by].concat(s.silo.floors.slice(0, 60).filter((f) => f.asleep || f.thief || f.lodgers).map((f) => [f.asleep ? 'asleep' : f.thief ? 'thief' : f.lodgers.id, f.n]), s.silo.digging ? [['being opened', s.silo.digging.floor], ['being opened, no plan', s.silo.digging.to]] : [], [['sealed', s.silo.floors.findLast((f) => f.open).n + 4]]); });
+    for (const [what, floor] of levels) { await page(`${d}, ${what}`, 'ui/level', 'openLevel', floor); if (await tap('.more[data-act=all]')) await look(`${d}, ${what}, all`); await shut(p); }
+    await page(`${d}, swap`, 'ui/levelActs', 'openSwap', 2); await tap('.swap-row'); await look(`${d}, swap, picked`); await shut(p);
+    await page(`${d}, a name`, 'ui/levelActs', 'openRename', 2); await shut(p);
+    await page(`${d}, who should work here`, 'ui/people', 'openPicker', '7'); await tap('.person-row'); await look(`${d}, who should work here, picked`); await shut(p);
+
+    // Everybody, in every way there is to look through them, and one of each.
+    await press('.nav-btn[data-panel=people]'); await look(`${d}, people`);
+    for (const id of await p.do(() => [...document.querySelectorAll('.pill')].slice(1).map((b) => b.dataset.show))) { await tap(`.pill[data-show=${id}]`); await look(`${d}, people, ${id}`); }
+    if (await tap('.people-list .person-row')) await look(`${d}, a family`);
+    await shut(p); await press('.nav-btn[data-panel=people]'); await p.page.fill('.find-field', 'zzz'); await look(`${d}, nobody of that name`); await tap('.tab:nth-child(2)'); await look(`${d}, legends`);
+    await tap('.legend:not(.met)'); await look(`${d}, a legend who has not come`); await shut(p);
+    const some = await p.do(() => { const l = Object.values(DEEPWATER.store.state.people), most = (f) => l.filter(f).sort((a, b) => Object.keys(b.bonds).length - Object.keys(a.bonds).length)[0]?.id; return Object.entries({ somebody: most((x) => x.age > 18 && !x.legend), 'a child': most((x) => x.age < 18), 'a famous one': most((x) => x.legend), 'somebody hurt': most((x) => x.hurt) }).filter(([, id]) => id != null); });
+    for (const [what, id] of some) { await page(`${d}, ${what}`, 'ui/people', 'openPerson', id); if (what === 'somebody') { await tap('[data-act=job]'); await look(`${d}, where to work`); } await shut(p); }
+
+    // The help button, the squads and the world.
+    if (await p.page.locator('#help').count()) { await press('#help'); await look(`${d}, help`); await shut(p); }
+    await page(`${d}, squads`, 'ui/nav', 'openPanel', 'squads'); if (await tap('.figure')) await look(`${d}, a strength`); await shut(p);
+    await page(`${d}, outside`, 'ui/nav', 'openPanel', 'world'); await tap('.place'); await look(`${d}, sending a squad`); await shut(p);
+    await page(`${d}, other silos`, 'ui/nav', 'openPanel', 'world', { tab: 'silos' });
+    if (await tap('.s-world .choice, .choices .choice')) { await look(`${d}, another silo`); if (await tap('[data-act=take]:not([aria-disabled]), [data-act=rob]')) await look(`${d}, by force`); }
+    await shut(p);
+
+    // Whoever comes up, by themselves or at a tap.
+    await put({ group: (day === 5 ? VISITS.few : VISITS.group).group }); await look(`${d}, a face at the edge`); await press('#caller'); await look(`${d}, a group`);
+    await put({ door: VISITS.door.door }); await press('#caller'); await look(`${d}, somebody famous`);
+    await put({ questions: { ...silo.questions, open: { ...VISITS.question.questions.open, ...(await p.do(() => { const [a, b] = Object.keys(DEEPWATER.store.state.people); return { a: +a, b: +b }; })) } } });
+    await press('#caller'); await look(`${d}, a question`); await tap('[data-act^=answer]:not([aria-disabled])'); await look(`${d}, an answer`);
+    await put({ raids: { ...silo.raids, coming: { ...VISITS.raid.raids.coming, day: silo.clock.day } } }); await page(`${d}, a raid on its way`, 'ui/needPages', 'openNeed', 'safety'); await page(`${d}, squads with a raid coming`, 'ui/nav', 'openPanel', 'squads'); await shut(p);
+    await p.do(async () => { const s = DEEPWATER.store.state, { part } = await import('/src/sim/raids.js'); s.clock.shift = 2; DEEPWATER.store.dispatchAll(part(s).actions); DEEPWATER.game.checkFight(); });
+    await p.page.waitForSelector('.s-fight'); await look(`${d}, a fight`);
+    if (await tap('.plan')) { await look(`${d}, a fight, picked`); await tap('[data-act=fight]'); await look(`${d}, a fight, on`); await tap('[data-act=ask]'); await look(`${d}, a fight, pulling back`); await tap('[data-act=pull]'); } else await tap('[data-act=let]');
+    await p.page.waitForSelector('.s-fight [data-act=back]', { timeout: 30000 }); await look(`${d}, a fight, over`); await tap('[data-act=back]');
+    if (day === 22 || day === 45) for (const id of ['friends', 'taken', 'record']) {
+      await put(); await p.do((id) => { DEEPWATER.store.dispatch({ type: 'GAME_OVER', reason: 'won', ending: id, text: '' }); DEEPWATER.game.over(); }, id); await p.page.waitForSelector('.ending'); await look(`${d}, the ending ${id}`); await press('.end-foot .act.plain'); await look(`${d}, the ending, asked`); await press('.end-foot .act.main');
+    }
+    // What one from before the change is told, and whoever put the phone down.
+    if (day === 45) { await put({ flags: { ...silo.flags, news26: true } }); await look('what is new'); await shut(p); await page('nobody there', 'ui/today', 'openAway'); await shut(p); }
   }
+  ok(n > DAYS.length * 40, `${size} phone${calm ? ', with less movement' : ''}: every screen was looked at`, `${n} of them`);
+  none([...new Set(bad)], `${size} phone${calm ? ', with less movement' : ''}: everything fits, reads and can be pressed`, 40);
+  none([...new Set(p.errors)], `${size} phone: without an error`);
+  await p.ctx.close();
 }
-none([...new Set(p.errors)], 'none of it made an error');
 
-// ---- kept, and opened with no signal ---------------------------------------------
-await p.do(() => DEEPWATER.autosave.saveNow('test'));
-const sw = await p.do(async () => { const reg = await navigator.serviceWorker.ready; const keys = await caches.keys(); return { scope: new URL(reg.scope).pathname, files: (await (await caches.open(keys[0])).keys()).length, caches: keys.length }; });
-const listed = [...(await readFile(join(ROOT, 'dist/sw.js'), 'utf8')).match(/PRECACHE:BEGIN[\s\S]*?PRECACHE:END/)[0].matchAll(/'\.\/[^']*'/g)].length;
-ok(sw.scope === MOUNT && sw.files === listed && sw.caches === 1, 'the phone keeps every file', `${JSON.stringify(sw)}, ${listed} listed`);
-await p.ctx.setOffline(true);
-const q = await phone(host, { path: MOUNT, context: p.ctx });
-await enter(q);
-ok(await q.do(() => DEEPWATER.store.state.clock.day === 12 && Object.keys(DEEPWATER.store.state.people).length > 20), 'and opens with no signal, on the silo it was left with');
-await q.page.waitForTimeout(500);
-none([...new Set(q.errors)], 'with nothing it could not find');
-
+const queue = Object.keys(PHONES).filter((x) => !flag('only') || x === flag('only'));
+await Promise.all([1, 2, 3].map(async () => {
+  while (queue.length) {
+    const size = queue.shift(), began = Date.now();
+    try { await everything(size, size === 'tiny' || size === 'big'); } catch (e) { ok(false, `${size} phone: every screen could be opened`, `${e.message.split('\n').slice(0, 6).join('\n       ')}\n       ${e.stack.match(/mobile\.mjs:\d+/g)?.join(' ') || ''}`); }
+    console.log(`     ${size} took ${((Date.now() - began) / 1000).toFixed(0)}s`);
+  }
+}));
 await host.stop();
 finish();

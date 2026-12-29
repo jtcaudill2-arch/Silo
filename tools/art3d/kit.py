@@ -18,6 +18,9 @@ from mathutils import Vector
 
 BAY, H, DEPTH = 6.4, 4.4, 4.2
 CAM_D, CAM_Z = 13.5, 2.75          # how far the glass is from the eye, and how high the eye is
+LEVEL = 6                          # bays in a whole level, which is seen from further off so that its ends are not pulled out of shape
+LEVEL_D, LEVEL_Z = 23.0, 3.0
+STAIR = (LEVEL * BAY / 2 - 1.5, LEVEL * BAY / 2 + 1.5)   # the spiral stair stands in front of this much of a level
 PX = 60                            # pixels per unit: 384 x 264 for one bay
 
 # ---------------------------------------------------------------- colours ---
@@ -276,6 +279,11 @@ def mark(kind, x, y, z, r=0.3, color=None):
     Room.marks.append((kind, x, y, z, r, C.get(color, color) if color else None, {}))
 
 
+def spot(x, action='idle', y=0.75, z=0.0, flip=False):
+    """The same, for somebody who does not work here: a visitor, a customer, a pupil, whoever is at home. Actions as for post, and dance."""
+    Room.marks.append(('spot', x, y, z, 0, None, dict(a=action, **({'f': 1} if flip else {}))))
+
+
 def post(x, action='work', y=0.75, z=0.0, flip=False):
     """
     Where somebody on shift stands, and what they do there. They face right;
@@ -414,8 +422,10 @@ def shell(bays, theme, tier=1, dado=1.35, panels=True, beams=True, doors=True):
     return W, t
 
 
-def render_room(name, out, bays, dark=False, samples=24, layers=('bg', 'fg'), scale=1.0):
-    """Render what has been built. Writes <out>/<name>.png and <name>_fg.png. Returns the anchors."""
+def render_room(name, out, bays, dark=False, samples=24, layers=('bg', 'fg'), scale=1.0, night=False):
+    """Render what has been built. night: with nothing but its own lamps and a little blue. Writes <out>/<name>.png and <name>_fg.png. Returns the anchors."""
+    global CAM_D, CAM_Z
+    if bays == LEVEL: CAM_D, CAM_Z = LEVEL_D, LEVEL_Z
     sc = bpy.context.scene; W = bays * BAY
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam
     cam.location = (W / 2, -CAM_D, CAM_Z); cam.rotation_euler = (math.pi / 2, 0, 0)
@@ -433,8 +443,10 @@ def render_room(name, out, bays, dark=False, samples=24, layers=('bg', 'fg'), sc
         bg.inputs['Color'].default_value = rgb('#2c4668'); bg.inputs['Strength'].default_value = 0.10
         light(W * .5, -5.5, 6.5, 190 * (0.55 + 0.45 * bays), '#7fa6d8', max(5, W), aim=(W * .5, 3, 0.8), size_y=5)
         light(W * .12, 0.6, H - 0.4, 14, '#6f9ad0', 1.4, aim=(W * .5, 3, 0))
+    elif night:
+        bg.inputs['Color'].default_value = rgb('#5f78b8'); bg.inputs['Strength'].default_value = 0.34
+        light(W / 2, -6, 5.5, 85 * (0.6 + 0.4 * bays), '#9fb4ee', W, aim=(W / 2, 3, 1.4), size_y=3)
     else:
-        t = 0.5
         bg.inputs['Color'].default_value = rgb('#ffe9cf'); bg.inputs['Strength'].default_value = 0.55
         light(W / 2, -6, 5.5, 210 * (0.6 + 0.4 * bays), '#fff0d8', W, aim=(W / 2, 3, 1.4), size_y=3)
     objs = [o for o in sc.objects if o.type not in ('CAMERA', 'LIGHT')]

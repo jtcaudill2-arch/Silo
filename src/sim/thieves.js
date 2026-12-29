@@ -1,45 +1,37 @@
-/** thieves.js: people who hide in the rooms nobody lit, and what lives below. */
+/** thieves.js: people who hide on levels nobody uses, and strangers who live behind a door. */
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { MET } from '../data/enemies.js';
-import { getRoom } from '../data/rooms.js';
-import { reckon } from './reckon.js';
+import { reckon, canCome, emptyLevels } from './reckon.js';
 import { squadsHome, headcount } from './fights.js';
-import { makeGroup, crewNames } from './people.js';
+import { makeGroup } from './people.js';
 
 const T = BAL.thieves, L = BAL.lodgers;
+/** Levels that have stood empty long enough for somebody to hide there. */
+export const quiet = (state) => emptyLevels(state).filter((n) => state.clock.day - state.silo.floors[n - 1].opened >= T.empty);
 
 export function day(state) {
-  const day = state.clock.day, actions = [], news = [];
-  const rng = streamFor(state.meta.seed, 'thief', day), rooms = Object.values(state.silo.rooms);
-  let hiding = rooms.filter((r) => r.thief);
-  // The Sheriff looks for a day or two and then has one of them.
-  const search = reckon(state).search;
-  if (hiding.length && search) {
-    const done = (state.flags.search || 0) + search;
-    if (done >= T.searchFor) {
-      const r = hiding[0], office = rooms.find((x) => x.type === 'sheriffs_office' && x.staff.length);
-      hiding = hiding.slice(1);
-      actions.push({ type: 'ROOM', id: r.id, patch: { thief: null } }, { type: 'FLAG', flags: { search: 0 } }, { type: 'STAT', key: 'thieves' });
-      news.push({ kind: 'thief', tone: 'good', who: office?.staff.slice(0, 1) || [], text: `${crewNames(state, office) || 'The Sheriff'} found the thief, in the ${getRoom(r.type).name} on level ${r.floor}.` });
-    } else actions.push({ type: 'FLAG', flags: { search: done } });
+  const { day } = state.clock, actions = [], news = [], rng = streamFor(state.meta.seed, 'thief', day);
+  const hiding = state.silo.floors.filter((f) => f.thief);
+  for (const f of hiding) {
+    const leaving = day - f.thiefSince >= T.staysFor;
+    if (leaving) actions.push({ type: 'FLOOR', floor: f.n, patch: { thief: null } });
+    const n = Math.min(Math.floor(state.stores.scrap), Math.round(reckon(state).people * T.takes));
+    if (n) { actions.push({ type: 'STORES', add: { scrap: -n } }); news.push({ kind: 'thief', tone: 'bad', who: [], floor: f.n, text: `${n} scrap went missing in the night. ${leaving ? `Whoever hid on level ${f.n} has gone.` : `Somebody is hiding on level ${f.n}.`}` }); }
   }
-  let took = { food: 0, scrap: 0 };
-  for (const r of hiding) {
-    const k = state.stores.food >= state.stores.scrap ? 'food' : 'scrap';
-    took[k] += Math.min(T.takes, Math.floor(state.stores[k]));
-    if (!r.thiefSince) actions.push({ type: 'ROOM', id: r.id, patch: { thiefSince: day } });
-  }
-  for (const [k, n] of Object.entries(took)) if (n) { actions.push({ type: 'STORES', add: { [k]: -n } }); news.push({ kind: 'thief', tone: 'bad', text: `${n} ${k} went missing in the night.` }); }
-  const dark = rooms.filter((r) => (!r.lit || r.type === 'storage_depot') && !r.wrecked && !r.thief && !state.silo.floors[r.floor - 1].lodgers);
-  if (day >= T.from && day - (state.flags.thiefAt || 0) >= T.gap && !hiding.length && dark.length && !state.raids.coming && rng.chance(T.chance)) {
-    const r = rng.pick(dark);
-    actions.push({ type: 'ROOM', id: r.id, patch: { thief: rng.int(1, 0xffffff), thiefSince: day } }, { type: 'FLAG', flags: { thiefAt: day } });
-  }
+  if (hiding.length || day < T.from || day - (state.flags.thiefAt || 0) < T.gap || state.raids.coming) return { actions, news };
+  const list = quiet(state);
+  if (list.length && rng.chance(1 - (1 - T.chance) ** list.length)) actions.push({ type: 'FLOOR', floor: rng.pick(list), patch: { thief: rng.int(1, 0xffffff), thiefSince: day } }, { type: 'FLAG', flags: { thiefAt: day } });
   return { actions, news };
 }
 
-/** Who is already living behind the door of level `n`: {id, strength, count, human} or null. */
+/** Tapped where they hide: caught. */
+export function catchThief(state, n) {
+  const f = state.silo.floors[n - 1];
+  return f?.thief ? { ok: true, cost: 0, why: '', actions: [{ type: 'FLOOR', floor: n, patch: { thief: null } }, { type: 'STAT', key: 'thieves' }] } : { ok: false, cost: 0, why: 'Nobody is there.', actions: [] };
+}
+
+/** Who is already living behind the door of level `n`: {id, story, strength, count} or null. */
 export function lodgersOn(state, n) {
   if (n < L.fromLevel || state.clock.day < L.fromDay) return null;
   const rng = streamFor(state.meta.seed, 'lodgers', n);
@@ -51,17 +43,16 @@ export function lodgersOn(state, n) {
 /** Fight for the level with everybody who is home. */
 export function clear(state, n) {
   const l = state.silo.floors[n - 1]?.lodgers, who = squadsHome(state).flatMap((s) => s.who).filter((id) => !state.people[id].hurt);
-  const meet = { type: 'FLAG', flags: { metLodgers: true } };
-  if (!l || state.fight) return { ok: false, why: 'There is nobody there.', actions: [] };
-  if (!who.length) return { ok: false, why: 'You have no squad at home.', actions: [] };
-  return { ok: true, why: '', actions: [meet, { type: 'FIGHT', fight: { where: 'level', place: 'level', floor: n, who, story: l.story, enemy: { id: l.id, count: l.count, strength: l.strength } } }] };
+  if (!l || state.fight) return { ok: false, cost: 0, why: 'There is nobody there.', actions: [] };
+  if (!who.length) return { ok: false, cost: 0, why: 'You have no squad at home.', actions: [] };
+  return { ok: true, cost: 0, why: '', actions: [{ type: 'FIGHT', fight: { where: 'level', place: 'level', floor: n, who, story: l.story, enemy: { id: l.id, count: l.count, strength: l.strength } } }] };
 }
 
 /** Squatters are only people. They will come up if there are beds. */
 export function invite(state, n) {
-  const l = state.silo.floors[n - 1]?.lodgers, count = Math.min(BAL.lodgers.count[1], l?.count || 0);
-  if (l?.id !== 'squatters') return { ok: false, why: 'They are not the sort you can talk to.', actions: [], count };
-  if (reckon(state).freeBeds < count) return { ok: false, why: `You need ${count} free beds.`, actions: [], count };
-  const group = makeGroup(state, streamFor(state.meta.seed, 'squatters', n), count);
-  return { ok: true, why: '', count, actions: [{ type: 'FLAG', flags: { metLodgers: true } }, { type: 'FLOOR', floor: n, patch: { lodgers: null } }, { type: 'JOIN', people: group, how: `Was living on level ${n} when you opened it.` }] };
+  const l = state.silo.floors[n - 1]?.lodgers, count = Math.min(L.count[1], l?.count || 0);
+  if (l?.id !== 'squatters') return { ok: false, cost: 0, why: 'They are not the sort you can talk to.', actions: [], count };
+  if (canCome(state) < count) return { ok: false, cost: 0, why: reckon(state).freeBeds < count ? `You need ${count} free beds.` : 'The silo is full.', actions: [], count };
+  const people = makeGroup(state, streamFor(state.meta.seed, 'squatters', n), count);
+  return { ok: true, cost: 0, why: '', count, actions: [{ type: 'FLOOR', floor: n, patch: { lodgers: null } }, { type: 'JOIN', people, how: `Was living on level ${n} when you opened it.` }] };
 }

@@ -1,77 +1,49 @@
 /**
- * families.js: the couples in the Homes, and giving two of them a day there.
- * families(state) is the nodes the Homes sheet shows of them.
+ * families.js: people as they belong together. Everybody who lives together
+ * stands on one plate; those on their own share the rest of the row. The Homes
+ * and the Gate both show people this way.
  */
-import { BAL } from '../config/balance.js';
-import { SUPPLIES, TALENTS } from '../data/rooms.js';
-import { couples, childOf, startFamily } from '../sim/lives.js';
-import { easyCouple } from '../sim/advice.js';
-import { nameOf } from '../sim/people.js';
-import { el, act, faceOf, known, label, note, stars } from './kit.js';
-import { ui, choose, would } from './ctx.js';
-import { move } from './words.js';
-import { soonText } from './today.js';
-import { openPerson } from './people.js';
+import { isChild, partnerOf } from '../sim/people.js';
+import { el, faceOf } from './kit.js';
+import { names } from './words.js';
 
-const MOST = 4; // couples shown at once
-const NUMBERS = [...Object.keys(SUPPLIES), 'meals', 'strength'];
+/** "The Okafors" */
+const surname = (who) => `The ${who[0].lastName}${/s$/.test(who[0].lastName) ? '' : 's'}`;
+/** Families first, the biggest of them at the front, and then everybody who came alone. */
+export const inOrder = (list) => [...list].sort((a, b) => (b.length > 1) - (a.length > 1) || b.length - a.length || a[0].id - b[0].id);
 
-const lower = (text) => text[0].toLowerCase() + text.slice(1);
-const both = (a, b) => `${a.firstName} and ${b.firstName}`;
-const pair = (state, ...two) => el('span.pair', two.map((p) => faceOf(p, state, { small: true, title: nameOf(p), onclick: () => openPerson(p.id) })));
-const row = (state, a, b, ...words) => el('div.couple', pair(state, a, b), el('span.couple-words', el('b', both(a, b)), words));
-
-/** What a day without them does to the numbers. */
-const cost = (answer) => would(answer).filter((c) => NUMBERS.includes(c.key) && known(c) && Math.round(c.from) !== Math.round(c.to));
-/** "Food +19 → +10", with no "a day": the button says how long it is for. */
-const turned = (c) => { const m = move(c); return el(`span.turn${m.bad ? '.down' : ''}`, `${m.name} `, el('i', m.from), ' → ', el('b', m.to)); };
-
-/**
- * Whoever can be spared comes first, then whoever leaves the fewest numbers
- * falling. A few are shown, and of those as many trades as there are: what the
- * child will be is the thing to choose.
- */
-function easiest(state, list) {
-  const easy = easyCouple(state), first = (c) => !!easy && c.a.id === easy[0].id && c.b.id === easy[1].id;
-  const order = list.map((c) => ({ ...c, child: childOf(state, c.a, c.b) })).sort((x, y) => first(y) - first(x)), kinds = new Set();
-  const some = order.filter((c) => !kinds.has(c.child.talent) && kinds.add(c.child.talent));
-  return [...some, ...order.filter((c) => !some.includes(c))].slice(0, MOST)
-    .map((c) => { const answer = startFamily(state, c.a.id, c.b.id), moved = cost(answer); return { ...c, answer, moved, falls: moved.filter((m) => m.to < 0 && m.to < m.from).length }; })
-    .sort((x, y) => first(y) - first(x) || x.falls - y.falls || y.child.stars - x.child.stars);
+/** Faces on plates. `few`: how many people before the rest are left out. `open(p)`: what a tap on a face does. */
+export function plates(state, list, { few = Infinity, open = null } = {}) {
+  const out = [];
+  let left = few;
+  for (const who of inOrder(list)) {
+    if (left <= 0) break;
+    left -= who.length;
+    out.push(el(`span.plate${who.length > 1 ? '.kin-plate' : ''}`, who.length > 1 ? el('small', surname(who)) : null,
+      el('span.plate-row', who.map((p) => el(open ? 'button.one' : 'span.one', { type: open ? 'button' : undefined, class: isChild(p) ? 'child' : undefined, dataset: { person: String(p.id ?? '') }, 'aria-label': open ? `${p.firstName} ${p.lastName}` : undefined, onclick: open ? () => open(p) : undefined }, faceOf(p, state, { small: true }), el('b', p.firstName))))));
+  }
+  return el('div.plates', out);
 }
 
-export function families(state) {
-  if (!state.lessons.done.family && state.lessons.now !== 'family' && !state.families.length) return []; // one new thing at a time
-  const home = state.families.map((f) => ({ a: state.people[f.a], b: state.people[f.b], until: f.until })).filter((f) => f.a && f.b);
-  const all = couples(state).filter((c) => !c.a.home), ready = all.filter((c) => !c.why), not = all.filter((c) => c.why);
-  const out = [label('Families'), ...home.map((f) => row(state, f.a, f.b, el('span', `At home. A baby comes ${soonText(state.clock, f.until - state.clock.cycle)}.`)))];
-
-  // What stands in the way of all of them is said once.
-  const wait = ready.length ? startFamily(state, ready[0].a.id, ready[0].b.id) : null;
-  if (!ready.length) out.push(note(home.length ? 'Nobody else is ready for a family today.' : 'Nobody is ready for a family today.'));
-  else if (!wait.ok) out.push(note(home.length ? `One couple at a time. ${ready.length === 1 ? 'One more is' : `${ready.length} more are`} ready after them.` : wait.why, home.length ? '' : 'close'));
-  else for (const [i, c] of easiest(state, ready).entries()) out.push(offer(state, c, i === 0));
-
-  if (wait?.ok && ready.length > MOST) out.push(rest(ready.length - MOST, 'ready too'));
-  if (!ready.length && !home.length) {
-    // A hurt arm or a small child is only for now; two children is for good, so they are the last to be named.
-    const now = not.filter((c) => !/two children/.test(c.why)), shown = [...now, ...not.filter((c) => !now.includes(c))].slice(0, MOST);
-    out.push(...shown.map((c) => row(state, c.a, c.b, el('span', c.why))));
-    if (not.length > shown.length) out.push(rest(not.length - shown.length, 'not ready'));
+/** Those who came together, from the ties between them: a group at the Gate is not in the silo yet, so sim/homes.js does not know them. */
+export function together(people) {
+  const by = new Map(people.map((p) => [String(p.id), p])), seen = new Set(), out = [];
+  for (const p of people) {
+    if (seen.has(p) || isChild(p)) continue;
+    const list = [p]; seen.add(p);
+    const add = (x) => { if (x && !seen.has(x)) { seen.add(x); list.push(x); } };
+    add(partnerOf({ people: Object.fromEntries(by) }, p));
+    for (const a of [...list]) for (const k of Object.keys(a.bonds)) if (a.bonds[k] === 'child' && by.has(k) && isChild(by.get(k))) add(by.get(k));
+    out.push(list);
   }
-  if (!all.length && !home.length) out.push(note('Two people who work in the same room sometimes fall for each other.'));
+  for (const p of people) if (!seen.has(p)) out.push([p]);
   return out;
 }
 
-const rest = (n, what) => el('p.couple-rest', `${n} more ${n === 1 ? 'couple is' : 'couples are'} ${what}.`);
-
-/** A couple who could: what the child may be, what the day costs, and the button. */
-function offer(state, { a, b, child, answer, moved }, first) {
-  return el('div.family', { dataset: { couple: `${a.id}-${b.id}` } },
-    row(state, a, b, el('span', `Their child would be ${lower(TALENTS[child.talent].good)}, like ${child.who.firstName}. `, stars(child.stars))),
-    act('Give them a day at home', {
-      id: 'family', kind: first ? 'main' : 'plain', off: answer.ok ? '' : answer.why,
-      sub: moved.length ? [...moved.slice(0, 2).map(turned), el('span', 'for a day')] : 'Nobody will miss them for a day.',
-      onclick: () => choose(startFamily(ui.state, a.id, b.id), { title: `${both(a, b)} have a day at home.`, line: `A baby comes ${soonText(ui.state.clock, BAL.people.homeFor)}.`, sound: 'birth', buttons: [] }),
-    }));
+/** "Two families, a couple and four friends", from people who came together. */
+export function whoTheyAre(groups) {
+  const N = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], say = (n, one, more) => (n === 1 ? one : `${N[n] || n} ${more}`);
+  const fam = groups.filter((g) => g.some(isChild)).length, two = groups.filter((g) => g.length === 2 && !g.some(isChild)).length, one = groups.filter((g) => g.length === 1).length;
+  const text = names([fam && say(fam, 'a family', 'families'), two && say(two, 'a couple', 'couples'), one && say(one, fam || two ? 'a friend' : 'somebody on their own', 'friends')].filter(Boolean));
+  return text[0].toUpperCase() + text.slice(1);
 }

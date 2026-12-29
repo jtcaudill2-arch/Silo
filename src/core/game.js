@@ -2,23 +2,35 @@
  * game.js: what happens as the clock runs.
  *
  * A day is four parts, and the next day follows straight on. At the end of each
- * part the rooms pay out a quarter of what they make in a day, work finishes,
- * squads move, and people learn, grow up and arrive. What the player ought to
+ * part the Scrapyards pay out a quarter of a day's scrap, work finishes, squads
+ * move, and people learn, meet, grow up, arrive, and find homes and jobs. What the player ought to
  * hear about goes out as `news`, one line at a time, and into the diary.
  */
 import { BAL, TIME } from '../config/balance.js';
 import { Loop } from './loop.js';
 import { emit } from './events.js';
-import { STORED, SUPPLIES, getRoom } from '../data/rooms.js';
-import { levelPlan, asleepOn } from '../data/levels.js';
-import { findOn } from '../data/finds.js';
-import { reckon, shareOf } from '../sim/reckon.js';
-import { wokenOn } from '../sim/people.js';
+import { theRoom, isOrAre } from '../data/rooms.js';
+import { asleepOn, findOn } from '../data/levels.js';
+import { reckon, isBusy } from '../sim/reckon.js';
+import { count, named } from '../sim/people.js';
 import { settle } from '../sim/spots.js';
+import { findHomes } from '../sim/homes.js';
+import { levelCost } from '../sim/build.js';
 import { DAY, PART } from '../sim/index.js';
-import { autoFight, haulWords } from '../sim/fights.js';
+import { autoFight, upper } from '../sim/fights.js';
 import { lodgersOn } from '../sim/thieves.js';
-import { learned, nextLesson, started } from '../sim/advice.js';
+import { started } from '../sim/guide.js';
+
+/** Lines of the diary that are put together: who they are about, and how to say it of several. */
+const all = (who) => who, first = (who) => who.slice(0, 1);
+const TOGETHER = {
+  born: { who: first, text: (names) => `${names} were born.` },
+  grown: { who: all, text: (names) => `${names} have grown up.` },
+  pair: { who: first, text: (names, n) => `${n} couples met.` },
+  visitor: { who: all, text: (names) => `${names} moved in.` },
+  star: { who: all, text: (names) => `${names} have 5 stars now.` },
+  well: { who: all, text: (names) => `${names} are well again.` },
+};
 
 export class Game {
   constructor(store, { auto = false } = {}) {
@@ -61,7 +73,7 @@ export class Game {
     this.store.dirty = true;
   }
 
-  /** The clock stands still for a fight, for the first two jobs in a new silo, and once it is over. */
+  /** The clock stands still for a fight, until there will be food and water in a new silo, and once it is over. */
   holdIfWaiting() { this.loop.hold('wait', !!this.state.wait || !!this.state.meta.gameOver); }
 
   /** One part of the day is over. */
@@ -70,121 +82,94 @@ export class Game {
     store.dispatch({ type: 'CLOCK', emit: false, clock: { cycle, shift, day: Math.floor(cycle / TIME.cyclesPerDay) + 1 } });
     this.pay();
     const news = this.finishWork();
+    if (news.length) this.settle(); // people go to work in it at once, before anybody counts what there is to eat
     for (const step of shift === 0 ? [...DAY, ...PART] : PART) {
       const out = step(this.state);
       if (!out) continue;
       store.dispatchAll(out.actions);
       if (out.news) news.push(...out.news);
-      if (this.state.meta.gameOver) return this.over();
     }
-    this.makePeople();
     this.settle();
     this.tell(news);
-    if (!Object.keys(this.state.people).length) {
+    if (!count(this.state)) {
       store.dispatch({ type: 'GAME_OVER', reason: 'empty', text: `Nobody is left in ${this.state.meta.siloName}. The lights are still on.` });
       return this.over();
     }
-    this.learn();
     this.checkFight();
+    if (this.state.meta.gameOver) return this.over(); // won: the morning's news comes first, and is in the diary
     emit('part', shift);
     return this.holdIfWaiting();
   }
 
-  over() { this.holdIfWaiting(); emit('game-over'); }
+  over() { this.holdIfWaiting(); if (!this.state.fight) emit('game-over'); } // after a fight the screen looks for itself
 
-  /** A quarter of a day's work, eaten and stored. */
+  /** A quarter of a day's scrap. */
   pay() {
-    const { store, state } = this, r = reckon(state);
-    const add = {};
-    for (const key of STORED) {
-      const n = r[key].net / TIME.cyclesPerDay;
-      add[key] = n;
-      if (key in state.short) {
-        const out = state.stores[key] + n < 0 || (state.stores[key] === 0 && n < 0);
-        if (out && !state.short[key]) store.dispatch({ type: 'SHORT', key, since: state.clock.day });
-        else if (!out && state.short[key]) store.dispatch({ type: 'SHORT', key, since: 0 });
-      }
-    }
-    store.dispatch({ type: 'STORES', add, emit: false });
+    const r = reckon(this.state);
+    this.store.dispatch({ type: 'STORES', add: { scrap: r.scrap / TIME.cyclesPerDay }, emit: false });
     emit('paid', Object.fromEntries([...r.makes].map(([id, n]) => [id, n / TIME.cyclesPerDay])));
   }
 
-  /** Doors that are through, and rooms that have been turned into something else. */
+  /** Doors that are through, and places that are built. */
   finishWork() {
     const { store, state } = this, dig = state.silo.digging, news = [];
-    if (dig && state.clock.cycle >= dig.until) news.push(this.openLevel(dig.floor));
     for (const room of Object.values(state.silo.rooms)) {
-      if (!room.busyUntil || state.clock.cycle < room.busyUntil) continue;
-      const def = getRoom(room.type);
-      store.dispatch({ type: 'WORK_DONE', id: room.id });
-      emit('done', { room: room.id });
-      news.push({ kind: 'room', tone: 'good', room: room.id, text: `The ${def.name} on level ${room.floor} ${def.many ? 'are' : 'is'} ready.` });
+      if (!room.busyUntil || isBusy(state, room)) continue;
+      store.dispatch({ type: 'BUILT', id: room.id });
+      news.push({ kind: 'room', tone: 'good', who: [], floor: room.floor, text: `${upper(theRoom(room))} on level ${room.floor} ${isOrAre(room)} ready.` });
     }
+    if (dig && state.clock.cycle >= dig.until) news.push(this.openLevels(dig));
     return news;
   }
 
-  /** What is behind the door is yours at once. */
-  openLevel(n) {
-    const { seed } = this.state.meta, asleep = asleepOn(n, seed), lodgers = lodgersOn(this.state, n), find = findOn(n, seed);
-    this.store.dispatch({ type: 'LEVEL', floor: n, plan: levelPlan(n, seed), asleep, lodgers });
-    if (find) this.store.dispatch({ type: 'STORES', add: find, over: true });
-    emit('done', { level: n });
-    const got = find ? `${haulWords(find)}.` : asleep ? `${asleep} people are asleep there.` : '';
-    return { kind: 'door', tone: lodgers ? 'close' : 'good', floor: n, text: `Level ${n} is open. ${[lodgers && 'Somebody lives there.', got].filter(Boolean).join(' ')}`.trim() };
+  /** The next levels are open. What is behind the doors is yours at once, and the crew starts on whatever was chosen for them. */
+  openLevels({ floor, to, plans }) {
+    const { state, store } = this, { seed } = state.meta, more = [];
+    let scrap = 0, back = 0;
+    for (let n = floor; n <= to; n++) {
+      const plan = plans[n], lodgers = lodgersOn(state, n), asleep = lodgers ? 0 : asleepOn(n, seed, count(state));
+      store.dispatch({ type: 'LEVEL', floor: n, asleep, lodgers });
+      if (!lodgers && !asleep) scrap += findOn(n, seed, levelCost(floor));
+      if (lodgers) { more.push(`Somebody lives on level ${n}.`); back += plan?.paid || 0; }
+      else if (plan) store.dispatch({ type: 'BUILD', floor: n, to: plan.to, paid: plan.paid, until: state.clock.cycle + BAL.silo.buildParts });
+    }
+    store.dispatch({ type: 'DUG' });
+    if (scrap + back) store.dispatch({ type: 'STORES', add: { scrap: scrap + back } });
+    if (back) more.push(`You have back the ${back} scrap for what was going there.`);
+    if (scrap) more.push(`There was ${scrap} scrap behind the doors.`);
+    return { kind: 'door', tone: more.length && !scrap ? 'close' : 'good', who: [], floor, text: [`Levels ${floor} to ${to} are open.`, ...more].join(' ') };
   }
 
-  /** Sleepers who have been woken become people here, because it needs the dice. */
-  makePeople() {
-    const w = this.state.wakeUp;
-    if (!w) return;
-    const people = wokenOn(this.state, w);
-    delete this.state.wakeUp;
-    this.store.dispatch({ type: 'JOIN', people, how: `Woken on level ${w.floor}.` });
-    this.tell([{ kind: 'woken', still: true, tone: 'good', who: people.map((p) => p.id), text: `${w.count === 1 ? 'Somebody was' : `${w.count} people were`} woken on level ${w.floor}.` }]);
+  /** Nobody stands about while there is a job or a bed for them. */
+  settle() {
+    this.store.dispatchAll(findHomes(this.state, { only: true })?.actions || []);
+    this.store.dispatchAll(settle(this.state));
   }
 
-  /** Nobody stands about while there is a place for them. */
-  settle() { settle(this.state, (a) => this.store.dispatch(a)); }
-
-  /** Send the news out, and write it in the diary. The second and third star only float over a head, and `still` is what the card has already said. */
+  /** Send the news out, and write it in the diary. A star only floats over a head, but for the fifth. */
   tell(news) {
     for (const n of news) {
-      const item = { who: [], ...n, text: n.goes ? `${n.text} ${this.went(n.who[0])}`.trim() : n.text };
-      if (!(n.kind === 'star' && n.stars < 4)) this.store.dispatch({ type: 'JOT', ...item });
-      this.log?.push({ cycle: this.state.clock.cycle, ...item });
-      if (!n.still) emit('news', item);
+      const item = { who: [], ...n };
+      if (item.kind !== 'star' || item.stars > 4) this.store.dispatch({ type: 'JOT', ...this.together(item) });
+      emit('news', item);
     }
   }
 
-  /** "They went to the Scrapyard. Scrap +6." */
-  went(id) {
-    const p = this.state.people[id], room = p && this.state.silo.rooms[p.room];
-    if (!room) return p ? 'They have nothing to do yet.' : '';
-    const def = getRoom(room.type);
-    return `They went to the ${def.name}.${def.makes ? ` ${SUPPLIES[def.makes].name} +${Math.round(shareOf(this.state, room, p))}.` : ''}`;
+  /** What happens to many people on one day is one line of the diary: "Ada, Ben and 4 more have grown up." */
+  together(item) {
+    const more = TOGETHER[item.kind], { diary, clock, people } = this.state, today = diary.at(-1)?.day === clock.day ? diary.at(-1).news : [];
+    const had = more && today.findLast((n) => n.kind === item.kind);
+    const who = [...(had?.who || []), ...(more ? more.who(item.who) : item.who)], names = who.map((id) => people[id]?.firstName).filter(Boolean);
+    return had && names.length > 1 ? { ...item, who, instead: true, text: more.text(named(names), who.length) } : { ...item, who };
   }
 
-  /** The player has chosen something. `answer` is what sim/build.js gave back. */
+  /** The player has chosen something. `answer` is what sim/build.js and the others gave back. */
   choose(answer) {
     if (!answer?.ok) return false;
     this.store.dispatchAll(answer.actions);
-    this.makePeople();
     this.settle();
-    this.learn();
-    return true;
-  }
-
-  /**
-   * Lessons are ticked off at once, so the card can say it worked. On the first
-   * day the next one follows straight on, and once the first two are done the clock starts.
-   */
-  learn() {
-    this.store.dispatchAll(learned(this.state));
-    if (this.state.clock.day === 1) {
-      const next = nextLesson(this.state);
-      if (next) this.store.dispatch({ type: 'LESSON', id: next.id, shows: next.shows });
-    }
     if (this.state.wait === 'start' && started(this.state)) { this.store.dispatch({ type: 'WAIT', for: null }); this.holdIfWaiting(); emit('started'); }
+    return true;
   }
 
   /** A fight stops the clock until it has been watched. */
@@ -199,8 +184,8 @@ export class Game {
   frame(dt, simDt = dt) {
     this.store.dispatch({ type: 'PLAYED_MS', ms: dt, emit: false, quiet: true });
     this.holdIfWaiting();
-    this.makePeople();
-    for (const fn of this.frameHooks) fn(dt, simDt);
+    // Trouble in the picture must not take the numbers and the buttons with it.
+    for (const fn of this.frameHooks) try { fn(dt, simDt); } catch (err) { console.error('[frame]', err); }
     this.store.flush();
   }
 
@@ -210,6 +195,3 @@ export class Game {
   runParts(n) { for (let i = 0; i < n; i++) { this.loop.tick += TIME.ticksPerCycle - 1 - (this.loop.tick % TIME.ticksPerCycle); this.loop.stepOneTick(); } }
   runDays(n) { this.runParts(n * TIME.cyclesPerDay); }
 }
-
-export { BAL };
-export default Game;

@@ -1,14 +1,28 @@
-"""recycling: a yellow crusher with iron teeth under a hopper of scrap, a belt, coloured bins and baled cubes."""
+"""recycling: a hill of scrap, an old car on the end of a crane, a belt up to iron teeth, a press that makes cubes and a kiln that drinks them."""
+import bmesh
 from props import *
-from rooms.foundry import ring
+from rooms.foundry import ring, turned, flames
+from rooms.residences import many
 
-THEME = dict(wall='#aed2e6', dado='#4d7ba0', trim='#2c4158', floor='#8d9296', plan='plates', ceil='#5b666e', fill='#fff0dc')
-W1 = {1: .9, 2: .35, 3: .12}
+W1 = {1: .95, 2: .4, 3: .12}
 JUNK = ['#c8402f', '#3f7fb8', '#8f9aa3', '#c0693c', '#efe2c4', '#2f9b8f', '#f0a53a', '#5f7d92', '#b5502b', '#c9d2d6']
 
 
-def yellow(tier):
-    return mat('#f2b72c', .35, wear=W1[tier], coat=.35)
+def orange(tier):
+    return mat(('#b9602f', '#e2702a', '#ea7426')[tier - 1], .38, wear=W1[tier], coat=.3)
+
+
+def steel(tier):
+    return mat(('#59606a', '#4a5866', '#435466')[tier - 1], .42, .3, wear=W1[tier] * .7, coat=.15)
+
+
+def shine(tier): return mat('brass' if tier == 3 else 'chrome', .28, .6, wear=(.5, .2, .1)[tier - 1])
+
+
+def hazard(x, y, z, w, h, tier):
+    """Slanted black on a painted beam."""
+    n = max(2, round(w / (h * 1.5)))
+    for i in range(n): a = x - w / 2 + (i + .15) * w / n; slab([(a, z), (a + h * .55, z), (a + h * 1.05, z + h), (a + h * .5, z + h)], y - .03, .03, 'ink', .004)
 
 
 def joined(make, m, bevel=0):
@@ -47,12 +61,138 @@ def junk(x, y, z, kind, s=1.0, turn=0.0, c=None):
     return o
 
 
-def heap(x, y, z, w, h, seed=1, n=16, s=1.25, d=.6):
-    """A pile, biggest at the bottom."""
-    rnd = random.Random(seed); g = mat('#8b7f86', .7, .2, wear=.9)
-    ball(x, y + .1, z, 1, g, sx=w * .5, sy=d, sz=h * .72)
+def washer(x, y, z, s=1.0, tilt=0, c='#efe6d2'):
+    a = math.radians(tilt); q = lambda u, w: (x + (u * math.cos(a) + w * math.sin(a)) * s, z + (w * math.cos(a) - u * math.sin(a)) * s)
+    box(x, y, z - .5 * s, 1.0 * s, .8 * s, 1.0 * s, mat(c, .35, wear=.6, coat=.3), .1, tilt=tilt); px, pz = q(0, -.06)
+    ring(px, y - .42 * s, pz, .3 * s, .06 * s, 'chrome'); cyl(px, y - .4 * s, pz, .27 * s, .06, mat('#33505e', .15, coat=.8), axis='y')
+    for u in (-.3, -.1): px, pz = q(u, .38); cyl(px, y - .42 * s, pz, .055 * s, .06, 'red', axis='y')
+    px, pz = q(.25, .34); box(px, y - .42 * s, pz, .3 * s, .04, .09 * s, 'steel_dark', .01, tilt=tilt)
+
+
+def fridge(x, y, z, s=1.0, tilt=0, c='#79b9ad'):
+    a = math.radians(tilt); q = lambda u, w: (x + (u * math.cos(a) + w * math.sin(a)) * s, z + (w * math.cos(a) - u * math.sin(a)) * s); m = mat(c, .3, wear=.5, coat=.5)
+    for w, h in ((-.42, 1.02), (.5, .72)): px, pz = q(0, w); box(px, y, pz - h * s / 2, .92 * s, .75 * s, h * s, m, .13, tilt=tilt); px, pz = q(-.32, w); box(px, y - .42 * s, pz - .16 * s, .07 * s, .09, .32 * s, 'chrome', .03, tilt=tilt)
+
+
+def tub(x, y, z, s=1.0, tilt=0):
+    """A bath on its lion feet, some way from the nearest bathroom."""
+    a = math.radians(tilt); q = lambda u, w: (x + (u * math.cos(a) + w * math.sin(a)) * s, z + (w * math.cos(a) - u * math.sin(a)) * s)
+    slab([q(*p) for p in ((-.78, .3), (-.66, -.1), (-.45, -.28), (.45, -.28), (.66, -.1), (.78, .3))], y - .4 * s, .8 * s, mat('cream', .25, wear=.45, coat=.6), .12)
+    px, pz = q(0, .33); box(px, y, pz - .04 * s, 1.72 * s, .92 * s, .09 * s, mat('cream', .25, wear=.3, coat=.6), .04, tilt=tilt)
+    for u in (-.42, .42): px, pz = q(u, -.36); ball(px, y - .3 * s, pz, .09 * s, 'brass')
+
+
+def bicycle(x, y, z, s=1.0, tilt=0, c='red'):
+    a = math.radians(tilt); q = lambda u, w: (x + (u * math.cos(a) + w * math.sin(a)) * s, y, z + (w * math.cos(a) - u * math.sin(a)) * s); L = lambda m, r, *p: pipe([q(*k) for k in p], r * s, m, .02)
+    for u in (-.55, .55):
+        cx, _, cz = q(u, 0); ring(cx, y, cz, .4 * s, .035 * s, 'rubber'); ring(cx, y, cz, .35 * s, .018 * s, 'chrome')
+        for k in range(4): b = k * math.pi / 4 + a; pipe([(cx + math.cos(b) * .35 * s, y, cz + math.sin(b) * .35 * s), (cx - math.cos(b) * .35 * s, y, cz - math.sin(b) * .35 * s)], .009 * s, 'chrome')
+    m = mat(c, .35, coat=.4); L(m, .035, (-.55, 0), (-.2, .5), (.4, .5), (0, .02), (-.55, 0)); L(m, .035, (-.24, .62), (0, .02)); L(m, .035, (.55, 0), (.38, .66)); L('chrome', .025, (.38, .66), (.3, .76), (.52, .76)); cx, _, cz = q(-.25, .66); box(cx, y, cz - .03, .26 * s, .12, .07 * s, 'ink', .03, tilt=tilt)
+
+
+def cog(x, y, z, r, m, n=10, turn=0.0, d=.2):
+    pts = []
     for i in range(n):
-        f = (i + .5) / n; a = rnd.uniform(-1, 1); px = x + a * w * .47 * (1 - f * .85); pz = z + h * (f * .95) * (1 - .25 * abs(a)) + .06; junk(px, y - d * (.85 - .75 * f) - rnd.random() * .06, pz, i * 5 + seed, s * rnd.uniform(.85, 1.2), rnd.uniform(-.6, .6))
+        for f, q in ((0, .8), (.42, .8), (.5, 1), (.88, 1)): a = (i + f) * math.tau / n + turn; pts.append((x + math.cos(a) * r * q, z + math.sin(a) * r * q))
+    slab(pts, y - d / 2, d, m, .03); ring(x, y - d / 2 - .01, z, r * .5, r * .07, 'steel_dark'); cyl(x, y - d / 2, z, r * .2, .1, 'ink', axis='y')
+
+
+def hill(x, y, w, h, seed=1, n=70, s=1.7):
+    """Everything the city did not want, in one place."""
+    rnd = random.Random(seed); g = mat('#6a6a72', .7, .2, wear=.9); top = lambda u: h * (1 - abs(u) ** 1.9)
+    ball(x, y + .45, 0, 1, g, sx=w * .47, sy=.7, sz=h * .8)
+    for i in range(8): u = -.85 + i * .243; ball(x + u * w * .46, y + .2, top(u) * .33, .5, g, sx=1.2, sy=.8, sz=max(.5, top(u)))
+    for i in range(n):
+        u = rnd.uniform(-1, 1); t = top(u); v = rnd.random() ** .8; pz = max(.16, t * v); f = min(1, pz / h)
+        junk(x + u * w * .5, y - .5 * (1 - f) - .3 + rnd.random() * .1, pz, i * 5 + seed, s * rnd.uniform(.75, 1.2), rnd.uniform(-.7, .7))
+
+
+def old_car(x, z, tier, y=2.55, tilt=5):
+    """It did a great many miles and is owed a rest. x, z: the middle of its roof."""
+    a = math.radians(tilt); q = lambda u, w: (x + u * math.cos(a) + (w - 1.5) * math.sin(a), z + (w - 1.5) * math.cos(a) - u * math.sin(a)); at = lambda pts: [q(*k) for k in pts]
+    c = ('#5d8f8c', '#2f9b93', '#27a097')[tier - 1]; m = mat(c, .3, wear=(.8, .4, .15)[tier - 1], coat=.5); cr = mat('cream', .3, wear=.4, coat=.4); gl = mat('#23424c', .12, coat=.9)
+    slab(at([(-1.42, .3), (-1.46, .58), (-1.34, .8), (-1.0, .92), (1.0, .92), (1.34, .84), (1.48, .6), (1.46, .3)]), y - .62, 1.24, m, .13); slab(at([(-1.08, .86), (-.8, 1.34), (-.56, 1.47), (.36, 1.47), (.6, 1.34), (.94, .86)]), y - .52, 1.04, cr, .12)
+    for pts in ([(-.88, .92), (-.66, 1.3), (-.5, 1.36), (-.12, 1.36), (-.12, .92)], [(0, .92), (0, 1.36), (.32, 1.36), (.48, 1.28), (.74, .92)]): slab(at(pts), y - .56, .06, gl, .03)
+    slab(at([(-.62, 1.0), (-.44, 1.3), (-.36, 1.3), (-.54, 1.0)]), y - .575, .02, mat('#8fc4c6', .2), 0); slab(at([(-1.36, .56), (-1.36, .64), (1.38, .64), (1.38, .56)]), y - .66, .05, cr, .01); slab(at([(-.04, .36), (-.04, .88), (-.02, .88), (-.02, .36)]), y - .64, .03, 'ink', 0)
+    bx, bz = q(.16, .74); box(bx, y - .66, bz, .2, .05, .05, 'chrome', .02, tilt=tilt)
+    for u in (-.84, .86):
+        wx, wz = q(u, .3); cyl(wx, y - .5, wz, .42, .3, 'ink', axis='y'); cyl(wx, y - .56, wz, .34, .3, mat('#37333c', .8, wear=.4), axis='y', bevel=.08); cyl(wx, y - .72, wz, .2, .04, shine(tier), axis='y'); ball(wx, y - .74, wz, .07, 'chrome', sy=.5)
+    for u, k in ((-1.5, .34), (1.5, .34)): bx, bz = q(u, k); cyl(bx, y, bz, .075, 1.2, 'chrome', axis='y')
+    bx, bz = q(1.4, .72); ball(bx, y - .46, bz, .15, glow('#fff0c0', 2.5), sx=.8); ring(bx, y - .5, bz, .14, .03, 'chrome')
+    if tier == 1: slab(at([(-1.2, .4), (-1.28, .72), (-1.0, .78), (-1.06, .46)]), y - .65, .03, mat('rust', .8, wear=.9), .01); slab(at([(.98, .68), (1.1, .84), (1.3, .7), (1.2, .52)]), y - .65, .03, mat('rust', .8, wear=.9), .01)
+
+
+def crane(x0, x1, tier, y=2.6, z=3.92):
+    """The rail a crane runs along, the length of a half."""
+    m = orange(tier); L = x1 - x0; c = (x0 + x1) / 2; box(c, y, z, L, .34, .09, m, .02); box(c, y, z + .08, L, .1, .26, m, .01); box(c, y, z + .32, L, .34, .09, m, .02)
+    for i in range(round(L / 1.1)): box(x0 + .55 + i * L / round(L / 1.1), y - .07, z + .09, .06, .06, .24, steel(tier), .01)
+
+
+def trolley(x, tier, z, y=2.6, w=.34):
+    """What hangs from it: a box on wheels, and ropes down to z."""
+    box(x, y - .04, 3.62, .95, .56, .32, steel(tier), .07); [cyl(x + s * .3, y - .26, 4.0, .13, .08, 'chrome', axis='y') for s in (-1, 1)]; cyl(x + .3, y - .34, 3.78, .05, .05, glow('mint', 4), axis='y'); mark('blink', x + .3, y - .36, 3.78, .06, 'mint')
+    for s in (-1, 1): pipe([(x + s * w / 2, y, 3.65), (x + s * w / 2, y, z)], .03, 'ink')
+
+
+def hook(x, tier, z, y=2.6):
+    """The hook, as big as a boy. z: the inside of its bend."""
+    o = orange(tier); box(x, y, z + .62, .5, .34, .42, o, .09); hazard(x, y - .18, z + .7, .44, .22, tier); cyl(x, y, z + .42, .08, .25, 'chrome');
+    pipe([(x, y, z + .5)] + [(x + math.sin(d) * r + .0, y, z + .16 + math.cos(d) * r) for d, r in [(math.radians(k), .27) for k in range(20, 250, 23)]], .085, shine(tier) if tier == 3 else 'steel', .05)
+
+
+def press(x, tier, y=3.1):
+    """Two columns, two rams and nowhere to go."""
+    o, st = orange(tier), steel(tier); f = y - .75
+    box(x, y, 0, 3.7, 1.6, .42, st, .08)
+    for s in (-1, 1): box(x + s * 1.5, y, .3, .62, 1.4, 2.7, o, .1); hazard(x + s * 1.5, f + .04, .55, .5, .3, tier); [ball(x + s * 1.5 + e, f + .04, z, .05, 'chrome') for e in (-.2, .2) for z in (1.15, 2.6)]
+    box(x, y, 2.9, 3.75, 1.55, .86, o, .14); box(x, y + .6, .4, 2.5, .12, 2.6, mat('#2d2a33', .7), 0); light(x, f - .3, 2.6, 16, '#ffd09a', .8, aim=(x, y, .8))
+    for s in (-1, 1): cyl(x + s * .62, y - .1, 2.05, .2, .95, 'chrome'); cyl(x + s * .62, y - .1, 2.72, .3, .24, st)
+    box(x, y - .05, 1.72, 2.3, 1.25, .4, st, .07); box(x, f + .02, 1.76, 2.2, .05, .3, mat('yellow', .4, wear=W1[tier]), .02); hazard(x, f - .01, 1.77, 2.1, .28, tier); bale(x, y - .05, .42, 1.28, 11)
+    box(x, f - .07, 3.08, 1.7, .05, .46, 'cream', .04); text('PRESS', x, f - .11, 3.17, .4, 'ink', .012); gauge(x - 1.3, f - .05, 3.32, .24, 50); ball(x + 1.3, f - .05, 3.32, .15, glow('#ff5a3a', 4)); ring(x + 1.3, f - .04, 3.32, .16, .035, 'chrome'); mark('blink', x + 1.3, f - .14, 3.32, .2, '#ff5a3a')
+    for s in (-1, 1): cyl(x + s * .75, y, 3.7, .34, .5, st); pipe([(x + s * .75, y - .2, 4.0), (x + s * 1.9, y - .1, 4.0), (x + s * 1.95, y, 3.2), (x + s * 1.84, y, .5)], .07, 'rubber' if tier < 3 else 'copper')
+    mark('steam', x, f, 1.95, .5)
+
+
+def kiln(x, tier, y=3.1, s=1.0):
+    """A brick bottle with a fire in the bottom. In go the cubes, out come bars."""
+    bk = ('#8f4a34', '#a9502f', '#b9562f')[tier - 1]; st = steel(tier); tr = shine(tier) if tier > 1 else mat('rust', .5, .2, wear=.8)
+    prof = [(1.86, 0), (1.92, .3), (1.92, 1.3), (1.78, 1.9), (1.44, 2.5), (1.02, 3.05), (.78, 3.6), (.74, 4.4)]
+    rad = lambda z: next(a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) for a, b in zip(prof, prof[1:]) if a[1] <= z <= b[1]); o = turned(prof, mat(bk, .85, wear=.6)); o.location = (x, y, 0)
+    cols = [mat(bk, .85, wear=.5), mat(mixc(bk, '#2b1a24', .22), .85, wear=.5), mat(mixc(bk, '#ffb070', .2), .85, wear=.4)]; rnd = random.Random(4); cells = [[], [], []]
+    for j in range(20):
+        z = .03 + j * .218; n = round(rad(z) * math.pi / .4)
+        for i in range(n + 1):
+            a = math.pi * (i + (j % 2) * .5) / n
+            if abs(math.cos(a) * rad(z)) > .98 or z > 1.98: cells[rnd.choice((0, 0, 1, 2))].append((a, math.pi / n * .46, z, min(4.39, z + .19)))
+    for m, cc in zip(cols, cells):
+        def make(bm):
+            for a, d, lo, hi in cc:
+                v = [bm.verts.new((x - math.cos(a + e * d) * (rad(z) + k), y - math.sin(a + e * d) * (rad(z) + k), z)) for k in (-.04, .045) for z in (lo, hi) for e in (-1, 1)]
+                for q in ((4, 5, 7, 6), (0, 2, 3, 1), (0, 1, 5, 4), (2, 6, 7, 3), (0, 4, 6, 2), (1, 3, 7, 5)): bm.faces.new([v[g] for g in q])
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        joined(make, m, .018)
+    for z in (2.02, 3.1, 3.95): cyl(x, y, z, rad(z) + .07, .15, tr, r2=rad(min(4.4, z + .15)) + .07, bevel=.03, seg=56)
+    # the mouth
+    f = y - 1.9; A = [i * math.pi / 18 for i in range(19)]; arch = lambda r, zb, zc: [(x + math.cos(t) * r, zc + math.sin(t) * r) for t in A] + [(x - r, zb), (x + r, zb)]
+    slab(arch(1.02, .1, 1.0), f - .02, .5, st, .05); slab(arch(.82, .32, 1.0), f - .07, .06, glow('#c42a08', (.55, .75, .85)[tier - 1], dark='#2a1a1c'), .01)
+    flames(x, f - .12, .34, 1.45, (1.0, 1.25, 1.35)[tier - 1], 6, 4); [ball(x + math.cos(t) * .92, f - .05, 1.0 + math.sin(t) * .92, .05, 'steel') for t in A[1:-1:2]]; box(x, f - .12, .22, 1.9, .3, .14, tr, .03)
+    light(x, f - .7, 1.1, (46, 60, 72)[tier - 1], '#ff7a30', 1.0, aim=(x, -1, .4)); light(x, f - .8, 2.3, 18, '#ff8a3a', .8, 'POINT'); mark('fire', x, f - .14, .85, .62, '#ff8a2a'); mark('lamp', x, f - .2, 1.0, 1.2, '#ff7a30'); mark('steam', x, y - .6, 4.2, .4)
+    gauge(x, y - rad(2.6) - .06, 2.62, .27, 60); cyl(x, y - rad(2.6) + .06, 2.62, .34, .2, tr, axis='y')
+
+
+def bars(x, y, tier):
+    """What it was all for: clean bars, still warm at the bottom."""
+    c = [mat('#e8924a', .22, .75, wear=.1), mat('#d9dee2', .2, .75, wear=.1)]; box(x, y, 0, 1.7, .9, .16, 'wood', .03)
+    for j, n in enumerate((4, 3, 2) if tier == 1 else (4, 3, 2, 1)):
+        for i in range(n): slab([(x + (i - (n - 1) / 2) * .4 - .19, .17 + j * .25), (x + (i - (n - 1) / 2) * .4 + .19, .17 + j * .25), (x + (i - (n - 1) / 2) * .4 + .13, .4 + j * .25), (x + (i - (n - 1) / 2) * .4 - .13, .4 + j * .25)], y - .4, .8, c[(i + j) % 2], .03)
+
+
+def tin_flower(x, y, h, c, seed=0):
+    """Spoons, a cog and a tin can. Never needs watering."""
+    cyl(x, y, 0, .2, .4, mat('#c9d2d6', .3, .5), r2=.23); cyl(x, y, .1, .226, .2, mat(c, .4)); pipe([(x, y, .35), (x + .05, y, h * .6), (x, y, h)], .035, mat('leaf', .4)); m = mat(c, .3, .2, coat=.5)
+    for s, z in ((-1, .45), (1, .62)): ball(x + s * .2, y, h * z, .2, mat('leaf', .35, .2), sy=.2, sz=.45)
+    for k in range(9): a = k * math.tau / 9 + seed; q = ball(x + math.cos(a) * .27, y - .03, h + math.sin(a) * .27, .15, m, sy=.25, sz=.62); q.rotation_euler.y = -a
+    cog(x, y - .1, h, .17, mat('brass', .3, .6), 8, .2, .08)
 
 
 def bale(x, y, z, s=.95, seed=1, rot=0):
@@ -74,9 +214,17 @@ def bale(x, y, z, s=.95, seed=1, rot=0):
     for f in (-.24, .24): box(x + f * s, y, z - .005, .06, s * 1.08, s * 1.04, 'ink', .01, rot)
 
 
+def heap(x, y, z, w, h, seed=1, n=16, s=1.25, d=.6):
+    """A pile, biggest at the bottom."""
+    rnd = random.Random(seed); g = mat('#8b7f86', .7, .2, wear=.9)
+    ball(x, y + .1, z, 1, g, sx=w * .5, sy=d, sz=h * .72)
+    for i in range(n):
+        f = (i + .5) / n; a = rnd.uniform(-1, 1); px = x + a * w * .47 * (1 - f * .85); pz = z + h * (f * .95) * (1 - .25 * abs(a)) + .06; junk(px, y - d * (.85 - .75 * f) - rnd.random() * .06, pz, i * 5 + seed, s * rnd.uniform(.85, 1.2), rnd.uniform(-.6, .6))
+
+
 def crusher(x, tier, y=3.1, seed=3):
     """The hero: feed it anything."""
-    Y, k = yellow(tier), mat('#38343c', .45, wear=.5); w = 2.7; f = y - .72
+    Y, k = orange(tier), steel(tier); w = 2.7; f = y - .72
     # legs and body, with a hole through it where the teeth are
     for s in (-1, 1):
         box(x + s * 1.12, y, 0, .34, 1.4, 1.2, k, .06); box(x + s * 1.12, f - .02, 1.1, .5, .3, 1.55, Y, .07); box(x + s * 1.12, y + .2, 1.1, .5, 1.0, 1.55, Y, .07)
@@ -105,7 +253,7 @@ def crusher(x, tier, y=3.1, seed=3):
 
 def belt(x0, x1, tier, y=2.95, z0=.78, z1=None, items=True, seed=1, gap=.5):
     """A belt, flat or climbing, with scrap riding on it."""
-    z1 = z0 if z1 is None else z1; Y = yellow(tier) if tier > 1 else mat('steel_blue', .45, wear=.8); L = math.hypot(x1 - x0, z1 - z0); a = math.atan2(z1 - z0, x1 - x0); cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
+    z1 = z0 if z1 is None else z1; Y = orange(tier) if tier > 1 else mat('steel_blue', .45, wear=.8); L = math.hypot(x1 - x0, z1 - z0); a = math.atan2(z1 - z0, x1 - x0); cx, cz = (x0 + x1) / 2, (z0 + z1) / 2
     for h, d, m, up in ((.2, .95, Y, -.16), (.07, .74, mat('rubber', .8), .02)): o = box(cx, y, cz + up - h / 2, L, d, h, m, .04); o.rotation_euler.y = -a
     for ex, ez in ((x0, z0), (x1, z1)): cyl(ex, y, ez - .08, .17, .92, 'steel', axis='y')
     n = int(L / .34)
@@ -116,44 +264,7 @@ def belt(x0, x1, tier, y=2.95, z0=.78, z1=None, items=True, seed=1, gap=.5):
         for dy in (-.36, .36): box(lx, y + dy, 0, .11, .11, max(.05, lz), 'steel_dark', .02)
     if items:
         c = int(L / gap)
-        for i in range(c): t = (i + .6) / c; junk(x0 + (x1 - x0) * t, y - .08 + .1 * (i % 2), z0 + (z1 - z0) * t + .17, i * 4 + seed, 1.0, -a * .8 + (i % 3 - 1) * .2)
-
-
-def bins(x, tier, colors=('red', 'blue', 'green'), y=3.45, w=.92, h=1.25):
-    """Sorting bins, a colour for each sort and a picture for people in a hurry."""
-    for i, c in enumerate(colors):
-        px = x + (i - (len(colors) - 1) / 2) * (w + .07); m = mat(c, .38, wear=W1[tier] * .8, coat=.3)
-        slab([(px - w * .42, .16), (px + w * .42, .16), (px + w * .5, h), (px - w * .5, h)], y - .42, .84, m, .05); box(px, y, h - .04, w + .06, .94, .1, mat(mixc(c, '#1d1a22', .35), .45, wear=.4), .04)
-        for s in (-1, 1): cyl(px + s * w * .3, y - .38, .1, .1, .08, 'rubber', axis='y')
-        q = y - .455; box(px, q, .5, .5, .02, .46, 'cream', .02); ic = mat(mixc(c, '#1d1a22', .3), .6)
-        k = i + (0 if colors[0] == 'red' else 1)
-        if k % 4 == 0: cyl(px, q - .02, .73, .15, .02, ic, axis='y'); cyl(px, q - .035, .73, .065, .02, 'cream', axis='y')
-        elif k % 4 == 1: box(px, q - .02, .57, .14, .02, .2, ic, .02); box(px, q - .02, .76, .06, .02, .12, ic, .01)
-        elif k % 4 == 2: box(px, q - .02, .6, .22, .02, .26, ic, .01); [box(px, q - .035, .67 + j * .06, .14, .02, .02, 'cream', 0) for j in range(3)]
-        else: slab([(px + .03, .9), (px - .11, .7), (px - .01, .7), (px - .04, .56), (px + .11, .76), (px + .01, .76)], q - .03, .02, ic, 0)
-        rnd = random.Random(i * 3 + 2)
-        for j in range(5): junk(px - .28 + j * .14, y - .16 + .12 * (j % 2), h + .1 + .07 * (j % 2), {0: (2, 4, 7, 2, 1), 1: (0, 0, 8, 0, 0), 2: (5, 6, 5, 5, 3), 3: (7, 3, 6, 2, 7)}[k % 4][j], .95, rnd.uniform(-.6, .6), {0: 'copper', 1: ('teal', 'mint')[j % 2], 2: 'paper', 3: 'steel'}[k % 4])
-
-
-def magnet(x, y, x0, x1, tier, z=3.72, drop=.72):
-    """A crane magnet with its lunch still on it."""
-    m = yellow(tier); box((x0 + x1) / 2, y, z, x1 - x0, .3, .08, m, .02); box((x0 + x1) / 2, y, z + .07, x1 - x0, .09, .26, m, .01); box((x0 + x1) / 2, y, z + .31, x1 - x0, .3, .08, m, .02)
-    box(x, y - .02, z - .26, .62, .46, .3, mat('steel_blue', .4, wear=.4), .06)
-    for s in (-1, 1): cyl(x + s * .2, y - .22, z + .1, .09, .06, 'steel', axis='y'); pipe([(x + s * .1, y, z - .2), (x + s * .02, y, z - drop + .12)], .025, 'ink')
-    zz = z - drop; cyl(x, y, zz, .12, .16, 'steel'); cyl(x, y, zz - .22, .52, .24, mat('red', .35, wear=W1[tier] * .7, coat=.4), bevel=.07); cyl(x, y, zz - .28, .47, .08, 'steel')
-    for i, (dx, q, t) in enumerate(((-.34, 2, .3), (-.12, 0, .9), (.12, 4, .5), (.34, 7, -.4), (.0, 8, 2.8), (.26, 0, -.8), (-.26, 4, 1.8))): junk(x + dx, y - .2 - .04 * (i % 2), zz - .42 - .1 * (i % 3), q, .95, t)
-    mark('blink', x + .22, y - .28, z - .12, .06, 'mint'); cyl(x + .22, y - .26, z - .12, .05, .05, glow('mint', 4), axis='y')
-
-
-def baler(x, tier, y=3.1):
-    """Squeezes it square."""
-    b, Y = mat('#2f7fae', .38, wear=W1[tier], coat=.3), yellow(tier); f = y - .62
-    for s in (-1, 1): box(x + s * .8, y, 0, .3, 1.25, 3.0, b, .07); cyl(x + s * .8, f - .02, 1.6, .06, 2.2, 'chrome')
-    box(x, y, 2.75, 1.95, 1.3, .5, b, .1); box(x, y, 0, 1.95, 1.3, .36, 'steel_dark', .06); box(x, y + .52, .3, 1.4, .12, 2.5, mat('#28303a', .7), 0)
-    cyl(x, y, 1.95, .26, .9, 'chrome'); cyl(x, y, 2.55, .34, .26, 'steel_dark'); box(x, y, 1.62, 1.26, 1.1, .34, Y, .06)
-    for q in range(4): slab([(x - .56 + q * .3, 1.68), (x - .42 + q * .3, 1.68), (x - .3 + q * .3, 1.9), (x - .44 + q * .3, 1.9)], y - .58, .03, 'ink', .003)
-    bale(x, y - .05, .37, 1.05, 11); box(x, f - .06, 2.86, 1.0, .05, .28, 'cream', .03); text('BALER', x, f - .09, 2.91, .22, 'ink', .008); gauge(x - .72, f - .04, 3.0, .13, 60); ball(x + .72, f - .05, 3.0, .08, glow('red', 4)); mark('blink', x + .72, f - .1, 3.0, .08, 'red')
-    pipe([(x + .3, y, 3.2), (x + .3, y, 3.75), (x + 1.2, y + .4, 3.75), (x + 1.2, y + .4, .2)], .06, 'rubber')
+        for i in range(c): t = (i + .6) / c; junk(x0 + (x1 - x0) * t, y - .08 + .1 * (i % 2), z0 + (z1 - z0) * t + .22, i * 4 + seed, 1.3, -a * .8 + (i % 3 - 1) * .2)
 
 
 def saved(x, z, tier, w=1.9):
@@ -185,26 +296,33 @@ def dog(x, y, z=0):
 
 
 def build(bays, tier):
-    W, t = shell(bays, THEME, tier); o = BAY; d = tier == 3
-    if bays == 1:
-        crusher(2.15, tier); bins(4.95, tier, ('red', 'blue')); magnet(4.95, 3.0, 4.05, 6.1, tier, 3.8, .6)
-    elif bays == 2:
-        belt(.45, 1.95, tier, z0=.7, z1=2.9, y=3.2, gap=.42); crusher(3.35, tier); belt(4.0, 7.9, tier, seed=2); magnet(6.55, 2.95, 5.2, 7.9, tier)
-        baler(9.0, tier); bins(11.35, tier, ('red', 'blue')); saved(11.3, 2.75, tier)
-        if tier > 1: bale(5.55, 3.7, 0, .8, 5)
-    elif bays == 3:
-        belt(.45, 1.95, tier, z0=.7, z1=2.9, y=3.2, gap=.42); crusher(3.35, tier); belt(4.0, 8.4, tier, seed=2); magnet(6.6, 2.95, 5.2, 8.6, tier)
-        baler(9.5, tier); bale(11.15, 3.25, 0, .92, 5, 4); bale(11.95, 3.4, 0, .84, 7, -5) if tier > 1 else tyres(12.0, 3.2); bale(11.45, 3.4, .93, .84, 8, 8)
-        bins(2 * o + 2.0, tier, ('red', 'blue', 'green')); saved(2 * o + 2.0, 2.75, tier, 2.3); heap(2 * o + 4.85, 3.35, 0, 2.3, 1.75, 4, 34, 1.4, .8); magnet(2 * o + 4.8, 3.1, 2 * o + 3.6, 3 * o - .3, tier, 3.75, .62)
-    else:
-        bins(1.9, tier, ('red', 'blue', 'green')); saved(1.9, 2.75, tier, 2.3); heap(4.75, 3.35, 0, 2.2, 1.5, 4, 30, 1.4, .7)
-        belt(4.9, 7.55, tier, z0=.8, z1=2.95, y=3.3, gap=.45); crusher(o + 2.55, tier); belt(o + 3.2, 2 * o + 1.6, tier, seed=2); magnet(o + 5.6, 2.95, o + 4.4, 2 * o + 1.6, tier)
-        baler(2 * o + 2.7, tier); bale(2 * o + 4.4, 3.25, 0, .92, 5, 4); bale(2 * o + 5.3, 3.4, 0, .88, 7, -5); bale(2 * o + 4.8, 3.4, .93, .84, 8, 8)
-        bins(3 * o + 2.0, tier, ('yellow', 'orange', 'teal')); heap(3 * o + 4.7, 3.35, 0, 2.4, 1.7, 9, 34, 1.4, .8); magnet(3 * o + 4.4, 3.1, 3 * o + .4, W - .3, tier, 3.75, .62)
-    for b in range(bays):
-        x = b * BAY
-        bell_lamp(x + (1.6 if bays > 1 else .75), 1.5, .45, power=60, shade='blue' if tier < 3 else 'brass', r=.38); bell_lamp(x + (4.7 if bays > 1 else 3.85), 1.5, .45, power=60, shade='blue' if tier < 3 else 'brass', r=.38)
-        light(x + 3.2, 1.0, H - .25, (14, 24, 34)[tier - 1], '#eaf4ff', 3.6, size_y=.6)
-        post(x + 1.25, 'work'); post(x + 3.05, 'read' if b % 2 == 0 else 'work', flip=b % 2 == 1); post(x + 4.85, 'carry' if b % 2 == 0 else 'tend')
-    front(tyres, W - .62, .3, 2)
-    if d: front(dog, .62, .28)
+    look = dict(wall=('#858f96', '#9db3c1', '#abc6d4')[tier - 1], dado=('#7a4a34', '#b2552a', '#c25c28')[tier - 1], trim=('#4a3a38', '#3a3f4a', '#3a4350')[tier - 1], floor=('#6d6a69', '#7d7f82', '#8a8a88')[tier - 1], plan='plates', ceil=('#474a50', '#525d68', '#5d6b78')[tier - 1], fill='#ffe6c8')
+    W, t = shell(bays, look, tier, dado=1.05, beams=False); n = round(W / .3)
+    # wavy steel sheets; in the first years they do not match
+    many([(W * (i + .5) / n, DEPTH - .03, (H + 1.05) / 2, .14, .08, H - 1.05, 0, 0) for i in range(n)], [mat(look['wall'], .5, .15, wear=(.8, .4, .15)[tier - 1])], .03)
+    for x, w in ((2.7, 1.9), (12.6, 1.7), (26.6, 1.9), (35.6, 1.5)) if tier == 1 else (): many([(x - w / 2 + (i + .5) * w / 6, DEPTH - .08, 2.55 + .5 * (x > 20), w / 9, .08, 1.7, 0, 0) for i in range(6)], [mat('rust', .7, .1, wear=.9)], .03); box(x, DEPTH - .06, 1.7 + .5 * (x > 20), w, .05, 1.7, mat('rust', .7, .1, wear=.9), .01)
+    for x in (.14, 13.0, W - 9.9, W - .14): box(x, DEPTH - .16, 0, .3, .32, H, steel(tier), .05)
+    crane(.3, 17.6, tier); crane(20.6, W - .3, tier)
+    # left: the hill, a car on its way to it, and the climb to the teeth
+    hill(4.75, 3.2, 6.0, 2.75, 4, (110, 130, 130)[tier - 1])
+    fridge(3.25, 2.75, 1.02, 1.15, -14); washer(6.35, 2.55, .62, 1.12, 12); tub(4.95, 2.95, 2.62, 1.15, -9); bicycle(4.85, 2.35, 1.42, 1.05, -8, 'red'); ring(2.25, 2.45, .5, .4, .17, 'rubber'); cog(5.95, 2.7, 1.72, .5, orange(tier), 10, .2); cyl(7.4, 2.75, 1.0, .42, .8, mat('blue', .35, wear=.6, coat=.3), axis='y', bevel=.06); ring(7.4, 2.34, 1.0, .36, .03, 'steel'); junk(6.95, 2.6, 1.72, 6, 2.0, .2); cog(4.15, 2.3, .55, .42, mat('copper', .35, .5, wear=.4), 9, .5)
+    old_car(9.55, 3.2, tier); trolley(9.55, tier, 3.5); cyl(9.55, 2.6, 3.24, .7, .24, mat('red', .35, wear=W1[tier] * .7, coat=.4), bevel=.07); cyl(9.55, 2.6, 3.17, .62, .1, 'steel'); cyl(9.55, 2.6, 3.46, .16, .2, 'steel')
+    belt(10.4, 14.35, tier, z0=.62, z1=3.55, y=3.3, gap=.55); crusher(15.35, tier)
+    # right: squeezed, stacked, lifted, melted, and shining
+    press(23.35, tier)
+    for bx, bz, k in ((26.1, 0, 5), (27.1, 0, 7), (28.1, 0, 8), (26.6, .95, 9), (27.6, .95, 12))[:5 if tier > 1 else 4]: bale(bx, 3.35, bz, .92, k, (k % 3 - 1) * 4)
+    if tier == 3: saved(26.9, 2.72, tier, 2.2)
+    trolley(29.95, tier, 3.4, w=.3); hook(29.95, tier, 2.72); bale(29.95, 2.6, 1.42, .98, 21, 6)
+    for s in (-1, 1): pipe([(29.95 + s * .5, 2.6, 2.32), (29.95, 2.6, 2.7)], .035, 'rubber')
+    kiln(33.2, tier); bars(35.95, 2.8, tier)
+    if tier == 3:
+        for x, h, c, k in ((1.55, 1.7, '#ef7a3a', 0), (2.05, 1.35, '#f2c14a', 1), (7.95, 1.5, '#e2554a', 2), (12.1, 1.55, '#f2c14a', .5), (25.35, 1.75, '#f2c14a', .3), (W - 1.15, 1.75, '#e2554a', 0), (W - .65, 1.35, '#f2c14a', 1)): tin_flower(x, 1.9 if x not in (12.1, 25.35) else 2.3, h, c, k)
+        for x in [1.1 + i * .82 for i in range(20)] + [21.4 + i * .82 for i in range(20)]: ball(x, 2.35, 3.84, .06, glow('#ffdf9a', 8))
+        front(dog, 2.35, .3)
+    for x in (1.7, 7.6, 12.3, 25.4, 31.2, 36.4) if tier > 1 else (1.7, 12.3, 25.4, 36.4): bell_lamp(x, 1.5, .55, power=(48, 56, 64)[tier - 1], shade='steel_dark' if tier == 1 else 'orange' if tier == 2 else 'brass')
+    for x in (4.6, 9.6, 15.0, 23.4, 28.4, 34.0): light(x, .9, H - .25, (34, 44, 54)[tier - 1], '#ffe9cf', 3.2, size_y=.6, aim=(x, 3.8, 1.6))
+    front(tyres, W - .62 if tier < 3 else .62, .3, 2)
+    A = [(3.3, 'work', 1), (7.3, 'carry', 1), (12.3, 'work', 1), (15.4, 'tend', 1), (23.4, 'work', 1), (26.7, 'carry', 1), (31.2, 'read', 1), (36.2, 'hammer', 1),
+         (1.6, 'read', 2), (13.9, 'tend', 2), (25.1, 'tend', 2), (28.4, 'work', 2), (5.3, 'work', 3), (17.0, 'read', 3), (21.7, 'read', 3), (34.7, 'tend', 3)]
+    for x, a, least in A:
+        if tier >= least: post(x, a, flip=x in (3.3, 15.4, 25.1, 26.7, 36.2, 34.7))

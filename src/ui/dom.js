@@ -35,7 +35,7 @@ export function el(spec, props, ...children) {
   return node;
 }
 
-export function append(node, children) {
+function append(node, children) {
   for (const c of children.flat(4)) {
     if (c === null || c === undefined || c === false) continue;
     node.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));

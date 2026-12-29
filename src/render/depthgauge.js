@@ -1,24 +1,19 @@
 /**
- * depthgauge.js: the whole silo down the left edge.
+ * depthgauge.js: the strip down the left edge, a map of the whole silo.
  *
- * One bar a level: open ones bright as far as their rooms are lit, sealed ones
- * dim, a mark at the next door, and a frame round what is on the glass, which
- * can be dragged. Quiet unless somebody raises a flag at a level.
+ * Every open level is a bar in the colour of what is on it; the sealed ones are
+ * squeezed together underneath, to show how far down it goes. The levels on the
+ * glass are framed. A red dot is something that wants looking at. A tap goes
+ * there; a thumb that moves takes the silo with it, and `cam.thumb` says where
+ * it has got to, in words, beside it (signs.js).
  */
 
 import { BAL } from '../config/balance.js';
-import { PALETTE } from './canvas.js';
-import { withAlpha } from './colour.js';
-import { lampsOn, kept } from './lit.js';
-import { nextLevel } from '../sim/build.js';
+import { withAlpha, mix } from './colour.js';
+import { said, SHUT } from './said.js';
+import { lastOpenFloor } from './floors.js';
 
-const BAR_H = BAL.render.depthGaugeBarHeight;
-
-/** The share of each open level that has its lamps on, and which door is next. */
-const reading = kept((state) => ({
-  next: nextLevel(state),
-  lit: state.silo.floors.map((floor) => floor.open && floor.slots.filter((id) => id != null && lampsOn(state, state.silo.rooms[id])).length / BAL.silo.slotsPerFloor),
-}));
+const G = BAL.render.gauge, TOTAL = BAL.silo.totalFloors, INK = '#120b10', BONE = '#efe2c4', RED = '#ff4b33';
 
 export class DepthGauge {
   constructor(canvas, store, siloRenderer) {
@@ -30,7 +25,9 @@ export class DepthGauge {
     this.w = 0;
     this.h = 0;
     this.time = 0;
-    this.alerts = new Map(); // floor -> {kind, until}
+    this.map = null; // {pad, open, step, rest}: see layout
+    this.page = null; // the levels, painted once for each change to the silo
+    this.asked = new Map(); // level -> until when it is marked
     this._bind();
     this.resize();
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -42,7 +39,7 @@ export class DepthGauge {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const w = Math.max(1, Math.round(rect.width));
     const h = Math.max(1, Math.round(rect.height));
     if (dpr === this.dpr && w === this.w && h === this.h) return;
@@ -51,164 +48,157 @@ export class DepthGauge {
     this.h = h;
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
+    this.map = this.page = null;
     if (this.time) this.render(0);
   }
 
-  /**
-   * Mark a level for a while. Kinds: 'alert', 'warn', 'good', and 'focus',
-   * a short bracket for a place the player asked to be taken to.
-   */
-  flag(floor, kind = 'alert', ms) {
-    const life = ms ?? (kind === 'focus' ? BAL.render.gaugeFocusMs : BAL.render.gaugeFlagMs);
-    this.alerts.set(floor, { kind, until: this.time + life, life });
+  /** Open levels get as much of the strip as there is, up to `most` each, and the sealed ones what is left. It glides when more are opened. */
+  layout(dt = 0) {
+    const open = Math.max(1, lastOpenFloor(this.state)), pad = G.pad, room = this.h - pad * 2, shut = TOTAL - open;
+    const step = Math.min(G.most, (room - shut * G.least) / open), k = this.map && !this.state.settings.reducedMotion ? 1 - Math.exp(-dt / G.easeMs) : 1;
+    const was = this.map || { step, open };
+    const s = Math.abs(step - was.step) < 0.01 ? step : was.step + (step - was.step) * k, o = Math.abs(open - was.open) < 0.02 ? open : was.open + (open - was.open) * k;
+    if (!this.map || s !== was.step || o !== was.open) this.page = null;
+    return (this.map = { pad, step: s, open: o, rest: Math.max(G.least, (room - s * o) / Math.max(1, TOTAL - o)) });
   }
 
-  /** Pixel geometry: the rail always shows the whole shaft, scaled to fit. */
-  layout() {
-    const total = BAL.silo.totalFloors;
-    const pad = 6;
-    const usable = this.h - pad * 2;
-    const step = Math.max(2, Math.min(BAR_H + 1, usable / total));
-    return { pad, step, total, barH: Math.max(1.5, step - 1) };
+  /** How far down the strip the top of level n is. n may be between two. */
+  yOf(n) {
+    const { pad, step, open, rest } = this.map || this.layout(), above = n - 1;
+    return pad + Math.min(above, open) * step + Math.max(0, above - open) * rest;
   }
 
-  floorAtY(y) {
-    const { pad, step, total } = this.layout();
-    return Math.max(1, Math.min(total, Math.floor((y - pad) / step) + 1));
-  }
-
-  /** The same without the rounding, so the silo runs smoothly under a finger dragging. */
+  /** The other way about, without rounding, so the silo runs smoothly under a thumb. */
   exactFloorAtY(y) {
-    const { pad, step, total } = this.layout();
-    return Math.max(1, Math.min(total, (y - pad) / step + 1));
+    const { pad, step, open, rest } = this.map || this.layout(), d = y - pad, n = d <= open * step ? d / step : open + (d - open * step) / rest;
+    return Math.max(1, Math.min(TOTAL + 0.99, n + 1));
   }
+  floorAtY(y) { return Math.floor(this.exactFloorAtY(y)); }
 
   render(dt) {
-    const ctx = this.ctx;
-    const state = this.state;
+    const { ctx, state } = this;
     this.time += dt;
-    const { pad, step, total, barH } = this.layout();
-
+    this.layout(dt);
+    const all = said(state);
+    if (this.page?.all !== all) this.page = { all, c: this.paint(all, this.page?.c) };
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.page.c, 0, 0);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const round = (fill, x, y, w, h, r) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); };
-    ctx.fillStyle = PALETTE.concreteDeeper;
-    ctx.fillRect(0, 0, this.w, this.h);
+    this.drawAsked(ctx);
+    this.drawWindow(ctx);
+    if (this.silo._plan) this.drawPlan(ctx, this.silo._plan);
+    else this.drawWrong(ctx, state, all);
+  }
 
-    const left = 4, barW = this.w - 8, column = step * total;
-    // The shaft: a slot in the plate, rounded at both ends, with the rock showing through it.
-    round('#120b10', left - 1.5, pad - 2, barW + 3, column + 3, 5);
-    ctx.save(); ctx.beginPath(); ctx.roundRect(left, pad - 0.5, barW, column, 4); ctx.clip();
-    const { lit, next } = reading(state);
-    for (let n = 1; n <= total; n++) {
-      const y = pad + (n - 1) * step;
-      if (lit[n - 1] === false) { ctx.fillStyle = withAlpha(PALETTE.concrete, n % 2 ? 0.34 : 0.26); ctx.fillRect(left, y, barW, step); continue; }
-      ctx.fillStyle = '#7d655a';
-      ctx.fillRect(left, y, barW, barH);
-      if (lit[n - 1] > 0) { ctx.fillStyle = PALETTE.sodium; ctx.fillRect(left, y, Math.max(2, barW * lit[n - 1]), barH); }
+  /** The levels themselves. */
+  paint(all, page = document.createElement('canvas')) {
+    page.width = this.canvas.width; page.height = this.canvas.height;
+    const g = page.getContext('2d'), x = G.side, w = this.w - G.side * 2, end = this.yOf(TOTAL + 1);
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.fillStyle = '#1d1218'; g.fillRect(0, 0, this.w, this.h);
+    const round = (fill, y, h, r, inset = 0) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x + inset, y, w - inset * 2, h, r); g.fill(); };
+    round(INK, G.pad - 2, end - G.pad + 4, 5, -1.5);
+    g.save(); g.beginPath(); g.roundRect(x, G.pad, w, end - G.pad, 4); g.clip();
+    for (const one of all) {
+      const y = this.yOf(one.n), h = this.yOf(one.n + 1) - y, gap = h > 5 ? 1 : h > 3 ? 0.6 : 0;
+      if (one.shut) { g.fillStyle = one.name ? withAlpha(one.colour, 0.45) : withAlpha(SHUT, one.n % 2 ? 0.5 : 0.36); g.fillRect(x, y, w, h + 0.3); continue; }
+      const tone = one.unlit ? mix(one.colour, '#140d18', 0.72) : one.colour;
+      g.fillStyle = tone; g.fillRect(x, y, w, h - gap);
+      if (h > 4) { g.fillStyle = 'rgba(255,248,226,.26)'; g.fillRect(x, y, w, Math.min(1.6, h * 0.2)); g.fillStyle = 'rgba(30,12,20,.26)'; g.fillRect(x, y + h - gap - Math.min(1.8, h * 0.22), w, Math.min(1.8, h * 0.22)); }
+      if (one.empty && h > 5) { g.fillStyle = 'rgba(28,18,24,.62)'; g.fillRect(x + 1.2, y + 1.2, w - 2.4, h - gap - 2.4); g.fillStyle = '#ffc45e'; const c = x + w / 2, m = y + (h - gap) / 2, a = Math.min(3, h * 0.26); g.fillRect(c - a, m - 0.7, a * 2, 1.4); g.fillRect(c - 0.7, m - a, 1.4, a * 2); }
+      if (one.grand) { g.strokeStyle = '#ffe08a'; g.lineWidth = 1.6; g.strokeRect(x + 0.8, y + 0.8, w - 1.6, h - gap - 1.6); }
+      if (one.busy) { g.fillStyle = 'rgba(26,14,20,.5)'; for (let sx = x - h; sx < x + w; sx += 7) { g.beginPath(); g.moveTo(sx, y + h); g.lineTo(sx + h, y); g.lineTo(sx + h + 3.2, y); g.lineTo(sx + 3.2, y + h); g.fill(); } }
     }
-    const shade = ctx.createLinearGradient(left, 0, left + barW, 0);
-    shade.addColorStop(0, 'rgba(255,240,210,.16)'); shade.addColorStop(0.3, 'rgba(255,240,210,0)'); shade.addColorStop(1, 'rgba(20,8,20,.35)');
-    ctx.fillStyle = shade; ctx.fillRect(left, pad, barW, column);
-    ctx.restore();
+    const shade = g.createLinearGradient(x, 0, x + w, 0);
+    shade.addColorStop(0, 'rgba(255,240,210,.18)'); shade.addColorStop(0.35, 'rgba(255,240,210,0)'); shade.addColorStop(1, 'rgba(20,8,20,.3)');
+    g.fillStyle = shade; g.fillRect(x, G.pad, w, end - G.pad);
+    g.restore();
+    return page;
+  }
 
-    // The next door: a small arrow coming in from each side.
-    if (next) {
-      const y = pad + (next - 0.5) * step;
-      ctx.fillStyle = '#ffd9a0'; ctx.beginPath();
-      for (const [x, d] of [[0, 1], [this.w, -1]]) { ctx.moveTo(x, y - 3.4); ctx.lineTo(x + d * 5, y); ctx.lineTo(x, y + 3.4); ctx.closePath(); }
-      ctx.fill();
+  /** One dot for each run of levels with something wrong, so that ten dark ones are one mark and not a mess. */
+  drawWrong(ctx, state, all) {
+    const beat = state.settings.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(this.time * 0.005), x = this.w - G.dot - 0.5;
+    for (let i = 0; i < all.length; i++) {
+      if (!all[i].wrong) continue;
+      let j = i;
+      while (all[j + 1]?.wrong) j++;
+      const a = (this.yOf(i + 1) + this.yOf(i + 2)) / 2, b = (this.yOf(j + 1) + this.yOf(j + 2)) / 2;
+      const pill = (fill, r) => { ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(x - r, a - r, r * 2, b - a + r * 2, r); ctx.fill(); };
+      pill(withAlpha(RED, 0.16 + 0.2 * beat), G.dot + 2.4); pill(INK, G.dot + 1.2); pill(RED, G.dot); pill('#ffd2c4', G.dot * 0.36);
+      i = j;
     }
+  }
 
-    // Where one depth tier gives way to the next.
-    ctx.fillStyle = withAlpha(PALETTE.bone, 0.3);
-    for (const tier of BAL.silo.tiers) if (tier.from !== 1) ctx.fillRect(2, pad + (tier.from - 1) * step - 0.5, this.w - 4, 1);
-
-    // ---- alerts -------------------------------------------------------------
-    for (const [floor, a] of [...this.alerts]) {
-      if (a.until < this.time) { this.alerts.delete(floor); continue; }
-      const y = pad + (floor - 0.5) * step;
-      if (a.kind === 'focus') {
-        // A bracket closing on it, fading as it goes.
-        const gone = Math.max(0, 1 - (a.until - this.time) / (a.life || 1)), arm = 4 + 5 * (1 - gone), up = step / 2 + 2;
-        ctx.strokeStyle = withAlpha(PALETTE.bone, 0.9 * (1 - gone)); ctx.lineWidth = 1.5; ctx.lineCap = 'round';
-        ctx.beginPath();
-        for (const [x, d] of [[1, 1], [this.w - 1, -1]]) { ctx.moveTo(x + d * arm, y - up); ctx.lineTo(x, y - up); ctx.lineTo(x, y + up); ctx.lineTo(x + d * arm, y + up); }
-        ctx.stroke();
-        continue;
-      }
-      const pulse = state.settings.reducedMotion ? 1 : 0.55 + 0.45 * Math.sin(this.time * 0.006);
-      round(withAlpha(alertColour(a.kind), pulse), 1, y - 2.5, this.w - 2, 5, 2.5);
-      // An arrowhead as well, for anybody who cannot tell the colours apart.
-      ctx.fillStyle = alertColour(a.kind); ctx.beginPath(); ctx.moveTo(this.w, y - 5); ctx.lineTo(this.w - 6, y); ctx.lineTo(this.w, y + 5); ctx.fill();
+  /** What is being planned, and every Homes level it would change, seen from here. */
+  drawPlan(ctx, { k, y, marks }) {
+    const top = this.yOf(y), high = Math.max(5, this.yOf(y + 1) - top);
+    ctx.globalAlpha = k;
+    ctx.lineWidth = 4.6; ctx.strokeStyle = INK; ctx.beginPath(); ctx.roundRect(2, top, this.w - 4, high, 2.5); ctx.stroke();
+    ctx.lineWidth = 2.2; ctx.strokeStyle = '#a9dcff'; ctx.stroke();
+    for (const [n, m] of marks) {
+      const at = (this.yOf(n) + this.yOf(n + 1)) / 2;
+      for (const [r, fill] of [[G.dot + 1.2, INK], [G.dot, m.kind === 'heart' ? '#ff9c8c' : RED]]) { ctx.fillStyle = fill; ctx.beginPath(); ctx.arc(this.w / 2, at, r * m.v, 0, 7); ctx.fill(); }
     }
+    ctx.globalAlpha = 1;
+  }
 
-    // ---- what is on the glass -------------------------------------------------
-    const range = this.silo.visibleFloorRange();
-    const top = pad + (range.from - 1) * step - 1, height = Math.max(10, (range.to - range.from + 1) * step);
-    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(18,11,16,.7)'; ctx.beginPath(); ctx.roundRect(1.8, top, this.w - 3.6, height, 4.5); ctx.stroke();
-    ctx.lineWidth = 2; ctx.strokeStyle = '#ffd27a'; ctx.stroke();
-    ctx.fillStyle = 'rgba(255,220,150,.13)'; ctx.fill();
+  /** A bracket closing on a level the player asked to be taken to, fading as it goes. */
+  drawAsked(ctx) {
+    for (const [floor, until] of [...this.asked]) {
+      if (until < this.time) { this.asked.delete(floor); continue; }
+      const y = (this.yOf(floor) + this.yOf(floor + 1)) / 2, left = (until - this.time) / BAL.render.gaugeFocusMs, arm = 4 + 5 * left, up = this.map.step / 2 + 2;
+      ctx.strokeStyle = withAlpha(BONE, 0.9 * left); ctx.lineWidth = 1.5; ctx.lineCap = 'round'; ctx.beginPath();
+      for (const [x, d] of [[1, 1], [this.w - 1, -1]]) { ctx.moveTo(x + d * arm, y - up); ctx.lineTo(x, y - up); ctx.lineTo(x, y + up); ctx.lineTo(x + d * arm, y + up); }
+      ctx.stroke();
+    }
+  }
+
+  /** What is on the glass. */
+  drawWindow(ctx) {
+    const cam = this.silo, H = BAL.render.floorHeight, a = Math.max(1, cam.camY / H + 1), b = Math.max(a + 0.5, (cam.camY + cam.viewWorldH()) / H + 1);
+    const top = this.yOf(a) - 1.5, high = Math.max(12, this.yOf(Math.min(TOTAL + 1, b)) - top + 1.5);
+    ctx.fillStyle = 'rgba(255,238,200,.16)'; ctx.beginPath(); ctx.roundRect(1.8, top, this.w - 3.6, high, 5); ctx.fill();
+    ctx.lineWidth = 4.4; ctx.strokeStyle = 'rgba(18,11,16,.85)'; ctx.stroke();
+    ctx.lineWidth = 2.2; ctx.strokeStyle = '#fff1cf'; ctx.stroke();
   }
 
   _bind() {
-    let dragging = false;
-    // On the host, which reaches a thumb's width past the rail (see styles.css).
-    const host = this.canvas.parentElement || this.canvas;
-    // A finger still down moves the camera at once; a tap glides, so the eye can see which way it went.
-    const jump = (e, live) => {
-      const rect = this.canvas.getBoundingClientRect();
-      const y = e.clientY - rect.top;
-      const exact = this.exactFloorAtY(y);
-      this.silo.focusFloor(live ? exact : this.floorAtY(y), live, BAL.feel.levelAt);
-      host.setAttribute('aria-valuenow', String(Math.round(exact)));
+    const host = this.canvas.parentElement || this.canvas; // it reaches a little past the strip: see ui.css
+    let down = null; // {y, dragging}
+    const at = (e) => e.clientY - this.canvas.getBoundingClientRect().top;
+    const say = (n) => host.setAttribute('aria-valuenow', String(n));
+    const follow = (e) => {
+      const y = at(e), exact = this.exactFloorAtY(y), n = Math.min(this.silo.state.silo.digging?.to || lastOpenFloor(this.state), Math.floor(exact));
+      this.silo.focusFloor(exact - 0.5, true, 0.5);
+      this.silo.thumb = { y, n };
+      say(n);
     };
-    // A thumb meant for the edge of a room lands here too, so a tap does nothing:
-    // the strip has to be dragged before the silo moves.
-    let from = 0;
-    host.addEventListener('pointerdown', (e) => {
-      from = e.clientY;
-      host.setPointerCapture?.(e.pointerId);
-    });
+    const over = () => { down = null; this.silo.thumb = null; };
+    host.addEventListener('pointerdown', (e) => { down = { y: e.clientY, dragging: false }; host.setPointerCapture?.(e.pointerId); });
     host.addEventListener('pointermove', (e) => {
-      if (!(e.buttons || e.pointerType === 'touch')) return;
-      if (!dragging && Math.abs(e.clientY - from) < BAL.feel.dragAfter) return;
-      dragging = true;
-      jump(e, true);
+      if (!down || (!down.dragging && Math.abs(e.clientY - down.y) < BAL.feel.dragAfter)) return;
+      down.dragging = true;
+      follow(e);
     });
     host.addEventListener('pointerup', (e) => {
-      dragging = false;
+      if (down && !down.dragging) { // a tap glides there, so the eye can see which way it went
+        const n = this.floorAtY(at(e));
+        this.silo.focusFloor(n, false, 0.5); this.asked.set(n, this.time + BAL.render.gaugeFocusMs); say(n);
+      }
+      over();
       host.releasePointerCapture?.(e.pointerId);
     });
-    host.addEventListener('pointercancel', () => (dragging = false));
+    host.addEventListener('pointercancel', over);
 
-    // Keyboard: the gauge is a slider, so arrows move a floor at a time.
+    // From a keyboard it is a slider: arrows go a level at a time.
+    const STEPS = { ArrowDown: 1, ArrowUp: -1, PageDown: 10, PageUp: -10, Home: -TOTAL, End: TOTAL };
     host.addEventListener('keydown', (e) => {
-      const cur = Number(host.getAttribute('aria-valuenow') || 1);
-      let next = cur;
-      if (e.key === 'ArrowDown') next = cur + 1;
-      else if (e.key === 'ArrowUp') next = cur - 1;
-      else if (e.key === 'PageDown') next = cur + 10;
-      else if (e.key === 'PageUp') next = cur - 10;
-      else if (e.key === 'Home') next = 1;
-      else if (e.key === 'End') next = BAL.silo.totalFloors;
-      else return;
+      if (!STEPS[e.key]) return;
       e.preventDefault();
-      next = Math.max(1, Math.min(BAL.silo.totalFloors, next));
-      host.setAttribute('aria-valuenow', String(next));
+      const next = Math.max(1, Math.min(TOTAL, Number(host.getAttribute('aria-valuenow') || 1) + STEPS[e.key]));
+      say(next);
       this.silo.focusFloor(next);
     });
   }
 }
-
-function alertColour(kind) {
-  switch (kind) {
-    case 'warn':
-      return PALETTE.rust;
-    case 'good':
-      return PALETTE.verdigris;
-    default:
-      return PALETTE.sodium;
-  }
-}
-
-export default DepthGauge;

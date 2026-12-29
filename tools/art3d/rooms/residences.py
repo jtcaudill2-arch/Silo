@@ -1,4 +1,4 @@
-"""residences: wooden bunks with patchwork quilts, a painted window, and everything that makes it home."""
+"""residences: a little street indoors. Five houses with pitched roofs, open at the front, round a yard with a long table."""
 import kit
 from props import *
 
@@ -182,114 +182,246 @@ def armchair(x, y, m='teal', wear=.5, flip=False):
     b = box(x - d * .24, y - .02, .52, .16, .5, .42, mat('amber', .9, wear=.3), .07); b.rotation_euler.y = math.radians(-16 * d)
 
 
-# ------------------------------------------------------------------------------ the room ---
+# ---------------------------------------------------------------------------- the street ---
+EAVE, TOP, LOFT, YF = 3.02, 4.36, 2.3, 2.2      # where the walls end, the ridge, the attic floor, the front of the houses
+WORN = {1: .85, 2: .45, 3: .22}
+
+
+def pend(x, y, top, drop=.5, tier=2, shade='teal', power=16):
+    """A lamp on a cord from any height: a bare bulb to begin with, a shade later."""
+    z = top - drop; pipe([(x, y, top), (x, y, z + .1)], .014, 'rubber')
+    if tier == 1: cyl(x, y, z + .06, .045, .1, 'steel_dark')
+    else: cyl(x, y, z, .23, .17, mat(shade, .35, coat=.5), r2=.07)
+    ball(x, y, z, .085, glow('#ffca7a', 14)); light(x, y - .1, z - .12, power, '#ffc478', .3, 'POINT'); mark('lamp', x, y, z, .24, '#ffca7a')
+
+
 def bunk(x, k, tier, flip=False):
-    """Two beds in a wooden frame. Head to the left, or right when flipped."""
-    d = -1 if flip else 1; w = 2.6; y = 3.32; wood = mat('wood', .5, wear={1: .85, 2: .5, 3: .3}[tier]); dk = mat('wood_dark', .5, wear=.4)
+    """Two low beds in a wooden frame. Head to the left, or right when flipped."""
+    d = -1 if flip else 1; w = 2.62; y = 3.32; wr = WORN[tier]; wood = mat('wood', .5, wear=wr); dk = mat('wood_dark', .5, wear=.4)
     for sx in (-1, 1):
-        for yy in (2.7, 3.94):
-            box(x + sx * w / 2, yy, 0, .17, .17, 3.15 if sx * d < 0 else 2.75, wood, .04); ball(x + sx * w / 2, yy, 3.24 if sx * d < 0 else 2.84, .12, dk)
-    for i, z in enumerate((.38, 1.92)):
-        c = QUILTS[(k * 2 + i) % 4]; wr = {1: .8, 2: .45, 3: .25}[tier]
-        box(x, y, z, w - .05, 1.24, .1, dk, .02); box(x, 2.68, z - .04, w - .14, .1, .26, wood, .04)
-        for zz in (.34, .62): box(x - d * w / 2, y, z + zz, .1, 1.1, .2, wood, .04)
-        box(x + d * w / 2, y, z + .34, .1, 1.1, .2, wood, .04)
-        cloth(x, y, z + .1, w - .2, 1.2, mat('cream', .9, wear=wr * .6), .16, .1); cloth(x - d * .9, y - .1, z + .3, .62, .86, mat('white', .9), .12, .16)
-        cloth(x + d * .32, y - .02, z + .22, 1.75, 1.3, mat(c[0], .95, wear=wr), .12, .12)
-        patchwork(x + d * .32, 2.63, z - .06, 1.68, .42, 8, 2, c, seed=k * 3 + i, wear=wr); bed(x, 3.0, z + .33, flip)
-    # the ladder at the foot
-    lx = x + d * (w / 2 + .3)
-    for s in (-1, 1): box(lx + s * .19, 2.72, 0, .07, .1, 2.45, wood, .02)
-    for j in range(5): cyl(lx, 2.7, .4 + j * .42, .035, .38, dk, axis='x')
-    # a shelf over the top bunk, with something of theirs on it
-    box(x, DEPTH - .2, 3.35, 1.9, .36, .07, wood, .02)
-    for s in (-1, 1): slab([(x + s * .7 - .03, 3.35), (x + s * .7 + .03, 3.35), (x + s * .7 + .03, 3.12), (x + s * .7 - .03, 3.12)], DEPTH - .3, .28, dk, .01)
-    books(x - .85, x - .1, DEPTH - .2, 3.42, .36, .26, seed=k + 5)
-    if k % 2: ball(x + .2, DEPTH - .22, 3.55, .13, 'amber'); ball(x + .2, DEPTH - .24, 3.74, .1, 'amber'); [ball(x + .2 + s * .08, DEPTH - .24, 3.82, .035, 'amber') for s in (-1, 1)]; ball(x + .2, DEPTH - .33, 3.72, .04, 'cream')
-    else: cyl(x + .2, DEPTH - .2, 3.42, .1, .22, mat('verdigris', .35)); [pipe([(x + .2, DEPTH - .2, 3.6), (x + .2 + q * .1, DEPTH - .22, 3.86)], .012, 'moss') for q in (-1, 0, 1)]; [ball(x + .2 + q * .1, DEPTH - .24, 3.87, .05, c_) for q, c_ in ((-1, 'red'), (0, 'yellow'), (1, 'pink'))]
-    box(x + .65, DEPTH - .2, 3.42, .34, .24, .2, mat(['rust', 'blue'][k % 2], .7, wear=.5), .02)
-    if tier > 1:      # a reading light for each
-        for z in (1.15, 2.72): cyl(x - d * .55, DEPTH - .1, z, .07, .1, 'brass', axis='y'); ball(x - d * .55, DEPTH - .22, z, .09, glow('#ffcf80', 7)); light(x - d * .55, DEPTH - .5, z, 5, '#ffc070', .12, 'POINT')
-    if tier == 3:     # and a curtain to draw
-        cyl(x, 2.6, 1.86, .025, w, 'brass', axis='x'); drape(x + d * w / 2 - .22, x + d * w / 2 + .1, 2.6, .5, 1.86, mat(c[3], .92, wear=.2), folds=3) if d > 0 else drape(x - w / 2 - .1, x - w / 2 + .22, 2.6, .5, 1.86, mat(c[3], .92, wear=.2), folds=3)
+        for yy in (2.7, 3.92): box(x + sx * w / 2, yy, 0, .15, .15, 1.95 if sx * d < 0 else 1.6, wood, .04); ball(x + sx * w / 2, yy, 2.0 if sx * d < 0 else 1.66, .095, dk)
+    for i, z in enumerate((.12, 1.12)):
+        c = QUILTS[(k * 2 + i) % 4]
+        box(x, y, z, w - .05, 1.24, .1, dk, .02); box(x, 2.68, z - .04, w - .12, .1, .22, wood, .04); box(x - d * w / 2, y, z + .36, .1, 1.1, .2, wood, .04)
+        cloth(x, y, z + .1, w - .2, 1.2, mat('cream', .9, wear=wr * .6), .14, .08); cloth(x - d * .95, y - .1, z + .26, .58, .86, mat('white', .9), .1, .14)
+        cloth(x + d * .3, y - .02, z + .2, 1.8, 1.3, mat(c[0], .95, wear=wr), .1, .1)
+        patchwork(x + d * .3, 2.63, z - .1, 1.74, .4, 8, 2, c, seed=k * 3 + i, wear=wr); bed(x, 3.0, z + .32, flip)
+    lx = x + d * (w / 2 + .24)
+    for s in (-1, 1): box(lx + s * .15, 2.7, 0, .06, .09, 1.75, wood, .02)
+    for j in range(4): cyl(lx, 2.68, .34 + j * .38, .03, .3, dk, axis='x')
 
 
-def corner(o, k, tier):
-    """Under the window: a chest of drawers, a lamp, the radio. x runs 3.3 to 6.2 in the bay."""
-    window(o + 4.62, 1.95, 1.4, 1.2, tier, ['red', 'teal', 'amber', 'plum'][k % 4], k)
-    dresser(o + 4.35, 3.72, 1.35, 1.0, rows=3 if tier > 1 else 2, wear=.8 if tier == 1 else .4)
-    shade_lamp(o + 4.0, 3.62, 1.0, 1.0); wireless(o + 4.62, 3.62, 1.0, .82, tier=tier)
-    locker(o + 5.72, DEPTH - .36, m='verdigris', w=.74, h=2.35)
-    box(o + 5.72, DEPTH - .75, 1.35, .24, .02, .3, 'paper', .005); ball(o + 5.72, DEPTH - .77, 1.52, .05, 'red', sy=.2)
-    box(o + 5.6, DEPTH - .36, 2.45, .46, .4, .24, mat('leather', .6, wear=.5), .05); cyl(o + 5.93, DEPTH - .4, 2.45, .11, .2, mat('amber', .5))
+def low_bed(x, y, z, k, tier, flip=False, w=2.5):
+    """One bed on a low frame: in an attic, or in a child's room."""
+    d = -1 if flip else 1; wr = WORN[tier]; wood = mat('wood', .5, wear=wr); c = QUILTS[k % 4]
+    box(x, y, z, w, 1.1, .1, 'wood_dark', .02); box(x - d * w / 2, y, z, .1, 1.1, .56, wood, .05); box(x + d * w / 2, y, z, .1, 1.1, .38, wood, .05)
+    cloth(x, y, z + .08, w - .12, 1.06, mat('cream', .9, wear=wr * .6), .12, .08); cloth(x - d * (w / 2 - .4), y - .08, z + .2, .55, .8, mat('white', .9), .1, .14)
+    cloth(x + d * .28, y, z + .16, w - .9, 1.14, mat(c[0], .95, wear=wr), .1, .1); patchwork(x + d * .28, y - .6, z - .02, w - .95, .28, 8, 2, c, seed=k + 7, wear=wr); bed(x, y - .25, z + .27, flip)
 
 
-def parlour(o, tier, right=False):
-    """An armchair, a standing lamp, and pictures of people who are not here. About 3 wide."""
-    armchair(o + 1.05, 2.25, 'teal', .7 if tier == 1 else .3); post(o + 1.12, 'sit', 2.0)
-    # standing lamp
-    cyl(o + .28, 3.3, 0, .24, .06, 'brass'); cyl(o + .28, 3.3, 0, .035, 2.3, 'brass'); cyl(o + .28, 3.3, 2.2, .4, .42, glow('#ffca80', 2.6), r2=.22); light(o + .34, 2.9, 2.15, 24, '#ffc070', .3, 'POINT'); mark('lamp', o + .28, 3.2, 2.4, .42, '#ffca80')
-    # a low cabinet with the big radio
-    dresser(o + 2.3, 3.7, 1.25, .85, 'wood', 1, 2, wear=.6 if tier == 1 else .3); wireless(o + 2.12, 3.62, .85, 1.15, 'wood_dark', tier); potplant(o + 2.72, 3.6, .85, .75, 'rust', seed=3)
-    for x, z, w, h, q in ((1.02, 2.62, .62, .74, 'face'), (1.86, 2.3, .8, .62, 'hills'), (1.82, 3.05, .56, .6, 'flower'), (2.55, 2.5, .6, .68, 'face')): picture(o + x, z, w, h, q)
-    if tier > 1: picture(o + 2.5, 3.32, .72, .52, 'boat')
+def flowerbox(x, y, z, w, tier, seed=1):
+    """A window box. Not much in it at first."""
+    rnd = random.Random(seed); box(x, y, z, w, .24, .2, mat('#8a3f24' if tier == 3 else '#7d4a2c', .55, wear=WORN[tier]), .03); n = round(w / .17)
+    for i in range(n):
+        px = x - w / 2 + .1 + (w - .2) * i / max(1, n - 1); h = rnd.uniform(.05, .16)
+        ball(px, y - .02, z + .2 + h * .4, .1, mat(rnd.choice(['green', 'moss', '#4a8a45']), .7), sz=rnd.uniform(.7, 1.2), sy=.8)
+        if tier == 3 or i % 2: ball(px + .03, y - .1, z + .24 + h, .055 if tier < 3 else .075, rnd.choice(['red', 'pink', 'yellow', 'white', 'orange']))
 
 
-def washstand(o, tier, x):
-    """A basin and a mirror, and at x a table for two."""
-    box(o + .75, 3.75, 0, .95, .7, .8, mat('verdigris', .5, wear=.5), .05); box(o + .75, 3.72, .8, 1.05, .8, .12, mat('white', .25, coat=.5), .05); oval(o + .75, 3.68, .9, .33, .03, mat('sky', .2), 1, .8)
-    for s in (-1, 1): box(o + .75 + s * .23, 3.38, .1, .4, .04, .6, mat(mixc('verdigris', 'cream', .2), .5, wear=.4), .03); ball(o + .75 + s * .08, 3.34, .42, .035, 'brass')
-    pipe([(o + .75, 4.05, .9), (o + .75, 4.05, 1.25), (o + .75, 3.75, 1.25), (o + .75, 3.75, 1.12)], .035, 'chrome', bend=.1)
-    f = cyl(o + .75, DEPTH - .05, 2.15, .52, .07, 'brass', axis='y', seg=56); f.scale = (.84, 1.1, 1); f = cyl(o + .75, DEPTH - .1, 2.15, .45, .04, mat('#cfe4e6', .08, .5), axis='y', seg=56); f.scale = (.84, 1.1, 1)
-    cage_lamp(o + .75, 3.0, power=14)
-    box(o + 1.55, DEPTH - .08, 1.72, .46, .06, .05, 'chrome', .01); drape(o + 1.38, o + 1.72, DEPTH - .13, 1.05, 1.75, mat('pink', .9, wear=.4), folds=3, amp=.03)
-    picture(x - .1, 2.3, .9, .66, 'boat')
-    # table for two, a game half played
-    cyl(x, 2.0, 0, .26, .06, 'steel_dark'); cyl(x, 2.0, 0, .06, .8, 'steel_dark'); cyl(x, 2.0, .8, .5, .08, mat('wood', .45, wear=.5), bevel=.03)
-    many([(x - .19 + i * .127, 1.8 + j * .127, .892, .125, .125, .02, 0, (i + j) % 2) for i in range(4) for j in range(4)], [mat('cream'), mat('red')], 0); [cyl(x + dx, 1.8 + dy, .9, .045, .035, c) for dx, dy, c in ((-.06, 0, 'ink'), (.19, .12, 'ink'), (.06, .12, 'white'), (-.19, .25, 'white'))]
-    mug(x + .36, 1.85, .88, 'teal')
-    for s in (-1, 1): stool(x + s * .88, 1.85, 'rust', .4); post(x + s * .9, 'sit', 1.75, flip=s > 0)
-    bell_lamp(x, 2.3, 1.0, power=38, shade='rust', r=.36)
+def house(x0, w, tier, roof, paper, k, num):
+    """The shell of one house: party walls, an attic floor, and a roof whose tiled edge is what you see from far off."""
+    x1, cx, wr = x0 + w, x0 + w / 2, WORN[tier]; D = DEPTH - YF; ym = (YF + DEPTH) / 2; o = .17
+    wood = mat({1: '#84664c', 2: '#b9804a', 3: '#f4e6c6'}[tier], .5, wear=wr, coat=.2 * (tier - 1)); dk = mat('wood_dark', .55, wear=wr)
+    slab([(x0, 0), (x1, 0), (x1, EAVE), (cx, TOP), (x0, EAVE)], DEPTH - .1, .09, mat(paper, .8, wear=wr), 0)
+    # wallpaper stripes, then boards along the foot of the wall
+    if tier > 1:
+        n = round(w / .4); stripe = mat(mixc(paper, '#fff3d6', .5 if tier == 3 else .35), .8)
+        many([(x0 + w * (i + .5) / n, DEPTH - .11, 1.55, .13, .02, 1.5, 0, 0) for i in range(n)], [stripe], 0)
+    else:
+        for dx, dz, a in ((.3, 1.7, 5), (.36, 1.45, -4)): box(cx + w * dx, DEPTH - .13, dz, .7, .04, .15, mat('wood', .7, wear=.9), .02, tilt=a)
+    box(cx, DEPTH - .13, 0, w - .1, .06, .95, mat(mixc('wood', 'rust', .3), .6, wear=wr), .01)
+    many([(x0 + .3 + i * .36, DEPTH - .165, .47, .025, .02, .92, 0, 0) for i in range(int((w - .4) / .36))], [mat('wood_dark', .8)], 0)
+    # floor, attic floor, walls, corner posts
+    box(cx, ym, 0, w - .1, D, .03, mat('#b98048', .5, wear=wr), 0); box(cx, ym, LOFT, w - .1, D, .1, mat(mixc('wood', 'cream', .15), .6, wear=wr), 0)
+    for x in (x0 + .07, x1 - .07): box(x, ym, 0, .14, D, EAVE + .05, mat(mixc(paper, 'rust', .22), .8, wear=wr), .02); box(x, YF, 0, .2, .2, EAVE + .02, wood, .04)
+    box(cx, YF - .03, LOFT - .06, w + .04, .18, .2, wood, .04)
+    for s in (-1, 1): slab([(cx + s * (w / 2 - .1), 1.75), (cx + s * (w / 2 - .1), 2.26), (cx + s * (w / 2 - .5), 2.26)], YF - .02, .1, wood, .02)
+    # the roof, and the row of tiles along its front edge
+    rise, run = TOP - EAVE, w / 2; a = math.degrees(math.atan2(rise, run)); L = math.hypot(rise, run); T = .15
+    for s in (-1, 1):
+        ex, ez = cx + s * (run + o), EAVE - o * rise / run
+        slab([(cx, TOP - T), (cx, TOP + .06), (ex, ez + .06), (ex, ez - T)], YF - .1, D + .1, mat(mixc(roof, 'wood_dark', .45), .7, wear=wr), .02)
+        n = 11; cubes = []; rnd = random.Random(num * 7 + s); tones = [roof, mixc(roof, 'orange', .3), mixc(roof, 'ink', .16)]; LL = L * (run + o) / run
+        for i in range(n):
+            for row in (0, 1):
+                if tier == 1 and rnd.random() < .16: continue
+                u = (i + .5 + row * .5) / n
+                if u > 1: continue
+                px, pz = cx + s * u * (run + o), TOP - u * (run + o) * rise / run
+                cubes.append((px - s * 0, YF - .15 - .05 * row, pz + (.07 if row == 0 else -.1), LL / n * .97, .08, .24, s * a + (rnd.uniform(-7, 7) if tier == 1 else 0), rnd.randrange(3)))
+        many(cubes, [mat(c, .55, wear=wr, coat=.15 * (tier - 1)) for c in tones], .035)
+        if tier == 1 and s == (1 if num % 2 else -1):      # a sheet of tin where the tiles went
+            u = .55; o_ = box(cx + s * u * run, YF - .26, TOP - u * rise - .2, .85, .04, .42, mat('steel', .4, .3, wear=.9), .02, tilt=s * a); [cyl(cx + s * u * run + q * .3, YF - .3, TOP - u * rise + .02 - s * q * .3 * rise / run, .03, .04, 'steel_dark', axis='y') for q in (-1, 1)]
+    box(cx, YF - .16, TOP - .22, .3, .16, .3, mat(mixc(roof, 'ink', .2), .5, wear=wr), .05)
+    # a number, and a lantern on the corner post
+    cyl(cx, YF - .06, 3.72, .0 + .19, .05, mat('cream', .4, wear=wr), axis='y'); text(str(num), cx, YF - .1, 3.63, .24, 'wood_dark')
+    if tier > 1:
+        for x in (x0 + .1 if num % 2 == 0 or tier == 2 else x1 - .1,): box(x, YF - .2, 1.86, .16, .16, .24, glow('#ffc46a', 5), .03); box(x, YF - .2, 2.1, .22, .22, .05, 'brass', .02); box(x, YF - .2, 1.82, .2, .2, .05, 'brass', .02); mark('lamp', x, YF - .3, 1.98, .16, '#ffc46a')
+    if tier > 1: flowerbox(cx, YF - .24, LOFT - .12, w * (.66 if tier == 3 else .36), tier, num)
+    pend(cx + (.5 if num % 2 else -.5), 2.75, LOFT, .42, tier, ['teal', 'red', 'amber', 'verdigris', 'rust'][num % 5], 17)
+    light(cx, 2.45, TOP - .55, 15, '#ffd9a0', .3, 'POINT')
+    light(cx, 1.35, 2.75, 42 if tier > 1 else 26, '#ffe3b4', w * .7, aim=(cx, 4.0, .9), size_y=.5)
+    if tier == 3:     # lights along the roof, ivy up one corner, a scalloped trim under the attic
+        for s in (-1, 1):
+            for i in range(6):
+                u = (i + .6) / 6.2; ball(cx + s * u * (run + o), YF - .3, TOP - u * (run + o) * rise / run - .27, .065, glow(['#ffe0a0', '#ffc070'][i % 2], 9))
+        rnd = random.Random(num); ix = x0 + .06 if num % 2 else x1 - .06
+        for i in range(34): iz = 2.9 * (1 - (i / 34) ** 1.25); ball(ix + rnd.uniform(-.13, .13), YF - .12 - rnd.random() * .06, iz, rnd.uniform(.07, .12), mat(['green', 'moss', '#4a8a45', 'leaf'][i % 4], .7), sy=.5, sz=1.2)
+        n = round(w / .3); many([(x0 + .2 + (w - .4) * (i + .5) / n, YF - .1, LOFT - .1, .2, .03, .2, 45, 0) for i in range(n)], [mat('cream', .7)], .02)
 
 
-def nursery(o, tier):
-    """Shelves of books and toys, a drawing at child height, a guitar."""
-    x = o + .95; box(x, DEPTH - .06, 0, 1.6, .1, 2.35, mat('wood_dark', .6), .02)
-    for s in (-1, 1): box(x + s * .8, DEPTH - .3, 0, .09, .55, 2.4, mat('wood', .5, wear=.6), .02)
-    for i, z in enumerate((.08, .66, 1.24, 1.82, 2.36)): box(x, DEPTH - .3, z, 1.62, .55, .07, mat('wood', .5, wear=.5), .02)
-    books(x - .72, x + .2, DEPTH - .3, .73, .42, seed=3); books(x - .2, x + .72, DEPTH - .3, 1.31, .42, seed=9); books(x - .72, x + .5, DEPTH - .3, 1.89, .38, seed=14)
-    for k, c in enumerate(('red', 'yellow', 'blue')): box(x + .3 + (k % 2) * .24, DEPTH - .4, .73 + (.2 if k == 2 else 0), .2, .2, .2, c, .03, 8 * k)
-    ball(x - .5, DEPTH - .35, 1.46, .15, mat('red', .4)); box(x, DEPTH - .4, .15, 1.3, .35, .34, mat('amber', .8, wear=.5), .06); box(x, DEPTH - .6, .26, .3, .03, .1, 'wood_dark', .02)
-    potplant(x + .4, DEPTH - .3, 2.43, .8, 'teal', seed=6); cat(x - .32, DEPTH - .32, 2.43, .8, '#8d8a90', 'white')
-    gx = o + 2.45; g = mat('orange', .3, coat=.5)      # guitar
-    for r, z in ((.3, 1.75), (.23, 2.15)): c = cyl(gx, DEPTH - .1, z, r, .12, g, axis='y')
-    cyl(gx, DEPTH - .17, 2.0, .1, .03, 'ink', axis='y'); box(gx, DEPTH - .16, 2.2, .1, .06, .85, 'wood_dark', .02); box(gx, DEPTH - .16, 3.02, .17, .06, .22, 'wood_dark', .03)
-    for k, c in enumerate(('red', 'blue', 'green')): box(gx - .3 + k * .28, DEPTH - .02, 1.3 - .06 * (k % 2), .24, .02, .3, 'paper', 0, tilt=4 - 4 * k); ball(gx - .3 + k * .28, DEPTH - .04, 1.45 - .06 * (k % 2), .07, c, sy=.1)
+def attic(x0, w, tier, k, sleeper, flip=False):
+    """Under the roof: a bed, or what people keep who have not much."""
+    cx = x0 + w / 2; d = -1 if flip else 1; z = LOFT + .1; y = 3.35
+    if sleeper: low_bed(cx + d * .32, y, z, k, tier, flip); return
+    box(cx - .75, y, z, .95, .6, .5, mat('leather', .6, wear=.7), .06); box(cx - .75, y - .02, z + .34, .99, .62, .06, 'brass', .02); box(cx - .75, y - .33, z + .27, .14, .04, .14, 'brass', .02)
+    crate(cx + .2, y + .1, z, .62, rot=8); crate(cx + .9, y, z, .5, 'amber', rot=-6); ball(cx + .2, y - .1, z + .74, .14, 'red'); cloth(cx - .75, y, z + .5, .7, .5, mat(QUILTS[k % 4][0], .9, wear=.7), .08, .08)
+
+
+def stove(x, tier, y=3.6):
+    """A kitchen range, its flue going out through the roof."""
+    m = mat('#4a4450', .4, .2, wear=WORN[tier]); box(x, y, .06, 1.25, .8, .86, m, .06); box(x, y, .92, 1.35, .9, .08, mat('#332e36', .35, .3), .03); box(x, y + .38, 1.0, 1.35, .08, .5, m, .03)
+    box(x - .22, y - .42, .3, .62, .05, .4, mat('#5a5360', .4, wear=.3), .04); box(x - .22, y - .455, .38, .36, .03, .2, glow('#ff8a34', 5), .03); box(x - .22, y - .46, .74, .5, .05, .04, 'brass', .01); mark('fire', x - .22, y - .48, .42, .14)
+    for q, c in ((.2, 'red'), (.4, 'cream')): cyl(x + q, y - .43, .7, .05, .05, c, axis='y')
+    pipe([(x + .3, y + .2, 1.0), (x + .3, y + .2, 3.0), (x + .3, y + .2, H)], .11, mat('steel_dark', .4, .3, wear=.5)); light(x, y - .8, .6, 9, '#ff9a4a', .3, 'POINT')
+    cyl(x - .3, y - .05, 1.0, .25, .3, mat('red' if tier > 1 else 'steel', .35, wear=.3, coat=.4)); cyl(x - .3, y - .05, 1.3, .26, .04, 'steel_dark'); ball(x - .3, y - .05, 1.37, .045, 'brass'); mark('steam', x - .3, y - .1, 1.45, .2)
+    ball(x + .35, y - .12, 1.14, .16, mat('teal', .3, coat=.5), sz=.85); pipe([(x + .24, y - .12, 1.2), (x + .35, y - .12, 1.4), (x + .46, y - .12, 1.2)], .02, 'wood_dark')
+
+
+def shelf_(x, z, w, y=DEPTH - .28, m='wood', wear=.5):
+    box(x, y, z, w, .32, .06, mat(m, .5, wear=wear), .02)
+    for s in (-1, 1): box(x + s * w * .38, y + .06, z - .16, .05, .2, .16, 'wood_dark', .02)
+
+
+def washing(x0, x1, y, z, tier, things, sag=.2):
+    """A line from roof to roof with the washing on it. things: (what, colour), left to right."""
+    f = lambda x: z - sag * (1 - (2 * (x - x0) / (x1 - x0) - 1) ** 2); pipe([(x0 + (x1 - x0) * i / 20, y, f(x0 + (x1 - x0) * i / 20)) for i in range(21)], .016, 'cream', .01)
+    size = dict(shirt=.62, sheet=.95, socks=.34, trousers=.42, towel=.5); gap = (x1 - x0 - sum(size[k] for k, _ in things)) / (len(things) + 1); x = x0 + gap
+    for kind, c in things:
+        m = mat(c, .92, wear=WORN[tier]); ww = size[kind]; t = f(x + ww / 2) + .02
+        if kind == 'socks': [slab([(x + q, t), (x + q + .11, t), (x + q + .11, t - .26), (x + q + .2, t - .3), (x + q + .18, t - .38), (x + q, t - .38)], y - .02, .05, m, .02) for q in (0, .2)]
+        elif kind == 'shirt': slab([(x + a_, t - b_) for a_, b_ in ((.14, 0), (.24, 0), (.31, .06), (.38, 0), (.48, 0), (.64, .2), (.52, .28), (.47, .22), (.48, .62), (.14, .62), (.15, .22), (.1, .28), (-.02, .2))], y - .02, .05, m, .02)
+        elif kind == 'trousers': slab([(x + a_, t - b_) for a_, b_ in ((0, 0), (.38, 0), (.42, .7), (.24, .7), (.19, .22), (.14, .7), (-.04, .7))], y - .02, .05, m, .02)
+        else: drape(x, x + ww, y, t - (.62 if kind == 'sheet' else .5), t, m, folds=3 if kind == 'sheet' else 2, amp=.03)
+        x += ww + gap
+
+
+def long_table(x, w, tier, y=1.95):
+    """Where the whole street eats."""
+    h = .95; wr = WORN[tier]; wood = mat('wood', .45, wear=wr)
+    for s in (-1, 1): box(x + s * (w / 2 - .4), y, 0, .14, .7, h - .08, 'wood_dark', .03); box(x + s * (w / 2 - .4), y, 0, .2, .9, .08, 'wood_dark', .03)
+    box(x, y, h - .1, w, 1.0, .1, wood, .03)
+    if tier > 1: drape(x - .62, x + .62, y - .51, h - .36, h - .01, mat('red' if tier == 2 else 'teal', .9, wear=.3), folds=5, amp=.015); box(x, y, h - .01, 1.24, 1.02, .02, mat('red' if tier == 2 else 'teal', .9, wear=.3), 0)
+    box(x, y + .85, .44, w * .86, .32, .08, wood, .03); [box(x + s * w * .34, y + .85, 0, .1, .28, .44, 'wood_dark', .02) for s in (-1, 1)]
+    for i, q in enumerate((-.4, -.2, .2, .4)):
+        px = x + q * w; cyl(px, y - .2, h, .19, .03, mat(['cream', 'mint', 'cream', 'sky'][i], .3, coat=.4), r2=.22)
+        if tier > 1 or i % 2: ball(px, y - .2, h + .05, .11, mat(['orange', 'leaf', 'amber', 'red'][i], .6), sz=.5)
+        mug(px + .3, y - .28, h, ['teal', 'red', 'amber', 'blue'][i])
+    if tier == 1: cyl(x, y, h, .2, .24, mat('steel', .4, .3, wear=.8)); mark('steam', x, y, h + .3, .2)
+    else:
+        cyl(x - .22, y + .05, h, .24, .28, mat('copper', .3, .4)); cyl(x - .22, y + .05, h + .26, .21, .03, 'orange'); mark('steam', x - .22, y, h + .35, .24)
+        cyl(x + .32, y + .1, h, .08, .24, mat('sky', .25, coat=.5)); [(pipe([(x + .32, y + .1, h + .2), (x + .32 + q, y + .06, h + .5 - abs(q) * .4)], .012, 'moss'), ball(x + .32 + q, y + .04, h + .52 - abs(q) * .4, .07, c)) for q, c in ((-.16, 'red'), (0, 'yellow'), (.16, 'pink'))]
+    if tier == 3: cloth(x - w * .3, y + .2, h, .5, .24, mat('#d99a4e', .8), .1, .12); basket_(x + w * .3, y + .24, h)
+    for s in (-1, 1): box(x + s * (w / 2 + .42), y - .15, .42, .5, .5, .08, wood, .03); [box(x + s * (w / 2 + .42) + a * .18, y - .15 + b * .18, 0, .07, .07, .42, 'wood_dark', .02) for a in (-1, 1) for b in (-1, 1)]
+
+
+def basket_(x, y, z):
+    cyl(x, y, z, .2, .16, mat('#c99a5a', .8, wear=.5), r2=.25); [ball(x + math.cos(a * 1.6) * .11, y + math.sin(a * 1.6) * .1, z + .2, .09, ['red', 'amber', 'leaf', 'orange'][a]) for a in range(4)]
+
+
+def pump(x, tier, y=3.55):
+    """The yard's tap over a stone trough."""
+    st = mat('#b9ab95', .8, wear=WORN[tier]); box(x, y, 0, 1.5, .8, .62, st, .08); box(x, y, .56, 1.24, .56, .07, liquid('#7fd0e0', .5), .02)
+    p = mat('teal' if tier > 1 else 'steel', .35, .2, wear=WORN[tier]); cyl(x + .45, y + .34, .3, .1, 1.35, p); dome(x + .45, y + .34, 1.65, .13, p); pipe([(x + .45, y + .3, 1.4), (x + .1, y + .1, 1.4), (x + .1, y + .1, 1.16)], .055, p, .12); pipe([(x + .45, y + .3, 1.6), (x + .85, y + .2, 1.85)], .035, 'brass')
+    mark('drip', x + .1, y + .05, 1.1)
+
+
+def crib(x, y, tier):
+    m = mat('cream' if tier > 1 else 'wood', .5, wear=WORN[tier])
+    for s in (-1, 1): box(x + s * .55, y, .1, .08, .62, .72, m, .03); box(x, y + s * .3, .72, 1.1, .06, .07, m, .02); [box(x + (i - 3) * .15, y + s * .3, .22, .035, .035, .5, m, .01) for i in range(7)]
+    box(x, y, .2, 1.05, .56, .08, 'wood_dark', .02); cloth(x, y, .28, 1.0, .54, mat('sky', .9), .1, .1); cloth(x - .3, y, .4, .3, .4, mat('white', .9), .06, .08)
+    for s in (-1, 1): pipe([(x + s * .5 - .22, y, .06), (x + s * .5, y, .02), (x + s * .5 + .22, y, .06)], .04, 'wood_dark') if s < 0 else pipe([(x + s * .5 - .22, y, .06), (x + s * .5, y, .02), (x + s * .5 + .22, y, .06)], .04, 'wood_dark')
+
+
+def drawings(x, z, n=3):
+    """Children's pictures, pinned up."""
+    for k in range(n):
+        c = ['red', 'blue', 'green', 'orange'][k % 4]; px = x + (k - (n - 1) / 2) * .42; pz = z + .05 * (k % 2); box(px, DEPTH - .13, pz, .34, .02, .4, 'paper', 0, tilt=5 - 5 * (k % 3))
+        if k % 3 == 0: ball(px, DEPTH - .15, pz + .22, .09, c, sy=.1)
+        elif k % 3 == 1: slab([(px - .1, pz + .18), (px + .1, pz + .18), (px, pz + .32)], DEPTH - .16, .02, 'red', 0); box(px, DEPTH - .16, pz + .08, .16, .02, .1, c, 0)
+        else: [ball(px + math.cos(a * 1.26) * .07, DEPTH - .15, pz + .2 + math.sin(a * 1.26) * .07, .045, c, sy=.1) for a in range(5)]
 
 
 def build(bays, tier):
-    W, t = shell(bays, 'civic', tier)
-    if tier > 1:      # wallpaper
-        pale = mat(mixc(t['wall'], '#fff0cc', .45), .8); n = round(W / .42)
-        many([(W * (i + .5) / n, DEPTH - .012, 2.93, .13, .02, 2.9, 0, 0) for i in range(n)], [pale], 0)
-    else:             # a crack, boarded over
-        for dz, r in ((0, 4), (.24, -3)): box(3.55, DEPTH - .03, 2.75 + dz, .95, .05, .17, mat('wood', .7, wear=.9), .02, tilt=r)
-    plan = {1: 'A', 2: 'AB', 3: 'ACB', 4: 'ACDB'}[bays]
-    for b, kind in enumerate(plan):
-        o = b * BAY
-        if kind == 'A':
-            bunk(o + 1.75, 0, tier); corner(o, 0, tier); rug(o + 4.35, 1.75, 1.35, ('rust', 'cream', 'teal', 'amber')); bell_lamp(o + 3.35, 2.0, .7, power=78)
-            if tier > 1: cat(o + 5.0, 2.3, .03, 1.0)
-        elif kind == 'B':
-            bunk(o + 4.65, 1, tier, True); parlour(o + .35, tier); rug(o + 1.9, 1.6, 1.4, ('teal', 'cream', 'rust', 'amber')); bell_lamp(o + 3.0, 2.0, .7, power=78)
-        elif kind == 'C':
-            bunk(o + 1.75, 2, tier); at = 4.5 if bays == 4 else 5.4    # with four bays the stair may stand by the rib, so the table keeps clear
-            washstand(o + (4.8 if bays == 4 else 3.2), tier, o + at)
-            oval(o + at, 1.75, 0, 1.15, .03, mat('olive', .95, wear=.6), 1, .5)
-        else:
-            nursery(o + .3, tier); bunk(o + 4.7, 3, tier, True); rug(o + 1.7, 1.75, 1.2, ('blue', 'cream', 'red', 'amber')); bell_lamp(o + 2.9, 2.0, .7, power=78)
-        if tier == 3: bulbs(o + .3, o + BAY - .3, 3.3, H - .32, 11)
-        light(o + 3.2, 1.4, H - .3, 26, '#ffd9a0', 2.4)
+    look = dict(kit.THEMES['civic'], wall=('#cdb596', '#f7dfae', '#ffefc6')[tier - 1], dado=('#a5795a', '#d39c62', '#e0b070')[tier - 1], trim='#8a5a38', floor=('#94704e', '#b98750', '#c8935a')[tier - 1], ceil=('#a5896a', '#e8c48e', '#f3d6a0')[tier - 1])
+    W, t = shell(bays, look, tier, dado=.95, beams=False); wr = WORN[tier]
+    for x in (.14, W - .14): box(x, DEPTH - .16, 0, .28, .32, H, mat(t['trim'], .6, wear=wr), .05)
+    R = {1: ('#8f5a45', '#a06a45', '#85503f'), 2: ('#b5482b', '#cf7a34', '#a03e30'), 3: ('#b8431f', '#d9822c', '#a5382a')}[tier]
+    # x, width, roof, wallpaper, quilt, bunk at the right?, whether somebody sleeps in the attic
+    pale = [mixc(c, '#c0a888', .55) if tier == 1 else c for c in ('#fbdc98', '#f8c9a4', '#fdf0cc', '#fbd9a0', '#f9e2b0')]
+    street = [(.75, 4.75, R[0], pale[0], 0, False, tier > 1), (12.15, 4.95, R[1], pale[1], 1, True, True),
+              (21.3, 4.85, R[2], pale[2], 2, True, True), (26.55, 5.75, R[0], pale[3], 3, False, tier > 2), (32.75, 4.85, R[1], pale[4], 4, True, tier > 1)]
+    for i, (x0, w, roof, paper, k, right, up) in enumerate(street):
+        house(x0, w, tier, roof, paper, k, i + 1); attic(x0, w, tier, k + 1, up, right)
+        bunk(x0 + (w - 1.55 if right else 1.55), k, tier, right)
+    # 1: the kitchen
+    stove(4.55, tier); shelf_(3.95 if tier > 1 else 4.1, 1.95, .8, wear=wr); [cyl(3.68 + i * .24, DEPTH - .28, 2.01, .08, .17, mat(c, .3, coat=.4)) for i, c in enumerate(('red', 'cream', 'teal'))]
+    # 2: the parlour
+    dresser(12.95, 3.75, 1.1, .8, 'wood', 1, 2, wear=wr); wireless(12.95, 3.68, .8, 1.0, 'wood_dark', tier); armchair(13.05, 2.55, 'teal', wr); picture(12.72, 1.62, .5, .56, 'face'); picture(13.35, 1.62, .55, .5, 'boat' if tier > 1 else 'hills')
+    # 3: washing and a mirror
+    box(22.15, 3.7, 0, .95, .7, .78, mat('verdigris', .5, wear=wr), .05); box(22.15, 3.66, .78, 1.05, .8, .12, mat('white', .25, wear=wr * .5, coat=.5), .05); oval(22.15, 3.62, .88, .33, .03, mat('sky', .2), 1, .8)
+    pipe([(22.15, 4.05, .9), (22.15, 4.05, 1.2), (22.15, 3.72, 1.2), (22.15, 3.72, 1.08)], .035, 'chrome', bend=.1); mark('drip', 22.15, 3.7, 1.05)
+    for r, h, m in ((.4, .07, 'brass'), (.33, .04, mat('#cfe4e6', .08, .5))): f = cyl(22.15, DEPTH - .13 - (h < .05) * .05, 1.72, r, h, m, axis='y', seg=56); f.scale = (.85, 1.1, 1)
+    box(22.86, DEPTH - .2, 1.62, .4, .06, .05, 'chrome', .01); drape(22.72, 23.0, DEPTH - .24, .98, 1.64, mat('pink', .9, wear=wr), folds=2, amp=.03)
+    # 4: the children's room
+    x = 30.9
+    if tier < 3: crib(x, 3.3, tier)
+    else: low_bed(x - .1, 3.4, .04, 2, tier, True, 2.15)
+    shelf_(x, 1.62, 1.7, wear=wr); books(x - .8, x - .1, DEPTH - .28, 1.68, .34, .24, seed=5); drawings(x + .05, 1.14, 3 if tier > 1 else 2)
+    ball(x + .15, DEPTH - .3, 1.8, .12, 'amber'); ball(x + .15, DEPTH - .32, 1.97, .09, 'amber'); [ball(x + .15 + s * .07, DEPTH - .32, 2.05, .035, 'amber') for s in (-1, 1)]
+    for q, c in enumerate(('red', 'yellow', 'blue')): box(x + .45 + (q % 2) * .2, DEPTH - .3, 1.68 + (.17 if q == 2 else 0), .17, .17, .17, c, .03, 8 * q)
+    # 5: a table under the lamp, and music
+    dresser(33.65, 3.7, 1.15, .9, rows=2, wear=wr); shade_lamp(33.4, 3.6, .9, .9); potplant(33.95, 3.6, .9, .6, 'teal', seed=6)
+    gx = 34.35; g = mat('orange', .3, wear=wr * .5, coat=.5)
+    for r, z in ((.24, 1.3), (.18, 1.62)): cyl(gx, DEPTH - .2, z, r, .1, g, axis='y')
+    cyl(gx, DEPTH - .26, 1.5, .08, .03, 'ink', axis='y'); box(gx, DEPTH - .25, 1.62, .08, .05, .55, 'wood_dark', .02); picture(33.5, 1.62, .6, .5, 'flower')
+    # the yard
+    x = 8.85
+    long_table(x, 3.5, tier); pump(6.75, tier); window(x + .15, 1.42, 1.8, 1.12, tier, 'red', 0)
+    dresser(11.3, 3.7, 1.15, 1.0, rows=2, cols=1, wear=wr); shelf_(11.25, 1.75, 1.1, wear=wr)
+    for i, c in enumerate(('cream', 'teal', 'cream')): cyl(10.95 + i * .32, DEPTH - .2, 1.96, .14, .04, mat(c, .3, coat=.5), axis='y')
+    potplant(11.3, 3.6, 1.0, .8, 'rust', seed=3)
+    washing(5.6, 12.05, 3.0, 3.86, tier, [('socks', 'teal'), ('shirt', 'sky'), ('towel', 'cream'), ('trousers', 'steel_blue'), ('shirt', 'white'), ('socks', 'pink'), ('shirt', 'rust')] if tier == 1 else [('socks', 'teal'), ('shirt', 'sky'), ('sheet', 'cream'), ('trousers', 'steel_blue'), ('shirt', 'white'), ('towel', 'mint'), ('socks', 'pink'), ('shirt', 'amber')])
+    for q in (26.35, 32.52): pipe([(q, 2.35, EAVE - .1), (q, 2.35, .1)], .07, mat('verdigris' if tier > 1 else 'steel', .4, wear=wr)); cyl(q, 2.3, EAVE - .32, .08, .24, mat('verdigris' if tier > 1 else 'steel', .4, wear=wr), r2=.17); cyl(q, YF - .26, 2.86, .15, .08, 'brass' if tier > 1 else 'steel_dark', axis='y')
+    if tier > 1:
+        bulbs(5.6, 12.1, 2.4, 4.3, 13, .2, g=9)
+        rug(3.4, 1.72, 1.0, ('rust', 'cream', 'teal', 'amber')); rug(14.6, 1.72, 1.0, ('teal', 'cream', 'rust', 'amber')); rug(29.6, 1.72, 1.1, ('blue', 'cream', 'red', 'amber')); cat(24.6, 1.8, .02, .9)
+    if tier == 3:
+        for q in (6.12, 11.5):      # street lamps
+            cyl(q, 2.3, 0, .17, .12, 'brass'); cyl(q, 2.3, 0, .05, 2.5, mat('#2f6a62', .4, coat=.4)); cyl(q, 2.3, 2.45, .1, .08, 'brass'); ball(q, 2.3, 2.72, .21, glow('#ffd58a', 4)); cyl(q, 2.3, 2.89, .15, .1, 'brass', r2=.03); light(q, 2.0, 2.72, 16, '#ffcf80', .25, 'POINT'); mark('lamp', q, 2.2, 2.72, .3, '#ffd58a')
+        rug(23.4, 1.72, .9, ('amber', 'cream', 'rust', 'teal')); rug(35.3, 1.72, 1.0, ('plum', 'cream', 'amber', 'rust'))
+        for q in (17.0, 26.4, 32.55): potplant(q, 2.0, 0, 1.0, 'teal', seed=round(q))
+    bell_lamp(x, 1.8, .95, power=60, shade='red' if tier > 1 else 'steel_dark')
+    for q in (3.2, 14.6, 23.7, 29.4, 35.2): light(q, .9, H - .2, (26, 44, 56)[tier - 1], '#ffe6bc', 2.6, aim=(q, 4.0, 1.6))
+    # who looks after it all
+    P = [(.75, 'carry', 1), (4.55, 'work', 1), (8.0, 'work', 1), (16.15, 'hammer', 1), (22.2, 'work', 1), (27.65, 'tend', 1), (31.75, 'tend', 1), (35.65, 'work', 1),
+         (3.0, 'read', 2), (14.5, 'tend', 2), (26.1, 'carry', 2), (37.25, 'work', 2), (9.9, 'work', 3), (12.15, 'read', 3), (23.8, 'tend', 3), (33.35, 'carry', 3)]
+    for q, a, least in P:
+        if tier >= least: post(q, a, 1.35, flip=q in (9.9, 26.1, 37.25))
+    S = [(x - 2.17, 'sit', 1.55, 0, 1), (x + 2.17, 'sit', 1.55, 1, 1), (13.05, 'sit', 2.2, 0, 1), (28.6, 'talk', .75, 0, 1), (30.3, 'talk', .75, 1, 1), (24.85, 'idle', .75, 1, 1), (34.1, 'idle', .75, 0, 1), (2.3, 'idle', .75, 0, 1),
+         (6.05, 'idle', .75, 0, 2), (37.8, 'idle', .75, 1, 3)]
+    for q, a, yy, f, least in S:
+        if tier >= least: spot(q, a, yy, flip=bool(f))
     slip = mat('pink', .9)
-    for s in (0, .2): front(ball, 2.5 + s, .5 + s * .4, .07, .15, slip, sx=.6, sy=1.3, sz=.5)
-    if bays > 1: front(potplant, W - .45, .3, 0, 1.0, 'teal', seed=2)
+    for s in (0, .2): front(ball, 1.0 + s, .4 + s * .4, .07, .15, slip, sx=.6, sy=1.3, sz=.5)
+    front(potplant, W - .5, .3, 0, 1.0 if tier > 1 else .8, 'teal', seed=2)

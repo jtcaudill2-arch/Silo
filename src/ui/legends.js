@@ -1,11 +1,11 @@
 /**
  * legends.js: the twelve everybody has heard of. The wall of them, a page for
- * one who has not come yet, and meeting one at the door.
+ * one who has not come yet, and meeting one at the Gate.
  */
 import { LEGENDS, getLegend, isMet, isReady, aimOf } from '../data/legends.js';
-import { atDoor, letIn, legendAs, parentsOf } from '../sim/lives.js';
+import { atDoor, letIn, legendAs } from '../sim/lives.js';
 import { reckon } from '../sim/reckon.js';
-import { everybody, nameOf } from '../sim/people.js';
+import { everybody, nameOf, parentsOf } from '../sim/people.js';
 import * as art from '../render/art.js';
 import { drawFigure } from '../render/person.js';
 import { lookOf, lookKey, darker, lighter } from '../render/look.js';
@@ -29,7 +29,7 @@ const livesHere = (state, l) => everybody(state).find((p) => p.legend === l.id) 
 /** Where one of them is on the way here: {met, line, share, count}. */
 function standing(state, l) {
   if (isMet(state, l)) return { met: true, line: l.power };
-  if (state.door?.id === l.id) return { here: true, line: 'Is at your door.' };
+  if (state.door?.id === l.id) return { here: true, line: 'Is at the Gate.' };
   if (isReady(state, l)) return { ready: true, line: state.raids.coming ? 'Is waiting for the raiders to go.' : reckon(state).freeBeds <= 0 ? 'Is waiting for a bed.' : 'Is on the way.' };
   const have = Math.min(l.want, Math.floor(l.have(state)));
   return { line: l.hint, share: have / l.want, count: `${have} of ${l.want}` };
@@ -169,7 +169,7 @@ function motes(ctx, w, h, t) {
   ctx.restore();
 }
 
-/** Somebody is at the door. */
+/** Somebody is at the Gate. */
 export function openMeet() {
   if (!ui.state.door) return null;
   return openSheet('meet', () => {
@@ -178,14 +178,14 @@ export function openMeet() {
     const l = d.legend, { person } = d;
     return [
       doorway(person),
-      el('div.meet-name', el('span', 'Somebody is at your door'), el('h2', nameOf(person)), el('p', titleOf(l)), stars(5, { big: true })),
+      el('div.meet-name', el('span', 'Somebody is at the Gate'), el('h2', nameOf(person)), el('p', titleOf(l)), stars(5, { big: true })),
       el('p.story', l.story),
       el('div.power', emblem('star', 30), el('span', el('b', l.power), 'For as long as the silo stands.')),
       el('div.sheet-foot', act('Come in', {
-        id: 'in', sub: 'They take one bed, and stay for good.',
+        id: 'in', sub: reckon(ui.state).freeBeds > 0 ? 'They take one bed, and stay for good.' : 'No bed is free, but they stay for good.',
         onclick: () => { if (choose(letIn(ui.state), { title: `${nameOf(person)} came in.`, line: l.power, sound: 'birth', buttons: [['Their page', () => openPerson(person.id)]] })) closeSheets(); },
       })),
     ];
-  }, { label: `${nameOf(atDoor(ui.state).person)} is at the door` });
+  }, { label: `${nameOf(atDoor(ui.state).person)} is at the Gate` });
 }
 

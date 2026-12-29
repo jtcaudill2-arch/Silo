@@ -3,10 +3,12 @@
  *
  * The real silo on the real canvas with the power off: three short lines and
  * one button. Then the levels come on, bottom to top, and the player is told
- * who they are and what to look at. The words are in data/briefing.js.
+ * that the silo is theirs, may give it a name, and hears what comes first. The
+ * words are in data/briefing.js.
  */
 import { COLD_OPEN } from '../data/briefing.js';
 import { el } from './dom.js';
+import { siloName } from './siloName.js';
 import * as audio from '../audio/audio.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -23,7 +25,8 @@ export function runColdOpen({ store, renderer }) {
   return new Promise((resolve) => {
     const lines = el('div.cold-lines', { 'aria-live': 'polite' }, COLD_OPEN.dark.map((t) => el('p', t)));
     const go = el('button.cold-go', { type: 'button' }, COLD_OPEN.button);
-    const root = el('div.cold-open', { role: 'dialog', 'aria-label': 'The silo is dark' }, el('div.cold-mark', state.meta.siloName), lines, go);
+    const mark = el('div.cold-mark', state.meta.siloName);
+    const root = el('div.cold-open', { role: 'dialog', 'aria-label': 'The silo is dark' }, mark, lines, go);
     document.body.appendChild(root);
 
     // One line at a time, and a tap anywhere hurries it along.
@@ -50,7 +53,8 @@ export function runColdOpen({ store, renderer }) {
         await wait(still ? 0 : PER_FLOOR);
       }
       renderer.blackout = null;
-      lines.replaceChildren(el('h1', COLD_OPEN.heading), ...COLD_OPEN.lit.map((t) => el('p.in', t)));
+      lines.replaceChildren(el('h1', COLD_OPEN.heading), ...COLD_OPEN.lit.map((t) => el('p.in', t)), el('label.cold-name', el('span', 'Its name'), siloName(store)));
+      mark.remove();
       const begin = el('button.cold-go.in', { type: 'button', onclick: leave }, COLD_OPEN.begin);
       go.replaceWith(begin);
       root.classList.add('lit');
@@ -68,5 +72,3 @@ export function runColdOpen({ store, renderer }) {
     }
   });
 }
-
-export default runColdOpen;

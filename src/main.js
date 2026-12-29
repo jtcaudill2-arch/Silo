@@ -11,17 +11,18 @@ import { registerCoreReducers } from './core/reducers.js';
 import { createNewGame } from './core/newgame.js';
 import { Game } from './core/game.js';
 import { on, emit } from './core/events.js';
-import { loadGame, keptSave, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
+import { loadGame, loadSince, keptSave, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
+import { takeSilo } from './core/onePage.js';
 
 import { nextThings } from './sim/lives.js';
-import { SiloRenderer, syncPaletteFromCSS } from './render/canvas.js';
+import { SiloRenderer, syncFonts } from './render/canvas.js';
 import { DepthGauge } from './render/depthgauge.js';
 import { loadArt } from './render/art.js';
 import * as audio from './audio/audio.js';
 
 import { ui } from './ui/ctx.js';
-import { mountKit, closeSheets, sheetOpen } from './ui/kit.js';
-import { mountShell, play, resetShell, greet, draw, showMe } from './ui/shell.js';
+import { mountKit, closeSheets, sheetOpen, el, act, note } from './ui/kit.js';
+import { mountShell, play, resetShell, greet, draw, goTo, setSpeed, speedNow } from './ui/shell.js';
 import { mountHands } from './ui/hands.js';
 import { mountTwice } from './ui/twice.js';
 import { openTitle } from './ui/title.js';
@@ -29,10 +30,10 @@ import { runColdOpen } from './ui/coldOpen.js';
 import { showEnding } from './ui/ending.js';
 import { openSettings, saveKept } from './ui/settings.js';
 import { toast } from './ui/dom.js';
+import './ui/build.js';
 import './ui/people.js';
 import './ui/squads.js';
 import './ui/world.js';
-import './ui/researchPanel.js';
 
 const boot = document.getElementById('boot');
 const bootStatus = document.getElementById('boot-status');
@@ -44,7 +45,7 @@ async function main() {
   if (reduced) document.body.classList.add('reduced-motion');
 
   let playing = false; // false until the player is through the title
-  registerServiceWorker(() => !playing && !sheetOpen());
+  registerServiceWorker(() => playing);
 
   // ---- the title ----------------------------------------------------------
   // First, and before anything is waited for: see ui/title.js.
@@ -63,8 +64,11 @@ async function main() {
   let kept = null; // one that could not be opened, set aside by loadGame
   // "A new silo" on the ending sets this and starts the page again: a silo
   // that is finished must not be opened in the middle of its last day.
-  const startFresh = localStorage.getItem('deepwater:newgame') === '1';
-  localStorage.removeItem('deepwater:newgame');
+  let startFresh = false;
+  try {
+    startFresh = localStorage.getItem('deepwater:newgame') === '1';
+    localStorage.removeItem('deepwater:newgame');
+  } catch { /* a browser that keeps nothing: the game can still be played */ }
   try {
     if (!startFresh) loaded = await loadGame(0);
     kept = await keptSave(0);
@@ -87,12 +91,12 @@ async function main() {
   on('action:SETTING_SET', (a) => { keepSettings(a.settings); dress(); });
 
   title?.setReducedMotion(state.settings.reducedMotion);
-  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : nextThings(store.state).slice(0, BAL.screen.titleSoon).map((x) => x.text));
+  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : [...new Set(nextThings(store.state).map((x) => x.text))].slice(0, BAL.screen.titleSoon));
   if (kept) title?.setKept(() => saveKept(kept), !!loaded);
 
   // ---- the picture ----------------------------------------------------------
   const game = new Game(store);
-  syncPaletteFromCSS();
+  syncFonts();
   // Worth a moment's wait so the silo opens painted, but a slow line must never hold the door.
   await Promise.race([Promise.all([loadArt('./assets/'), document.fonts?.ready]), new Promise((ok) => setTimeout(ok, BAL.render.artWaitMs))]);
   document.getElementById('app').hidden = false; // a canvas needs room before it knows its size
@@ -130,11 +134,19 @@ async function main() {
   let warned = false;
   autosave.onSaved = () => { warned = false; };
   autosave.onFailed = () => {
-    if (!warned) toast('This phone is not saving your silo. Close the game and open it again, or use Export in Settings.', 'bad', 9000);
+    if (!warned) toast('This phone is not saving your silo. It may be full. Make some room on it, or save a copy as a file, in Settings.', 'bad', 9000);
     warned = true;
   };
   ui.leaving = () => autosave.stop();
   ui.saveNow = () => autosave.saveNow('asked');
+
+  /** The silo has been entered in another tab since. */
+  function stopHere() {
+    autosave.stop();
+    playing = false;
+    game.stop();
+    cover(store.state.meta.siloName, 'You are playing in another tab now, so this one has stopped.', 'Play here');
+  }
 
   // The silo only runs while somebody is looking at it. A phone on its side is
   // put away too: ui.css covers the game until it is upright, on the same terms.
@@ -151,31 +163,32 @@ async function main() {
   let carrying = false;
   game.onFrame((dt, simDt) => {
     renderer.covered = document.getElementById('sheet-root').classList.contains('full');
-    renderer.render(dt, simDt);
+    renderer.rushing = speedNow() >= BAL.render.light.rushFrom;
+    try { renderer.render(dt, simDt); } catch (err) { renderer.canvas.width += 0; throw err; } // whatever it was half way through is forgotten, or the next frame would be cut short too
     if (!!renderer.carry !== carrying) document.body.classList.toggle('carrying', (carrying = !carrying));
     gauge.render(dt);
   });
 
-  window.DEEPWATER = { store, game, renderer, gauge, autosave, ui, BAL, emit, title, draw, greet, showMe, closeSheets };
+  window.DEEPWATER = { store, game, renderer, gauge, autosave, ui, BAL, emit, title, draw, greet, goTo, setSpeed, speedNow, closeSheets };
   status('Ready.');
   boot?.remove();
 
   // ---- through the door -----------------------------------------------------
   if (title) {
     title.ready({ onSettings: () => openSettings() });
-    if ((await title.choice()) === 'new') {
-      // Every new silo is made here, over whatever was behind the title, so there
-      // is one way to start and the difficulty is always the one picked.
-      fresh = true;
-      const settings = { ...store.state.settings };
-      const next = createNewGame({ difficulty: title.difficulty() });
-      Object.assign(next.settings, settings);
+    fresh = (await title.choice()) === 'new';
+    // Every new silo is made here, over whatever was behind the title, so there
+    // is one way to start and the difficulty is always the one picked.
+    const next = fresh ? createNewGame({ difficulty: title.difficulty() }) : loaded && (await loadSince(loaded.savedAt))?.state;
+    if (next) {
+      Object.assign(next.settings, store.state.settings);
       game.reset(next);
       resetShell();
       renderer.reset();
       renderer.frameLit();
     }
   }
+  takeSilo(stopHere);
   closeSheets(true);
   await title?.close();
   playing = true;
@@ -190,7 +203,6 @@ async function main() {
     await runColdOpen({ store, renderer });
     store.dispatch({ type: 'FLAG', flags: { lit: true } });
   }
-  game.learn(); // the first new thing, on the first day
   play(true);
   greet();
 }
@@ -215,10 +227,16 @@ function mountSounds(store, renderer) {
   }, { capture: true, passive: true });
 
   const CUES = {
-    'action:WORK_DONE': 'complete', 'action:LEVEL': 'complete', 'action:JOIN': 'birth', 'action:DIE': 'death',
-    'action:FOUND_OUT': 'research', 'action:TRIP': 'depart', 'action:TRIP_HOME': 'ret',
+    'action:BUILT': 'complete', 'action:LEVEL': 'complete', 'action:JOIN': 'birth', 'action:DIE': 'death',
+    'action:TRIP': 'depart', 'action:TRIP_HOME': 'ret',
   };
-  for (const [channel, cue] of Object.entries(CUES)) on(channel, () => audio.play(cue));
+  // In a big silo with the clock running fast all of it happens at once, and that would only be noise.
+  const last = {};
+  for (const [channel, cue] of Object.entries(CUES)) on(channel, () => {
+    const now = performance.now();
+    if (now - (last[cue] ?? -Infinity) < BAL.screen.cueMs) return;
+    last[cue] = now; audio.play(cue);
+  });
   renderer.onRestored = () => audio.play('restore');
   on('part', () => audio.updateAmbient(store.state));
 }
@@ -231,25 +249,32 @@ function mountSounds(store, renderer) {
  * waits for the game to be closed: a page never runs one version's code
  * against another version's files.
  */
-function registerServiceWorker(atDoor) {
+function registerServiceWorker(inside) {
   const sw = navigator.serviceWorker;
   if (!sw) return;
+  const atDoor = () => !inside() && !sheetOpen(); // where nothing is lost by starting the page again
   const tell = () => toast('A new version is ready. Close and reopen the game to get it.', 'good');
-  let switching = false;
-  const offer = (worker) => {
-    if (!sw.controller) return; // the first install is not news to anybody
-    if (!atDoor()) return tell();
-    switching = true;
-    worker.postMessage('SKIP_WAITING');
+  let reg = null, switching = false, again = 0;
+  // It cannot take over while the one in use still has something to answer, or
+  // while the game is open in another tab. So it is asked again after a while.
+  const offer = () => {
+    clearTimeout(again);
+    const next = reg.waiting;
+    if (!next || !sw.controller) return; // the first install is not news to anybody
+    if (atDoor()) {
+      switching = true;
+      next.postMessage('SKIP_WAITING');
+    } else if (inside()) return tell();
+    again = setTimeout(offer, BAL.screen.takeOverMs);
   };
   const watch = (worker) =>
     worker?.addEventListener('statechange', () => {
-      if (worker.state === 'installed') offer(worker);
+      if (worker.state === 'installed') offer();
     });
   const register = async () => {
     try {
-      const reg = await sw.register('./sw.js', { scope: './' });
-      if (reg.waiting) offer(reg.waiting);
+      reg = await sw.register('./sw.js', { scope: './' });
+      offer();
       watch(reg.installing);
       reg.addEventListener('updatefound', () => watch(reg.installing));
       // Browsers look for a new version when they please, and a game left open on
@@ -272,15 +297,24 @@ function registerServiceWorker(atDoor) {
   else window.addEventListener('load', register, { once: true });
 
   let hadController = !!sw.controller;
+  sw.removeEventListener('controllerchange', window.startAgain); // from index.html: it is seen to here from now on
   sw.addEventListener('controllerchange', () => {
     if (!hadController) hadController = true;
-    else if (switching || atDoor()) location.reload();
-    else tell();
+    else if (atDoor() || (switching && !inside())) location.reload();
+    else {
+      // The player has gone in while it was taking over. The page starts again when they next come back to it, and never under their hands.
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') location.reload(); });
+      tell();
+    }
   });
+}
+
+/** Over everything, title and all: why there is no game here, and a button that opens it afresh. */
+function cover(name, text, button) {
+  document.body.append(el('div.boot', el('div.boot-inner', el('div.boot-mark', name), note(text), act(button, { onclick: () => location.reload() }))));
 }
 
 main().catch((err) => {
   console.error(err);
-  boot?.classList.add('error');
-  status('The silo did not come up. ' + (err?.message || String(err)));
+  cover('Deepwater', `The silo did not come up. ${err?.message || err}`, 'Try again');
 });

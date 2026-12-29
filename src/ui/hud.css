@@ -1,0 +1,131 @@
+/* hud.css: what is always on the screen. Who lives here and what they need at
+   the top, one line under it that comes and goes, the silo, the speeds at the
+   thumb, and the buttons along the bottom. */
+
+/* ---------------------------------------------------- the top of the screen --- */
+.top { position: relative; z-index: 5; min-width: 0; background: linear-gradient(180deg, #4a3741, #35272f); box-shadow: inset 0 1px 0 rgba(255, 238, 212, .16), inset 0 -2px 0 var(--edge); padding-bottom: 3px; }
+.strip { display: flex; align-items: center; gap: 5px; min-width: 0; height: 56px; padding: 4px 4px 0 6px; }
+.strip > button { height: 50px; border-radius: 13px; } .strip > button:active { background: var(--well); }
+.mood { flex: 0 0 46px; display: grid; place-items: center; }
+.mood .popped { animation: pop .5s cubic-bezier(.2, 1.4, .4, 1); }
+
+/* How many live here is the biggest thing on the screen. */
+.count { position: relative; flex: 1 1 auto; min-width: 0; display: grid; align-content: center; justify-items: start; padding-left: 2px; text-align: left; white-space: nowrap; }
+.count-top { display: flex; align-items: baseline; gap: 5px; transform-origin: 0 80%; }
+.count-top b { font: 400 32px/31px var(--font-num); color: #fff6e2; text-shadow: 0 2px 0 var(--edge); }
+.count-top span { font: 400 15px/18px var(--font-display); color: var(--bone-dim); }
+.count-room { font: 800 13px/16px var(--font-text); color: var(--good); }
+.count[data-room=full] .count-room { color: #ffcf7e; } .count[data-room=over] .count-room { color: var(--danger); }
+.count-top.grew { animation: pop .55s cubic-bezier(.2, 1.4, .4, 1); }
+.count-plus { position: absolute; left: 62px; top: 8px; font: 400 18px/20px var(--font-num); color: var(--good); text-shadow: 0 0 5px var(--edge), 0 1px 0 var(--edge); pointer-events: none; animation: risen 1.7s ease-out both; }
+@keyframes pop { 35% { transform: scale(1.16); } }
+@keyframes risen { 0% { transform: translateY(12px); opacity: 0; } 20%, 65% { opacity: 1; } 100% { transform: translateY(-14px); opacity: 0; } }
+@keyframes arrive { from { transform: scale(.4); opacity: 0; } }
+
+.scrap { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; padding: 0 9px 0 7px; background: var(--well); box-shadow: var(--sunk); text-align: left; }
+.scrap b { display: block; font: 400 19px/21px var(--font-num); } .scrap small { display: block; font: 800 12px/15px var(--font-text); color: var(--bone-faint); white-space: nowrap; }
+.day { flex: 0 0 auto; min-width: 44px; display: grid; justify-items: center; align-content: center; gap: 1px; font: 400 14px/15px var(--font-display); white-space: nowrap; }
+.day-run { width: 38px; height: 4px; border-radius: 2px; background: var(--well); overflow: hidden; }
+.day-run i { display: block; height: 100%; border-radius: 2px; background: var(--amber-face); }
+.gear { flex: 0 0 34px; display: grid; place-items: center; }
+
+/* Past the line there is enough for today. Fine is plain and long, tight is
+   striped, and short stops before the line, with a mark on it and a frame. */
+.needs { position: relative; z-index: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 0 4px; }
+.need { position: relative; min-width: 0; height: 40px; display: grid; align-content: center; gap: 4px; padding: 0 4px; border-radius: 10px; }
+.need:active { background: var(--well); }
+.need-name { display: flex; align-items: center; gap: 3px; font: 800 12px/17px var(--font-text); color: var(--bone); white-space: nowrap; }
+.needs:is([data-n="4"], [data-n="5"]) .need-name { font-size: 14px; gap: 4px; }
+.need-bar { position: relative; display: block; height: 11px; border-radius: 6px; background: var(--well); box-shadow: var(--sunk); }
+.need-bar u { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: repeating-linear-gradient(90deg, rgba(160, 224, 143, .6) 0 3px, transparent 3px 6px); transition: width .5s ease-out; } /* on its way */
+.need-bar i { position: relative; display: block; height: 100%; border-radius: 6px; background: linear-gradient(180deg, #a0e08f, #55a657); transition: width 1.1s ease-out; }
+.need-bar::after { content: ''; position: absolute; left: 80%; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; border-radius: 1px; background: #fff1d3; box-shadow: 0 0 0 1px rgba(25, 15, 21, .75); }
+.need:is(.tight, .soon) .need-bar i { background: repeating-linear-gradient(-55deg, transparent 0 4px, rgba(92, 44, 8, .5) 4px 7px), linear-gradient(180deg, #ffdf7c, #f0ac3a); }
+.need.short { background: rgba(200, 64, 47, .26); box-shadow: inset 0 0 0 2px #e8694a; }
+.need.short .need-bar i { background: linear-gradient(180deg, #ff9a7a, #d4452f); }
+.need.short .need-bar::before { content: '!'; position: absolute; right: -2px; top: 50%; z-index: 1; width: 17px; height: 17px; margin-top: -9px; border-radius: 50%; display: grid; place-items: center; background: #ffe9c9; color: #a32a17; font: 400 14px/17px var(--font-display); box-shadow: 0 0 0 1.5px var(--edge); }
+
+/* What growing brings next: a thin line, with room for a thumb round it. */
+.next { position: relative; display: grid; align-items: center; width: calc(100% - 12px); height: 32px; margin: -4px 6px -1px; }
+.next::after { content: ''; position: absolute; inset: 0 0 -12px; } .top:has(+ .card-row > *) .next::after { bottom: 0; } /* wider to a thumb than to the eye, but not over a card */
+.next span { position: relative; display: block; height: 21px; border-radius: 8px; overflow: hidden; background: var(--well); color: var(--bone-dim); font: 800 13px/20px var(--font-text); text-align: center; white-space: nowrap; }
+.next span::before { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--k, 0%); background: rgba(240, 165, 58, .28); border-right: 2px solid rgba(240, 165, 58, .7); transition: width 1.1s ease-out; }
+.next.earned span { color: #ffe2a6; }
+
+/* ---------------------------------------------------------- the one line --- */
+.card-row { position: relative; z-index: 4; min-width: 0; background: linear-gradient(180deg, #42313a, #372830); box-shadow: inset 0 -1px 0 var(--edge), 0 4px 10px rgba(18, 8, 14, .3); }
+.card-row:empty { display: none; }
+/* After the first minutes it lies over the silo, so that nothing under it moves when it comes and goes. */
+.card-row.over { height: 0; } .card-row.over .card { position: absolute; top: 0; left: 0; background: linear-gradient(180deg, #42313a, #372830); box-shadow: inset 0 -1px 0 var(--edge), 0 5px 12px rgba(18, 8, 14, .45); }
+.card-row.over:has(+ .stage .caller:not([hidden])) .card { padding-right: 80px; } /* clear of the face at the edge */
+.card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; width: 100%; min-height: 60px; padding: 8px 10px 8px 14px; text-align: left; }
+.card::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 5px; border-radius: 0 5px 5px 0; background: var(--sodium); }
+.card-need { display: block; font: 400 18px/21px var(--font-display); color: #ffcf7e; }
+.card-why { display: block; font: 600 15px/19px var(--font-text); color: var(--bone); } .card-why:empty { display: none; }
+.card-why .turn { display: inline; }
+.card-show { padding: 10px 14px 11px; border-radius: 12px; background: var(--amber-face); color: #2c1a18; font: 400 17px/19px var(--font-display); white-space: nowrap; box-shadow: var(--lift); }
+.card-show:active { transform: translateY(2px); box-shadow: inset 0 3px 6px rgba(110, 50, 14, .5); }
+.card.said { animation: said .45s cubic-bezier(.2, 1.2, .4, 1) both; } .card.said::before { background: #4fae78; } .card.said .card-need { color: var(--good); }
+.card.news { grid-template-columns: 56px minmax(0, 1fr); animation: said .35s ease-out both; } .card.news::before { background: #7fb6c9; } .card.news.bad::before { background: var(--red); }
+.card-pic { display: grid; place-items: center; width: 56px; height: 46px; } .card-pic .face-pic { width: 44px; height: 44px; } .card-pic .thumb { width: 56px; height: 42px; }
+button.card.news { grid-template-columns: 56px minmax(0, 1fr) 14px; } button.card.news::after { content: '›'; font: 400 28px/28px var(--font-text); color: var(--bone-faint); }
+.card.news.slowed { grid-template-columns: 56px minmax(0, 1fr) auto; } .slowed .card-why { padding: 6px 0; text-align: left; } .go-on { display: flex; align-items: center; gap: 6px; }
+.card-acts { display: flex; gap: 7px; } .card-act { min-width: 48px; min-height: 40px; padding: 8px 12px 9px; border-radius: 12px; background: var(--plate); color: var(--bone); font: 400 15px/17px var(--font-display); white-space: nowrap; box-shadow: var(--lift); }
+@keyframes said { from { transform: translateY(-14px); opacity: 0; } }
+
+/* --------------------------------------------------------------- the silo --- */
+.stage { position: relative; display: grid; grid-template-columns: var(--gauge-w) minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; background: var(--concrete-deep); }
+.depth-gauge { position: relative; z-index: 3; min-height: 0; touch-action: none; cursor: ns-resize; background: var(--concrete-deeper); box-shadow: inset -1px 0 0 var(--edge); }
+.depth-gauge::after { content: ''; position: absolute; inset: 0 -6px 0 0; } /* wider to a thumb than to the eye */
+.depth-gauge canvas, .canvas-wrap > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* A finger held on somebody picks them up, so it must not select words or bring up the phone's own menu. */
+.app, .sheet-root { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.canvas-wrap { position: relative; min-width: 0; min-height: 0; touch-action: none; }
+
+/* What somebody says when they are tapped. It hangs over their head. */
+.hello { position: absolute; left: 0; top: 0; z-index: 4; display: flex; align-items: center; gap: 10px; width: min(290px, calc(100% - 12px)); padding: 9px 10px 10px 9px; border-radius: 18px; background: var(--paper); color: var(--paper-ink); text-align: left; box-shadow: 0 0 0 2px var(--edge), 0 6px 16px rgba(18, 8, 14, .5); }
+.hello::after { content: ''; position: absolute; left: var(--at, 50%); bottom: -9px; width: 16px; height: 16px; margin-left: -8px; background: var(--paper); transform: rotate(45deg); box-shadow: 2px 2px 0 0 var(--edge); }
+.hello.under::after { bottom: auto; top: -9px; box-shadow: -2px -2px 0 0 var(--edge); }
+.hello .face-pic { width: 50px; height: 50px; }
+.hello-words { flex: 1; min-width: 0; display: grid; gap: 1px; } .hello-words b { display: flex; align-items: center; gap: 8px; font: 400 18px/21px var(--font-display); }
+.hello .stars i:not(.on) { background: rgba(60, 38, 32, .22); }
+.hello-words > span { font: 700 14px/18px var(--font-text); color: #6d4a58; } .hello-words q { font: 600 16px/20px var(--font-text); quotes: '“' '”'; text-wrap: pretty; }
+
+/* ------------------------------------------------------------ at the thumb --- */
+.controls { position: absolute; left: 8px; right: 8px; bottom: 10px; z-index: 5; display: flex; gap: 7px; align-items: center; justify-content: flex-end; pointer-events: none; }
+.controls > button { pointer-events: auto; }
+.ctl { flex: none; width: 50px; height: 50px; border-radius: 50%; display: grid; place-items: center; background: rgba(33, 23, 32, .9); box-shadow: 0 0 0 2px #7a6a68, 0 4px 10px rgba(18, 8, 14, .45); }
+.ctl:active { transform: scale(.94); }
+.speeds { pointer-events: auto; display: flex; gap: 2px; padding: 3px; border-radius: 18px; background: rgba(33, 23, 32, .92); box-shadow: 0 0 0 2px #7a6a68, 0 4px 10px rgba(18, 8, 14, .45); margin-right: auto; }
+.speed { width: 48px; height: 44px; border-radius: 15px; display: grid; place-items: center; opacity: .72; }
+.speed.on { background: #5b4552; opacity: 1; box-shadow: inset 0 0 0 2px var(--sodium); }
+.speed:active { transform: scale(.94); }
+.ctl-hint { padding: 9px 13px 10px; border-radius: 14px; background: rgba(33, 23, 32, .92); color: var(--bone); font: 700 14px/17px var(--font-text); margin-right: auto; }
+
+/* Somebody at the edge of the screen who would like a word. */
+.caller { position: absolute; right: 10px; top: 14px; z-index: 5; width: 60px; height: 60px; border-radius: 50%; background: var(--paper); padding: 4px; box-shadow: 0 0 0 2px var(--edge), 0 5px 12px rgba(18, 8, 14, .5); animation: arrive .6s cubic-bezier(.2, 1.4, .4, 1) both; }
+.caller .face-pic, .caller .face { width: 52px; height: 52px; border-radius: 50%; }
+.caller::after { content: attr(data-n); position: absolute; left: -7px; top: -5px; width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; background: var(--sodium); color: #2c1a18; font: 400 17px/1 var(--font-display); box-shadow: 0 0 0 2px var(--edge); }
+
+/* ---------------------------------------------------- along the bottom --- */
+.nav { position: relative; z-index: 21; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 62px; background: linear-gradient(180deg, #4a3741, #35272f); box-shadow: inset 0 2px 0 rgba(255, 238, 212, .12), 0 -2px 0 var(--edge); }
+.nav[hidden] { display: none; }
+.nav-btn { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; font: 800 13px/15px var(--font-text); color: var(--bone-dim); }
+.nav-btn.on { color: #ffcf7e; background: rgba(20, 11, 17, .35); }
+.nav-btn.on::before { content: ''; position: absolute; left: 14%; right: 14%; top: 0; height: 4px; border-radius: 0 0 4px 4px; background: var(--sodium); }
+.nav-btn.new { animation: arrive .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+
+/* ------------------------------------------------------ sizes of phone, and of words --- */
+@media (max-width: 374px) { .strip { gap: 3px; } .mood { flex-basis: 42px; } .gear { flex-basis: 32px; } .scrap { padding: 0 7px 0 5px; gap: 4px; } .count-top b { font-size: 29px; } .need { padding: 0 3px; } .need-name { gap: 2px; } .needs[data-n="6"] .need-name .icon { display: none; } }
+/* Six bars side by side: small pictures, so that no name comes near the edge of its box. */
+.needs[data-n="6"] .need-name { gap: 1px; } .needs[data-n="6"] .need-name .icon { width: 13px !important; height: 13px !important; }
+@media (max-width: 380px) { .needs[data-n="6"] .need { padding: 0 2px; } }
+@media (min-width: 420px) { .need-name { font-size: 13px; } .needs[data-n="6"] .need-name { gap: 2px; } }
+@media (max-height: 700px) { .strip { height: 52px; } .strip > button { height: 46px; } .need { height: 38px; } .card { min-height: 54px; padding-top: 6px; padding-bottom: 6px; } .nav { height: 56px; } .ctl { width: 46px; height: 46px; } }
+html.large-text .count-room { font-size: 15px; line-height: 17px; } html.large-text .scrap small { font-size: 13px; }
+html.large-text .need-name { font-size: 14px; } html.large-text .needs[data-n="6"] .need-name .icon { display: none; } html.large-text .needs:is([data-n="4"], [data-n="5"]) .need-name { gap: 2px; }
+html.large-text .next span { font-size: 15px; height: 23px; line-height: 22px; } html.large-text .next { height: 34px; }
+html.large-text .hello-words > span { font-size: 16px; line-height: 20px; } html.large-text .hello-words q { font-size: 18px; line-height: 23px; }
+html.large-text .card-why { font-size: 17px; line-height: 22px; } html.large-text .card-need { font-size: 20px; line-height: 23px; } html.large-text .nav-btn { font-size: 14px; }
+/* Nothing hangs over the silo while somebody is being carried across it, and one thing at a time asks to be looked at. */
+body.carrying :is(.controls, .caller), .app:has(~ .sheet-root.on) .caller { visibility: hidden; }

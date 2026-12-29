@@ -7,12 +7,14 @@
  *
  * Steps 10 to 22 are history. They speak the old rules, so the few numbers
  * those rules had are written down here and nothing is imported from the game.
- * Step 23 is the big one: the rules were cut down, and core/convert.js builds a
- * new silo out of the old one.
+ * Step 23 is the big one: the rules were cut down, and old25/core/convert.js
+ * builds a new silo out of the old one. It and step 24 speak the rules of schema
+ * 25, which are kept in src/old25 for them alone. Step 25 is core/to26.js.
  */
 import { SCHEMA_VERSION } from './schema.js';
-import { convert } from './convert.js';
-import { to25 } from './to25.js';
+import { convert } from '../old25/core/convert.js';
+import { to25 } from '../old25/core/to25.js';
+import { to26 } from './to26.js';
 
 /** The old rules, as they were when the last of these steps was written. */
 const WAS = {
@@ -315,17 +317,21 @@ export const MIGRATIONS = {
     return state;
   },
 
-  // 23 -> 24: a new silo by the new rules, with everybody and everything that
-  // carries over. It is already up to date, whatever the version is by now.
+  // 23 -> 25: a new silo by the rules of 25, with everybody and everything that
+  // carries over.
   23: convert,
 
   // 24 -> 25: stars, families and days that run on. Everybody stays where and who they are.
   24: to25,
+
+  // 25 -> 26: every level is one place, and nothing is stored but scrap.
+  25: to26,
 };
 
-/** The step that builds the whole silo again: nothing after it is needed. */
+/** Every step goes to the next version, but this one: it builds the whole silo again, by the rules of 25. */
 export const REBUILT_FROM = 23;
+const REBUILT_AS = 25;
+/** The version a step gives back. */
+export const after = (v) => (v === REBUILT_FROM ? REBUILT_AS : v + 1);
 
 export const latestVersion = () => SCHEMA_VERSION;
-
-export default MIGRATIONS;

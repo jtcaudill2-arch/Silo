@@ -308,7 +308,7 @@ export class BattleScene {
   /** @param {number} t seconds into the fight  @param {number} now ms */
   draw(t, now) {
     t = max(0, t);
-    const { ctx, w, h } = this;
+    const { ctx } = this;
     this.pace(now);
     ctx.setTransform(this.px, 0, 0, this.px, 0, 0);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
@@ -665,7 +665,6 @@ export class BattleScene {
   }
 
   drawFire(t, now) {
-    const { ctx } = this;
     for (const s of this.shots) {
       const age = t - s.t;
       if (age < 0) break;
@@ -787,5 +786,3 @@ function star(ctx, x, y, r, fill) {
   ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -PI / 2 + (i * PI) / 5, q = i % 2 ? r * 0.48 : r; ctx.lineTo(x + cos(a) * q, y + sin(a) * q); } ctx.closePath();
   ctx.lineJoin = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = r * 0.5; ctx.stroke(); ctx.fillStyle = fill; ctx.fill();
 }
-
-export default BattleScene;

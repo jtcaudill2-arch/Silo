@@ -1,37 +1,42 @@
 /**
- * canvas.js: the camera, the fingers on the glass, and what is drawn in what order.
+ * canvas.js: the camera, and what is drawn in what order.
  *
  * The silo is a side-on cutaway. World measures are fixed (a bay is SLOT_W
  * wide, a level FLOOR_H tall) and the camera scales them to the glass, so
- * nothing further down has to think about the size of the screen.
+ * nothing further down has to think about the size of the screen. Zoom 1 is
+ * whole levels, wall to wall: that is how the silo is looked at. Two taps or a
+ * pinch go close, and back.
  *
- * Back to front: sky, rock, rooms, people, the fronts of rooms, the stair and
+ * Back to front: sky, rock, places, people, the fronts of places, the stair and
  * whoever is on it, light and dust, signs. Nothing off the glass is drawn.
  *
  * What the rest of the game uses:
- *   focusRoom(room), focusFloor(n), frameLit(), toggleView()   move the camera
- *   point(target or null), pointed     show the player one place
- *   float(roomId, text, tone)          a few words rising off a room
- *   carry, covered, blackout, lightFloor(n), reset()
+ *   focusRoom(room), focusFloor(n), stepBackTo(n), frameLit(), toggleView()   move the camera
+ *   plan = {type, floor, rank, grand} or null    a place the player is thinking of, and who would like it: plan.js
+ *   over = [{x, y, w, h}]              what the page lays over the glass, in css pixels: the signs keep clear of it
+ *   carry, covered, rushing, blackout, lightFloor(n), reset()
  *   onTap(hit), onSign(sign), onLift(person), onDrop(id, hit, moved)
- *   onRestored(room, def), onHarvest(), onZoom(zoom)           set by the screen
+ *   onRestored(room, def)              set by the screen
  */
 
 import { BAL } from '../config/balance.js';
-import { drawSilo, drawFloorLabel, drawBerths, drawBlackout, lastOpenFloor, stairLeft } from './floors.js';
-import { drawCitizens, citizensInView, personAt, stepComings } from './citizens.js';
+import { drawSilo, drawBerths, drawBlackout, lastOpenFloor, stairLeft } from './floors.js';
+import { drawCitizens, citizensInView, stepComings } from './citizens.js';
 import { joined, happened, drawMoments } from './comings.js';
 import * as scene from './scene.js';
+import * as art from './art.js';
 import * as fx from './fx.js';
-import { signsInView, drawSigns, drawPoint, signAt, drawCarry, canCarry, isClose, crowdOn } from './signs.js';
+import { bindFingers } from './fingers.js';
+import { finished, startDue, stepCrew, drawDone } from './works.js';
+import { stepPlan, drawPlan, drawPlanMarks } from './plan.js';
+import { signsInView, drawSigns, drawPressed, drawThumb, drawCarry, isClose } from './signs.js';
 import { isLit, lampsOn } from './lit.js';
-import { getRoom } from '../data/rooms.js';
+import { roomOn } from '../sim/reckon.js';
 import { on } from '../core/events.js';
 
-export const SLOT_W = BAL.render.slotWidth;
+const SLOT_W = BAL.render.slotWidth;
 export const FLOOR_H = BAL.render.floorHeight;
-export const SLOTS = BAL.silo.slotsPerFloor;
-export const WORLD_W = SLOT_W * SLOTS;
+export const WORLD_W = BAL.render.floorWidth;
 
 export class SiloRenderer {
   constructor(canvas, store) {
@@ -53,57 +58,54 @@ export class SiloRenderer {
     this.fling = 0; // world units per ms of coast left after a flick
     this.time = 0; // real milliseconds, for lamps and signs
     this.worldTime = 0; // the silo's own, for people: they hurry when the clock does
-    this.drawn = 0;
 
     this.camX = WORLD_W / 2; // world x in the middle of the glass
     this.flingX = 0;
     this.targetX = null; // where the glass is sliding to, when it has been sent somewhere
-    this.glide = null; // stepping back or in: {from, to, t, world}
+    this.glide = null; // stepping back or in: {from, to, t, world, at}
     this.signs = []; // what is drawn over the world for a finger, with the box each takes
-    this.pointed = null; // what the card is pointing at: {room}, {door} or {floor}
-    this._point = { target: null, k: 0 }; // the same, while it fades in and out
+    this.pressed = null; // the level a finger has just come down on: {floor, at}
+    this.upAt = 0; // when the last one went up again: performance.now()
+    this.thumb = null; // where a thumb is on the depth strip: {y, n}, css pixels down it and the level
+    this.plan = null; // set by Build: {type, floor, rank, grand}
+    this._plan = null; // and what is drawn of it: see plan.js
     this.carry = null; // somebody held under a finger: {id, clientX, clientY}
     this.blackout = null; // the opening only: a Set of the floors that have light
     this.covered = false; // a panel or a full screen is over the glass: keep time, draw nothing
+    this.rushing = false; // the clock is running so fast that night and day would flicker
+    this.under = false; // a sheet is up, over the lower part of the glass
+    this.over = []; // the buttons of the page that lie on the glass
     this.litAt = new Map(); // room id -> {at, big}: a lamp catching
     this.wasLit = new Map(); // room id -> 0 dark, 1 lamps on and nobody in, 2 running, when last drawn
-    this.restored = new Set(); // paid for and not yet seen with its lamps on
-    this._rooms = []; // the rooms on the glass
+    this.due = new Map(); // level -> what has been finished there and not been seen yet: see works.js
+    this.done = new Map(); // level -> the same, while it is being shown
+    this._rooms = []; // the places on the glass
     this.people = []; // and everybody on it
-    this.walks = new Map(); // person id -> how far in they have got: see comings.js
     this.moments = []; // and what is going up over whose head
-    this._bindPointer();
+    bindFingers(this);
     this.resize();
     // The stage changes height when the order card does; window 'resize' never fires for that.
     new ResizeObserver(() => this.resize()).observe(this.canvas);
-    on('action:ROOM', (a) => { if (a.patch.lit || a.patch.wrecked === false) this.restored.add(a.id); });
-    on('action:WORK_DONE', (a) => this.restored.add(a.id));
-    on('action:LEVEL', (a) => {
-      if (this.state.settings.reducedMotion) return;
-      scene.startOpening(a.floor, this.time);
-      for (let i = 0; i < 40; i++) {
-        fx.emit(WORLD_W / 2 + (i % 2 ? 1 : -1) * i * 4, a.floor * FLOOR_H - 6, (i % 7) - 3, -8 - (i % 5) * 3,
-          1200 + i * 20, '#cbb79a', 3 + (i % 3), 6, 'puff');
-      }
-    });
+    for (const type of ['BUILT', 'ROOM', 'LEVEL', 'SWAP']) on(`action:${type}`, (a) => finished(this, a));
     on('action:JOIN', (a) => joined(this, a));
     on('news', (item) => happened(this, item));
+    on('sheet', (name) => { this.under = !!name; });
     on('paid', (made) => {
-      if (!this.covered && !this.blackout && fx.floatPaid(made, this._rooms, this)) this.onHarvest?.();
+      if (!this.covered && !this.blackout) fx.floatPaid(made, this._rooms, this);
     });
   }
 
   /** Forget what the last silo looked like. Called when a new one is loaded. */
   reset() {
-    for (const m of [this.litAt, this.wasLit, this.restored, this.walks]) m.clear();
+    for (const m of [this.litAt, this.wasLit, this.due, this.done]) m.clear();
     this.moments = [];
     this.people = [];
     fx.clearFloats();
     this._rooms = [];
     this.signs = [];
     this.fling = this.flingX = 0;
-    this.targetX = this.glide = this.carry = this.blackout = this.pointed = null;
-    this._point = { target: null, k: 0 };
+    this.targetX = this.glide = this.carry = this.blackout = this.plan = this._plan = this.pressed = this.thumb = null;
+    this.frameLit();
   }
 
   /** Notice lamps that have just come on, and give them their moment. */
@@ -111,40 +113,15 @@ export class SiloRenderer {
     const now = isLit(this.state, room) ? 2 : lampsOn(this.state, room) ? 1 : 0, was = this.wasLit.get(room.id);
     if (was === now) return;
     this.wasLit.set(room.id, now);
-    const big = now > 0 && this.restored.delete(room.id);
-    if (!now || now < was || (was === undefined && !big)) return;
-    this.litAt.set(room.id, { at: this.time, big });
-    if (!big) return;
-    if (!this.state.settings.reducedMotion) fx.burst(room.slot * SLOT_W, (room.floor - 1) * FLOOR_H, room.width * SLOT_W, '#ffc766');
-    this.onRestored?.(room, getRoom(room.type));
-  }
-
-  /** Point the player at a room, a door or a level, and go there. Null stops. */
-  point(target) {
-    this.pointed = target || null;
-    if (!target) return;
-    if (target.room != null) this.focusRoom(this.state.silo.rooms[target.room]);
-    else {
-      const n = target.door ?? target.floor, them = crowdOn(this.state.silo.floors[n - 1]);
-      this.focusFloor(n);
-      if (them) this.targetX = this.clampX((them.x0 + them.x1) / 2);
-    }
-  }
-
-  /** A few words rising off a room. `tone` is 'good', 'bad' or 'plain'. False if it is not on the glass. */
-  float(roomId, text, tone = 'good') {
-    const room = this.state.silo.rooms[roomId];
-    return !!room && !this.covered && fx.floatOver(room, this, text, null, tone);
+    if (!now || was === undefined || now < was) return;
+    this.litAt.set(room.id, { at: this.time, big: false });
   }
 
   /** The opening: this floor's lamps catch, one after another. */
   lightFloor(n) {
     this.blackout?.add(n);
-    const { silo } = this.state;
-    for (const id of new Set(silo.floors[n - 1].slots)) {
-      const room = silo.rooms[id];
-      if (room && lampsOn(this.state, room)) this.litAt.set(id, { at: this.time, big: true });
-    }
+    const room = roomOn(this.state, n);
+    if (room && lampsOn(this.state, room)) this.litAt.set(room.id, { at: this.time, big: true });
   }
 
   get state() {
@@ -163,15 +140,14 @@ export class SiloRenderer {
     this.h = h;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    // Fit the six slots across, never below legible. The zoom multiplies this,
-    // so a rotation keeps whatever magnification the player chose.
-    this.fitScale = Math.max(0.42, Math.min(1.6, (w * 0.96) / WORLD_W));
+    // Wall to wall, and then the least bit more, so that a level is a whole number
+    // of dots tall. The zoom multiplies this, so a rotation keeps it.
+    const tall = FLOOR_H * dpr, fit = Math.max(BAL.render.leastScale, Math.min(BAL.render.mostScale, w / WORLD_W));
+    this.fitScale = Math.ceil(fit * tall - 0.02) / tall;
     this.applyZoom();
-    this.camY = this.clampCamera(this.camY);
-    this.targetY = this.clampCamera(this.targetY);
+    this.camY = this.targetY = this.clampCamera(this.camY);
     // Setting the size wiped the glass; paint now rather than flash black for a frame.
     if (this.ready) this.render(0, 0);
-    this.onZoom?.(this.zoom);
   }
 
   /**
@@ -221,27 +197,43 @@ export class SiloRenderer {
     this.applyZoom();
     if (this.scale === before) return;
     this.hold(world, cx, cy);
-    this.onZoom?.(this.zoom);
   }
 
   /** The zoom at which a bay is the size of something you would tap. */
   closeZoom() {
-    return Math.max(1, Math.min(BAL.render.maxZoom, BAL.feel.bayWidth / (SLOT_W * this.fitScale)));
+    return Math.min(BAL.render.maxZoom, Math.max(BAL.feel.leastClose, BAL.feel.bayWidth / (SLOT_W * this.fitScale)));
   }
 
   get isClose() {
     return isClose(this);
   }
 
-  /** One button: stand close, or step back and see the building. */
-  toggleView() {
-    const world = this.worldAt(...this.middle());
-    const dug = this.deepest() * FLOOR_H - FLOOR_H / 2;
-    const to = this.isClose ? 1 : this.closeZoom();
+  /**
+   * Stand close, or step back to whole levels. What is at (clientX, clientY)
+   * stays there; with no point, the middle of the glass.
+   */
+  toggleView(clientX, clientY) {
+    const at = clientX == null ? this.middle() : [clientX, clientY], world = this.worldAt(...at), to = this.zoom > 1 ? 1 : this.closeZoom();
     // Going in must never end on a blank view, so the nearest level that is open.
-    if (to > 1) world.y = Math.max(FLOOR_H / 2, Math.min(dug, world.y));
-    this.glide = { from: this.zoom, to, t: this.state.settings.reducedMotion ? 1 : 0, world };
+    if (to > 1) { world.y = Math.max(FLOOR_H / 2, Math.min(this.deepest() * FLOOR_H - FLOOR_H / 2, world.y)); world.x = Math.max(0, Math.min(WORLD_W, world.x)); }
+    this.zoomTo(to, world, at);
+  }
+
+  zoomTo(to, world, at) {
+    this.glide = { from: this.zoom, to, t: this.state.settings.reducedMotion ? 1 : 0, world, at };
     this.fling = this.flingX = 0;
+  }
+
+  /** Step back until levels reach from wall to wall, with level `n` at `at` of the way down the glass. */
+  stepBackTo(n, at = BAL.feel.levelAt) {
+    if (this.zoom <= 1.01) { this.focusFloor(n, false, at); return; }
+    const { left, top, width, height } = this.canvas.getBoundingClientRect();
+    this.zoomTo(1, { x: WORLD_W / 2, y: (n - 0.5) * FLOOR_H }, [left + width / 2, top + height * at]);
+  }
+
+  /** Fingers off after a pinch: nearly whole levels is whole levels. */
+  settleZoom() {
+    if (this.zoom > 1 && this.zoom < BAL.feel.nearlyWhole) this.zoomTo(1, this.worldAt(...this.middle()), this.middle());
   }
 
   /** The middle of the glass, in client pixels. */
@@ -258,12 +250,12 @@ export class SiloRenderer {
   stepGlide(dt) {
     const g = this.glide;
     g.t = Math.min(1, g.t + dt / BAL.feel.zoomMs);
-    this.zoom = g.from + (g.to - g.from) * (1 - (1 - g.t) ** 3);
+    const k = 1 - (1 - g.t) ** 3;
+    this.zoom = g.from * (g.to / g.from) ** k; // by the same share each moment, so it neither lurches nor drags
     this.applyZoom();
-    this.hold(g.world, ...this.middle());
+    this.hold(g.world, ...g.at);
     if (g.t < 1) return;
     this.glide = null;
-    this.onZoom?.(this.zoom);
   }
 
   /** The lowest level that is open, for a camera asked about it between frames. */
@@ -271,20 +263,22 @@ export class SiloRenderer {
     return Math.max(1, lastOpenFloor(this.state));
   }
 
-  /** Open standing close, on the lit levels, with a strip of sky above them. */
+  /** How the silo is first seen: whole levels from the top, with as much sky over them as there is room for. */
   frameLit() {
-    this.zoom = this.closeZoom();
+    this.zoom = 1;
     this.applyZoom();
     this.camX = WORLD_W / 2;
-    this.focusFloor(1, true);
-    this.camY = this.targetY = this.clampCamera(Math.max(this.camY, -BAL.feel.peek));
+    this.targetX = null;
+    this.fling = this.flingX = 0;
+    const spare = (this.deepest() + 2) * FLOOR_H - this.viewWorldH(); // with two sealed levels showing at the bottom
+    this.camY = this.targetY = Math.max(-scene.SKY_H, Math.min(-BAL.feel.peek, spare));
   }
 
   /** Bring a room into sight above any sheet, across as well as down. */
   focusRoom(room, immediate = false) {
     if (!room) return;
     this.focusFloor(room.floor, immediate);
-    this.targetX = this.clampX((room.slot + room.width / 2) * SLOT_W);
+    this.targetX = this.clampX(WORLD_W / 2);
     if (immediate) this.camX = this.targetX;
   }
 
@@ -303,16 +297,15 @@ export class SiloRenderer {
    */
   focusFloor(n, immediate = false, at = BAL.feel.focusAt) {
     this.endGlide();
-    this.targetY = this.clampCamera((n - 1) * FLOOR_H - this.viewWorldH() * at + FLOOR_H / 2);
+    this.targetY = this.clampCamera((n - 1) * FLOOR_H - this.viewWorldH() * at + FLOOR_H / 2, true);
     this.fling = this.flingX = 0; // or a coast still running would slide it off again
     this.targetX = null;
     if (immediate) this.camY = this.targetY;
   }
 
   clampX(x) {
-    const half = this.w / this.scale / 2;
-    const pad = 48; // far enough into the rock to have the last bay in the middle
-    if (half * 2 >= WORLD_W) return WORLD_W / 2;
+    const half = this.w / this.scale / 2, pad = BAL.feel.rockBeside;
+    if (half * 2 >= WORLD_W - 4) return WORLD_W / 2;
     return Math.max(half - pad, Math.min(WORLD_W - half + pad, x));
   }
 
@@ -320,11 +313,17 @@ export class SiloRenderer {
     return this.h / this.scale;
   }
 
-  clampCamera(y) {
-    const maxFloor = BAL.silo.totalFloors;
-    const max = maxFloor * FLOOR_H - this.viewWorldH();
-    return Math.max(-scene.SKY_H, Math.min(Math.max(0, max) + FLOOR_H, y));
+  /**
+   * As far up as the sky, and as far down as a few levels under the last one
+   * that is open. While something is over the lower part of the glass the last
+   * level can come up clear of it (`loose`), and goes back when it is gone.
+   */
+  clampCamera(y, loose = this.loose) {
+    const last = Math.max(this.deepest(), this.state.silo.digging?.to || 0), view = this.viewWorldH();
+    const max = loose ? last * FLOOR_H - view * BAL.feel.lastAt : Math.min(BAL.silo.totalFloors + 1, last + BAL.feel.below) * FLOOR_H - view;
+    return Math.max(-scene.SKY_H, Math.min(max, y));
   }
+  get loose() { return this.under || !!this.plan; }
 
   /** Which floors are on screen right now. */
   visibleFloorRange() {
@@ -362,7 +361,6 @@ export class SiloRenderer {
     const state = this.state;
     this.time += dt;
     this.worldTime += simDt;
-    this.drawn = 0;
     if (this.covered) return;
     this.ready = true;
     this.keepUp(dt);
@@ -394,67 +392,63 @@ export class SiloRenderer {
       if (Math.abs(this.targetX - this.camX) < 0.5) { this.camX = this.targetX; this.targetX = null; }
     }
     if (this.glide) this.stepGlide(dt);
+    else if (!this.loose) this.targetY = this.clampCamera(this.targetY); // back within bounds when the sheet has gone
     if (this.carry) this.scrollForCarry(dt);
+    stepPlan(state, this, dt);
+    scene.stepLight(state, dt, this.rushing);
 
+    // Land on a whole dot, so pictures and lettering stay sharp when nothing is
+    // moving. A dot, not a world unit: rounding to those threw away most of a
+    // slow drag and made it lurch. `whole`: the far pictures fit dot for dot.
+    const k = this.scale * this.dpr, y = (this._drawnCamY = Math.round(this.camY * k) / k), cx = (this._drawnCamX = Math.round(this.camX * k) / k);
+    const grid = (this.grid = { k, x: Math.round((this.w / 2) * this.dpr) - Math.round(cx * k), y: -Math.round(y * k), whole: this.zoom === 1 });
+    art.far(Math.round(WORLD_W * this.fitScale * this.dpr));
     ctx.save();
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'medium';
     ctx.fillStyle = '#1a1218';
-    ctx.fillRect(0, 0, this.w, this.h);
-
-    // Land on a whole device pixel, so pictures and lettering stay sharp when
-    // nothing is moving. A device pixel, not a world unit: rounding to those
-    // threw away most of a slow drag and made it lurch.
-    const k = this.scale * this.dpr;
-    this._drawnCamY = k > 0 ? Math.round(this.camY * k) / k : this.camY;
-    const cx = (this._drawnCamX = Math.round(this.camX * k) / k);
-    ctx.translate(Math.round((this.w / 2) * this.dpr) / this.dpr, 0);
-    ctx.scale(this.scale, this.scale);
-    ctx.translate(-cx, -this._drawnCamY);
-    const xL = cx - this.w / this.scale / 2, xR = cx + this.w / this.scale / 2;
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.setTransform(k, 0, 0, k, grid.x, grid.y);
+    const xL = (this.xL = -grid.x / k), xR = xL + this.canvas.width / k;
 
     const range = this.visibleFloorRange();
-    const flicker = this.flicker(state);
-
     scene.drawSurface(ctx, state, this, xL);
     scene.drawRock(ctx, range, xL, xR);
     scene.drawGround(ctx, state, this);
-    this.xL = xL;
     this.people = citizensInView(state, this);
-    stepComings(state, this, simDt); // seen from the next frame on
-    const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker, people: drawCitizens, onRoom: (room) => this.watchLight(room) }));
+    stepComings(state, this); // seen from the next frame on
+    startDue(state, this, range);
+    const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker: this.flicker(state), people: drawCitizens, onRoom: (room) => this.watchLight(room) }));
     drawBerths(ctx, state, range, this);
-    // Depth ambience, then things that glow or move over the top of it.
-    const night = this.blackout ? 0 : scene.nightNow(state) * BAL.render.fx.nightWash;
-    for (let n = range.from; n <= range.to; n++) if (state.silo.floors[n - 1]?.open) {
-      if (scene.tierIndex(n) > 0) { ctx.fillStyle = scene.tierTone(n); ctx.fillRect(0, (n - 1) * FLOOR_H, WORLD_W, FLOOR_H); }
-      if (night > 0.004) { ctx.fillStyle = `rgba(24,28,84,${night})`; ctx.fillRect(0, (n - 1) * FLOOR_H, WORLD_W, FLOOR_H); }
-    }
-    for (let n = range.from; n <= range.to; n++) scene.drawOpening(ctx, n, this.time);
+    this.wash(ctx, state, range);
+    // Things that glow or move over the top of it.
     scene.drawRaiders(ctx, state, this);
     scene.drawLodgers(ctx, state, range, this);
     fx.stepAmbient(state, rooms, dt, this);
+    stepCrew(state, this, range, dt);
+    drawDone(ctx, state, this);
     if (this.blackout) drawBlackout(ctx, state, range, this);
     fx.drawParticles(ctx, dt);
-
-    for (let n = range.from; n <= range.to; n++) {
-      if (!this.blackout) drawFloorLabel(ctx, n, state, this);
-    }
-    if (!this.blackout) fx.drawFloats(ctx, dt, state.settings.reducedMotion, this.scale);
-    ctx.restore();
+    drawPlan(ctx, state, this, range);
 
     // Signs are in screen pixels: a price is one size however far back you stand.
-    this.signs = signsInView(state, this);
-    ctx.save();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    this.signs = signsInView(state, this);
+    if (this.pressed) drawPressed(ctx, this);
+    if (!this.blackout) fx.drawFloats(ctx, dt, state.settings.reducedMotion, this);
     if (this.carry) drawCarry(ctx, state, this);
-    else drawSigns(ctx, state, this, this.signs);
-    const p = this._point, on = this.pointed && !this.carry && !this.blackout, step = state.settings.reducedMotion ? 1 : dt / BAL.feel.pointMs;
-    if (this.pointed) p.target = this.pointed;
-    p.k = on ? Math.min(1, p.k + step) : Math.max(0, p.k - step);
-    if (p.k > 0 && p.target) drawPoint(ctx, state, this, p.target, p.k);
+    else { drawSigns(ctx, state, this, this.signs); drawPlanMarks(ctx, state, this); }
     if (!this.carry && !this.blackout) drawMoments(ctx, state, this);
+    if (this.thumb) drawThumb(ctx, state, this);
     ctx.restore();
+  }
+
+  /** The air of each depth, and the light of the hour, over every open level. */
+  wash(ctx, state, range) {
+    const last = Math.min(range.to, lastOpenFloor(state)), over = (fill, from, to) => { ctx.fillStyle = fill; ctx.fillRect(0, (from - 1) * FLOOR_H, WORLD_W, (to - from + 1) * FLOOR_H); };
+    BAL.silo.tiers.forEach((t, i) => { const from = Math.max(range.from, t.from), to = Math.min(last, t.to); if (i && from <= to) over(scene.tierTone(from), from, to); });
+    const air = this.blackout ? null : scene.airNow(state);
+    if (air && last >= range.from) { ctx.globalCompositeOperation = 'multiply'; over(air, range.from, last); ctx.globalCompositeOperation = 'source-over'; }
   }
 
   /** Somebody held near the edge of the glass pulls the silo along. */
@@ -477,200 +471,22 @@ export class SiloRenderer {
 
   // ---------------------------------------------------------- hit test ---
 
-  /** What is under a point on the screen: {floor, slot, roomId, worldX, worldY, onStair, door}, or null off the silo. `door`: it is whoever is waiting in the Airlock. */
+  /** What is under a point on the screen: {floor, roomId, worldX, worldY, onStair, door}, or null off the silo. `door`: it is whoever is waiting in the Airlock. */
   hitTest(clientX, clientY) {
     const { x: worldX, y: worldY } = this.worldAt(clientX, clientY);
     if (worldX < 0 || worldX > WORLD_W) return null;
     const n = Math.floor(worldY / FLOOR_H) + 1, floor = this.state.silo.floors[n - 1];
     if (!floor) return null;
-    const slot = Math.floor(worldX / SLOT_W), left = stairLeft();
-    return { floor: n, slot, roomId: floor.slots[slot] ?? null, worldX, worldY, onStair: !!floor.open && worldX >= left && worldX <= left + BAL.render.stairWidth, door: !!this.state.door && n === 1 && Math.abs(worldX - BAL.render.door.at) <= BAL.render.door.tap };
-  }
-
-  // ----------------------------------------------------------- pointer ---
-
-  _bindPointer() {
-    let dragging = false;
-    let lastY = 0;
-    let lastX = 0;
-    let moved = 0;
-    let downAt = 0;
-    let lastT = 0;
-    let velocity = 0; // world units per ms, smoothed across recent moves
-    let velocityX = 0;
-    let holding = 0; // the timer that turns a finger held on somebody into picking them up
-
-    // Live fingers. Two are a pinch, and the drag waits while there is one.
-    const points = new Map();
-    let pinch = null; // { gap, zoom, world }: the world point the fingers hold
-
-    const midpointOf = () => {
-      const [a, b] = [...points.values()];
-      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    };
-    const gapOf = () => {
-      const p = [...points.values()];
-      return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
-    };
-
-    const down = (e) => {
-      points.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (points.size === 2) {
-        dragging = false;
-        clearTimeout(holding);
-        this.carry = null;
-        this.fling = this.flingX = 0;
-        this.targetX = null;
-        this.endGlide();
-        const mid = midpointOf();
-        pinch = { gap: gapOf(), zoom: this.zoom, world: this.worldAt(mid.x, mid.y) };
-        return;
-      }
-      if (points.size > 2) return;
-      dragging = true;
-      moved = 0;
-      lastY = e.clientY;
-      lastX = e.clientX;
-      downAt = performance.now();
-      lastT = downAt;
-      velocity = velocityX = 0;
-      this.fling = this.flingX = 0; // catching a coasting silo stops it, as it should
-      this.targetX = null;
-      this.endGlide();
-      this.canvas.setPointerCapture?.(e.pointerId);
-      clearTimeout(holding);
-      const at = this.worldAt(e.clientX, e.clientY);
-      const who = this.blackout ? null : personAt(this.state, at.x, at.y, this);
-      if (!who || who.door || !canCarry(who)) return; // not one of ours yet
-      holding = setTimeout(() => {
-        if (!dragging || moved >= 6) return;
-        this.carry = { id: who.id, clientX: lastX, clientY: lastY, fromX: lastX, fromY: lastY };
-        this.onLift?.(who);
-      }, BAL.feel.holdMs);
-    };
-    const move = (e) => {
-      if (points.has(e.pointerId)) points.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pinch && points.size >= 2) {
-        const mid = midpointOf();
-        if (pinch.gap > 8) this.setZoom(pinch.zoom * (gapOf() / pinch.gap), mid.y, mid.x);
-        this.hold(pinch.world, mid.x, mid.y); // two fingers pan as well
-        return;
-      }
-      if (!dragging) return;
-      if (this.carry) {
-        this.carry.clientX = lastX = e.clientX;
-        this.carry.clientY = lastY = e.clientY;
-        return;
-      }
-      const dy = e.clientY - lastY;
-      lastY = e.clientY;
-      const dx = e.clientX - lastX; lastX = e.clientX;
-      this.camX = this.clampX(this.camX - dx / this.scale);
-      moved += Math.abs(dy) + Math.abs(dx);
-      // Smoothed, so a flick can be told from a slow drag that ends while still moving.
-      const t = performance.now();
-      const dtMs = Math.max(1, t - lastT);
-      lastT = t;
-      const v = -dy / this.scale / dtMs;
-      const a = BAL.render.flingVelocitySmoothing;
-      velocity = velocity * (1 - a) + v * a;
-      velocityX = velocityX * (1 - a) + (-dx / this.scale / dtMs) * a;
-      this.targetY = this.clampCamera(this.targetY - dy / this.scale);
-      this.camY = this.targetY; // dragging is 1:1, no easing
-      this.fling = 0; // a new touch kills any coast in progress
-    };
-    const up = (e) => {
-      points.delete(e.pointerId);
-      if (pinch) {
-        // The finger still down does not become a drag, or the silo would jump.
-        if (points.size < 2) { pinch = null; dragging = false; }
-        return;
-      }
-      if (!dragging) return;
-      dragging = false;
-      clearTimeout(holding);
-      this.canvas.releasePointerCapture?.(e.pointerId);
-      if (this.carry) {
-        const { id, fromX, fromY } = this.carry;
-        this.carry = null;
-        this.onDrop?.(id, this.hitTest(e.clientX, e.clientY), Math.hypot(e.clientX - fromX, e.clientY - fromY) > 12);
-        return;
-      }
-      // Let go mid-flick and the silo keeps going, like anything else on a phone that scrolls.
-      const idle = performance.now() - lastT > BAL.render.flingStaleMs;
-      this.fling = idle || Math.abs(velocity) < BAL.render.flingMinVelocity ? 0 : velocity;
-      this.flingX = idle || Math.abs(velocityX) < BAL.render.flingMinVelocity ? 0 : velocityX;
-      velocity = velocityX = 0;
-      // A tap, not a drag.
-      if (moved >= 6 || performance.now() - downAt >= 600) return;
-      const rect = this.canvas.getBoundingClientRect();
-      const sign = signAt(this.signs, e.clientX - rect.left, e.clientY - rect.top);
-      if (sign && this.onSign?.(sign)) return;
-      const hit = this.hitTest(e.clientX, e.clientY);
-      if (hit) this.onTap?.(hit);
-    };
-
-    this.canvas.addEventListener('pointerdown', down);
-    this.canvas.addEventListener('pointermove', move);
-    this.canvas.addEventListener('pointerup', up);
-    this.canvas.addEventListener('pointercancel', (e) => {
-      points.delete(e.pointerId);
-      dragging = false;
-      clearTimeout(holding);
-      this.carry = null;
-      if (points.size < 2) pinch = null;
-    });
-    this.canvas.addEventListener(
-      'wheel',
-      (e) => {
-        e.preventDefault();
-        // Ctrl-wheel is the desktop pinch, and it is what a trackpad sends.
-        if (e.ctrlKey) {
-          this.setZoom(this.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientY, e.clientX);
-          return;
-        }
-        if (e.deltaX) this.camX = this.clampX(this.camX + e.deltaX / this.scale);
-        this.targetY = this.clampCamera(this.targetY + e.deltaY / this.scale);
-      },
-      { passive: false }
-    );
+    const left = stairLeft();
+    return { floor: n, roomId: roomOn(this.state, n)?.id ?? null, worldX, worldY, onStair: !!floor.open && worldX >= left && worldX <= left + BAL.render.stairWidth, door: !!(this.state.door || this.state.group) && n === 1 && Math.abs(worldX - BAL.render.door.at) <= BAL.render.door.tap };
   }
 }
 
-/**
- * The palette, mirrored from CSS so canvas and DOM can never drift apart.
- * Read from the stylesheet at the start.
- */
-export const PALETTE = {
-  concreteDeep: '#2a1f26',
-  concreteDeeper: '#1d1218',
-  concrete: '#4a3b40',
-  concreteLit: '#8a7a74',
-  sodium: '#f0a53a',
-  verdigris: '#5fb0a0',
-  rust: '#d1583a',
-  toxin: '#a6cf4a',
-  bone: '#f3e6c8',
-};
-/** What canvas lettering is set in, from the same stylesheet. */
-export const FONTS = { display: 'sans-serif', num: 'sans-serif', text: 'sans-serif' };
+/** What canvas lettering is set in, read from the stylesheet at the start. */
+export const FONTS = { display: 'sans-serif', num: 'sans-serif' };
 
-export function syncPaletteFromCSS() {
-  if (typeof getComputedStyle !== 'function') return PALETTE;
-  const cs = getComputedStyle(document.documentElement);
-  const pick = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
-  PALETTE.concreteDeep = pick('--concrete-deep', PALETTE.concreteDeep);
-  PALETTE.concrete = pick('--concrete', PALETTE.concrete);
-  PALETTE.concreteLit = pick('--concrete-lit', PALETTE.concreteLit);
-  PALETTE.sodium = pick('--sodium', PALETTE.sodium);
-  PALETTE.verdigris = pick('--verdigris', PALETTE.verdigris);
-  PALETTE.rust = pick('--rust', PALETTE.rust);
-  PALETTE.toxin = pick('--toxin', PALETTE.toxin);
-  PALETTE.bone = pick('--bone', PALETTE.bone);
+export function syncFonts() {
+  const cs = getComputedStyle(document.documentElement), pick = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
   FONTS.display = pick('--font-display', FONTS.display);
   FONTS.num = pick('--font-num', FONTS.display);
-  FONTS.text = pick('--font-text', FONTS.text);
-  return PALETTE;
 }
-
-export default SiloRenderer;

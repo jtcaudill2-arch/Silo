@@ -1,8 +1,10 @@
-"""sheriffs_office: a big desk under a lamp, and a board of faces joined up with red string."""
-from props import *
+"""sheriffs_office: a great brass star, a board of faces joined up with red string, and one cell with nobody in it."""
+from rooms.things import *
 
-THEME = dict(THEMES['security'], wall='#7599cc', dado='#8a5632', trim='#4a2c1e', floor='#8f5c36', plan='boards', ceil='#5a5560')
-WEAR = {1: .85, 2: .5, 3: .25}
+THEME = {1: dict(THEMES['security'], wall='#5d6880', dado='#6f5644', trim='#3c2e2a', floor='#6f5a4a', plan='boards', ceil='#4d4c55'),
+         2: dict(THEMES['security'], wall='#3f588f', dado='#8a5632', trim='#4a2c1e', floor='#87583a', plan='boards', ceil='#4a5270'),
+         3: dict(THEMES['security'], wall='#35539a', dado='#95592f', trim='#5a3320', floor='#a0673c', plan='boards', ceil='#4c5a86')}
+WEAR = {1: .85, 2: .45, 3: .2}
 SKIN = ('#e8b48a', '#8a5636', '#c98a5c', '#f0c8a4')
 
 
@@ -16,15 +18,13 @@ def star(x, y, z, r, m='brass', t=.06, n=5):
     for k in range(n): a = k * 2 * math.pi / n; ball(x + math.sin(a) * r, y + t / 2, z + math.cos(a) * r, r * .13, mat(m, .22, .75))
 
 
-def face(x, y, z, k, s=1.0, tilt=0, crossed=False):
+def face(x, y, z, k, s=1.0, tilt=0):
     """A pinned picture of somebody."""
     skin = SKIN[k % 4]; hair = ['#3a2a30', '#8c4f2c', '#c9c2b8', '#d8923c', '#2b1a24'][k % 5]; bg = ['mint', 'amber', 'sky', 'cream'][k % 4]
     box(x, y, z, .42 * s, .02, .52 * s, mat('paper', .8), .005, tilt=tilt); box(x, y - .015, z + .1 * s, .35 * s, .015, .38 * s, mat(bg, .8), 0, tilt=tilt)
     slab([(x - .13 * s, z + .1 * s), (x + .13 * s, z + .1 * s), (x + .1 * s, z + .2 * s), (x - .1 * s, z + .2 * s)], y - .035, .015, mat(['red', 'teal', 'plum', 'olive'][(k * 3) % 4], .8), .005)
     cyl(x, y - .035, z + .31 * s, .1 * s, .02, mat(hair, .8), axis='y', bevel=0, seg=24); cyl(x, y - .045, z + .28 * s, .085 * s, .02, mat(skin, .8), axis='y', bevel=0, seg=24)
     for q in (-1, 1): cyl(x + q * .032 * s, y - .06, z + .285 * s, .013 * s, .01, 'ink', axis='y', bevel=0, seg=10)
-    if crossed:
-        for q in (-1, 1): pipe([(x - .15 * s, y - .06, z + (.28 - q * .15) * s), (x + .15 * s, y - .06, z + (.28 + q * .15) * s)], .014, 'red')
     ball(x, y - .05, z + .49 * s, .032, mat('red', .3, coat=.6))
 
 
@@ -39,7 +39,7 @@ def board(x, z, w, h, tier, faces, seed=1):
     rnd.shuffle(spots); pins = []
     for i, (px, pz) in enumerate(spots):
         t = rnd.uniform(-7, 7)
-        if i < faces: face(px, y - .08, pz, i, 1.12 if i else 1.25, t, i == 2); pins.append((px, y - .15, pz + .55))
+        if i < faces: face(px, y - .08, pz, i, 1.12 if i else 1.25, t); pins.append((px, y - .15, pz + .55))
         elif i % 3 == 0: box(px, y - .08, pz + .1, .4, .02, .3, mat('#f2d36a', .8), .005, tilt=t); [box(px, y - .1, pz + .2 + k * .06, .28 - k * .06, .01, .018, 'ink', 0, tilt=t) for k in range(3)]; pins.append((px, y - .15, pz + .36))
         else: box(px, y - .08, pz, .38, .02, .48, mat('paper', .8), .005, tilt=t); box(px, y - .1, pz + .36, .28, .01, .05, 'red', 0, tilt=t); [box(px, y - .1, pz + .1 + k * .07, .28 - (k == 0) * .1, .01, .016, '#7a6a60', 0, tilt=t) for k in range(3)]; ball(px, y - .12, pz + .44, .03, 'blue')
     for i in range(1, len(pins)): pipe([pins[0] if i % 2 else pins[i - 1], pins[i]], .014, mat('red', .6))
@@ -96,17 +96,6 @@ def cabinets(x, n, tier, y=3.65, h=2.1, cols=('#3f5f8f',), top=True):
         elif top: potplant(cx, y - .05, h, 1.15, 'rust', seed=3)
 
 
-def gunrack(x, z=2.3, n=2, w=2.0):
-    """Two long guns on pegs, a chain through the guards."""
-    y = DEPTH - .16; box(x, y + .06, z, w, .08, .32 + n * .42, mat('wood_dark', .5, wear=.4), .03)
-    st = mat('#39424c', .32, .4); wd = mat('#b06a34', .4, coat=.4)
-    for i in range(n):
-        q = z + .32 + i * .42; k = 1 if i % 2 == 0 else -1
-        pts = [(-.82, -.2), (-.82, .08), (-.25, .08), (-.22, -.05), (-.5, -.1)]; slab([(x + a * k, q + b) for a, b in (pts if k > 0 else pts[::-1])], y - .16, .12, wd, .04)
-        box(x + k * -.05, y - .1, q - .05, .5, .13, .15, st, .03); cyl(x + k * .5, y - .1, q + .04, .04, .85, st, axis='x'); box(x + k * .42, y - .1, q - .05, .42, .14, .1, wd, .03)
-        for s in (-.55, .6): box(x + s * k, y - .1, q - .16, .07, .22, .08, 'brass', .02)
-
-
 def hatstand(x, y=3.4, coat_=True):
     """A stand with a wide hat and a long navy coat."""
     k = mat('wood_dark', .4, wear=.4, coat=.3); cyl(x, y, 0, .07, 2.75, k); ball(x, y, 2.8, .1, k)
@@ -124,7 +113,7 @@ def clock(x, z, r=.34):
 
 
 def wantedwall(x, z, n):
-    for i in range(n): face(x + (i - (n - 1) / 2) * .62, DEPTH - .06, z + (.05 if i % 2 else 0), i + 3, 1.3, (i % 3 - 1) * 4, i == 1)
+    for i in range(n): face(x + (i - (n - 1) / 2) * .62, DEPTH - .06, z + (.05 if i % 2 else 0), i + 3, 1.3, (i % 3 - 1) * 4)
 
 
 def evidence(x, tier, y=3.6, w=2.6):
@@ -165,46 +154,74 @@ def fishtank(x, y, z, w=.95):
     light(x, y - .5, z + .4, 5, '#8fe6e0', .4, 'POINT'); mark('bubble', x, y - .22, z + .12, .35, 'mint')
 
 
-def radio(x, y, z):
-    box(x, y, z, .8, .4, .5, mat('wood', .35, coat=.5), .08); cyl(x - .17, y - .21, z + .26, .16, .03, '#5a3a28', axis='y'); [box(x - .17, y - .235, z + .15 + k * .07, .26, .01, .02, 'brass', 0) for k in range(4)]
-    box(x + .2, y - .21, z + .28, .26, .03, .12, glow('#ffc04a', 3), .01); [cyl(x + .12 + k * .16, y - .22, z + .13, .045, .06, 'cream', axis='y') for k in range(2)]; mark('blink', x + .2, y - .23, z + .34, .08, 'amber')
+def panels(W, tier, h=1.9):
+    """Wood to shoulder height: planks at first, proper panels once there is a carpenter."""
+    n = round(W / 1.2); w = W / n; m = wood(tier, {1: '#7a5f4a', 2: '#9a6038', 3: '#a8652f'}[tier])
+    if tier == 1: many([(W * (i + .5) / 48, DEPTH - .05, h / 2, W / 48 - .02, .06, h, (i * 7 % 5 - 2) * .35, i % 2) for i in range(48)], [mat('#7a5f4a', .75, wear=.9), mat('#6d5441', .75, wear=.9)], .012)
+    else: many([(w * (i + .5), DEPTH - .1, .3 + (h - .55) / 2 + .08, w - .22, .07, h - .55, 0, 0) for i in range(n)], [m], .03)
+    box(W / 2, DEPTH - .1, h, W, .2, .12, wood(tier, 'wood_dark') if tier < 3 else mat('brass', .3, .6), .03)
+
+
+def great_star(x, tier, z=2.98, r=.98):
+    """The badge on the wall. It can be seen from the stairs, which is the idea."""
+    y = DEPTH - .1; cyl(x, y, z, r + .3, .16, wood(tier, 'wood_dark'), axis='y', bevel=.05); ring(x, y - .1, z, r + .2, .05, mat('brass', .3, .6) if tier > 1 else 'steel_dark'); cyl(x, y - .1, z, r + .14, .03, mat({1: '#4a4a55', 2: '#22365c', 3: '#1f3d78'}[tier], .6), axis='y')
+    m = {1: '#a88a4a', 2: '#d9a53c', 3: '#f0b83c'}[tier]; t = .16
+    pts = [(x + math.sin(k * math.pi / 5) * r * (1 if k % 2 == 0 else .46), z + math.cos(k * math.pi / 5) * r * (1 if k % 2 == 0 else .46)) for k in range(10)]; slab(pts[::-1], y - .3, t, mat(m, .3, .35, wear=.7 if tier == 1 else .1, coat=.4), .05)
+    for k in range(5): a = k * math.tau / 5; ball(x + math.sin(a) * r * .96, y - .24, z + math.cos(a) * r * .96, r * .13, mat(m, .3, .35, coat=.4))
+    ring(x, y - .31, z, r * .3, .03, mat(m, .3, .35)); cyl(x, y - .31, z, r * .24, .03, mat('#22365c' if tier > 1 else '#4a4a55', .5), axis='y')
+    if tier == 3: [ball(x + math.cos(a) * (r + .2), y - .14, z + math.sin(a) * (r + .2), .05, glow('#ffd88a', 8)) for a in [k * math.tau / 20 for k in range(20)]]
+    light(x, y - 1.2, z + .9, {1: 4, 2: 12, 3: 20}[tier], '#ffe0a0', .8, aim=(x, y, z))
+
+
+def lockup(x0, x1, tier):
+    """The one cell. The door stands open, the bed is made, and there is nobody in it."""
+    w = x1 - x0; x = (x0 + x1) / 2; yb = 2.55; h = 3.2; fr = mat({1: '#6a6560', 2: '#2f4a7a', 3: '#2b4c8a'}[tier], .4, .15, wear=WEAR[tier], coat=.3); st = mat('#b9c6d0' if tier > 1 else '#9a8d80', .28, .6); warm = mat({1: '#a89a80', 2: '#dcbf90', 3: '#eed3a0'}[tier], .85, wear=WEAR[tier])
+    box(x, DEPTH - .14, 0, w, .08, h, warm, 0); [box(s, (yb + DEPTH) / 2, 0, .18, DEPTH - yb + .16, h, fr, .03) for s in (x0, x1)]; [box(s, (yb + DEPTH) / 2 + .1, 0, .02, DEPTH - yb - .1, h, warm, 0) for s in (x0 + .1, x1 - .1)]
+    box(x, yb, h, w + .34, .34, .5, fr, .07); box(x, yb, 0, w, .22, .14, fr, .04)
+    # inside: a made bed, a shelf, a painted window, a plant
+    bw = 2.7; bx = x0 + bw / 2 + .25; box(bx, 3.6, .42, bw, 1.0, .1, 'steel_dark', .03); [box(bx + s * (bw / 2 - .1), 3.6, 0, .1, .9, .44, 'steel_dark', .02) for s in (-1, 1)]; cloth(bx, 3.6, .5, bw - .1, .98, mat('#e6dcc4', .95), .16, .06); cloth(bx - bw / 2 + .42, 3.56, .68, .6, .76, mat('white', .95), .13, .11); cloth(bx + .4, 3.56, .64, bw - 1.0, 1.04, mat({1: '#8a7a5a', 2: '#b8392c', 3: '#c8402f'}[tier], .95, wear=.3), .1, .05)
+    picture(bx - .1, 1.75, 1.2, .85, 'hills', 'wood_dark' if tier < 3 else 'brass', y=DEPTH - .17)
+    if tier > 1: box(bx + 1.9, 3.65, 0, .7, .6, .7, wood(tier), .04); mug(bx + 1.75, 3.45, .7, 'teal', 1.1); potplant(bx + 2.05, 3.6, .7, .95, 'amber', seed=2)
+    else: cyl(x1 - 1.6, 3.6, 0, .2, .44, mat('steel', .4, .4, wear=.4), r2=.24)
+    cyl(x, 3.4, h - .1, .2, .1, 'steel_dark'); ball(x, 3.4, h - .14, .15, glow('#ffc878', 12), sz=.8); light(x, 3.2, h - .3, {1: 26, 2: 42, 3: 52}[tier], '#ffc67a', .5); mark('lamp', x, 3.4, h - .16, .3, '#ffc878')
+    # bars, and the gate standing open
+    g0 = x1 - 1.45; box((x0 + g0) / 2, yb, 1.6, g0 - x0, .1, .1, fr, .02); n = round((g0 - x0) / .32); [cyl(x0 + (g0 - x0) * i / n, yb, .1, .05, h - .06, st, bevel=0, seg=14) for i in range(1, n)]; box(g0, yb, 0, .16, .2, h, fr, .03)
+    a = math.radians(62); L = 1.3; ux, uy = -math.cos(a), -math.sin(a); hx = x1 - .06; P = lambda u: (hx + ux * u, yb - .1 + uy * u)
+    for u in (0, L): cyl(*P(u), .16, .07, h - .3, fr, bevel=.01)
+    for z in (.2, 1.6, h - .2): pipe([(*P(0), z), (*P(L), z)], .06, fr)
+    [cyl(*P(L * k / 5), .2, .042, h - .4, st, bevel=0, seg=14) for k in range(1, 5)]; q = P(L - .16); box(q[0], q[1], 1.35, .26, .2, .4, mat('brass', .3, .6), .04, rot=62)
+    # the sign over it
+    box(x, yb - .2, h + .06, 1.9, .08, .4, 'cream' if tier < 3 else mat('brass', .3, .5), .03); text('VACANT', x, yb - .26, h + .14, .31, mat('#2f7a4a' if tier < 3 else '#3a2418', .6), .008); cyl(x + 1.3, yb - .2, h + .26, .1, .06, glow('#4fd07a', 2.0), axis='y'); mark('blink', x + 1.3, yb - .24, h + .26, .11, 'mint')
+
+
+def keyboard_(x, z):
+    """The ring of keys on its hook."""
+    y = DEPTH - .12; b = mat('brass', .25, .75, coat=.3); box(x, y, z + .2, .9, .08, .3, 'wood_dark', .03); cyl(x, y - .12, z + .3, .04, .2, 'steel', axis='y'); ring(x, y - .16, z, .3, .035, b)
+    for i, a in enumerate((-.7, -.25, .2, .65)): px, pz = x + math.sin(a) * .3, z - math.cos(a) * .3; pipe([(px, y - .18, pz), (px + math.sin(a * .5) * .4, y - .18, pz - .4)], .026, b if i % 2 else 'steel'); box(px + math.sin(a * .5) * .34 + .05, y - .18, pz - .4, .1, .03, .08, b if i % 2 else 'steel', .005)
 
 
 def build(bays, tier):
-    W, t = shell(bays, THEME, tier)
-    plan = {1: ['small'], 2: ['desk', 'files'], 3: ['desk', 'files', 'evidence'], 4: ['desk', 'files', 'deputy', 'evidence']}[bays]
-    pipe([(0, DEPTH - .2, 4.1), (W, DEPTH - .2, 4.1)], .07, mat('copper', .35, .5, wear=.4))
-    for b, what in enumerate(plan):
-        o = b * BAY
-        if what == 'small':
-            board(2.75, 2.05, 2.5, 1.65, tier, 4, 2); picture_lamp(2.75, 3.92, 1.6); desk(2.8, tier, y=2.75, w=2.6); cabinets(4.85, 1, tier, top=tier == 1); hatstand(1.05, 3.5, False)
-            if tier > 1: radio(4.85, 3.6, 2.1); star(4.85, DEPTH - .12, 3.4, .36, t=.08)
-            front(hound if tier > 1 else case_box, 5.3 if tier > 1 else 5.5, .3)
-            post(1.4, 'read'); post(3.15, 'talk', flip=True); post(4.75, 'work', flip=True)
-        elif what == 'desk':
-            board(o + 3.1, 2.0, 3.4, 1.72, tier, 5, 2); picture_lamp(o + 2.2, 3.94, 1.1); picture_lamp(o + 4.0, 3.94, 1.1); desk(o + 3.1, tier, y=2.75, w=3.2); hatstand(o + .95, 3.4)
-            clock(o + 5.45, 3.2) if bays < 4 else star(o + 5.45, DEPTH - .12, 3.1, .5, t=.08)
-            cabinets(o + 5.35, 1, tier, h=1.6, cols=('#4d7a6a',), top=False); radio(o + 5.35, 3.6, 1.6)
-            if b == 0: front(hound if tier > 1 else case_box, o + 5.55, .3)
-            post(o + 1.35, 'read'); post(o + 3.1, 'work'); post(o + 4.85, 'talk', flip=True)
-        elif what == 'files':
-            cabinets(o + 2.05, 3, tier, top=tier < 3, cols=('#3f5f8f', '#3f5f8f', '#4d7a6a')); gunrack(o + 4.7, 2.35, 3 if tier > 1 else 2)
-            box(o + 4.75, 3.35, 0, 2.2, .9, .12, wood(tier, 'wood_dark'), .03); box(o + 4.75, 3.45, .4, 2.2, .75, .14, wood(tier), .04); box(o + 4.75, 3.85, .5, 2.2, .1, .85, wood(tier), .04)
-            for s in (-1, 1): box(o + 4.75 + s * 1.0, 3.45, 0, .12, .7, .42, wood(tier, 'wood_dark'), .03)
-            cloth(o + 4.3, 3.4, .53, .9, .6, mat('navy', .9), .1, .08)
-            if tier == 3: fishtank(o + 2.05, 3.55, 2.1)
-            post(o + 1.45, 'tend'); post(o + 3.2, 'read'); post(o + 4.95, 'talk', flip=True)
-        elif what == 'deputy':
-            desk(o + 3.0, tier, y=2.8, w=2.6, badge=False); wantedwall(o + 2.6, 2.6, 4); picture_lamp(o + 2.6, 3.75, 1.6); hatstand(o + 5.45)
-            if tier > 1: fishtank(o + .85, 3.6, 1.2); box(o + .85, 3.6, 0, 1.2, .7, 1.2, wood(tier), .05)
-            post(o + 1.45, 'work'); post(o + 3.2, 'read', flip=True); post(o + 4.95, 'talk', flip=True)
-        else:
-            evidence(o + 2.35, tier); star(o + 4.95, DEPTH - .12, 3.05, .62, 'brass', .1); box(o + 4.95, 3.6, 0, 1.3, .7, 1.0, wood(tier), .05); [box(o + 4.95, 3.23, .1 + k * .42, 1.1, .04, .36, wood(tier, 'wood_dark'), .02) or ball(o + 4.95, 3.18, .28 + k * .42, .05, 'brass') for k in range(2)]
-            potplant(o + 5.3, 3.55, 1.0, 1.0, 'teal', seed=2); cyl(o + 4.65, 3.5, 1.0, .16, .5, mat('brass', .3, .7)); dome(o + 4.65, 3.5, 1.5, .16, mat('brass', .3, .7))
-            post(o + 1.45, 'carry'); post(o + 3.2, 'tend', flip=True); post(o + 4.95, 'read', flip=True)
-        if tier == 1: [box(o + dx, DEPTH - .04, z, .22, .06, 1.1, mat('wood', .8, wear=.9), .02, tilt=a) for dx, z, a in ((.55, 2.0, 82), (.62, 2.25, 97))] if b else None
-        elif what in ('files', 'evidence'): cage_lamp(o + .55, 3.0, power=16, color='#ffc27a')
-        if tier == 3: box(o + 3.2, DEPTH - .1, 1.47, BAY - .4, .06, .05, 'brass', .01); bell_lamp(o + 1.3, 2.3, .55, color='#ffd394', power=22, shade='#2f6a58', r=.3); bell_lamp(o + 5.1, 2.3, .55, color='#ffd394', power=22, shade='#2f6a58', r=.3)
-        rug = mat(['plum', 'navy', '#8a3a30', 'navy'][b % 4], .95)
-        cloth(o + 3.2, 1.35, 0, 3.6, 1.3, rug, .03, .02); cloth(o + 3.2, 1.35, .015, 3.1, .95, mat('#d9a85a', .95), .03, .02); cloth(o + 3.2, 1.35, .025, 2.8, .75, rug, .03, .02)
-        bell_lamp(o + 3.2, 1.9, .55, color='#ffd394', power=95, shade='#2f6a58', r=.42)
+    W, t = shell(bays, THEME[tier], tier, dado=0, panels=False, beams=False); ribs((0, 11.6, 17.6, 20.8, W), mat(t['trim'], .6, wear=WEAR[tier])); wash({1: 54, 2: 62, 3: 78}[tier], '#ffefd6'); panels(W, tier)
+    # the sheriff's side: files, the board, the desk, the star
+    cabinets(2.9, 3 if tier > 1 else 2, tier, cols=('#3f5f8f', '#4d7a6a', '#3f5f8f') if tier > 1 else ('#6a7078', '#7a6a58')); hatstand(5.05, 3.45)
+    board(8.1, 2.12, 5.2, 1.86, tier, {1: 4, 2: 6, 3: 7}[tier], 2); [picture_lamp(8.1 + s, 4.1, 1.2, 8) for s in ((-1.5, 1.5) if tier > 1 else ())]
+    desk(8.1, tier, y=2.5, w=3.5); great_star(14.4, tier); settle(14.5, 1.5, 3.0, {1: '#7a5f4a', 2: 'wood', 3: '#95592f'}[tier], {1: None, 2: None, 3: '#c8402f'}[tier], back=tier > 1, wear=WEAR[tier])
+    # the deputy's side: evidence, a smaller desk, the cell
+    evidence(23.3, tier, w=3.6); desk(27.15, tier, y=2.6, w=2.5, badge=False); keyboard_(28.4, 2.95); clock(26.6, 3.2, .42); lockup(29.7, 35.3, tier)
+    if tier == 1:
+        case_box(12.0, 3.4); case_box(36.6, 3.3)
+        for x in (3.0, 8.1, 12.2, 21.4, 27.0, 36.2): bulb(x, 1.8, .6, 88)
+    else:
+        hound(11.75, 2.0); evidence(37.0, tier, w=1.9) if tier == 3 else cabinets(36.9, 2, tier, cols=('#4d7a6a', '#3f5f8f'))
+        for x in (4.0, 8.1, 12.2, 21.4, 27.0, 36.6): bell_lamp(x, 1.8, .58, '#ffd394', 92 if tier == 2 else 102, '#2f7a5a' if tier == 2 else 'brass', .44)
+        runner(8.1, 1.5, 4.4, 1.0, '#8a3a30', 'amber')
+    if tier == 2: wantedwall(36.9, 2.85, 2)
+    if tier == 3:
+        n = 64; many([(W * (i + .5) / n, DEPTH - .012, (2.0 + H) / 2, W / n * .5, .024, H - 2.0, 0, 0) for i in range(n)], [mat('#3f62b4', .8)], 0); box(W / 2, DEPTH - .06, 4.12, W, .1, .08, mat('brass', .3, .5), .02)
+        [picture(x_, 2.55, .72, .92, k, 'brass') for x_, k in ((12.45, 'face'), (16.6, 'face'))]
+        fishtank(2.9, 3.55, 2.1); runner(27.0, 1.5, 3.6, 1.0, '#8a3a30', 'amber'); potplant(12.1, 3.5, 0, 1.9, 'brass', seed=4); potplant(21.0, 3.3, 0, 1.6, 'brass', seed=6)
+    front(case_box, 1.05, .28) if tier < 3 else front(potplant, 1.0, .28, 0, .85, 'brass', seed=3)
+    post(7.3, 'talk'); post(5.6, 'read', flip=False); post(24.0, 'tend', flip=True); post(28.5, 'idle')
+    if tier > 1: post(2.6, 'work'); post(26.6, 'work')
+    if tier > 2: post(11.2, 'carry', flip=True); post(37.2, 'tend', flip=True)
+    spot(9.0, 'talk', flip=True); spot(13.6, 'sit', 1.4)

@@ -14,20 +14,20 @@ const start = (text) => text[0].toUpperCase() + text.slice(1);
 
 /** What BAL.difficulty does, in one line each. */
 export const DIFFICULTIES = [
-  { id: 'calm', name: 'Calm', line: 'Weaker raiders, and more in the stores.' },
+  { id: 'calm', name: 'Calm', line: 'Weaker raiders. More scrap at the start.' },
   { id: 'standard', name: 'Standard', line: 'The way it is meant to be.' },
-  { id: 'hard', name: 'Hard', line: 'Stronger raiders, and less in the stores.' },
+  { id: 'hard', name: 'Hard', line: 'Stronger raiders. Less scrap at the start.' },
 ];
 
 export const COLD_OPEN = {
   dark: [
     `This silo goes down ${BAL.silo.totalFloors} levels.`,
-    `Only the top ${inWords(BAL.silo.startFloors)} still have lights.`,
+    `Only the top ${inWords(BAL.silo.startOpen)} still have lights.`,
     `${start(inWords(BAL.people.start))} people are waiting in the dark for you.`,
   ],
   button: 'Turn on the lights',
-  heading: 'You are the mayor now.',
-  lit: ['Watch the orange card. Tap the room it shows.'],
+  heading: 'This silo is yours now.',
+  lit: [`${start(inWords(BAL.people.start))} people live here. You decide what goes on every level.`, 'First they need a Farm and a Water Plant.'],
   begin: 'Start',
 };
 
@@ -37,7 +37,7 @@ export const COLD_OPEN = {
 const which = (state, is) => SILOS.filter((s) => state.silos[s.id] && is(state.silos[s.id])).map((s) => s.name.replace(/^The /, 'the '));
 const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 /** Is anybody still asleep down there, behind an open door or a shut one? */
-const sleepers = (state) => state.silo.floors.some((f) => (f.open ? f.asleep : asleepOn(f.n, state.meta.seed)) > 0);
+const sleepers = (state) => state.silo.floors.some((f) => (f.open ? f.asleep : asleepOn(f.n, state.meta.seed, 0)) > 0);
 
 /** `text(state)` is a list of short paragraphs. */
 export const ENDINGS = {
@@ -59,7 +59,7 @@ export const ENDINGS = {
       return [
         `${start(inWords(all.length))} silos do what you say now: ${list(all)}. Nobody from there will ever raid you again.`,
         'Each of their doors opened the same way, with a great noise and then a long quiet.',
-        `This morning a small girl from ${all[0] || 'one of them'} asked your squad when they were going home. Nobody knew what to tell her.`,
+        `This morning a small child from ${all[0] || 'one of them'} asked your squad when they were going home. Nobody knew what to say.`,
       ];
     },
   },
@@ -69,7 +69,7 @@ export const ENDINGS = {
       'The pages from the Scar are a list of names, made in one room in one long night. The sky was going bad, and there were beds for only a few.',
       'Beside each name somebody wrote why: mends pumps, good with children, sings. Everybody who came down was told they had been chosen, and nobody was told about the rest.',
       'The last page has the day the doors were meant to open again. It was forty years ago, and nobody was left who knew.',
-      'Last night your people stood in the open Airlock and read out every name. It took until morning.',
+      'Last night your people stood at the open Gate and read out every name. It took until morning.',
     ],
   },
   empty: {
@@ -77,8 +77,8 @@ export const ENDINGS = {
     text: (state) => {
       const { water, food } = state.short, out = water ? ['water', water] : food ? ['food', food] : null;
       return [
-        `Nobody is left in ${state.meta.siloName}.${out ? ` The ${out[0]} ran out on day ${out[1]}, and it did not come back.` : ''}`,
-        'The beds are made, and the lamp over the door is still on.',
+        `Nobody is left in ${state.meta.siloName}.${out ? ` There was not enough ${out[0]} from day ${out[1]} on.` : ''}`,
+        'The beds are made, and the lamp over the Gate is still on.',
         sleepers(state) ? 'Further down, behind doors you never got to, people are still asleep. They are waiting for somebody.' : null,
       ].filter(Boolean);
     },

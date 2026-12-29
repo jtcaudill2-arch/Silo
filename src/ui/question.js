@@ -1,6 +1,6 @@
 /** question.js: somebody wants a word. Two answers, and each says what it costs. */
 import { waiting, answer } from '../sim/questions.js';
-import { el, openSheet, closeSheets, act, note, faceOf, emblem, price } from './kit.js';
+import { el, openSheet, closeSheets, act, note, faceOf, emblem } from './kit.js';
 import { ui, choose } from './ctx.js';
 
 export function openQuestion() {
@@ -13,7 +13,7 @@ export function openQuestion() {
     if (!q) return [act('All right', { onclick: () => closeSheets() })];
     // The answers stay in sight however long the question is.
     return [top(q.text), el('div.sheet-foot', q.answers.map((a, i) => act(a.label, {
-      id: `answer-${i}`, kind: 'plain', off: a.ok ? '' : a.why, cost: a.cost,
+      id: `answer-${i}`, kind: 'plain', off: a.ok ? '' : a.why, cost: a.cost?.scrap,
       sub: a.risk ? `${a.risk} times in 10 it goes wrong` : a.does || (a.later ? 'You will hear more about it.' : a.cost ? null : 'Nothing changes.'),
       onclick: () => {
         const got = answer(ui.state, i);
@@ -24,5 +24,3 @@ export function openQuestion() {
     })))];
   }, { label: 'Somebody wants a word' });
 }
-
-export { price };

@@ -1,20 +1,23 @@
 """
 build.py - render every room and pack them for the game.
 
-  python build.py render [room,room] [w=1,2] [v=1,2,3,d] [jobs=3] [samples=12]
+  python build.py render [place,place] [v=1,2,3,d,1n,2n,3n] [jobs=3] [samples=12]
   python build.py pack            # what is in the cache -> assets/rooms/*.pack and assets/art.json
 
-Every room is drawn at each width it can grow to, in three finishes (levels 1-2,
-3-4 and 5) and dark. A render is kept in tools/art3d/.cache under a hash of the
-files it came from, so only what changed is drawn again. Some rooms borrow
-shapes from another room's file; after changing those, render the borrowers with
-their cache folder deleted. Pictures not in the cache are left as they are.
+Every place is a whole level, drawn in the three finishes of its three ranks and
+once in the dark, and those with a sky once more in each finish for the night. A
+render is kept in tools/art3d/.cache (or in ART_CACHE) under a hash of the files
+it came from, so only what changed is drawn again. Some places borrow shapes from
+another's file; after changing those, render the borrowers with their cache
+folder deleted. Pictures not in the cache are left as they are.
 """
 import hashlib, io, json, os, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE)); sys.path.insert(0, HERE)
-CACHE = f'{HERE}/.cache'; ASSETS = f'{ROOT}/assets'
-BASE = json.load(open(f'{HERE}/widths.json'))  # room type -> widest it can be, one if it cannot be joined
-VARIANTS = ('1', '2', '3', 'd')
+CACHE = os.environ.get('ART_CACHE') or f'{HERE}/.cache'; ASSETS = f'{ROOT}/assets'
+PLACES = json.load(open(f'{HERE}/places.json'))  # every place there is, and the level with nothing on it
+BAYS = 6  # a level, from wall to wall
+NIGHTS = ('park',)  # places with a sky
+variants = lambda room: ('1', '2', '3', 'd') + (('1n', '2n', '3n') if room in NIGHTS else ())
 QUALITY = 78
 
 
@@ -24,16 +27,13 @@ def source_hash(room):
     return h.hexdigest()[:16]
 
 
-def path(room, w, v): return f'{CACHE}/{room}/{w}_{v}'
+def path(room, v): return f'{CACHE}/{room}/{BAYS}_{v}'
 
 
-def fresh(room, w, v, samples, h):
-    try: j = json.load(open(path(room, w, v) + '.json'))
+def fresh(room, v, samples, h):
+    try: j = json.load(open(path(room, v) + '.json'))
     except (OSError, ValueError): return False
     return j['hash'] == h and j['samples'] >= samples
-
-
-def widths(room): return [w for w in range(1, BASE[room]['max'] + 1) if w >= BASE[room]['min']]
 
 
 def work(jobs, samples):
@@ -42,15 +42,15 @@ def work(jobs, samples):
     from PIL import Image
     import kit
     tmp = tempfile.mkdtemp()
-    for room, w, v in jobs:
-        t = time.time(); h = source_hash(room)
+    for room, v in jobs:
+        t = time.time(); h = source_hash(room); night = dict(night=True) if v.endswith('n') else {}
         try:
             kit.reset(); random.seed(12)
-            importlib.import_module('rooms.' + room).build(w, 1 if v == 'd' else int(v))
-            marks = kit.render_room('r', tmp, w, v == 'd', samples=samples)
+            importlib.import_module('rooms.' + room).build(BAYS, 1 if v == 'd' else int(v[0]), **night)
+            marks = kit.render_room('r', tmp, BAYS, v == 'd', samples=samples, **night)
         except Exception as e:
-            print('FAILED', room, w, v, repr(e), flush=True); continue
-        os.makedirs(f'{CACHE}/{room}', exist_ok=True); p = path(room, w, v)
+            print('FAILED', room, v, repr(e), flush=True); continue
+        os.makedirs(f'{CACHE}/{room}', exist_ok=True); p = path(room, v)
         Image.open(f'{tmp}/r.png').convert('RGB').save(p + '.webp', quality=QUALITY, method=6)
         fg = None
         if os.path.exists(f'{tmp}/r_fg.png'):
@@ -59,15 +59,14 @@ def work(jobs, samples):
                 im.crop(box).save(p + '.fg.webp', quality=QUALITY, method=6); fg = [round(n / 6, 2) for n in (box[0], box[1], box[2] - box[0], box[3] - box[1])]
             os.remove(f'{tmp}/r_fg.png')
         json.dump(dict(hash=h, samples=samples, fg=fg, marks=marks), open(p + '.json', 'w'))
-        print(f'{room} {w} {v} {time.time() - t:.1f}s', flush=True)
+        print(f'{room} {v} {time.time() - t:.1f}s', flush=True)
 
 
-def render(rooms, ws, vs, jobs, samples):
+def render(rooms, vs, jobs, samples):
     todo = []
     for room in rooms:
         h = source_hash(room)
-        todo += [(room, w, v) for w in widths(room) for v in vs if (not ws or w in ws) and not fresh(room, w, v, samples, h)]
-    todo.sort(key=lambda j: -j[1])
+        todo += [(room, v) for v in vs or variants(room) if not fresh(room, v, samples, h)]
     print(len(todo), 'to render', flush=True)
     batches = [todo[i:i + 8] for i in range(0, len(todo), 8)]; live = []  # a fresh process now and then: Blender hoards memory
     while batches or live:
@@ -77,9 +76,10 @@ def render(rooms, ws, vs, jobs, samples):
         time.sleep(0.3)
 
 
-# What each mark is worth keeping for: the dark version only drips.
-def tidy(marks, dark):
-    return [m for m in marks if not dark or m['k'] == 'drip']
+def tidy(marks, v):
+    """Only what the picture is asked for: in the dark things drip, and by night other lamps are lit. The rest is where it is by day."""
+    kind = {'d': 'drip', 'n': 'lamp'}.get(v[-1])
+    return [m for m in marks if not kind or m['k'] == kind]
 
 
 DARK = (9, 24)  # how bright a room with the lights out may be on average, out of 255
@@ -100,33 +100,30 @@ def dim(files):
 def pack():
     try: index = json.load(open(f'{ASSETS}/art.json'))
     except OSError: index = dict(rooms={}, pics={})
-    os.makedirs(f'{ASSETS}/rooms', exist_ok=True); total = 0
-    for room in BASE:
-        if not os.path.isdir(f'{CACHE}/{room}'): print('no pictures yet:', room); continue
-        blob = io.BytesIO(); pics = {}; same = {}
-        try: had = index['rooms'][room]['pics']; was = open(f'{ASSETS}/rooms/{room}.pack', 'rb').read()
-        except (KeyError, OSError): had, was = {}, b''  # a fresh clone has no cache: whatever is not in it stays as it was
-        for w in widths(room):
-            for v in VARIANTS:
-                p = path(room, w, v)
-                entry = {}; old = had.get(f'{w}:{v}')
-                if os.path.exists(p + '.json'):
-                    j = json.load(open(p + '.json')); marks = tidy(j['marks'], v == 'd'); at = j['fg']
-                    files = {key: open(p + ext, 'rb').read() for key, ext in (('bg', '.webp'), ('fg', '.fg.webp')) if key == 'bg' or at}
-                    if v == 'd': files = dim(files)
-                elif old:
-                    marks = old['marks']; at = old['fg'][2:] if 'fg' in old else []
-                    files = {key: was[old[key][0]:old[key][0] + old[key][1]] for key in ('bg', 'fg') if key in old}
-                else: print('missing', room, w, v); continue
-                for key, data in files.items():
-                    d = hashlib.sha256(data).hexdigest()
-                    if d not in same: same[d] = [blob.tell(), len(data)]; blob.write(data)
-                    entry[key] = same[d] + (at if key == 'fg' else [])
-                entry['marks'] = marks; pics[f'{w}:{v}'] = entry
+    os.makedirs(f'{ASSETS}/rooms', exist_ok=True); total = 0; was = index['rooms']; index['rooms'] = {}
+    for room in PLACES:
+        blob = io.BytesIO(); pics = {}
+        try: had = was[room]['pics']; old = open(f'{ASSETS}/rooms/{room}.pack', 'rb').read()
+        except (KeyError, OSError): had, old = {}, b''  # a fresh clone has no cache: whatever is not in it stays as it was
+        for v in variants(room):
+            p = path(room, v); entry = {}
+            if os.path.exists(p + '.json'):
+                j = json.load(open(p + '.json')); marks = tidy(j['marks'], v); at = j['fg']
+                files = {key: open(p + ext, 'rb').read() for key, ext in (('bg', '.webp'), ('fg', '.fg.webp')) if key == 'bg' or at}
+                if v == 'd': files = dim(files)
+            elif v in had:
+                e = had[v]; marks = e['marks']; at = e['fg'][2:] if 'fg' in e else []
+                files = {key: old[e[key][0]:e[key][0] + e[key][1]] for key in ('bg', 'fg') if key in e}
+            else: print('missing', room, v); continue
+            for key, data in files.items():
+                entry[key] = [blob.tell(), len(data)] + (at if key == 'fg' else []); blob.write(data)
+            entry['marks'] = marks; pics[v] = entry
         if not pics: continue
-        index['rooms'][room] = dict(max=max(int(k.split(':')[0]) for k in pics), pics=pics)
+        index['rooms'][room] = dict(pics=pics)
         open(f'{ASSETS}/rooms/{room}.pack', 'wb').write(blob.getvalue()); total += blob.tell()
         print(f'{room}: {len(pics)} pictures, {blob.tell() / 1024:.0f} KB')
+    for f in os.listdir(f'{ASSETS}/rooms'):
+        if f[:-5] not in index['rooms']: os.remove(f'{ASSETS}/rooms/{f}')  # a place that is no longer in the game
     # Loose pictures: assets/pics/<name>.webp with its size in world units, one to six pixels unless sizes.json says so.
     from PIL import Image
     sizes = json.load(open(f'{HERE}/sizes.json')) if os.path.exists(f'{HERE}/sizes.json') else {}
@@ -143,5 +140,5 @@ if __name__ == '__main__':
     if sys.argv[1] == 'work': work([tuple(j) for j in json.loads(sys.argv[2])], int(sys.argv[3]))
     elif sys.argv[1] == 'pack': pack()
     else:
-        rooms = names[0].split(',') if names else [r for r in BASE if os.path.exists(f'{HERE}/rooms/{r}.py')]
-        render(rooms, [int(w) for w in kw['w'].split(',')] if 'w' in kw else [], kw.get('v', '1,2,3,d').split(','), int(kw.get('jobs', 3)), int(kw.get('samples', 12)))
+        rooms = names[0].split(',') if names else [r for r in PLACES if os.path.exists(f'{HERE}/rooms/{r}.py')]
+        render(rooms, kw['v'].split(',') if 'v' in kw else None, int(kw.get('jobs', 3)), int(kw.get('samples', 12)))

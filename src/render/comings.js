@@ -1,106 +1,25 @@
 /**
  * comings.js: what has just happened to somebody, shown for a moment.
  *
- * Newcomers walk in from the Airlock to wherever they are going, whoever has
- * been woken gets up out of their berth, and a star, a heart or a sparkle goes
- * up over a head. Everywhere else in here people are worked out from the clock.
- * This is the one part with a memory, so it is kept on the renderer, never
- * saved, and all of it has an end.
+ * Somebody new sets off from wherever they came in, and a star, a heart or a
+ * sparkle goes up over a head. This is kept on the renderer, never saved, and
+ * all of it has an end.
  */
 import { BAL } from '../config/balance.js';
 import { drawIcon } from '../ui/icons.js';
 import { FONTS } from './canvas.js';
-import { stairX, berths } from './floors.js';
 import { emit } from './fx.js';
 import { shine } from './life.js';
 import { lookOf } from './look.js';
-import { citizenRole } from './roles.js';
-import { clearOfStair, FEET } from './spots.js';
+import { drawThoughts } from './thoughts.js';
 
-const R = BAL.render, C = R.comings, M = R.moments, { slotWidth: SLOT_W, floorHeight: FLOOR_H } = R;
-const feetOn = (floor) => (floor - 1) * FLOOR_H + FEET;
+const R = BAL.render, C = R.crowd, M = R.moments;
 
-/** Somewhere on the stair: `floor` may be between two, and `up` is which way they are going. The steps wind round the pole once a level. */
-export function stepsAt(floor, up) {
-  const drop = floor * FLOOR_H - (FLOOR_H - FEET), a = -(drop / FLOOR_H) * Math.PI * 2 - Math.PI / 2; // how far down the shaft, and round it
-  return { x: stairX() + Math.cos(a) * R.stairRadius, y: drop - Math.sin(a) * 1.5, behind: Math.sin(a) > 0.1, flip: (Math.sin(a) > 0) === up };
-}
-
-// ------------------------------------------------------------- walking in ---
-
-/** Somebody has joined. Where they set off from is in the words that say how they came. */
+/** Somebody has joined. Where they set off from is in the words that say how they came; without any it is the big door in the Gate. */
 export function joined(cam, { people, how = '' }) {
-  if (cam.state.settings.reducedMotion || cam.blackout) return;
-  const floor = Number(how.match(/ on level (\d+)/)?.[1]) || 1, woken = how.startsWith('Woken');
-  const line = people.filter((p) => p.age >= R.growing.stands).slice(0, Math.max(0, C.atOnce - cam.walks.size)); // a baby is just there
-  line.forEach((p, i) => {
-    const x = woken ? berths({ asleep: line.length - i }).x0 + 7 : floor > 1 ? 70 + i * 15 : p.legend ? R.door.at : C.from;
-    cam.walks.set(p.id, { floor, x, y: feetOn(floor), wait: woken ? i * 0.35 : i * C.apart, rise: woken ? C.riseSeconds : 0, asked: cam.worldTime, spent: 0, shown: 0, along: 0, flip: true });
-  });
-}
-
-/** One step towards (x, y). True once they are there. */
-function towards(w, x, y, far) {
-  const dx = x - w.x, left = Math.abs(dx);
-  if (left <= far) { w.x = x; w.y = y; return true; }
-  w.flip = dx < 0;
-  w.x += Math.sign(dx) * far; w.y += (y - w.y) * (far / left); w.along += far;
-  return false;
-}
-
-/**
- * Everybody still on their way in goes a little further. A step at a time and
- * not worked out from the start, so somebody given another job half way there
- * turns round, and nobody can be left on the stair.
- * @param where  who is in which room: person id -> room
- * @param shown  where each of them would be drawn if they were there already
- */
-export function walkIn(state, cam, ms, where, shown) {
-  const t = Math.min(ms, 100) / 1000;
-  for (const [id, w] of cam.walks) {
-    const p = state.people[id], room = where.get(id);
-    const late = !w.spent && cam.worldTime - w.asked > C.staleMs; // a sheet was over the glass all that time
-    if (!p || p.out || !room || late || cam.carry?.id === id || (w.spent += t) > C.longest) { cam.walks.delete(id); continue; }
-    if (w.wait > 0) { w.wait -= t; continue; }
-    w.shown += t;
-    if (w.rise > 0) { w.rise -= t; continue; }
-    if (w.leaving != null) { if ((w.leaving -= t) <= 0) cam.walks.delete(id); continue; }
-    const far = C.speed * t;
-    if (w.steps != null) {
-      const left = room.floor - w.steps, by = t / w.pace;
-      w.steps = Math.abs(left) <= by ? room.floor : w.steps + Math.sign(left) * by;
-      Object.assign(w, stepsAt(w.steps, left < 0)); w.along += by * R.stairStridesPerFloor * R.strideLength;
-      if (w.steps === room.floor) { w.floor = room.floor; w.steps = null; w.behind = false; w.y = feetOn(w.floor); }
-    } else if (w.floor !== room.floor) {
-      const foot = stepsAt(w.floor, false);
-      if (towards(w, foot.x, feetOn(w.floor), far)) { w.steps = w.floor; w.pace = Math.min(C.floorSeconds, C.stairSeconds / Math.abs(room.floor - w.floor)); }
-    } else {
-      const to = shown.find((q) => q.c.id === id && !q.stair), feet = feetOn(w.floor);
-      const there = towards(w, to ? to.x : clearOfStair((room.slot + room.width / 2) * SLOT_W), to && Math.abs(to.y - feet) < 5 ? to.y : feet, far);
-      if (there && to) cam.walks.delete(id);
-      else if (there) w.leaving = 0.5; // the room is too full to show them in it
-    }
-  }
-}
-
-/** Put everybody on their way in where they have got to, and have whoever has just earned something jump for it. */
-export function withComings(list, state, cam) {
-  const jumping = new Set(state.settings.reducedMotion ? [] : cam.moments.filter((m) => m.at != null && cam.time - m.at < M.jumpMs && m.kind !== 'born').flatMap((m) => m.ids));
-  const out = [], range = cam.visibleFloorRange();
-  for (const p of list) {
-    if (cam.walks.has(p.c.id)) continue;
-    if (jumping.has(p.c.id) && !p.stair && !['sleep', 'injured', 'walk', 'carry'].includes(p.pose)) { p.pose = 'cheer'; p.gun = undefined; }
-    out.push(p);
-  }
-  for (const [id, w] of cam.walks) {
-    const c = state.people[id], floor = w.steps ?? w.floor;
-    if (!c || w.wait > 0 || floor < range.from - 1 || floor > range.to + 1) continue;
-    out.push({
-      c, x: w.x, y: w.y, s: w.steps != null ? 0.92 : 1, pose: w.rise > 0 ? 'stretch' : 'walk', phase: w.rise > 0 ? undefined : (w.along / R.strideLength) % 1, flip: w.flip,
-      behind: w.behind, stair: w.steps != null, alpha: Math.min(1, w.shown / 0.5, w.leaving == null ? 1 : w.leaving / 0.5), role: citizenRole(c),
-    });
-  }
-  return out;
+  const n = Number(how.match(/ on level (\d+)/)?.[1]) || 1;
+  if (how.startsWith('Born') || !cam.crowd) return;
+  people.forEach((p, i) => cam.crowd.starts.set(p.id, { n, x: n > 1 ? 70 + ((i * 15) % 100) : p.legend ? R.door.at : C.gate.door, wait: i * C.gate.apart, rise: how.startsWith('Woken') ? C.rise : 0, fade: true, load: 'bag' }));
 }
 
 // ---------------------------------------------------------- over their heads ---
@@ -114,18 +33,18 @@ export function happened(cam, item) {
   if (cam.moments.length > M.waiting) cam.moments.splice(cam.moments.findIndex((m) => m.at == null), 1);
 }
 
-/** Over somebody's head, or over the middle of a room too full to show them. Null if they are not on the glass. */
-function headOf(id, state, cam, where) {
-  const p = cam.people.find((q) => q.c.id === id && !q.c.door), room = where.get(id);
-  if (!p && !(room && state.people[id] && !cam.walks.has(id))) return null;
-  const x = p ? p.x : clearOfStair((room.slot + room.width / 2) * SLOT_W), y = p ? p.y : feetOn(room.floor);
-  const tall = !p ? R.personHeight : p.pose === 'sleep' ? 11 : R.personHeight * p.s * (lookOf(p.c).high || 1);
-  const sx = cam.screenX(x), sy = cam.screenY(y - tall);
-  return sx < 22 || sx > cam.w - 22 || sy < 6 || sy > cam.h - 20 ? null : { x, y: y - tall, tall };
+/** Over somebody's head, or the head of whoever is carrying them. Null if they are not on the glass. */
+function headOf(id, cam) {
+  const p = cam.people.find((q) => (q.c.id === id || q.w?.baby === id) && !q.c.door);
+  if (!p) return null;
+  const tall = p.pose === 'sleep' ? 11 : R.personHeight * p.s * (lookOf(p.c).high || 1), sx = cam.screenX(p.x), sy = cam.screenY(p.y - tall);
+  return sx < 22 || sx > cam.w - 22 || sy < 6 || sy > cam.h - 20 ? null : { x: p.x, y: p.y - tall, tall };
 }
+/** Whoever is jumping for it. */
+export const jumping = (state, cam) => new Set(state.settings.reducedMotion ? [] : (cam.moments || []).filter((m) => m.at != null && cam.time - m.at < M.jumpMs && m.kind !== 'born').flatMap((m) => m.ids));
 
 /** Start whatever has its turn, and forget what is over. A few at a time: they are for noticing one by one. */
-export function stepMoments(state, cam, where) {
+export function stepMoments(state, cam) {
   const now = cam.time;
   cam.moments = cam.moments.filter((m) => (m.at == null ? now - m.asked < M.waitMs : now - m.at < KINDS[m.kind]));
   let up = 0, last = -Infinity;
@@ -136,11 +55,11 @@ export function stepMoments(state, cam, where) {
     if (m.at == null) {
       if (up >= M.atOnce || now - last < M.gapMs || cam.carry) continue;
       if (m.kind === 'born' && m.ids.length === 1) m.ids.push(...Object.entries(state.people[m.ids[0]]?.bonds || {}).filter(([, tie]) => tie === 'parent').map(([id]) => Number(id)));
-      const at = m.ids.map((id) => headOf(id, state, cam, where)).filter(Boolean);
+      const at = m.ids.map((id) => headOf(id, cam)).filter(Boolean);
       if (!at.length || at.some((a) => busy(a))) continue;
       m.at = now; up++; last = now;
     }
-    if (m.at != null) for (const id of m.ids) { const at = headOf(id, state, cam, where); if (at) m.spots.set(id, at); else if (state.people[id]) m.spots.delete(id); }
+    if (m.at != null) for (const id of m.ids) { const at = headOf(id, cam); if (at) m.spots.set(id, at); else if (state.people[id]) m.spots.delete(id); }
   }
 }
 
@@ -150,6 +69,7 @@ const twinkle = (ctx, x, y, r, turn = 0) => { // four points of light
 
 /** In screen pixels, over the names of the rooms. One size, or a little bigger up close, so a star is seen from the top of the silo. */
 export function drawMoments(ctx, state, cam) {
+  drawThoughts(ctx, state, cam);
   const still = state.settings.reducedMotion, px = Math.max(1, Math.min(1.35, cam.scale / 1.8)) * (state.settings.largeText ? 1.15 : 1);
   for (const m of cam.moments) {
     if (m.at == null) continue;

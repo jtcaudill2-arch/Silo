@@ -8,7 +8,7 @@ import { BAL } from '../config/balance.js';
 import { drawAnimal } from './creatures.js';
 import { FEET, clearOfStair } from './spots.js';
 
-const { slotWidth: SLOT_W, floorHeight: FLOOR_H } = BAL.render;
+const { floorHeight: FLOOR_H } = BAL.render;
 const LIVES = { cafeteria: { kind: 'cat', size: 8.6, each: 9, pace: 5 }, hydroponics: { kind: 'hen', size: 7.6, each: 2, pace: 3.4 } };
 const roll = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
 
@@ -16,8 +16,8 @@ const roll = (n) => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return 
 export function drawPets(ctx, room, t) {
   const pet = LIVES[room.type];
   if (!pet) return;
-  const x0 = room.slot * SLOT_W, w = room.width * SLOT_W, y = (room.floor - 1) * FLOOR_H + FEET;
-  const count = Math.max(1, Math.floor(room.width / pet.each));
+  const x0 = 0, w = BAL.render.floorWidth, y = (room.floor - 1) * FLOOR_H + FEET;
+  const count = Math.max(1, Math.floor(6 / pet.each));
   for (let i = 0; i < count; i++) {
     const seed = room.id * 7 + i * 31, long = 17 + roll(seed) * 9; // a walk to somewhere new, then a good long stay
     const n = Math.floor(t / long), at = (k) => clearOfStair(x0 + 9 + roll(seed + k * 3.7) * (w - 18));

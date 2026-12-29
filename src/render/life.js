@@ -45,13 +45,14 @@ function fanBlades() {
  * @param marks from the room's picture, in world units from its corner at (x, y)
  * @param t seconds, or 0 to hold still
  * @param k how bright the lamps are, 0..1 and a little over
+ * @param baked the glow of the lamps is on the picture already
  */
-export function drawLife(ctx, marks, x, y, t, k, seed = 0) {
+export function drawLife(ctx, marks, x, y, t, k, seed = 0, baked = false) {
   if (headless) return;
   for (let i = 0; i < marks.length; i++) {
     const m = marks[i], mx = x + m.x, my = y + m.y, own = i * 1.7 + seed;
     switch (m.k) {
-      case 'lamp': shine(ctx, mx, my, 9 + (m.r || 3) * 0.9, m.c || '#ffd9a0', (0.30 + 0.05 * Math.sin(t * 2.3 + own)) * k); break;
+      case 'lamp': if (!baked) shine(ctx, mx, my, 9 + (m.r || 3) * 0.9, m.c || '#ffd9a0', (0.30 + 0.05 * Math.sin(t * 2.3 + own)) * k); break;
       case 'screen': shine(ctx, mx, my, (m.r || 4) * 2.2, m.c || '#9fd3b6', (0.20 + 0.07 * Math.sin(t * 6.1 + own) + 0.05 * Math.sin(t * 17 + own * 3)) * k); break;
       case 'fan': {
         const r = (m.r || 6) * 0.94;

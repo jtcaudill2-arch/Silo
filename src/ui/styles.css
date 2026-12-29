@@ -9,20 +9,12 @@
   --concrete-deeper: #261b22;
   --concrete-deep: #32252d;
   --concrete: #4a3842;
-  --concrete-lit: #806670;
   --sodium: #f0a53a;
-  --verdigris: #2f9b8f;
-  --rust: #b5502b;
-  --toxin: #a5c83e;
   --bone: #efe2c4;
   --orange: #e2742f;
   --red: #c8402f;
-  --blue: #3f7fb8;
-  --mint: #9fd3b6;
 
   --sodium-dim: rgba(240, 165, 58, 0.16);
-  --rust-dim: rgba(200, 64, 47, 0.22);
-  --toxin-dim: rgba(165, 200, 62, 0.16);
   --bone-dim: rgba(239, 226, 196, 0.88);
   --bone-faint: rgba(239, 226, 196, 0.76);
   /* Words in a warning or a good colour, light enough to read on a plate. */
@@ -32,17 +24,13 @@
 
   --edge: #190f15; /* the dark line round a plate */
   --steel-dark: #5a4651;
-  --steel-lit: #b3a09d;
 
   /* ---- paper ---- */
   --paper: #f4e8cc;
-  --paper-low: #e6d5b0;
   --paper-ink: #3a2230;
-  --paper-line: rgba(58, 34, 48, 0.2);
 
   /* ---- plates, wells and shadows ---- */
   --plate: linear-gradient(180deg, #4f3c46, #402f39);
-  --plate-low: linear-gradient(180deg, #392a33, #30232b);
   --well: #211720;
   --amber-face: linear-gradient(180deg, #ffc862 0%, #f3aa3d 48%, #e39330 100%);
   --lift: inset 0 1px 0 rgba(255, 238, 212, 0.2), 0 2px 0 var(--edge), 0 5px 10px rgba(18, 8, 14, 0.28);
@@ -53,18 +41,9 @@
   --font-display: 'Concert One', 'Nunito', ui-rounded, 'Arial Rounded MT Bold', system-ui, sans-serif;
   --font-text: 'Nunito', ui-rounded, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --font-num: 'Concert One', 'Nunito', ui-rounded, system-ui, sans-serif;
-  /* Older names for the same faces. */
-  --font-body: var(--font-text);
-  --font-prose: var(--font-text);
 
   /* ---- sizes ---- */
-  --topbar-h: 60px;
-  --navbar-h: 62px;
-  --dock-h: 56px;
-  --gauge-w: 16px;
-  --radius: 10px;
-  --round: 14px;
-  --tap: 44px; /* the least a finger can hit */
+  --gauge-w: 24px;
 
   color-scheme: dark;
 }
@@ -105,6 +84,8 @@ html, body {
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
 }
+/* An iPhone lets two fingers enlarge any page, whatever its viewport says, and there is no way back from it here. */
+html { touch-action: pan-x pan-y; }
 /* A hidden thing stays hidden whatever display its class sets. */
 [hidden] { display: none !important; }
 
@@ -117,37 +98,19 @@ small { font-size: inherit; }
 
 :focus-visible { outline: 3px solid var(--sodium); outline-offset: 2px; }
 
-.num, .mono { font-family: var(--font-num); font-weight: 400; }
-
-.sr-only {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
-}
-
 /* ------------------------------------------------------------ pictures --- */
 .icon { display: block; flex: 0 0 auto; background-repeat: no-repeat; background-size: 100% 100%; }
-/* A picture that fills the box it is given, whatever size it was drawn at. */
-.fill { display: block; width: 100%; height: 100%; overflow: hidden; }
-.fill > canvas, canvas.fill { display: block; width: 100% !important; height: 100% !important; object-fit: cover; }
 
 .face {
   display: block; flex: 0 0 auto; width: 104px; height: 104px; border-radius: 22%;
   background: var(--steel-dark); box-shadow: 0 0 0 2px var(--edge), 0 2px 4px 1px rgba(18, 8, 14, 0.4);
 }
 .portrait-sm, .face.portrait-sm { width: 48px; height: 48px; }
-.face.tiny { width: 34px; height: 34px; }
-.portrait-lg, .face.portrait-lg { width: 104px; height: 104px; border-radius: 18px; }
 
 .icon-tile {
   display: grid; place-items: center; flex: 0 0 auto; border-radius: 12px;
   background: var(--well); box-shadow: var(--sunk);
 }
-/* One of several, chosen or not. */
-.radio-mark {
-  display: inline-block; flex: 0 0 auto; width: 22px; height: 22px; border-radius: 50%;
-  background: var(--well); border: 2px solid var(--concrete-lit); vertical-align: middle;
-}
-.radio-mark.on { border-color: var(--sodium); background: radial-gradient(circle, var(--sodium) 0 42%, var(--well) 48%); }
 
 /* ----------------------------------------------------------------- boot --- */
 .boot {
@@ -164,5 +127,5 @@ small { font-size: inherit; }
 .boot-bar i { display: block; height: 100%; width: 40%; border-radius: 6px; background: var(--amber-face); animation: bootslide 1.1s ease-in-out infinite; }
 @keyframes bootslide { 0% { transform: translateX(-100%); } 100% { transform: translateX(250%); } }
 .boot-status { font-size: 14px; color: var(--bone-faint); }
-.boot.error .boot-mark { color: var(--danger); }
+.boot .act { margin-top: 24px; } .boot .note { margin-top: 10px; }
 .noscript { padding: 40px; text-align: center; color: var(--bone); }

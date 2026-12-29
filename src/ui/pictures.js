@@ -40,25 +40,20 @@ export function canvas(w, h, cls, draw) {
   return c;
 }
 
-/** Draw `img` to cover the box, keeping its shape. */
-function cover(ctx, img, w, h, fx = 0.5, fy = 0.5) {
-  const k = Math.max(w / img.width, h / img.height), dw = img.width * k, dh = img.height * k;
-  ctx.drawImage(img, (w - dw) * fx, (h - dh) * fy, dw, dh);
-}
+/** What says best which place it is: how far across the level that is, for a picture too narrow to show all of it. */
+const FACE = {
+  airlock: 97, residences: 48, hydroponics: 68, water_reclaimer: 61, generator_hall: 66, recycling: 64, barracks: 92,
+  cafeteria: 72, clinic: 114, schoolhouse: 88, park: 86, market: 106, music_hall: 98, radio_room: 97, empty: 70,
+};
 
-/** The inside of a room. `crew` is a list of {look, role} to stand at its posts. */
-export function roomPicture(type, { w = 160, h = 110, width = 1, level = 1, dark = false, cls = '', crew = [] } = {}) {
+/** A level: all of it if the box is as long and thin as a level is, and otherwise its best part, from the floor up. */
+export function roomPicture(type, { w = 160, h = 110, level = 1, dark = false, cls = '' } = {}) {
   return canvas(w, h, cls, (ctx) => {
-    const whole = art.roomPic(type, width, level, dark), p = whole || art.standIn(type, width, level, dark, false);
+    const whole = art.roomPic(type, level, dark), p = whole || art.standIn(type, level, dark, false), { floorWidth: WIDE, roomHeight: HIGH } = BAL.render;
     if (!p) { ctx.fillStyle = '#2c2429'; ctx.fillRect(0, 0, w, h); return false; }
-    // With a crew in it, crop from the left, where the posts start, and always from the floor up.
-    const fx = crew.length ? 0 : 0.5, high = BAL.render.roomHeight, wide = (p.bg.width / p.bg.height) * high;
-    cover(ctx, p.bg, w, h, fx, 1);
-    const k = Math.max(w / wide, h / high); // css pixels to a world unit
-    ctx.save(); ctx.translate((w - wide * k) * fx, h - high * k); ctx.scale(k, k);
-    p.marks.filter((m) => m.k === 'post').slice(0, crew.length).forEach((m, i) => {
-      ctx.save(); ctx.translate(m.x, m.y); drawFigure(ctx, { ...crew[i], action: m.a, flip: !!m.f, t: 1 + i, seed: i, size: 24 * m.s }); ctx.restore();
-    });
+    const k = Math.max(w / WIDE, h / HIGH); // css pixels to a world unit
+    ctx.save(); ctx.translate(Math.min(0, Math.max(w - WIDE * k, w / 2 - (FACE[type] ?? WIDE / 2) * k)), h - HIGH * k); ctx.scale(k, k);
+    ctx.drawImage(p.bg, 0, 0, WIDE, HIGH);
     if (p.fg) ctx.drawImage(p.fg, ...p.at);
     ctx.restore();
     return !!whole;

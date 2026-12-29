@@ -2,15 +2,19 @@
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { MET, PLACES } from '../data/enemies.js';
-import { getSilo } from '../data/silos.js';
-import { RESEARCH } from '../data/research.js';
-import { has, reckon } from './reckon.js';
+import { theSilo } from '../data/silos.js';
+import { canCome } from './reckon.js';
 import { squads, headcount, haulWords, haulOf, squadName, upper } from './fights.js';
-import { makeGroup } from './people.js';
+import { makeGroup, count, named } from './people.js';
+import { most } from './build.js';
 
 const O = BAL.outside;
 
-export const placeNeeds = (state, place) => { const need = O.places[place].needs; return need && !has(state, need) ? `Needs research: ${RESEARCH[need].name}.` : ''; };
+/** Why nobody goes there yet, or ''. */
+export const placeNeeds = (state, place) => (most(state) < O.places[place].from ? `At ${O.places[place].from} people.` : '');
+const five = (n) => Math.max(5, Math.round(n / 5) * 5);
+/** The scrap a trip brings home, [least, most], and how strong what is met there will be. */
+export const promises = (state, place) => { const d = O.places[place], n = count(state); return { haul: d.haul.map((x) => five(x * n)), strength: d.strength.map((x) => Math.round(Math.max(O.least, x * n))) }; };
 
 /**
  * Send squads somewhere: a place outside, or a silo to `rob` or `take`.
@@ -25,7 +29,7 @@ export function send(state, squadIds, { place = null, silo = null, take = false 
   if (!who.length) return no('Everybody in it is hurt.');
   if (place && placeNeeds(state, place)) return no(placeNeeds(state, place));
   if (silo && state.silos[silo].taken) return no('They are yours.');
-  if (take && !has(state, 'fight_3')) return no(`Needs research: ${RESEARCH.fight_3.name}.`);
+  if (take && most(state) < O.silo.takeFrom) return no(`At ${O.silo.takeFrom} people.`);
   const id = state.nextTrip, rng = streamFor(state.meta.seed, 'trip', id);
   const days = place ? O.places[place].days : O.silo.days;
   const day = state.clock.day + (state.clock.shift === 3 ? 1 : 0); // whoever is sent at night sets out in the morning
@@ -33,21 +37,26 @@ export function send(state, squadIds, { place = null, silo = null, take = false 
   const trip = { id, squads: list.map((s) => s.id), who, place, silo, take, left: day, fightDay: day + Math.floor((days - 1) / 2), back: day + days, fought: false, won: false };
   if (place) {
     const def = O.places[place], [enemy, story] = rng.pick(MET[place]);
-    trip.enemy = enemy; trip.story = story; trip.strength = rng.int(...def.strength) + state.stats.trips * (def.eachTrip || 0);
-    trip.haul = Object.fromEntries(Object.entries(def.haul).map(([k, r]) => [k, Math.round(rng.int(...r) / 5) * 5]));
+    const p = promises(state, place);
+    trip.enemy = enemy; trip.story = story; trip.strength = rng.int(...p.strength);
+    trip.haul = { scrap: five(rng.int(...p.haul)) };
     trip.pages = def.pages || 0;
-    trip.joins = rng.chance(def.joins) ? 1 : 0;
+    trip.joins = rng.chance(def.joins) ? rng.int(...O.joins) : 0;
   } else {
-    const def = getSilo(silo), m = state.silos[silo];
-    trip.enemy = 'garrison'; trip.strength = Math.round(m.strength * (take ? 1 : O.silo.robShare));
-    trip.story = take ? `The door of ${def.name}. They have been told you are coming.` : `The back door of ${def.name}. Somebody left it on the latch.`;
-    trip.haul = take ? {} : { [def.has]: Math.round(rng.int(...O.silo.haul) / 5) * 5 };
+    const name = theSilo(silo);
+    trip.enemy = 'garrison'; trip.strength = Math.round(guardsOf(state, silo) * (take ? 1 : O.silo.robShare));
+    trip.story = take ? `The door of ${name}. They have been told you are coming.` : `The back door of ${name}. Somebody left it on the latch.`;
+    trip.haul = take ? {} : { scrap: five(rng.float(...O.silo.haul) * count(state)) };
   }
   const angry = silo ? [{ type: 'SILO', id: silo, patch: { liking: Math.max(-100, Math.min(BAL.silos.enemy, state.silos[silo].liking + (take ? BAL.silos.take : BAL.silos.rob))), stance: 'enemy', robbed: day } }] : [];
-  return { ok: true, why: '', days, note: home ? '' : 'Nobody will be guarding the door.', actions: [{ type: 'TRIP', trip }, ...angry] };
+  return { ok: true, why: '', days, note: home ? '' : 'Nobody will be guarding the Gate.', actions: [{ type: 'TRIP', trip }, ...angry] };
 }
 
-export const tripName = (trip) => (trip.place ? PLACES[trip.place].name : getSilo(trip.silo).name);
+/** How strong the people at the door of another silo are now. They grow as this one does. */
+export const guardsOf = (state, id) => Math.round(state.silos[id].strength + Math.max(0, count(state) - 60) * BAL.silos.grow);
+
+/** "in the Waste", "at Selby" */
+export const tripAt = (trip) => (trip.place ? `in the ${PLACES[trip.place].name.replace(/^The /, '').replace(/^Near/, 'near')}` : `at ${theSilo(trip.silo)}`);
 
 /** The afternoon they get there. */
 export function part(state) {
@@ -65,22 +74,24 @@ export function part(state) {
 /** Whoever is due home walks in with what they are carrying. */
 export function day(state) {
   const actions = [], news = [];
-  let next = state.nextPerson;
+  let next = state.nextPerson, beds = canCome(state);
   for (const t of state.trips) {
     const who = t.who.filter((id) => state.people[id]).slice(0, 2);
     if (!t.fought || state.clock.day < t.back) continue;
-    const them = t.squads.map((id) => state.squads[id]?.name).filter(Boolean).map(squadName).join(' and ') || 'the squad', names = upper(them);
+    const them = named(t.squads.map((id) => state.squads[id]?.name).filter(Boolean).map(squadName), 9) || 'the squad', names = upper(them);
     actions.push({ type: 'TRIP_HOME', id: t.id }, { type: 'STAT', key: 'trips' });
     if (t.won) {
       const haul = haulOf(state, t);
-      actions.push({ type: 'STORES', add: haul, over: true });
+      actions.push({ type: 'STORES', add: haul });
       if (t.pages) actions.push({ type: 'PAGES', n: t.pages });
       if (!t.take) news.push({ kind: 'home', tone: 'good', who, text: `${names} came home with ${haulWords(haul)}${t.pages ? ' and a page of the Record' : ''}.` });
-      if (t.joins && reckon(state).freeBeds > 0) {
-        const rng = streamFor(state.meta.seed, 'found', t.id), group = makeGroup({ ...state, nextPerson: next }, rng, 1);
-        next += 1;
+      const joins = Math.min(t.joins, beds);
+      if (joins > 0) {
+        beds -= joins;
+        const rng = streamFor(state.meta.seed, 'found', t.id), group = makeGroup({ ...state, nextPerson: next }, rng, joins);
+        next += group.length;
         actions.push({ type: 'JOIN', people: group, how: `Found outside by ${them}.` });
-        news.push({ kind: 'visitor', tone: 'good', goes: true, who: [group[0].id], text: `They found ${group[0].firstName} out there, and brought them back.` });
+        news.push({ kind: 'visitor', tone: 'good', who: group.map((p) => p.id), text: `They found ${group.length === 1 ? group[0].firstName : `${group.length} people`} out there, and brought them back.` });
       }
     } else news.push({ kind: 'home', tone: 'close', who, text: `${names} came home with nothing.` });
   }

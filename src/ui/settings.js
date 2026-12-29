@@ -1,5 +1,5 @@
 /**
- * settings.js: sound, text, movement, and the silo as a file.
+ * settings.js: sound, text, movement, the name of the silo, and the silo as a file.
  *
  * There is no server and no account, so a file is the only way to carry a silo
  * to another phone, or to keep one safe when a browser is cleared out. Opened
@@ -9,11 +9,12 @@ import { ui } from './ctx.js';
 import { el, openSheet, head, act, label, note, emblem } from './kit.js';
 import { toast } from './dom.js';
 import { openToday } from './today.js';
-import { people } from './words.js';
+import { siloName } from './siloName.js';
+import { keepNew, keepThis } from './homeScreen.js';
 import * as audio from '../audio/audio.js';
-import { saveGame, deleteSlot, exportSave, exportKept, importSave, beforeTheChange, exportBefore } from '../core/save.js';
+import { saveGame, deleteSlot, exportSave, exportKept, letKeptGo, importSave, beforeTheChange, exportBefore } from '../core/save.js';
 
-let before = []; // the silo as it was before each time the rules changed: {version, day, people}
+let before = []; // the silo as it was before each time the rules changed: {version, day, people, text}
 let said = {}; // what a row has to say for itself once it has been pressed
 
 const set = (settings) => ui.store.dispatch({ type: 'SETTING_SET', settings });
@@ -23,7 +24,8 @@ const begun = () => ui.state.meta.playedMs > 0 || ui.state.clock.day > 1;
 export function openSettings() {
   said = {};
   const sheet = openSheet('settings', build, { label: 'Settings', onClose: () => { before = []; } });
-  beforeTheChange().then((b) => { before = b; sheet.refresh(); }).catch(() => {}); // no storage, so nothing kept in it
+  // The files are ready before they are asked for: a share sheet only opens straight from a tap.
+  beforeTheChange().then((all) => Promise.all(all.map(async (b) => ({ ...b, text: await exportBefore(0, b.version) })))).then((all) => { before = all; sheet.refresh(); }).catch(() => {}); // no storage, so nothing kept in it
   return sheet;
 }
 
@@ -51,14 +53,16 @@ function build(sheet) {
       flip('Less movement', !!s.reducedMotion, () => change({ reducedMotion: !ui.state.settings.reducedMotion }))),
     label('Your silo'),
     note('It only runs while you play. It saves by itself, on this phone and nowhere else.'),
+    begun() ? keepThis && note(keepThis) : keepNew && note(keepNew),
     el('div.set-list',
       begun() ? [
+        el('label.set-row', el('span.set-name', 'Name'), siloName(ui.store)),
         row('What happened', `Day ${clock.day}`, () => openToday()),
         row('Save now', said.save, async () => tell('save', await save())),
-        row('Export to a file', said.file, () => { give(exportSave(ui.state), ui.state.clock.day); tell('file', 'Done'); }),
+        row('Save a copy as a file', said.file, async () => { if (await give(exportSave(ui.state), ui.state.clock.day)) tell('file', 'Done'); }),
       ] : null,
-      row('Import from a file', '', take),
-      before.map(({ version, day }) => row('Export the silo from before a change', said[version] || `Day ${day}`, async () => { const text = await exportBefore(0, version); if (text) { give(text, `${day}-before`); tell(version, 'Done'); } }))),
+      row('Open a silo from a file', '', take),
+      before.map(({ version, day, text }) => row('A copy from before the update', said[version] || `Day ${day}`, async () => { if (await give(text, `${day}-before`)) tell(version, 'Done'); }))),
     begun() ? act('Start again', { kind: 'plain', onclick: startAgain }) : null,
   ];
 }
@@ -78,17 +82,34 @@ async function save() {
 
 /** A silo this version could not open, taken away as a file. The title offers this. */
 export async function saveKept(record) {
-  give(await exportKept(record), record.summary?.day ?? 0);
+  if (!await give(exportKept(record), record.summary?.day ?? 0)) return;
   toast('Your silo is in a file now.', 'good');
+  await letKeptGo(record);
 }
 
-function give(text, day) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  const a = el('a', { href: url, download: `deepwater-day${day}.json` });
+/**
+ * Hand the player a file. True once they have it. A phone may open a download
+ * on top of the game, with no way back, so one that can share a file is asked to
+ * do that instead: Save to Files is on its share sheet.
+ */
+async function give(text, day) {
+  const name = `deepwater-day${day}.json`, type = 'application/json', files = [new File([text], name, { type })];
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files })) {
+    try {
+      await navigator.share({ files });
+      return true;
+    } catch (err) {
+      if (err.name === 'AbortError') return false; // they closed it again
+      console.warn('[save] not shared, so downloaded:', err);
+    }
+  }
+  const url = URL.createObjectURL(files[0]);
+  const a = el('a', { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000); // an iPhone asks first, and only then reads it
+  return true;
 }
 
 function take() {
@@ -120,7 +141,7 @@ function startAgain() {
     const n = Object.keys(ui.state.people).length;
     return [
       sure ? head('Are you sure?', 'There is no way back after this.') : head('Start again?', `${n === 1 ? 'One person lives' : `${n} people live`} here. All of it will be gone.`),
-      sure ? null : note('Export it to a file first if you want to keep it.'),
+      sure ? null : note('Save a copy as a file first, if you want to keep it.'),
       // The one to be sure about is not where the finger already is.
       sure ? act('Yes, start again', { id: 'sure', kind: 'bad', onclick: leaveThem }) : act('Keep my silo', { id: 'keep', onclick: () => sheet.close() }),
       sure ? act('Keep my silo', { id: 'keep', kind: 'plain', onclick: () => sheet.close() }) : act('Start again', { id: 'again', kind: 'plain', onclick: () => { sure = true; sheet.refresh(); } }),
@@ -131,8 +152,6 @@ function startAgain() {
 async function leaveThem() {
   ui.leaving?.(); // or the way out writes the old silo back
   await deleteSlot(0).catch((err) => console.error('[save] could not let go of it:', err));
-  localStorage.setItem('deepwater:newgame', '1'); // the title starts with nothing to continue
+  try { localStorage.setItem('deepwater:newgame', '1'); } catch { /* full: there is nothing to continue anyway */ } // the title starts with nothing to continue
   location.reload();
 }
-
-export default openSettings;

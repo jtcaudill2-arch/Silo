@@ -2,8 +2,8 @@
 import { isChild, canWork } from '../sim/people.js';
 
 const CLOTHES = {
-  hydroponics: 'farmer', cafeteria: 'farmer', water_reclaimer: 'mechanic', recycling: 'mechanic', armory: 'mechanic',
-  generator_hall: 'engineer', clinic: 'medic', laboratory: 'scientist', radio_room: 'deputy', sheriffs_office: 'deputy', barracks: 'militia',
+  hydroponics: 'farmer', cafeteria: 'cook', market: 'grocer', schoolhouse: 'teacher', music_hall: 'band', park: 'gardener', water_reclaimer: 'mechanic', recycling: 'mechanic',
+  generator_hall: 'engineer', clinic: 'medic', radio_room: 'deputy', barracks: 'militia', site: 'builder',
 };
 const ELDER = 60; // years, when somebody off work dresses for it
 

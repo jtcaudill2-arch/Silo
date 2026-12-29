@@ -6,165 +6,232 @@
  * (core/preview.js) and the player can say no.
  */
 import { BAL, TIME } from '../config/balance.js';
-import { getRoom, CHOICES } from '../data/rooms.js';
-import { RESEARCH } from '../data/research.js';
-import { reckon, has, placesIn, isBusy, starsAt, powerFor } from './reckon.js';
-import { bestFor, freePeople, canWork, legendHere } from './people.js';
-import { comeOver } from './spots.js';
+import { getRoom, aRoom, CHOICES } from '../data/rooms.js';
+import { reckon, roomOn, isBusy, isEmpty, bedsIn, bedsAt, jobsAt, crewOf, reachOf, isNear, niceOf } from './reckon.js';
+import { legendHere } from './people.js';
 
 const C = BAL.cost, S = BAL.silo;
+const round = (n) => Math.round(n / C.round) * C.round;
 
-export const refitCost = (room) => C.refitPerBay * room.width;
-export const rankCost = (room) => (C.rankPerBay[room.rank + 1] || 0) * room.width;
-export const mendCost = (room) => C.mendPerBay * room.width;
-/** What the door of level `n` costs; less with the Locksmith here. */
-export function levelCost(n, state = null) {
-  const plain = Math.round((Math.min(n, C.levelTo) ** 2 * C.levelSquare) / 10) * 10 + Math.max(0, n - C.levelTo) * C.levelThen;
-  return Math.max(0, plain - (state && legendHere(state, 'locksmith') ? BAL.legends.lock : 0));
-}
+// ---------------------------------------------------------------- prices ---
 
-/** "You have 210. About 2 minutes more." */
-export function shortBy(state, cost) {
+/** What stands here, or is on its way: how many of a kind. */
+const howMany = (state, type) => Object.values(state.silo.rooms).filter((r) => r.type === type).length + Object.values(state.silo.digging?.plans || {}).filter((p) => p.to === type).length;
+/** To build one more of a kind. The first is the cheapest. */
+export const priceOf = (state, type) => (forNothing(state, type) ? 0 : round(getRoom(type).price * (1 + C.more * howMany(state, type))));
+/** Nobody can live without Homes, a Farm, a Water Plant, a Generator and a Scrapyard: with none, and no scrap for one, everybody helps and it costs nothing. One that is being changed counts until that is done: it may yet be put back. */
+export const forNothing = (state, type) => (!!getRoom(type).each || type === 'residences') && getRoom(type).price > state.stores.scrap && !howMany(state, type) && !Object.values(state.silo.rooms).some((r) => r.was?.type === type);
+/** To make it Better, or Best. */
+export const raiseCost = (room) => round(getRoom(room.type).price * C.rank[room.rank]);
+export const mendCost = (room) => round(getRoom(room.type).price * C.mend * C.rank[room.rank - 1]);
+/** What it costs to open the next levels, from `n` down; less with the Locksmith here. */
+export const levelCost = (n, state = null) => Math.max(0, round(n < C.level.till ? n * C.level.each : C.level.till * C.level.each + (n - C.level.till) * C.level.after) - (state && legendHere(state, 'locksmith') ? BAL.legends.lock : 0));
+
+/** "You have 210. Enough within a day." */
+function shortBy(state, cost) {
   const have = Math.floor(state.stores.scrap), n = Math.ceil(cost - state.stores.scrap);
   if (n <= 0) return '';
-  if (cost > reckon(state).cap) return `Your stores hold ${reckon(state).cap}. This needs ${cost}.`;
-  const a = reckon(state).scrap.net;
+  const a = reckon(state).scrap;
   if (a <= 0) return `You have ${have} scrap, and nobody is making any.`;
-  const minutes = Math.ceil((n / a) * TIME.cyclesPerDay); // a part of a day is a minute
-  return `You have ${have} scrap. ${minutes === 1 ? 'Enough in a minute.' : minutes < 60 ? `Enough in about ${minutes} minutes.` : 'That is a long way off.'}`;
+  const parts = Math.ceil((n / a) * TIME.cyclesPerDay), days = Math.round(parts / TIME.cyclesPerDay);
+  return `You have ${have}. ${parts <= 1 ? 'Enough very soon.' : parts < TIME.cyclesPerDay ? 'Enough within a day.' : `Enough in about ${days === 1 ? 'a day' : `${days} days`}.`}`;
 }
 
-const pay = (cost) => (cost ? [{ type: 'STORES', add: { scrap: -cost } }] : []);
-const answer = (state, cost, why, actions) => {
+const answer = (state, cost, why, actions, more = {}) => {
   const short = why ? '' : shortBy(state, cost);
-  return { ok: !why && !short, cost, why: why || short, actions: why ? [] : [...pay(cost), ...actions] };
+  return { ok: !why && !short, cost, why: why || short, short: !!short, actions: why ? [] : [...(cost ? [{ type: 'STORES', add: { scrap: -cost } }] : []), ...actions], ...more };
 };
 
-/** Who goes in when a room comes on: the best of those who are free, or else whoever can be spared from another job. */
-export function goIn(state, room) {
-  const def = getRoom(room.type), places = placesIn(room) - room.staff.length;
-  if (places <= 0) return [];
-  const free = bestFor(state, def.talent, places);
-  return (free.length ? free : comeOver(state, room).slice(0, places)).map((p) => ({ type: 'PLACE', who: p.id, room: room.id }));
+// --------------------------------------------------------------- choices ---
+
+/** The most people who have ever lived here: what has opened once never closes. */
+export const most = (state) => state.stats.most;
+export const isOpenTo = (state, type) => most(state) >= getRoom(type).at;
+/** Every kind of place, in the order they open: [{type, open, at, price, have}]. */
+export const catalogue = (state) => CHOICES.map((type) => ({ type, open: isOpenTo(state, type), at: getRoom(type).at, price: priceOf(state, type), have: Object.values(state.silo.rooms).filter((r) => r.type === type).length }));
+/** The next kind of place to open: {type, at} or null. */
+export const nextOpening = (state) => { const type = CHOICES.find((t) => !isOpenTo(state, t)); return type ? { type, at: getRoom(type).at } : null; };
+export const rankFrom = (rank) => BAL.ranksFrom[rank - 1];
+/** How many places may still be made Grand. One that is being changed counts until that is done: it may yet be put back. */
+export const grandsLeft = (state) => BAL.grand.at.filter((n) => most(state) >= n).length - Object.values(state.silo.rooms).filter((r) => r.grand || r.was?.grand).length;
+/** The number of people at which there is one more, or null. */
+export const nextGrand = (state) => BAL.grand.at.find((n) => most(state) < n) ?? null;
+
+// ----------------------------------------------------- the first minutes ---
+
+/** One of these stands here, or is planned. */
+export const has = (state, type) => Object.values(state.silo.rooms).some((r) => r.type === type) || Object.values(state.silo.digging?.plans || {}).some((p) => p.to === type);
+
+/** What the clock of a new silo waits for: a Farm, a Water Plant, both, or nothing any more. */
+export const firstLeft = (state) => (state.guide.done ? [] : ['hydroponics', 'water_reclaimer'].filter((t) => !has(state, t)));
+
+/** Two levels are kept for those, or the clock would never start. Why another kind of place cannot go on level `n` yet, or ''. */
+function keep(state, n, type) {
+  const left = firstLeft(state).filter((t) => t !== type);
+  if (!left.length || bestLevels(state, type).filter((k) => k !== n).length >= left.length) return '';
+  return `Keep ${left.length > 1 ? 'two levels' : 'a level'} for ${left.map(aRoom).join(' and ')}.`;
 }
 
-const lodged = (state, floor) => !!state.silo.floors[floor - 1].lodgers;
-/** Whoever was hiding in there runs when the lights come on. */
-const caught = (room) => (room.thief ? [{ type: 'STAT', key: 'thieves' }] : []);
-
-const noPower = (state, need, spare = reckon(state).spare) => (need && spare < need ? `Needs ${need} power. You have ${Math.max(0, Math.floor(spare))}.` : '');
-
-/** Light a dark room. It is free, it happens at once, and people walk in. */
-export function light(state, id) {
-  const room = state.silo.rooms[id];
-  if (!room || room.lit) return answer(state, 0, 'It is already lit.', []);
-  if (room.wrecked) return answer(state, 0, 'It has to be put right first.', []);
-  if (lodged(state, room.floor)) return answer(state, 0, 'Somebody is living on this level.', []);
-  const why = noPower(state, powerFor(room));
-  if (why) return { ...answer(state, 0, why, []), needs: 'power' };
-  const who = getRoom(room.type).crew ? goIn(state, { ...room, lit: true }) : [];
-  if (getRoom(room.type).crew && !who.length) return { ...answer(state, 0, 'Nobody can be spared to go in.', []), needs: 'people' };
-  return { ...answer(state, 0, '', [{ type: 'ROOM', id, patch: { lit: true, thief: null } }, ...caught(room), ...who]), who: who.map((a) => a.who) };
-}
-
-/** People who are on a trip still have their places in the Barracks, and must find them again. */
-const squadOut = (state, room) => room.staff.some((id) => state.people[id]?.out);
-
-/** What this room could be turned into, the most useful first. */
-export function refitChoices(state, room) {
-  const met = new Set(CHOICES.filter((t) => state.met[t]));
-  return CHOICES.filter((t) => t !== room.type && met.has(t));
-}
-
-/** Turn a room into another. Ready in one part of the day, and lit. */
-export function refit(state, id, type) {
-  const room = state.silo.rooms[id];
-  if (!room || getRoom(room.type).fixed) return answer(state, 0, 'The door stays where it is.', []);
-  if (isBusy(state, room)) return answer(state, 0, 'There is work going on in here.', []);
-  if (lodged(state, room.floor)) return answer(state, refitCost(room), 'Somebody is living on this level.', []);
-  if (squadOut(state, room)) return answer(state, 0, 'Its squad is outside.', []);
-  const cost = refitCost(room), why = noPower(state, powerFor({ ...room, type }), reckon(state).spare + (room.lit && !room.wrecked ? powerFor(room) : 0));
-  if (why) return answer(state, cost, why, []);
-  return answer(state, cost, '', [{ type: 'REFIT', id, to: type, paid: cost, until: state.clock.cycle + S.refitShifts }, ...caught(room)]);
-}
-
-/** Changed your mind while they are still working on it: all of the scrap comes back. */
-export function undoRefit(state, id) {
-  const room = state.silo.rooms[id];
-  if (!room?.was || !isBusy(state, room)) return answer(state, 0, 'It is too late for that.', []);
-  return answer(state, 0, '', [{ type: 'REFIT_UNDO', id }]);
-}
-
-/** Raise a room to the next rank. */
-export function raise(state, id) {
-  const room = state.silo.rooms[id];
-  const next = (room?.rank || 1) + 1;
-  if (!room?.lit || next > 3 || getRoom(room.type).fixed || room.type === 'airlock') return answer(state, 0, 'It cannot be made any better.', []);
-  if (next > 2 && !has(state, 'home_2')) return answer(state, rankCost(room), `Needs research: ${RESEARCH.home_2.name}.`, []);
-  if (isBusy(state, room)) return answer(state, 0, 'There is work going on in here.', []);
-  return answer(state, rankCost(room), '', [{ type: 'ROOM', id, patch: { rank: next } }]);
-}
-
-/** Put right a room that raiders wrecked. */
-export function mend(state, id) {
-  const room = state.silo.rooms[id];
-  if (!room?.wrecked) return answer(state, 0, 'There is nothing broken in here.', []);
-  return answer(state, mendCost(room), '', [{ type: 'ROOM', id, patch: { wrecked: false } }, { type: 'FILL', id }]);
-}
+// --------------------------------------------------------------- levels ---
 
 /** The next sealed level, or null at the bottom. */
 export const nextLevel = (state) => state.silo.floors.find((f) => !f.open)?.n ?? null;
 
-export function depthAllowed(state) {
-  let n = S.depth.start;
-  for (const id of state.research.done) n = Math.max(n, S.depth[id] || 0);
-  return n;
-}
-
-/** The research the next door waits for, or null. */
-export function digNeeds(state) {
-  const n = nextLevel(state);
-  return n != null && n > depthAllowed(state) ? Object.keys(S.depth).find((id) => S.depth[id] >= n) : null;
-}
+/** The levels that open together next: [8, 9, 10]. */
+export const nextLevels = (state) => { const n = nextLevel(state); return n == null ? [] : Array.from({ length: Math.min(S.atOnce, S.totalFloors - n + 1) }, (_, i) => n + i); };
 
 export function open(state) {
-  const n = nextLevel(state);
-  if (n == null) return answer(state, 0, 'There is nothing below this.', []);
-  if (state.silo.digging) return answer(state, levelCost(n, state), `The crew is still cutting level ${state.silo.digging.floor} open.`, []);
-  const needs = digNeeds(state);
-  if (needs) return answer(state, levelCost(n, state), `Needs research: ${RESEARCH[needs].name}.`, []);
-  const shifts = S.digShifts.find(([to]) => n <= to)[1];
-  return answer(state, levelCost(n, state), '', [{ type: 'DIG', floor: n, since: state.clock.cycle, until: state.clock.cycle + shifts }]);
+  const list = nextLevels(state), n = list[0], dig = state.silo.digging;
+  if (!list.length) return answer(state, 0, 'There is nothing below this.', []);
+  if (dig) return answer(state, levelCost(dig.to + 1, state), `The crew is still opening levels ${dig.floor} to ${dig.to}.`, []);
+  return answer(state, levelCost(n, state), '', [{ type: 'DIG', floor: n, to: list.at(-1), since: state.clock.cycle, until: state.clock.cycle + S.digParts }], { floors: list });
 }
 
-/** Wake the people asleep on a level. Each needs a bed. */
-export function wake(state, n) {
-  const floor = state.silo.floors[n - 1];
-  const asleep = floor?.asleep || 0, beds = Math.max(0, reckon(state).freeBeds);
-  if (floor?.lodgers) return answer(state, 0, 'Somebody is living on this level.', []);
-  if (!asleep) return answer(state, 0, 'Nobody is asleep here.', []);
-  if (!beds) return answer(state, 0, 'Every bed is taken. They need one each.', []);
-  return answer(state, 0, '', [{ type: 'WAKE', floor: n, count: Math.min(asleep, beds) }]);
+const until = (state) => state.clock.cycle + S.buildParts;
+const cap = (t) => t[0].toUpperCase() + t.slice(1);
+
+/**
+ * Put a kind of place on level `n`: an empty one, one that is still being cut
+ * open (the crew starts when they are through), or in place of what is there.
+ */
+export function build(state, n, type) {
+  const def = getRoom(type), floor = state.silo.floors[n - 1], room = roomOn(state, n), cost = def ? priceOf(state, type) : 0;
+  const no = (why) => answer(state, cost, why, []);
+  if (!def || def.fixed || !floor) return no('Not here.');
+  if (!isOpenTo(state, type)) return no(`At ${def.at} people.`);
+  const wait = keep(state, n, type);
+  if (wait) return no(wait);
+  const dig = state.silo.digging;
+  if (dig && n >= dig.floor && n <= dig.to) return dig.plans[n] ? no(`${cap(aRoom(dig.plans[n].to))} will go here.`) : answer(state, cost, '', [{ type: 'PLAN', floor: n, to: type, paid: cost }]);
+  if (!floor.open) return no('It has to be opened first.');
+  if (floor.lodgers) return no('Somebody is living on this level.');
+  if (!room) return answer(state, cost, '', [{ type: 'BUILD', floor: n, to: type, paid: cost, until: until(state) }]);
+  if (getRoom(room.type).fixed) return no('The Gate stays where it is.');
+  if (room.type === type) return no(`It is ${aRoom(type)} already.`);
+  if (isBusy(state, room)) return no('There is work going on here.');
+  if (squadOut(state, room)) return no('Its squad is outside.');
+  if (room.type === 'residences' && reckon(state).homes.reduce((k, h) => k + (h === room ? 0 : bedsIn(h)), 0) < reckon(state).people) return no('The people here need somewhere else to live first.');
+  return answer(state, cost, '', [{ type: 'BUILD', floor: n, to: type, paid: cost, until: until(state) }]);
 }
 
-/** Send somebody to a room, in place of `instead` if it is full. They stay there until the player says otherwise. */
-export function place(state, who, id, instead = null) {
-  const p = state.people[who], room = state.silo.rooms[id];
-  if (!p || !room) return answer(state, 0, 'Not here.', []);
-  if (!canWork(p)) return answer(state, 0, p.hurt ? `${p.firstName} is hurt.` : p.out ? `${p.firstName} is outside.` : `${p.firstName} is too young to work.`, []);
-  if (!getRoom(room.type).crew) return answer(state, 0, 'Nobody works in here.', []);
-  if (!room.lit || room.wrecked || isBusy(state, room)) return answer(state, 0, 'It has to be lit first.', []);
-  const full = room.staff.filter((x) => x !== who).length >= placesIn(room);
-  const out = full ? instead ?? weakest(state, room) : null;
-  if (full && (out == null || state.people[out]?.out)) return answer(state, 0, 'Everybody in it is outside.', []);
-  return answer(state, 0, '', [...(out != null ? [{ type: 'UNPLACE', who: out }] : []), { type: 'PLACE', who, room: id, pin: true }]);
+/** Changed your mind while they are still working on it, or before the level is even open: it is as it was, and all of the scrap comes back. */
+export function undo(state, n) {
+  const room = roomOn(state, n), plan = state.silo.digging?.plans[n];
+  if (plan) return answer(state, 0, '', [{ type: 'PLAN', floor: n, to: null }, { type: 'STORES', add: { scrap: plan.paid } }], { back: plan.paid });
+  if (!room?.fresh || !isBusy(state, room)) return answer(state, 0, 'It is too late for that.', []);
+  return answer(state, 0, '', [{ type: 'BUILD_UNDO', floor: n }], { back: room.paid });
 }
-/** Whoever the player has put somewhere may be moved again. */
-export const pinned = (state) => Object.values(state.people).filter((p) => p.pin);
-export const unpin = (state, who = pinned(state).map((p) => p.id)) => answer(state, 0, who.some((id) => state.people[id]?.pin) ? '' : 'Nobody has been put anywhere.', who.map((id) => ({ type: 'PERSON', id, patch: { pin: false } })));
 
-/** Whoever does least in a full room makes way. */
-function weakest(state, room) {
-  return room.staff.map((id) => state.people[id]).filter((p) => p && !p.out)
-    .sort((a, b) => !!a.pin - !!b.pin || starsAt(a, room.type) - starsAt(b, room.type) || b.id - a.id)[0]?.id ?? null;
+/** Raise a level to the next rank. It goes on working meanwhile. */
+export function raise(state, n) {
+  const room = roomOn(state, n), next = (room?.rank || 1) + 1;
+  if (!room || next > S.ranks) return answer(state, 0, 'It is as good as it can be.', []);
+  const cost = raiseCost(room);
+  if (room.wrecked) return answer(state, cost, 'It has to be mended first.', []);
+  if (isBusy(state, room)) return answer(state, cost, 'There is work going on here.', []);
+  if (most(state) < rankFrom(next)) return answer(state, cost, `At ${rankFrom(next)} people.`, []);
+  return answer(state, cost, '', [{ type: 'ROOM', id: room.id, patch: { rank: next } }]);
+}
+
+/** How many people a level would do more for if it were better: who lives on it, who lives near it, or who works there. */
+const helps = (state, room) => (room.type === 'residences' ? reckon(state).living.get(room.id).length : isNear(room.type) ? wouldReach(state, room.floor, room.type, { rank: room.rank + 1, grand: room.grand }).near : crewOf(state, room).length);
+/** The levels of a kind and a rank that could be made better now, the ones that help most people first. */
+export function alike(state, type, rank) {
+  const list = Object.values(state.silo.rooms).filter((r) => r.type === type && r.rank === rank && !r.wrecked && !isBusy(state, r)), by = new Map(list.map((r) => [r, helps(state, r)]));
+  return list.sort((a, b) => by.get(b) - by.get(a) || a.floor - b.floor);
+}
+
+/** Raise all of those at once, or the first `n` of them. The answer is what `lower` needs to take it back. */
+export function raiseAll(state, type, rank, n = Infinity) {
+  const next = rank + 1, list = next > S.ranks ? [] : alike(state, type, rank).slice(0, n), r = reckon(state);
+  if (!list.length) return answer(state, 0, 'There is nothing to make better.', []);
+  const cost = list.length * raiseCost({ type, rank });
+  if (most(state) < rankFrom(next)) return answer(state, cost, `At ${rankFrom(next)} people.`, []);
+  return answer(state, cost, '', list.map((x) => ({ type: 'ROOM', id: x.id, patch: { rank: next } })), { raised: { type, rank: next, cost, floors: list.map((x) => x.floor), since: state.clock.cycle, had: list.flatMap((x) => [...x.staff, ...(r.living.get(x.id) || []).map((p) => p.id)]), homeless: r.homeless.length } });
+}
+
+/**
+ * Thinking better of that, up to the end of the next part of the day: as they
+ * were, and all of the scrap back. Whoever came to live or work there because
+ * of it goes again, but nobody loses a bed over it who had one.
+ */
+export function lower(state, { type, rank, cost, floors, since, had, homeless }) {
+  const rooms = floors.map((n) => roomOn(state, n)), no = (why) => answer(state, 0, why, []), r = reckon(state), before = new Set(had);
+  if (state.clock.cycle > since + 1 || rooms.some((x) => x?.type !== type || x.rank !== rank || x.grand || x.wrecked || isBusy(state, x))) return no('It is too late for that.');
+  if (type === 'residences' && r.people - r.homes.reduce((n, h) => n + bedsAt(type, floors.includes(h.floor) ? rank - 1 : h.rank), 0) > homeless) return no('More people live there now.');
+  const over = (ids, places) => [...ids].sort((a, b) => before.has(b) - before.has(a)).slice(places);
+  const jobs = rooms.flatMap((x) => over(x.staff, jobsAt(type, rank - 1))), beds = type === 'residences' ? rooms.flatMap((x) => over(r.living.get(x.id).map((p) => p.id), bedsAt(type, rank - 1))) : [];
+  if (jobs.some((id) => state.people[id].out)) return no('Its squad is outside.');
+  return answer(state, 0, '', [...rooms.map((x) => ({ type: 'ROOM', id: x.id, patch: { rank: rank - 1 } })), ...jobs.map((who) => ({ type: 'UNPLACE', who })), ...beds.map((who) => ({ type: 'HOME', who, floor: null })), { type: 'STORES', add: { scrap: cost } }], { back: cost });
+}
+
+/** Mend a level that raiders wrecked. */
+export function mend(state, n) {
+  const room = roomOn(state, n);
+  if (!room?.wrecked) return answer(state, 0, 'There is nothing broken here.', []);
+  return answer(state, mendCost(room), '', [{ type: 'ROOM', id: room.id, patch: { wrecked: false } }]);
+}
+
+/** Two levels change places, with everybody who lives and works there. One of them may be empty. */
+export function swap(state, a, b) {
+  const x = roomOn(state, a), y = roomOn(state, b), no = (why) => answer(state, C.swap, why, []);
+  if (a === b || (!x && !y)) return no('Pick another level.');
+  for (const [n, r] of [[a, x], [b, y]]) {
+    const f = state.silo.floors[n - 1];
+    if (!f?.open) return no('It has to be opened first.');
+    if (f.lodgers) return no('Somebody is living on this level.');
+    if (r && getRoom(r.type).fixed) return no('The Gate stays where it is.');
+    if (r && isBusy(state, r)) return no('There is work going on there.');
+    if (r && squadOut(state, r)) return no('Its squad is outside.');
+  }
+  return answer(state, C.swap, '', [{ type: 'SWAP', a, b }]);
+}
+
+/** One of the few Grand places: it reaches twice as far, for as long as it stands. */
+export function makeGrand(state, n) {
+  const room = roomOn(state, n), no = (why) => answer(state, 0, why, []);
+  if (!room || !isNear(room.type)) return no('Only a place that makes the Homes near it nicer.');
+  if (room.grand) return no('It is Grand already.');
+  if (room.rank < S.ranks) return no('It has to be the best of its kind first.');
+  if (grandsLeft(state) <= 0) return no(nextGrand(state) ? `At ${nextGrand(state)} people.` : 'There are no more.');
+  return answer(state, 0, '', [{ type: 'ROOM', id: room.id, patch: { grand: true } }]);
+}
+
+/** What the player calls a level. Nothing: what it is. */
+export const rename = (state, n, text) => { const room = roomOn(state, n), name = String(text || '').replace(/\s+/g, ' ').trim().slice(0, BAL.meta.nameLength); return room ? { ok: true, cost: 0, why: '', actions: [{ type: 'ROOM', id: room.id, patch: { name } }] } : { ok: false, cost: 0, why: 'There is nothing here.', actions: [] }; };
+
+/** People who are on a trip still have their places in the Barracks, and must find them again. */
+const squadOut = (state, room) => room.staff.some((id) => state.people[id]?.out);
+
+// ------------------------------------------------------ before it is built ---
+
+/**
+ * What a kind of place on level `n` would do for the Homes around it, before it
+ * is there: {from, to, homes: [levels it would make nicer], near: how many live
+ * there, by, noisy: [levels it would bother], hear: how many live there}.
+ */
+export function wouldReach(state, n, type, { rank = 1, grand = false } = {}) {
+  const r = reckon(state), homes = r.homes.filter((h) => h.floor !== n), near = isNear(type), far = reachOf({ grand }), who = (list) => list.reduce((k, h) => k + r.living.get(h.id).length, 0);
+  const by = niceOf(type, rank, grand), at = roomOn(state, n);
+  const nicer = near ? homes.filter((h) => { const had = r.reaching(h.floor)[type]; return Math.abs(h.floor - n) <= far && (!had || had === at || niceOf(had.type, had.rank, had.grand) < by); }) : [];
+  const noisy = getRoom(type).noisy ? homes.filter((h) => Math.abs(h.floor - n) <= BAL.reach.noise) : [];
+  return { from: near ? Math.max(1, n - far) : n, to: near ? Math.min(S.totalFloors, n + far) : n, homes: nicer.map((h) => h.floor), near: who(nicer), by, noisy: noisy.map((h) => h.floor), hear: who(noisy) };
+}
+
+/** Empty levels and levels being cut, the best for this kind of place first: near the Homes it is for, or quiet. For the help button and for tests. */
+export function bestLevels(state, type) {
+  const dig = state.silo.digging, spots = state.silo.floors.filter((f) => isEmpty(state, f.n) || (dig && f.n >= dig.floor && f.n <= dig.to && !dig.plans[f.n])).map((f) => f.n);
+  const next = (n) => [n - 1, n + 1].filter((k) => roomOn(state, k)?.type === 'residences').length;
+  const points = (n) => {
+    if (type === 'residences') return reckon(state).around(n).reduce((k, x) => k + x.n, 0);
+    const w = wouldReach(state, n, type);
+    return w.near * w.by + w.homes.length - w.noisy.length * 40 - (isNear(type) ? 0 : next(n) ? 1 : 0);
+  };
+  const by = new Map(spots.map((n) => [n, points(n)]));
+  return spots.sort((a, b) => by.get(b) - by.get(a) || a - b);
+}
+/** With no empty level: the one that could be this instead and be missed the least, or null. */
+export function spareLevel(state, type) {
+  const list = Object.values(state.silo.rooms).filter((r) => r.type !== type && !getRoom(r.type).fixed && !build(state, r.floor, type).why), many = (t) => list.filter((r) => r.type === t).length;
+  return list.sort((a, b) => many(b.type) - many(a.type) || b.floor - a.floor)[0]?.floor ?? null;
 }

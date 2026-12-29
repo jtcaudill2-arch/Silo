@@ -1,9 +1,11 @@
-"""generator_hall: fat red dynamos with glowing copper windings, and the switchboard they feed."""
+"""generator_hall: a steam engine turning a dynamo as tall as the room, and the long black boiler that feeds it."""
 import bmesh
 from mathutils import Matrix
 
 import kit
 from props import *
+from rooms.foundry import bricks, flames
+from rooms.residences import many
 
 
 # ------------------------------------------------ small things the plant rooms share ---
@@ -60,19 +62,6 @@ def extinguisher(x, z=1.55, y=DEPTH - .2):
     pipe([(x, y, z + .62), (x - .18, y - .05, z + .55), (x - .19, y - .05, z + .2)], .025, 'rubber', bend=.1); box(x, y - .135, z + .16, .16, .02, .2, 'cream', .01)
 
 
-def skin(x, y, z, r, a0, a1, w, m, thick=.05, bolts=True):
-    """A plate bent round a drum that lies along x. a0, a1: degrees from the top towards the glass."""
-    n = 12; A = [math.radians(a0 + (a1 - a0) * i / n) for i in range(n + 1)]
-    def make(bm):
-        v = [[bm.verts.new((x + s * w / 2, y - math.sin(a) * R, z + math.cos(a) * R)) for s in (-1, 1)] for R in (r, r + thick) for a in A]; k = n + 1
-        for i in range(n):
-            bm.faces.new((v[k + i][0], v[k + i + 1][0], v[k + i + 1][1], v[k + i][1])); bm.faces.new((v[i][0], v[k + i][0], v[k + i + 1][0], v[i + 1][0])[::-1]); bm.faces.new((v[i][1], v[k + i][1], v[k + i + 1][1], v[i + 1][1]))
-        for i in (0, n): bm.faces.new((v[i][0], v[i][1], v[k + i][1], v[k + i][0]))
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    kit._add(kit._mesh('skin', make), m, .015)
-    if bolts: rivets([(x + s * (w / 2 - .06), y - math.sin(a) * (r + thick), z + math.cos(a) * (r + thick)) for s in (-1, 1) for a in (A[1], A[n // 2], A[-2])], .026, 'brass')
-
-
 def insulator(x, y, z, h=0.55, r=0.13, m='cream', cap='copper'):
     """A stack of glazed porcelain skirts with a terminal on top."""
     n = 4; gl = mat(m, 0.2, coat=0.7)
@@ -96,56 +85,117 @@ def spanner(x, y, z, L=.6, m='chrome', rot=0):
 
 
 # ------------------------------------------------------------- the machines ---
-def dynamo(x, tier, L=3.9, flip=1, y=3.0, r=1.22, stack=True):
-    """The hero: a drum on its side, its middle open on glowing windings. flip=-1 puts the gearbox on the left."""
-    f = flip; zc = .5 + r; red = paint(('#df5327', '#d94c22', '#cf4119')[tier - 1], tier); dark = mat('steel_dark', .4, .3, wear=.4); brass = mat('brass', .28, .7, wear=.2)
-    box(x, y, 0, L + .5, 1.9, .34, mat('concrete_dark', .8, wear=.6), .06); stripes(x, y - .98, .07, L + .3, .2)
-    for dx in (-L * .3, L * .17): box(x + f * dx, y, .3, .42, 1.7, .55, dark, .06)
-    a, b = x - f * L * .31, x + f * L * .16                       # the two red drums
-    cw = L * .15                                                  # the open windings between them
-    da, db = L * .24, L * .2
-    cyl(a, y, zc, r, da, red, axis='x', bevel=.12); cyl(b + f * .02, y, zc, r, db, red, axis='x', bevel=.12)
-    cyl(a - f * (da / 2 + .06), y, zc, r * .82, .3, dark, axis='x', bevel=.1); cyl(a - f * (da / 2 + .2), y, zc, r * .42, .3, brass, axis='x', bevel=.08)
-    m0 = a + f * da / 2; m1 = b - f * db / 2; mid = (m0 + m1) / 2; span = abs(m1 - m0)
-    cyl(mid, y, zc, r * .78, span + .1, glow('#ffb52e', (2.2, 3.4, 5)[tier - 1]), axis='x', bevel=0)
-    n = max(4, round(span / .17)); co = mat('#f0a254', .3, .45, wear=.1 if tier > 1 else .3)
-    for i in range(n): ring(m0 + (m1 - m0) * (i + .5) / n, y, zc, r * .9, .066, co, axis='x')
-    for e in (m0, m1): cyl(e, y, zc, r + .1, .13, dark, axis='x', bevel=.04)
-    light(mid, y - r - .25, zc + .5, (6, 8, 10)[tier - 1], '#ff9a50', .3, 'POINT')
-    for e in (a - f * da * .28, b + f * db * .28): cyl(e, y, zc, r + .035, .12, brass if tier == 3 else dark, axis='x', bevel=.03)
-    pts = [(e, y - (r + .1) * math.sin(q), zc + (r + .1) * math.cos(q)) for e in (m0, m1) for q in [k * .39 + .1 for k in range(8)]]
-    rivets(pts, .042, brass)
-    # bearing, shaft and a yellow gearbox with a cooling grille
-    e = b + f * (db / 2 + .02); cyl(e + f * .1, y, zc, r * .62, .24, dark, axis='x', bevel=.08); cyl(e + f * .35, y, zc, .26, .5, brass, axis='x')
-    g = e + f * .82; box(g, y, .3, .72, 1.5, 2.15, paint('amber', tier), .14); box(g, y, 2.42, .5, 1.1, .16, dark, .05)
-    for k in range(6): box(g, y - .76, .62 + k * .2, .46, .05, .1, 'ink', .02)
-    gauge(g, y - .74, 2.12, .2, 50)
-    # a sight gauge and a plate on the drum
-    gauge(a, y - r - .02, zc + .1, .3, 35); cyl(a, y - r + .08, zc + .1, .37, .14, dark, axis='y')
-    # top: terminals, exhaust and cooling pipes
-    if stack:
-        pipe([(a, y, zc + r - .1), (a, y, H)], .21, mat('copper', .3, .55, wear=.35)); cyl(a, y, zc + r - .06, .32, .16, dark); cyl(a, y, 3.55, .28, .12, brass)
-        mark('steam', a + f * .3, y - .2, zc + r + .1, .3)
-    for i in (-1, 1): insulator(b + i * .2, y - .1, zc + r - .06, .5, .13)
-    pipe([(b - .2, y - .1, zc + r + .5), (b - .2, y - .1, 3.95), (b + f * 1.2, y + .5, 3.95)], .035, 'rubber', bend=.25); pipe([(b + .2, y - .1, zc + r + .5), (b + .2, y - .1, 3.78), (b + f * 1.2, y + .6, 3.78)], .035, 'rubber', bend=.25)
-    if tier == 1:                                                 # patched and sweating
-        skin(a + f * .12, y, zc, r, 104, 136, .56, mat('#b98f6c', .6, .2, wear=.8)); skin(b - f * .05, y, zc, r, 38, 66, .44, mat('verdigris', .6, .2, wear=.9))
-        mark('drip', g - f * .3, y - .8, .9, .2)
-    return a, b, zc + r
+WORN = {1: .9, 2: .4, 3: .15}
+HOT = ('#ff8a2a', '#ff9a30', '#ffa838')
 
 
-def upright(x, tier, y=3.0, r=.98):
-    """A dynamo standing on end: same red, same windings, taller."""
-    red = paint(('#df5327', '#d94c22', '#cf4119')[tier - 1], tier); dark = mat('steel_dark', .4, .3, wear=.4); brass = mat('brass', .28, .7, wear=.2)
-    cyl(x, y, 0, r + .3, .34, mat('concrete_dark', .8, wear=.6)); cyl(x, y, .32, r + .1, .16, dark); cyl(x, y, .45, r, .95, red, bevel=.1)
-    cyl(x, y, 1.42, r * .78, 1.0, glow('#ffb52e', (2.2, 3.4, 5)[tier - 1]), bevel=0); co = mat('#f0a254', .3, .45, wear=.1 if tier > 1 else .3)
-    for i in range(6): ring(x, y, 1.5 + i * .165, r * .9, .066, co, axis='z')
-    for z in (1.38, 2.38): cyl(x, y, z, r + .1, .12, dark)
-    cyl(x, y, 2.48, r, .5, red, bevel=.1); dome(x, y, 2.96, r * .98, red, .42); cyl(x, y, 3.3, .3, .2, dark); cyl(x, y, 3.42, .17, 1.2, mat('copper', .3, .55, wear=.35))
-    for z in (.62, 2.7): cyl(x, y, z, r + .035, .1, brass if tier == 3 else dark)
-    rivets([(x + (r + .1) * math.cos(q), y - (r + .1) * math.sin(q), z) for z in (1.44, 2.44) for q in [k * .37 + .2 for k in range(8)]], .042, brass)
-    light(x, y - r - .3, 2.1, (6, 8, 10)[tier - 1], '#ff9a50', .3, 'POINT'); gauge(x, y - r - .02, .98, .26, -30)
-    for s in (-1, 1): insulator(x + s * .55, y - .1, 3.05, .42, .11)
+def iron(tier): return mat(('#4a4146', '#3a353d', '#35313a')[tier - 1], .42 - .05 * tier, .25, wear=WORN[tier], coat=(.05, .3, .5)[tier - 1])
+
+
+def trim(tier): return mat({1: '#8a5a3c', 2: '#e09a34', 3: 'brass'}[tier], .32, {1: .1, 2: .1, 3: .65}[tier], wear=WORN[tier] * .7, coat=.2)
+
+
+def rim(x, z, r, n=24, off=0.0): return [(x + math.cos(k * math.tau / n + off) * r, z + math.sin(k * math.tau / n + off) * r) for k in range(n)]
+
+
+def big_dynamo(x, tier, z=2.14, y=3.0, R=1.98):
+    """The landmark: an iron ring as tall as the room with a crown of copper coils alight inside it."""
+    ir, tr = iron(tier), trim(tier); red = paint('#c8402f', tier); yf = y - .78
+    box(x, y, 0, 4.3, 2.0, .3, mat('concrete_dark', .8, wear=.6), .06); stripes(x, y - 1.03, .06, 4.1, .19)
+    for s in (-1, 1): slab([(x + s * 1.0, .28), (x + s * 2.05, .28), (x + s * 2.05, .62), (x + s * 1.72, 1.35), (x + s * 1.2, .95)], yf + .1, 1.3, red, .08)
+    cyl(x, y, z, R, 1.5, ir, axis='y', bevel=.12, seg=72); ring(x, yf - .02, z, R - .16, .13, tr); ring(x, yf + .02, z, R - .02, .06, red)
+    rivets([(px, yf - .14, pz) for px, pz in rim(x, z, R - .16)], .05, 'steel' if tier < 3 else 'cream')
+    cyl(x, yf - .0, z, R - .28, .06, glow(('#d8540f', '#f8780c', '#ff960f')[tier - 1], (.75, 1.0, 1.15)[tier - 1], dark='#3a2420'), axis='y', bevel=0, seg=64)
+    # twelve coils, each a stack of turns, and the light between them
+    turns = []; cop = [mat('#d98a4c', .3, .4, wear=.2), mat('#a85a30', .35, .4, wear=.2), mat('#6e6468', .5, .2, wear=.6)]
+    for k in range(12):
+        an = math.radians(k * 30 + 15); dead = tier == 1 and k in (2, 7)
+        for i in range(6):
+            rr = .98 + i * .105; turns.append((x + math.cos(an) * rr, yf - .12, z + math.sin(an) * rr, .34 + .1 * (i / 5), .26, .092, 90 - math.degrees(an), 2 if dead else i % 2))
+        for rr, w in ((.9, .42), (1.62, .56)): turns.append((x + math.cos(an) * rr, yf - .12, z + math.sin(an) * rr, w, .3, .07, 90 - math.degrees(an), 2))
+    many(turns, cop, .02)
+    # the fan in the middle, behind its guard. The game turns the blades
+    cyl(x, yf - .1, z, .86, .3, ir, axis='y', bevel=.06, seg=48); cyl(x, yf - .27, z, .74, .04, 'ink', axis='y', bevel=0, seg=48); ring(x, yf - .28, z, .78, .07, tr)
+    for k in range(5): q = k * math.tau / 5 + .3; o = slab([(-.05, .12), (.05, .12), (.26, .5), (.14, .66), (-.02, .66)], yf - .32, .03, mat('steel', .35, .4, wear=.3), .01); o.location = (x, yf - .32, z); o.rotation_euler = (0, q, 0)
+    cyl(x, yf - .33, z, .15, .1, tr, axis='y'); mark('fan', x, yf - .34, z, .72)
+    light(x, yf - 1.1, z, (24, 34, 44)[tier - 1], '#ff9a48', 1.0, 'POINT'); mark('lamp', x, yf - .3, z, 1.5, HOT[tier - 1])
+    for s in (-1, 1): insulator(x + s * 1.32, y + .1, z + 1.42, .5, .15); pipe([(x + s * 1.32, y + .1, z + 2.0), (x + s * 1.32, y + .1, 4.3)], .04, 'rubber')
+    if tier == 1: box(x + 1.5, yf - .13, z - 1.05, .62, .06, .4, mat('steel', .5, .3, wear=.9), .03, tilt=42); mark('spark', x - 1.0, yf - .3, z + 1.0, .3)
+
+
+def flywheel(x, tier, z=2.02, y=2.85, r=1.72):
+    """Black iron and bright paint, taller than a man. Turns for as long as there is steam."""
+    ir, tr = iron(tier), trim(tier); red = paint('#c8402f', tier)
+    ring(x, y, z, r, .17, ir); ring(x, y - .1, z, r + .02, .1, tr); ring(x, y - .1, z, r - .2, .045, red); cyl(x, y - .02, z, .34, .5, ir, axis='y', bevel=.06); cyl(x, y - .3, z, .2, .16, tr, axis='y')
+    for k in range(6):
+        q = k * math.pi / 3 + .26; pts = [(x + math.cos(q + .16 * math.sin(t * math.pi)) * (.25 + t * (r - .35)), y, z + math.sin(q + .16 * math.sin(t * math.pi)) * (.25 + t * (r - .35))) for t in (0, .25, .5, .75, 1)]; pipe(pts, .1, red, .2)
+    for s in (-1, 1): slab([(x + s * .95, .1), (x + s * .6, .1), (x - s * .12, z), (x + s * .16, z)], y + .3, .2, ir, .04)
+    box(x, y + .1, 0, 2.6, 1.7, .26, mat('concrete_dark', .8, wear=.6), .05)
+
+
+def belt_drive(xa, za, ra, xb, zb, rb, y, tier):
+    """A leather belt, over and under."""
+    m = mat('#5a3a2c', .7, wear=.5); d = xb - xa; t = math.asin((ra - rb) / d)
+    for s in (-1, 1): pipe([(xa + math.sin(t) * ra, y, za + s * math.cos(t) * ra), (xb + math.sin(t) * rb, y, zb + s * math.cos(t) * rb)], .06, m)
+
+
+def steam_engine(x, tier, wx, wz, y=2.75, z=1.62):
+    """A cylinder on its side, its rod reaching for the crank of the wheel at wx, wz."""
+    ir, tr = iron(tier), trim(tier); red = paint('#c8402f', tier); br = mat('brass', .28, .65, wear=.2)
+    box(x + .1, y, 0, 3.3, 1.5, .28, mat('concrete_dark', .8, wear=.6), .05); box(x + .2, y, .26, 2.7, .95, .78, ir, .08); box(x - 1.75, y, .26, 1.3, .6, .95, ir, .06)
+    for k in range(5): box(x - .7 + k * .45, y - .49, .42, .26, .04, .42, red, .04)
+    cyl(x + .2, y, z, .62, 1.9, red, axis='x', bevel=.08); [cyl(x + .2 + q, y, z, .69, .14, tr, axis='x') for q in (-.92, -.3, .3, .92)]; ball(x + 1.18, y, z, .56, ir, sx=.45); cyl(x + 1.42, y, z, .16, .12, br, axis='x')
+    box(x + .2, y, z + .5, 1.2, .62, .5, ir, .08); pipe([(x + .5, y, z + .9), (x + .5, y, 3.3), (x + .5, 3.75, 3.75)], .15, mat('copper', .3, .5, wear=WORN[tier])); cyl(x + .5, y, z + .98, .24, .12, br)
+    gauge(x + .2, y - .33, z + .76, .2, 40); mark('steam', x - .85, y - .2, z + .6, .3)
+    # rod, crosshead, crank
+    ch = x - 1.75; cx, cz = wx + .72, wz + .42; st = mat('chrome', .2, .7)
+    cyl((x - .7 + ch) / 2, y, z, .075, x - .7 - ch, st, axis='x'); box(ch, y - .02, z - .2, .34, .5, .4, br, .05)
+    pipe([(ch, y - .3, z), (cx, y - .42, cz)], .1, st); pipe([(cx, y - .4, cz), (wx, y - .36, wz)], .15, ir); cyl(cx, y - .46, cz, .17, .16, br, axis='y'); cyl(ch, y - .34, z, .14, .1, br, axis='y')
+    # a governor: two brass balls that fly out when it runs too fast
+    gx = x - .55; gz = z + .62; cyl(gx, y, gz, .14, .16, br); cyl(gx, y, gz, .035, 1.15, st); ball(gx, y, gz + 1.18, .08, br)
+    for s in (-1, 1): pipe([(gx, y, gz + 1.08), (gx + s * .36, y, gz + .62), (gx, y, gz + .3)], .025, st, .02); ball(gx + s * .38, y - .02, gz + .6, .15, br)
+
+
+def boiler(x0, x1, tier, y=3.15, r=1.1, z=2.76):
+    """A long black drum over a row of fires."""
+    ir, tr = iron(tier), trim(tier); red = paint('#c8402f', tier); L = x1 - x0; x = (x0 + x1) / 2; f = 2.2; br = mat('brass', .28, .65, wear=.2)
+    cyl(x, y, z, r, L - .7, ir, axis='x', bevel=.05, seg=56); [ball(x + s * (L / 2 - .38), y, z, r, ir, sx=.32) for s in (-1, 1)]
+    n = 6
+    for k in range(n): q = x0 + .5 + (L - 1.0) * k / (n - 1); cyl(q, y, z, r + .05, .17, tr, axis='x', bevel=.03, seg=56); rivets([(q + e * .16, y - (r + .01) * math.sin(math.radians(g)), z + (r + .01) * math.cos(math.radians(g))) for e in (-1, 1) for g in range(20, 150, 18)], .04, 'steel')
+    # the brick firebox and its doors
+    bk = ('#8a4a3a', '#a04c38', '#b2523a')[tier - 1]; box(x, y, 0, L - .5, 1.7, 1.86, mat(bk, .85, wear=.6), .05); bricks(x0 + .28, x1 - .28, .22, 1.8, f + .08, (bk, mixc(bk, '#2b1a24', .2), mixc(bk, '#ffb070', .15)), .42, .2, 5)
+    box(x, f + .06, 1.76, L - .4, .2, .16, tr, .04); box(x, f + .06, 0, L - .4, .24, .2, ir, .04)
+    m = 4; w = (L - .6) / m
+    for i in range(m):
+        q = x0 + .3 + w * (i + .5); rr = .56; zb = .34; zc = 1.02; A = [i_ * math.pi / 14 for i_ in range(15)]; dead = tier == 1 and i in (1, 2)
+        slab([(q + math.cos(t) * (rr + .16), zc + math.sin(t) * (rr + .16) * .92) for t in A] + [(q - rr - .16, zb - .08), (q + rr + .16, zb - .08)], f - .04, .14, ir, .03)
+        if dead: slab([(q + math.cos(t) * rr, zc + math.sin(t) * rr * .92) for t in A] + [(q - rr, zb), (q + rr, zb)], f - .1, .08, mat('#5b5157', .5, .2, wear=.9), .03); cyl(q + .3, f - .14, .95, .07, .08, 'steel', axis='y'); [box(q - rr - .05, f - .12, zz, .3, .05, .08, 'steel_dark', .02) for zz in (.55, 1.1)]; continue
+        slab([(q + math.cos(t) * rr, zc + math.sin(t) * rr * .92) for t in A] + [(q - rr, zb), (q + rr, zb)], f - .08, .06, glow('#c42a08', (.55, .7, .8)[tier - 1], dark='#2a1a1c'), .01)
+        flames(q, f - .12, zb, rr * 1.8, (.85, 1.0, 1.1)[tier - 1], 5, i + 2); [cyl(q - rr + .16 + k * .2, f - .2, zb - .04, .025, .3, ir, seg=12) for k in range(5)]; box(q, f - .2, zb - .06, rr * 2, .1, .07, tr, .02)
+        light(q, f - .5, 1.0, (26, 34, 42)[tier - 1], '#ff7a30', .7, aim=(q, -1, .4)); light(q, f - .35, 1.9, 9, '#ff8436', .4, 'POINT'); mark('fire', q, f - .14, .78, .42, '#ff8a2a'); mark('lamp', q, f - .2, .95, .8, '#ff7a30')
+    # what stands on top, and the dials
+    for q in (x0 + 1.6, x1 - 3.1): cyl(q, y - .1, z + r - .12, .36, .36, br if tier == 3 else tr); dome(q, y - .1, z + r + .24, .36, br if tier == 3 else tr, .55)
+    cyl(x1 - 1.35, y, z + r - .15, .46, .3, tr); cyl(x1 - 1.35, y, z + r, .38, H - z - r, ir); mark('steam', x1 - 3.1, y - .3, H - .3, .3)
+    pipe([(x0 + 1.6, y, z + r + .3), (x0 + 1.6, y, 4.2), (x0 - 1.0, 3.75, 4.2)], .13, mat('copper', .3, .5, wear=WORN[tier]))
+    gauge(x, y - r - .04, z + .12, .42, 35); cyl(x, y - r + .06, z + .12, .5, .14, ir, axis='y')
+    for s in (-1, 1): gauge(x + s * .95, y - r - .01, z + .1, .24, -30 * s); wheel(x + s * 2.6, y - r - .05, z + .1, .32); cyl(x + s * 2.6, y - r, z + .1, .2, .16, tr, axis='y')
+    box(x + 3.6, y - r - .02, z - .3, .16, .1, .75, glow('#ffd08a', 2.2), .04); [cyl(x + 3.6, y - r - .02, z + k, .13, .12, br, axis='y') for k in (-.34, .46)]
+
+
+def coal(x, y, tier, w=1.35):
+    """The bunker, and a shovel stood in it."""
+    wd = mat('wood', .7, wear=WORN[tier]); box(x, y, 0, w, .9, .12, 'wood_dark', .02); rnd = random.Random(3)
+    for k in range(3): box(x, y - .43, .1 + k * .24, w, .07, .21, wd, .02)
+    for s in (-1, 1): box(x + s * w / 2, y, .06, .08, .92, .78, wd, .02)
+    for i in range(26): ball(x + rnd.uniform(-.55, .55) * w * .85, y + rnd.uniform(-.34, .3), .72 + rnd.random() * .22, rnd.uniform(.1, .17), mat('#3a3440' if i % 3 else '#524858', .45), sz=.8)
+    pipe([(x + .2, y, .7), (x + .52, y + .2, 2.0)], .035, 'wood'); box(x + .53, y + .2, 1.98, .24, .06, .06, 'wood_dark', .02)
+
+
+def bolt_sign(x, z, tier, r=.55, y=DEPTH - .05):
+    """An enamel plate with a flash on it."""
+    cyl(x, y, z, r, .1, iron(tier), axis='y'); ring(x, y - .06, z, r * .92, .04, trim(tier)); m = glow('#ffc23a', 2.2, dark='#8a6a34') if tier > 1 else mat('yellow', .5, wear=.7)
+    slab([(x + a * r, z + b * r) for a, b in ((.1, .7), (-.42, -.1), (-.06, -.1), (-.2, -.72), (.42, .16), (.06, .16), (.34, .7))], y - .11, .04, m, .01)
+    if tier > 1: light(x, y - .7, z, 9, '#ffc060', .4, 'POINT'); mark('blink', x, y - .1, z, r, '#ffc23a')
 
 
 def board(x, tier, w=1.5, h=2.9, y=3.7):
@@ -186,48 +236,24 @@ def valves(x, z, n, tier, y=DEPTH - .3):
 
 
 def build(bays, tier):
-    W, t = shell(bays, 'production', tier)
-    rack_pipes(W, 4.0, colors=('steel', 'copper') if tier == 1 else ('steel', 'copper', 'teal'), r=.08)
-    lamp = dict(color='#ffcf90', power=(80, 90, 98)[tier - 1])
-    for b in range(bays):
-        o = b * BAY; last = b == bays - 1
-        if b == 0:                                                # the first machine, and the cat who has claimed it
-            a, d, top = dynamo(o + 2.62, tier, L=3.8 if bays > 1 else 3.5)
-            cat(a + .95 if bays > 1 else a + .82, 2.75, top + .08, s=.95) if tier > 1 or bays > 1 else None
-            tube_lamp(o + 2.7, 1.6, 2.4, **lamp)
-            post(o + 1.5, 'tend'); post(o + 3.1, 'hammer' if tier == 1 else 'work', flip=True); post(o + 4.75, 'read')
-            rail(o + .5, o + 2.9)
-        elif last and bays != 2 or bays == 2:                     # its twin, turned round
-            a, d, top = dynamo(o + BAY - 2.62, tier, L=3.8, flip=-1)
-            tube_lamp(o + 3.7, 1.6, 2.4, **lamp)
-            post(o + 1.65, 'read', flip=True); post(o + 3.3, 'work'); post(o + 4.9, 'tend', flip=True)
-            rail(o + 3.5, o + 5.9)
-            front(toolbox, o + 2.7, .3, 0, 'teal', .9)
-        elif bays == 3:                                           # the middle of three: one on end, boards either side
-            upright(o + 3.2, tier); board(o + 1.05, tier, 1.5); board(o + 5.35, tier, 1.5)
-            tube_lamp(o + 1.5, 1.6, 1.8, **lamp); tube_lamp(o + 4.9, 1.6, 1.8, **lamp)
-            post(o + .8, 'work'); post(o + 2.15, 'tend'); post(o + 5.2, 'read', flip=True)
-        else:
-            k = 1 if b == 1 else -1; c = o + 3.2
-            upright(c + k * .6, tier); board(c - k * 1.55, tier, 1.5)
-            tube_lamp(c, 1.6, 2.4, **lamp)
-            post(c - k * 2.35, 'work', flip=k < 0); post(c - k * .95, 'tend', flip=k < 0)
-            post(c + k * 2.05, 'read', flip=k > 0)
-    if bays == 1:
-        board(5.35, tier, .95)
-        plate('POWER', 4.45, DEPTH - .06, 3.0, .2, 'amber')
-    if bays == 2: board(6.4, tier, 2.2)
-    if bays > 2:
-        board(BAY - .75, tier, .9) if bays == 4 else None
-        board(W - BAY + .75, tier, .9) if bays == 4 else None
-    if bays == 4: valves(2 * BAY, 2.6, 3, tier, DEPTH - .55); plate('POWER', 2 * BAY, DEPTH - .4, 1.75, .3, 'amber')
-    # the gaps on the wall between machines: a hook and a bucket at first, lit valves at the best
-    for x in {1: [], 2: [], 3: [6.0, W - 6.0], 4: []}[bays]:
-        if tier == 3: valves(x, 2.55, 2, tier)
-        elif tier == 2: plate('POWER', x, DEPTH - .06, 2.75, .26, 'amber')
-        else: coils_of_cable(x, 2.7)
-        extinguisher(x)
-    if tier == 1: front(cyl, W - .75, .35, 0, .2, .38, mat('steel_blue', .5, .3, wear=.6), r2=.25)
+    look = dict(wall=('#a5825a', '#d79a48', '#e6ab50')[tier - 1], dado=('#5a463e', '#4c3936', '#4a3434')[tier - 1], trim=('#3a2f30', '#2f282c', '#2e262b')[tier - 1], floor=('#6b625a', '#776a5e', '#857262')[tier - 1], plan='plates', ceil=('#4c423c', '#5c4636', '#6d5038')[tier - 1], fill='#ffd29a')
+    W, t = shell(bays, look, tier, dado=1.1, beams=False); tr = trim(tier); cu = mat('copper', .3, .5, wear=WORN[tier])
+    for x in (.14, 7.65, W - 5.6, W - .14): box(x, DEPTH - .16, 0, .3, .32, H, iron(tier), .05); rivets([(x + s * .1, DEPTH - .34, .4 + k * .55) for s in (-1, 1) for k in range(8)], .035, 'steel')
+    pipe([(.2, 3.8, 4.18), (W - .2, 3.8, 4.18)], .13, cu); pipe([(.2, 3.95, 3.86), (W - .2, 3.95, 3.86)], .07, mat('red' if tier > 1 else 'steel', .35, .2, wear=.4)); [cyl(1.4 + i * 2.6, 3.8, 4.18, .18, .12, tr, axis='x') for i in range(15)]
+    # left: the engine, its wheel, and what the wheel turns
+    big_dynamo(4.75, tier); belt_drive(4.75, 2.14, 1.1, 9.85, 2.02, 1.72, 3.3, tier); flywheel(9.85, tier); steam_engine(14.75, tier, 9.85, 2.02); bolt_sign(12.35, 3.3, tier)
+    # right: the boiler, and the board where it all ends up
+    boiler(21.5, 31.6, tier); coal(32.35, 2.75, tier); board(34.75, tier, 2.9, 2.55, 3.65); plate('POWER', 34.75, 3.1, 3.42, .36, 'amber', w=2.1); extinguisher(37.0, 1.6)
+    if tier > 1: valves(37.0, 2.65, 2, tier); cat(25.4, 2.7, 3.84, s=1.0)
+    else: coils_of_cable(36.95, 2.95); front(cyl, W - .75, .35, 0, .2, .38, mat('steel_blue', .5, .3, wear=.6), r2=.25)
     if tier == 3:
-        for x in ([W / 2 - 1.62, W / 2 + 1.62] if bays == 2 else [2 * BAY - 1.05, 2 * BAY + 1.05] if bays == 4 else []): extinguisher(x)
-        for b in range(bays): cage_lamp(b * BAY + (3.9 if b == 0 else 2.5 if b == bays - 1 else 3.2), 3.05, power=14) if bays > 1 and b in (0, bays - 1) else None
+        for x in (1.0, 7.65, W - 1.0): potplant(x, 2.5, 0, 1.15, 'brass', seed=round(x))
+        for i in range(9): x = 32.95 + i * .45; ball(x, DEPTH - .2, 3.3, .07, glow('#ffd890', 8)); cyl(x, DEPTH - .16, 3.3, .09, .06, 'brass', axis='y')
+        valves(.8, 2.6, 2, tier)
+    for x in (1.7, 7.65, 12.35, 32.4, 36.2) if tier > 1 else (7.65, 12.35, 32.4): bell_lamp(x, 1.5, .62, power=(46, 58, 66)[tier - 1], shade='steel_dark' if tier == 1 else 'red' if tier == 2 else 'brass')
+    for x in (4.0, 10.0, 15.0, 23.4, 29.0, 34.6): light(x, .9, H - .25, (32, 42, 52)[tier - 1], '#ffd9a4', 3.2, size_y=.6, aim=(x, 3.8, 1.6))
+    front(toolbox, .85 if tier == 1 else 3.3, .3, 0, 'teal', .85)
+    A = [(3.6, 'tend', 1), (7.4, 'read', 1), (12.0, 'work', 1), (15.6, 'work', 1), (22.7, 'work', 1), (27.8, 'tend', 1), (32.2, 'carry', 1), (35.2, 'tend', 1),
+         (1.7, 'read', 2), (9.4, 'hammer', 2), (25.0, 'work', 2), (30.2, 'work', 2), (5.5, 'tend', 3), (13.8, 'tend', 3), (33.7, 'read', 3), (36.8, 'work', 3)]
+    for x, a, least in A:
+        if tier >= least: post(x, a, flip=x in (12.0, 15.6, 32.2, 36.8, 5.5, 25.0))

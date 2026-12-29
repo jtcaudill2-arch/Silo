@@ -1,51 +1,30 @@
 /**
- * store.js — one plain-object state, reducer-style dispatch, subscribe.
+ * store.js: one plain object of state, and actions that change it.
  *
- * Not Redux. Reducers mutate in place: this is single-player, there is no
- * time-travel debugger to feed, and structural sharing would cost more than
- * it buys. What we DO keep from the Redux shape is the discipline: nothing
- * outside a reducer is allowed to write to `state`, and every write is a
- * named action, which is what makes the same save always play out the same way.
- *
- * Sim modules are pure `(state, ctx) -> actions[]`. The store is the only
- * thing that applies them.
+ * Reducers change it in place: there is one player and nothing to undo step by
+ * step. What matters is the discipline. Nothing outside a reducer writes to the
+ * state, and every write is a named action, which is what makes the same save
+ * always play out the same way.
  */
-
 import { emit } from './events.js';
 
 const reducers = new Map();
 
-/** Register one reducer. Throws on duplicate — silent overwrites are bugs. */
-export function registerReducer(type, fn) {
-  if (reducers.has(type)) {
-    throw new Error(`[store] duplicate reducer for action type "${type}"`);
-  }
-  reducers.set(type, fn);
-}
-
-/** Register a { TYPE: fn } map. */
+/** Register a { TYPE: fn } map. Two for one name is a mistake, and says so. */
 export function registerReducers(map) {
-  for (const [type, fn] of Object.entries(map)) registerReducer(type, fn);
+  for (const [type, fn] of Object.entries(map)) {
+    if (reducers.has(type)) throw new Error(`[store] duplicate reducer for action type "${type}"`);
+    reducers.set(type, fn);
+  }
 }
 
-export function hasReducer(type) {
-  return reducers.has(type);
-}
-
-export class Store {
+class Store {
   constructor(initialState) {
     this.state = initialState;
     this.subscribers = new Set();
     this.dirty = false;
-    this.actionCount = 0;
-    this.recentActions = [];
-    this.recordActions = false;
     this.silent = false; // headless runs: apply without notifying the UI
     this.unknownActionTypes = new Set();
-  }
-
-  get() {
-    return this.state;
   }
 
   replace(nextState) {
@@ -54,11 +33,7 @@ export class Store {
     this.flush();
   }
 
-  /**
-   * Apply one action. Unknown types are collected rather than thrown so a
-   * partially-implemented phase can't hard-crash a running silo; the headless
-   * test harness asserts the set is empty.
-   */
+  /** Apply one action. One nobody knows is remembered, not thrown, so that it cannot stop a silo; the tests look for them. */
   dispatch(action) {
     if (!action || !action.type) return;
     const fn = reducers.get(action.type);
@@ -70,17 +45,11 @@ export class Store {
       return;
     }
     fn(this.state, action);
-    if (!action.quiet) this.state.rev = (this.state.rev || 0) + 1; // sim/reckon.js keeps its sums until this moves
-    this.actionCount++;
-    // `quiet` is for a write that changes nothing on screen.
-    if (!action.quiet) this.dirty = true;
-    if (this.recordActions) {
-      this.recentActions.push(action);
-      if (this.recentActions.length > 500) this.recentActions.shift();
+    if (!action.quiet) { // `quiet` is for a write that changes nothing on screen
+      this.state.rev = (this.state.rev || 0) + 1; // sim/reckon.js keeps its sums until this moves
+      this.dirty = true;
     }
-    if (!this.silent && action.emit !== false) {
-      emit(`action:${action.type}`, action);
-    }
+    if (!this.silent && action.emit !== false) emit(`action:${action.type}`, action);
   }
 
   /** Apply a list (or nested lists) of actions in order. */
@@ -110,27 +79,6 @@ export class Store {
       }
     }
   }
-
 }
 
-/** The live store. Created by bootstrap in main.js; null until then. */
-export let store = null;
-
-export function createStore(initialState) {
-  store = new Store(initialState);
-  return store;
-}
-
-export function getState() {
-  return store ? store.state : null;
-}
-
-export function dispatch(action) {
-  if (store) store.dispatch(action);
-}
-
-export function dispatchAll(actions) {
-  if (store) store.dispatchAll(actions);
-}
-
-export default { createStore, getState, dispatch, dispatchAll, registerReducer, registerReducers, Store };
+export const createStore = (initialState) => new Store(initialState);

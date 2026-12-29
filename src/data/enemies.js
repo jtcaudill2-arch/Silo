@@ -41,7 +41,7 @@ export const MET = {
   near: [
     ['shamblers', 'They come out of the dust in ones and twos, and then not in ones and twos.'],
     ['scrappers', 'Movement in a collapsed stairwell. They have seen you.'],
-    ['dust_runners', 'They were waiting behind the wall of a petrol station.'],
+    ['dust_runners', 'They were waiting behind the wall of a gas station.'],
   ],
   waste: [
     ['rippers', 'Something fast crosses the road ahead. Then something fast crosses behind.'],
@@ -55,13 +55,13 @@ export const MET = {
   ],
   level: [
     ['squatters', 'Cold, hungry, and holding kitchen knives. They have blocked the doors.'],
-    ['husks', 'Grey and quiet and half asleep. They wake up when the lights do.'],
+    ['husks', 'Gray and quiet and half asleep. They wake up when the lights do.'],
     ['shamblers', 'There is a hole in the wall, and they have been coming through it for years.'],
   ],
 };
 
 export const PLACES = {
-  near: { name: 'Near ruins', line: 'An hour from the door. Scrap, and sometimes people.' },
+  near: { name: 'Near ruins', line: 'A day there and back. Scrap, and sometimes people.' },
   waste: { name: 'The Waste', line: 'Two days there and back. Twice the haul, and worse things.' },
-  scar: { name: 'The Scar', line: 'Three days. Pages of the Origin Record are down there.' },
+  scar: { name: 'The Scar', line: 'Three days there and back. Pages of the Origin Record are there, on how all this began.' },
 };

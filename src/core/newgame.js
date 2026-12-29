@@ -1,19 +1,20 @@
 /**
- * newgame.js: the silo on the morning you take it over. Twenty people, three
- * levels lit, and 141 dark ones underneath. The clock starts when the first two
- * jobs are done.
+ * newgame.js: the silo on the morning you take it over. Twenty people, a
+ * few levels in use, three between them open and empty, and all the rest sealed.
+ * The clock starts when there will be something to eat and drink.
  */
 import { BAL } from '../config/balance.js';
-import { STORED, getRoom } from '../data/rooms.js';
-import { levelPlan } from '../data/levels.js';
+import { CHOICES } from '../data/rooms.js';
 import { SILOS } from '../data/silos.js';
 import { Rng, freshSeed } from './rng.js';
 import { SCHEMA_VERSION } from './schema.js';
 import { addRoom, apply } from './reducers.js';
-import { makePerson, freePeople } from '../sim/people.js';
+import { makePerson } from '../sim/people.js';
+import { isOpenTo } from '../sim/build.js';
+import { findHomes } from '../sim/homes.js';
+import { settle } from '../sim/spots.js';
 
 const P = BAL.people;
-const START_CREW = { recycling: 2 }; // half full: four people are free on the first morning
 
 /** Everything a silo is, with nothing in it yet. */
 export function blankState({ seed, now = Date.now(), slot = 0, difficulty = 'standard' }) {
@@ -24,29 +25,28 @@ export function blankState({ seed, now = Date.now(), slot = 0, difficulty = 'sta
       siloName: 'Silo 12', difficulty, gameOver: null, ending: null, endings: [],
     },
     clock: { tick: 0, cycle: 0, day: 1, shift: 0, tickOfCycle: 0 }, // the first day is day 1
-    wait: null, // what the clock is stopped for: 'start' until the first two jobs are done, or 'fight'
-    stores: { food: 0, water: 0, scrap: 0, medicine: 0 },
-    short: { food: 0, water: 0 }, // the day each ran out, or 0
+    wait: null, // what the clock is stopped for: 'start' until there is a Farm and a Water Plant, or 'fight'
+    stores: { scrap: 0 },
+    short: { food: 0, water: 0 }, // the day there began to be too little of each, or 0
     silo: {
-      floors: Array.from({ length: BAL.silo.totalFloors }, (_, i) => ({ n: i + 1, open: false, slots: new Array(BAL.silo.slotsPerFloor).fill(null), asleep: 0, lodgers: null, opened: 0 })),
-      rooms: {}, nextRoom: 1, digging: null,
+      floors: Array.from({ length: BAL.silo.totalFloors }, (_, i) => ({ n: i + 1, open: false, asleep: 0, lodgers: null, thief: null, thiefSince: 0, opened: 0 })),
+      rooms: {}, // what stands on each level, by the number of the level
+      digging: null, // {floor, to, since, until, plans: {level: {to, paid}}}
     },
-    met: {}, // kinds of room seen so far: the ones a room can be turned into
+    met: {}, // kinds of place, and ranks, that have been announced: the day
     people: {}, nextPerson: 1, graves: [], moods: [],
-    research: { done: [], now: null, pages: 0 },
-    squads: {}, // Barracks id -> {name, wins}
+    research: { done: [], pages: 0 }, // pages of the Origin Record, and what older silos had found out
+    squads: {}, // Barracks -> {name, wins}
     raids: { coming: null, next: null, count: 0, won: 0, lost: 0, before: 0 }, // before: how many were won by older rules, against weaker raiders
     trips: [], nextTrip: 1,
-    families: [], // couples at home: {a, b, until}
+    group: null, // people waiting at the Gate: {id, from, floor, since, until, people}
     door: null, // one of the twelve, waiting to be met: {id, since, until}
     silos: {}, // the others
     fight: null, nextFight: 1,
     questions: { open: null, asked: {}, last: 0, later: [] },
-    lessons: { now: null, since: 0, last: 0, done: {} },
-    shown: {}, // supplies and buttons the player has met
-    goal: { now: 'tinker' }, // whose coming the card counts towards: data/legends.js
+    guide: { done: false }, // the cards of the first minutes
     diary: [], // {day, news}, the newest last
-    stats: { spots: 0, families: 0, grown: 0, raised: 0, healed: 0, happyDays: 0, joined: 0, left: 0, deaths: 0, hurt: 0, refits: 0, most: 0, won: 0, lost: 0, trips: 0, trades: 0, thieves: 0, taken: 0 },
+    stats: { families: 0, raised: 0, healed: 0, happyDays: 0, joined: 0, left: 0, deaths: 0, hurt: 0, built: 0, changed: 0, most: 0, won: 0, lost: 0, trips: 0, thieves: 0, taken: 0 },
     flags: {},
     settings: { reducedMotion: false, muted: false, volume: 0.6, largeText: false },
     ui: { selectedRoom: null },
@@ -54,7 +54,7 @@ export function blankState({ seed, now = Date.now(), slot = 0, difficulty = 'sta
 }
 
 /** What another silo starts as. */
-export function freshSilo(def) {
+function freshSilo(def) {
   return { id: def.id, stance: def.stance || 'wary', liking: def.liking ?? 0, strength: def.strength, met: false, taken: false, robbed: 0, last: 0 };
 }
 
@@ -65,28 +65,21 @@ export function createNewGame(opts = {}) {
   const rng = new Rng(seed);
   const dial = BAL.difficulty[state.meta.difficulty] || BAL.difficulty.standard;
 
-  for (const k of STORED) state.stores[k] = Math.round(BAL.stores.start[k] * dial.stores);
-  for (let n = 1; n <= BAL.silo.startFloors; n++) {
-    state.silo.floors[n - 1].open = true;
-    for (const r of levelPlan(n, seed)) addRoom(state, n, r);
-  }
+  state.stores.scrap = Math.round(BAL.stores.start * dial.stores);
+  const { start, startOpen } = BAL.silo;
+  for (const [n, type] of Object.entries(start)) addRoom(state, Number(n), type);
+  for (let n = 1; n <= startOpen; n++) Object.assign(state.silo.floors[n - 1], { open: true, opened: 1 });
   for (const def of SILOS) state.silos[def.id] = freshSilo(def);
 
   for (const p of firstPeople(rng)) {
-    p.history.push({ day: 1, text: 'Already here when you took the office.' });
+    p.history.push({ day: 1, text: 'Already here when the lights came back on.' });
     state.people[p.id] = p;
     state.nextPerson = p.id + 1;
   }
   state.stats.most = P.start;
-  // Somebody is in every place in the lit rooms, and none of them is the right
-  // person for it: putting that right is the first thing there is to find out.
-  for (const room of Object.values(state.silo.rooms)) {
-    const def = getRoom(room.type);
-    if (!room.lit || !def.crew) continue;
-    const free = freePeople(state), wrong = free.filter((p) => p.talent !== def.talent);
-    const crew = [...wrong, ...free.filter((p) => !wrong.includes(p))].slice(0, START_CREW[room.type] ?? def.crew * room.width); // now and then there are not enough of them, and a Generator that is short cannot light the Farm
-    apply(state, crew.map((p) => ({ type: 'PLACE', who: p.id, room: room.id })));
-  }
+  for (const r of CHOICES) if (isOpenTo(state, r)) state.met[r] = 1;
+  apply(state, findHomes(state)?.actions);
+  apply(state, settle(state));
   return state;
 }
 
@@ -94,9 +87,9 @@ export function createNewGame(opts = {}) {
 function firstPeople(rng) {
   const out = [], adults = P.start - P.startChildren, taken = new Set();
   const add = (id, more) => { const p = makePerson(rng, id, { ...more, taken }); taken.add(p.firstName); return p; };
-  // Every trade is there from the start, so the first choices are real ones.
+  // Every trade is there from the start, so the first choices are real ones. The third to the tenth are the couples, and old enough for their children.
   const talents = rng.shuffle(['growing', 'growing', 'growing', 'growing', 'machines', 'machines', 'machines', 'machines', 'machines', 'machines', 'machines', 'medicine', 'science', 'science', 'fighting', 'fighting']);
-  for (let i = 0; i < adults; i++) out.push(add(i + 1, { age: i < 2 ? rng.float(58, 70) : rng.float(18, 52), talent: talents[i % talents.length] }));
+  for (let i = 0; i < adults; i++) out.push(add(i + 1, { age: i < 2 ? rng.float(58, 70) : i < 10 ? rng.float(34, 50) : rng.float(18, 52), talent: talents[i % talents.length] }));
   // The two oldest know what they are doing, four more are getting there, and nobody is quite where they were yesterday.
   out.forEach((p, i) => { p.stars = i < 2 ? 3 : i < 6 ? 2 : 1; p.learned = Math.floor(rng.float(0, BAL.work.starDays[p.stars - 1]) * 4) / 4; });
   const link = (a, b, kind, back = kind) => { a.bonds[b.id] = kind; b.bonds[a.id] = back; };
@@ -113,5 +106,3 @@ function firstPeople(rng) {
   }
   return out;
 }
-
-export default createNewGame;

@@ -1,4 +1,4 @@
-/* fight.css: a fight, the squads, the world outside and research. Everything
+/* fight.css: a fight, the squads and the world outside. Everything
    they share with the other sheets is in ui.css. */
 
 /* ---------------------------------------------------------------- a fight --- */
@@ -52,7 +52,7 @@
 
 .fight-out { padding: 18px 16px 4px; text-align: center; }
 .fight-out h2 { font: 400 36px/39px var(--font-display); text-shadow: 0 3px 0 var(--edge); text-wrap: balance; } .fight-out.won h2 { color: #ffcf7e; } .fight-out.lost h2 { color: var(--danger); }
-.fight-lines { display: grid; gap: 7px; padding: 6px 16px 0; text-align: center; } .fight-lines .note { font-size: 17px; }
+.fight-lines { display: grid; gap: 7px; padding: 6px 16px 0; text-align: center; } .fight-lines .note { font-size: 17px; text-wrap: balance; }
 
 /* ------------------------------------------------------------- the squads --- */
 .raid { display: grid; grid-template-columns: 72px 1fr; align-items: center; gap: 10px 12px; padding: 12px 14px 14px; border-radius: 16px; background: #5b211e; }
@@ -90,23 +90,14 @@
 .roads { display: grid; gap: 12px; margin-top: 4px; }
 .road { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; } .road b { font: 400 17px/20px var(--font-display); } .road i { font: 400 16px/20px var(--font-num); font-style: normal; } .road span { grid-column: 1 / -1; font: 600 14px/18px var(--font-text); color: var(--bone-dim); } .road .bar { grid-column: 1 / -1; height: 8px; margin-top: 3px; }
 
-/* --------------------------------------------------------------- research --- */
-.study-pic { width: 60px; height: 60px; }
-.study { min-height: 78px; } .study .person-value { font-size: 16px; } .study .needs { color: #ffcf7e; }
-.study.later { opacity: .72; }
-.study-now { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 12px 14px; padding: 14px; border-radius: 18px; background: var(--plate); box-shadow: var(--lift); }
-.study-now .study-pic { width: 84px; height: 84px; } .study-now h3 { font: 400 23px/26px var(--font-display); } .study-now p { margin: 3px 0 0; font: 600 16px/21px var(--font-text); color: var(--bone-dim); }
-.study-now .bar { grid-column: 1 / -1; } .study-left { grid-column: 1 / -1; margin-top: -4px; text-align: center; font: 400 19px/22px var(--font-display); color: #ffcf7e; }
-.study-stop { display: grid; gap: 10px; }
-.fold { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 48px; font: 400 17px/20px var(--font-display); color: var(--bone-dim); } .done p { margin: 0; font: 600 15px/21px var(--font-text); color: var(--bone-dim); }
-
 @media (max-height: 700px) {
   .fight-stage, .s-fight .fight-stage { flex-basis: 150px; min-height: 118px; } .fight-name { padding-top: 7px; } .fight-name h2 { font-size: 23px; line-height: 26px; }
   .fight-say { padding-top: 8px; font-size: 15px; line-height: 19px; } .tug { padding-top: 4px; } .tug b { font-size: 27px; line-height: 29px; } .plans { gap: 6px; padding-top: 7px; } .plan { min-height: 52px; padding-top: 3px; padding-bottom: 4px; }
   .fight-foot { gap: 6px; padding-top: 8px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); } .fight-foot .act { min-height: 48px; } .fight-foot .act.plain { min-height: 44px; }
+  .s-fight:has([data-act=pull]) .fight-crew { display: none; } /* so that both answers are in sight */
   .place { height: 112px; } .place.shut { height: 92px; } .banner { height: 88px; margin-top: -14px; }
 }
 /* The smallest phones, with the browser's own bars on. */
 @media (max-height: 600px) {
-  .s-fight .fight-stage { min-height: 84px; } .s-fight .plan { min-height: 50px; } .s-fight .fight-crew:not(.big) { display: none; }
+  .s-fight .fight-stage { min-height: 84px; } .s-fight .plan { min-height: 50px; } .s-fight .fight-crew:is(:not(.big), .many) { display: none; }
 }

@@ -12,10 +12,10 @@ const G = BAL.render.growing;
 
 /** Light to dark, warm throughout. */
 export const SKIN = ['#ffdcc0', '#f8c9a2', '#eeb489', '#d99a6c', '#bd7b4f', '#98603c', '#74472d', '#573423'];
-export const HAIR = ['#241c22', '#3b2620', '#5c3622', '#7d4a28', '#a8622c', '#c98b3c', '#e6bf6e', '#b5432a', '#6a6f78'];
+const HAIR = ['#241c22', '#3b2620', '#5c3622', '#7d4a28', '#a8622c', '#c98b3c', '#e6bf6e', '#b5432a', '#6a6f78'];
 const GREY = ['#a9a6a4', '#c8c4be', '#e4e0d8'];
 
-export const HAIR_STYLES = {
+const HAIR_STYLES = {
   m: ['crop', 'side', 'quiff', 'curls', 'buzz', 'swept', 'afro', 'tail', 'flat', 'mop'],
   f: ['bob', 'long', 'pony', 'bun', 'curls', 'pixie', 'braids', 'waves', 'afro', 'puffs', 'side', 'fringe'],
 };

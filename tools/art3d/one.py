@@ -1,9 +1,9 @@
 """
 one.py - look at a room while making it.
 
-  python one.py <room> [w=2] [tier=1] [dark] [out=DIR] [samples=12] [people=0]
+  python one.py <room> [w=6] [tier=1] [dark] [night] [out=DIR] [samples=12] [people=0]
 
-Writes <out>/<room>_w<w>_t<tier>.png (or _dark.png): the room as the game shows
+Writes <out>/<room>_w<w>_t<tier>.png (or _dark.png, _t<tier>_night.png): the room as the game shows
 it, front layer on, with people standing at its posts and lying in its beds.
 Several rooms at once: python one.py workshop,foundry w=1,2 tier=1,3
 """
@@ -27,7 +27,7 @@ def compose(out, name, marks, people=True):
     if people and os.path.isdir(P):
         who = 0
         for m in marks:
-            if m['k'] not in ('post', 'bed'): continue
+            if m['k'] not in ('post', 'spot', 'bed'): continue
             a = 'sleep' if m['k'] == 'bed' else m['a']; who += 1
             f = f'{P}/{a}_{who % 4}.png'
             if not os.path.exists(f): f = f'{P}/idle_{who % 4}.png'
@@ -40,14 +40,14 @@ def compose(out, name, marks, people=True):
 
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:] if '=' not in x]; kw = dict(x.split('=', 1) for x in sys.argv[1:] if '=' in x)
-    out = os.path.abspath(kw.get('out', '/tmp/art3d')); os.makedirs(out, exist_ok=True); dark = 'dark' in a
+    out = os.path.abspath(kw.get('out', '/tmp/art3d')); os.makedirs(out, exist_ok=True); dark = 'dark' in a; night = dict(night=True) if 'night' in a else {}
     import kit
     for room in a[0].split(','):
-        for w in kw.get('w', '2').split(','):
+        for w in kw.get('w', '6').split(','):
             for tier in kw.get('tier', '1').split(','):
                 lock = slot(); t = time.time(); kit.reset()
-                importlib.import_module('rooms.' + room).build(int(w), int(tier))
-                name = f'{room}_w{w}_' + ('dark' if dark else f't{tier}')
-                marks = kit.render_room(name, out, int(w), dark, samples=int(kw.get('samples', 12)))
+                importlib.import_module('rooms.' + room).build(int(w), int(tier), **night)
+                name = f'{room}_w{w}_' + ('dark' if dark else f't{tier}') + ('_night' if night else '')
+                marks = kit.render_room(name, out, int(w), dark, samples=int(kw.get('samples', 12)), **night)
                 compose(out, name, marks, not dark and kw.get('people') != '0'); lock.close()
-                print(f'{out}/{name}.png', f'{time.time() - t:.1f}s', 'posts', sum(m["k"] == "post" for m in marks), 'beds', sum(m["k"] == "bed" for m in marks), flush=True)
+                print(f'{out}/{name}.png', f'{time.time() - t:.1f}s', 'posts', sum(m["k"] == "post" for m in marks), 'spots', sum(m["k"] == "spot" for m in marks), 'beds', sum(m["k"] == "bed" for m in marks), flush=True)

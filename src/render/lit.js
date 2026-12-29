@@ -5,8 +5,7 @@
  * same question. When each had its own answer, people sat in dark rooms.
  */
 import { TIME } from '../config/balance.js';
-import { getRoom } from '../data/rooms.js';
-import { reckon, inUse, isBusy, crewOf } from '../sim/reckon.js';
+import { reckon, inUse, isBusy, isRunning } from '../sim/reckon.js';
 
 /**
  * Work something out once for each change to the silo, however many frames ask.
@@ -23,13 +22,13 @@ export function kept(work) {
   };
 }
 
-/** `on`: rooms whose lamps are on. `running`: those with somebody in them too, if they need anybody. */
+/** `on`: rooms whose lamps are on. `running`: those with enough people in them too, if they need anybody. */
 const lamps = kept((state) => {
   const { dark } = reckon(state), on = new Set(), running = new Set();
   for (const r of Object.values(state.silo.rooms)) {
     if (!inUse(state, r) || dark.has(r.id)) continue;
     on.add(r.id);
-    if (!getRoom(r.type).crew || crewOf(state, r).length) running.add(r.id);
+    if (isRunning(state, r)) running.add(r.id);
   }
   return { on, running };
 });

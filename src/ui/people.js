@@ -1,104 +1,138 @@
 /**
- * people.js: everybody in the silo, one of them, and choosing who works where.
+ * people.js: everybody in the silo, one of them, one household, and sending
+ * somebody to a place. People find their own homes and work, so none of this
+ * has to be used: it is for looking somebody up, and for having a say.
  */
-import { BAL } from '../config/balance.js';
-import { getRoom, TALENTS } from '../data/rooms.js';
-import { getSilo } from '../data/silos.js';
+import { getRoom, aRoom, theRoom, TALENTS } from '../data/rooms.js';
 import { getLegend } from '../data/legends.js';
-import { PLACES } from '../data/enemies.js';
-import { place, pinned, unpin } from '../sim/build.js';
-import { missed, leastMissed } from '../sim/fixes.js';
-import { reckon, moodOf, placesIn, inUse, isRunning, shareOf, starsAt } from '../sim/reckon.js';
-import { everybody, freePeople, isChild, isFree, canWork, aboutOf, bondsOf, nameOf } from '../sim/people.js';
-import { nextVisit, nobodyComes, daysToNext, learning, takesAfter, takeAfter, parentsOf, partsToGrow } from '../sim/lives.js';
-import { el, openSheet, closeSheets, head, act, turns, faceOf, personRow, roomThumb, note, label, emblem, bar, stars } from './kit.js';
+import { place, unpin, pinned } from '../sim/spots.js';
+import { reckon, noBed, placesIn, inUse, shareOf, starsAt } from '../sim/reckon.js';
+import { comforts } from '../sim/comfort.js';
+import { nobodyComes } from '../sim/groups.js';
+import { households, called } from '../sim/homes.js';
+import { everybody, freePeople, isChild, canWork, aboutOf, bondsOf, nameOf } from '../sim/people.js';
+import { daysToNext, learning, takesAfter, partsToGrow } from '../sim/lives.js';
+import { tripAt } from '../sim/outside.js';
+import { squadName } from '../sim/fights.js';
+import { el, openSheet, closeSheets, head, act, turns, faceOf, personRow, roomThumb, note, label, emblem, stars } from './kit.js';
 import { ui, choose, would } from './ctx.js';
 import { registerPanel } from './nav.js';
-import { does, many, people, names, goodAt } from './words.js';
+import { wouldDo, many, people, names, goodAt, mainNumber } from './words.js';
 import { soonText } from './today.js';
-import { spotsButton, spotsNow } from './bestSpots.js';
+import { doing, thinks, misses } from './minds.js';
 import { legendWall, titleOf, storyOf } from './legends.js';
-import { watch, openRoom } from './roomSheet.js';
+import { openLevel } from './level.js';
 
-const FEW = 4; // of a kind, before "Show all"
-const MOST_ROOMS = 12;
+const SHOWN = 30; // rows before "Show more"
+const NEW_DAYS = 3; // days somebody counts as new
+const JOBS = 12; // places offered before "Show all"
 
+const upper = (text) => text[0].toUpperCase() + text.slice(1);
 const lower = (text) => text[0].toLowerCase() + text.slice(1);
 const old = (p) => (p.age < 1 ? 'A baby' : many(Math.floor(p.age), 'year old', 'years old'));
+const nameOfPlace = (room) => room.name || getRoom(room.type).name;
 const roomOf = (s, p) => s.silo.rooms[p.room] || null;
 const tripOf = (s, p) => s.trips.find((t) => t.id === p.out);
 const grownWhen = (s, p) => soonText(s.clock, partsToGrow(s, p));
+const isNew = (s, p) => (p.joined > 1 || p.born) && s.clock.day - p.joined < NEW_DAYS;
+/** The few everybody has heard of, and then the best at their trade. */
+const byStars = (a, b) => !!b.legend - !!a.legend || isChild(a) - isChild(b) || b.stars - a.stars || a.id - b.id;
 
-/** Where somebody is and what they are doing, in a few words. */
-export function whereabouts(s, p) {
-  if (p.out) { const t = tripOf(s, p); return t ? `Outside, ${t.place ? `at ${PLACES[t.place].name}` : `at ${getSilo(t.silo).name}`}` : 'Outside'; }
+/** What a row says about somebody. */
+function whereabouts(s, p) {
+  if (p.out) { const t = tripOf(s, p); return t ? `Outside, ${tripAt(t)}` : 'Outside'; }
   if (p.hurt) return `Hurt. In bed for ${many(Math.ceil(p.hurt), 'more day', 'more days')}`;
-  if (p.home) return `At home. A baby comes ${soonText(s.clock, p.home - s.clock.cycle)}`;
   if (isChild(p)) return `${old(p)}. Grown up ${grownWhen(s, p)}`;
   const room = roomOf(s, p);
-  return room ? `${getRoom(room.type).name}, level ${room.floor}` : 'Nothing to do';
+  return room ? `${nameOfPlace(room)}, level ${room.floor}` : 'Looking for work';
 }
-
-/** The best at their trade first, and before them the few everybody has heard of. */
-const byStars = (a, b) => !!b.legend - !!a.legend || b.stars - a.stars || b.learned - a.learned || a.id - b.id;
 
 // ---------------------------------------------------------------- everybody ---
 
 registerPanel('people', (sheet, opts) => {
-  const s = ui.state, wall = opts.tab === 'legends';
+  const s = ui.state, n = everybody(s).length, wall = opts.tab === 'legends';
   const tab = (id, name, on) => el(`button.tab${on ? '.on' : ''}`, { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', onclick: () => { opts.tab = id; sheet.body.scrollTop = 0; sheet.refresh(); } }, name);
   return [
-    head(`${people(everybody(s).length)} live here`.replace(/^1 person live /, '1 person lives '), whoIsNext(s)),
+    head(n === 1 ? '1 person lives here' : `${n} people live here`, whoIsNext(s)),
     el('div.tabs', { role: 'tablist' }, tab('all', 'Everybody', !wall), tab('legends', 'Legends', wall)),
-    ...(wall ? legendWall(s) : everybodyTab(s, sheet, opts)),
+    ...(wall ? legendWall(s) : lookThrough(s, sheet, opts)),
   ];
 }, { label: 'People' });
 
-/** When the next newcomer is due, or why nobody is coming. */
+/** Is there a bed for the next one, or why is nobody coming? */
 function whoIsNext(s) {
   const beds = reckon(s).freeBeds;
-  if (!s.lessons.done.beds) return beds > 0 ? `${many(beds, 'bed is', 'beds are')} free.` : '';
-  return nobodyComes(s) || `Somebody new comes ${soonText(s.clock, nextVisit(s))}.`;
+  return nobodyComes(s) || (beds > 0 ? `${many(beds, 'bed is', 'beds are')} free.` : beds < 0 ? `${people(-beds)} without a bed.` : noBed(s));
 }
 
-function everybodyTab(s, sheet, opts) {
-  const all = everybody(s), pins = pinned(s).length, open = (opts.open ||= new Set());
-  /** A long list shows its first few, and the rest when asked. */
-  const part = (key, title, list, line, value = () => ({})) => {
-    if (!list.length) return null;
-    const long = list.length > FEW + 1, shown = long && !open.has(key) ? list.slice(0, FEW) : list;
-    return el('section.part', label(`${title}: ${list.length}`),
-      el('div.people-list', shown.map((p) => personRow(p, s, { line: line(p), ...value(p), onclick: () => openPerson(p.id) }))),
-      long ? el('button.more', { type: 'button', onclick: () => { if (!open.delete(key)) open.add(key); sheet.refresh(); } }, open.has(key) ? 'Show fewer' : `Show all ${list.length}`) : null);
-  };
-  const where = (p) => whereabouts(s, p), doing = (p) => { const room = roomOf(s, p); return { value: does(room.type, shareOf(s, room, p), { short: true }), good: starsAt(p, room.type) > 0 }; };
-  const busy = all.filter((p) => canWork(p) && !isFree(p)).sort(byStars);
+/** The ways to look through them. Each is {id, name, list, line, sort}, and one with nobody in it is not offered. */
+function filters(s) {
+  const all = everybody(s), where = (p) => whereabouts(s, p), newest = (a, b) => b.joined - a.joined || b.id - a.id;
   return [
-    s.shown.spots ? spots() : null,
-    pins ? el('div.kept', el('span', `${people(pins)} ${pins === 1 ? 'stays' : 'stay'} where you put them.`), el('button.small-act', { type: 'button', dataset: { act: 'unpin' }, onclick: () => choose(unpin(ui.state), { quiet: true }) }, pins === 1 ? 'Let them move' : 'Let them all move')) : null,
-    s.shown.mood ? mood(s) : null,
-    part('free', 'Nothing to do', freePeople(s).sort(byStars), goodAt),
-    part('hurt', 'Hurt', all.filter((p) => p.hurt).sort(byStars), where),
-    part('out', 'Outside', all.filter((p) => p.out).sort(byStars), where),
-    part('home', 'At home', all.filter((p) => p.home).sort(byStars), where),
-    part('kids', 'Children', all.filter(isChild).sort((a, b) => b.age - a.age || a.id - b.id), where),
-    // By what they are good at: that is what somebody is looked for by, and the silo itself shows who is in which room.
-    ...Object.keys(TALENTS).map((t) => part(t, TALENTS[t].good, busy.filter((p) => p.talent === t), where, doing)),
+    { id: 'all', name: 'All', list: all, line: where, sort: byStars },
+    { id: 'new', name: 'New', list: all.filter((p) => isNew(s, p)), line: (p) => p.history[0]?.text || where(p), sort: newest },
+    { id: 'free', name: 'No job', list: freePeople(s), line: goodAt, sort: byStars },
+    { id: 'hurt', name: 'Hurt', list: all.filter((p) => p.hurt), line: where, sort: byStars },
+    { id: 'out', name: 'Outside', list: all.filter((p) => p.out), line: where, sort: byStars },
+    { id: 'kids', name: 'Children', list: all.filter(isChild), line: where, sort: (a, b) => b.age - a.age || a.id - b.id },
+    { id: 'stars', name: '5 stars', list: all.filter((p) => !isChild(p) && p.stars === 5), line: (p) => `${goodAt(p)}. ${where(p)}`, sort: byStars },
+    { id: 'pinned', name: 'Placed by you', list: pinned(s), line: where, sort: byStars },
+  ].filter((f) => f.id === 'all' || f.list.length);
+}
+
+function lookThrough(s, sheet, opts) {
+  const list = filters(s), homes = households(s).filter((who) => who.length > 1), find = (opts.find || '').trim().toLowerCase();
+  const show = homes.length && opts.show === 'homes' ? null : list.find((f) => f.id === opts.show) || list[0];
+  const pick = (id) => () => { opts.show = id; opts.more = 0; sheet.refresh(); };
+  const pill = (id, name, n, on) => el(`button.pill${on ? '.on' : ''}`, { type: 'button', dataset: { show: id }, 'aria-pressed': on ? 'true' : 'false', onclick: pick(id) }, name, el('b', String(n)));
+  const pills = [...list.map((f) => pill(f.id, f.name, f.list.length, !find && f === show)), homes.length ? pill('homes', 'Families', homes.length, !find && !show) : null];
+  return [
+    el('label.find-row', emblem('search', 22), el('input.find-field', { type: 'search', value: opts.find || '', placeholder: 'Find somebody by name', autocomplete: 'off', spellcheck: false, enterKeyHint: 'search', 'aria-label': 'Find somebody by name', oninput: (e) => { opts.find = e.target.value; opts.more = 0; sheet.refresh(); } })),
+    el('div.pills', { hidden: !!find }, pills),
+    el('div.people-list', find ? found(s, sheet, opts, find) : show ? rows(s, sheet, opts, [...show.list].sort(show.sort), show) : families(s, sheet, opts, homes)),
   ];
 }
 
-/** Pressed here, it goes back to the silo: that is where they are walking, and where Undo is. */
-function spots() {
-  const b = spotsButton({ id: 'spots-people', wide: true });
-  if (spotsNow().moves) b.addEventListener('click', () => closeSheets());
-  return b;
+/** The first of a long list, and a button for the rest. */
+function some(sheet, opts, list, row) {
+  const most = SHOWN * (1 + (opts.more || 0));
+  return [...list.slice(0, most).map(row), list.length > most ? el('button.more', { type: 'button', onclick: () => { opts.more = (opts.more || 0) + 1; sheet.refresh(); } }, `Show more. ${list.length - most} left`) : null];
+}
+function rows(s, sheet, opts, list, { id, line }) {
+  return [
+    id === 'pinned' ? el('div.kept', el('span', 'They work where you put them.'), el('button.small-act', { type: 'button', dataset: { act: 'unpin' }, onclick: () => { for (const p of list) ui.store.dispatchAll(unpin(ui.state, p.id).actions); } }, 'Let them choose')) : null,
+    ...some(sheet, opts, list, (p) => personRow(p, s, { line: line(p), onclick: () => openPerson(p.id) })),
+  ];
+}
+/** Whose names begin with it come first. */
+function found(s, sheet, opts, find) {
+  const at = (p) => { const full = nameOf(p).toLowerCase(); return full.startsWith(find) || p.lastName.toLowerCase().startsWith(find) ? 0 : full.includes(find) ? 1 : 2; };
+  const list = everybody(s).filter((p) => at(p) < 2).sort((a, b) => at(a) - at(b) || byStars(a, b));
+  return list.length ? rows(s, sheet, opts, list, { line: (p) => whereabouts(s, p) }) : note(`Nobody here is called ${opts.find.trim()}.`);
 }
 
-function mood(s) {
-  const m = moodOf(s);
-  return el('div.mood', el('div.mood-top', emblem('heart', 30), el('b', `The silo is ${m.word.toLowerCase()}`)),
-    m.word === 'Happy' ? note('Better people come to a happy silo.') : m.word === 'Unhappy' ? note('Somebody leaves every morning until that changes.', 'bad') : null,
-    m.why.map((w) => el(`div.mood-why${w.n > 0 ? '.good' : '.bad'}`, emblem(w.n > 0 ? 'up' : 'down', 20), w.text)));
+// --------------------------------------------------------------- households ---
+
+const FACES = 4; // of one household in a row
+const homeOf = (s, p) => s.silo.rooms[p.home] || null;
+const homeWord = (s, room) => comforts(s).homes.get(room.id)?.word || 'Plain';
+const wordTag = (word) => el(`span.home-word.${word.toLowerCase()}`, word);
+
+function families(s, sheet, opts, homes) {
+  return some(sheet, opts, homes.sort((a, b) => b.length - a.length || a[0].id - b[0].id), (who) => {
+    const home = homeOf(s, who[0]);
+    return el('button.person-row', { type: 'button', onclick: () => openHousehold(who[0].id) }, el('span.faces', who.slice(0, FACES).map((p) => faceOf(p, s, { small: true }))),
+      el('span.person-words', el('b', called(who)), el('span', `${people(who.length)}, ${home ? `level ${home.floor}` : 'no beds yet'}`)), home ? el('span.person-side', wordTag(homeWord(s, home))) : null);
+  });
+}
+
+/** The people somebody lives with. */
+function openHousehold(id) {
+  return openSheet('family', () => {
+    const s = ui.state, who = households(s).find((list) => list.some((p) => p.id === id));
+    if (!who) return [head('They are gone')];
+    return [head(called(who), who.length > 1 ? `${people(who.length)} together.` : 'On their own.'), atHome(s, who[0]), el('div.people-list', who.map((p) => personRow(p, s, { line: whereabouts(s, p), onclick: () => openPerson(p.id) })))];
+  }, { label: 'A family' });
 }
 
 // ------------------------------------------------------------------ somebody ---
@@ -109,121 +143,110 @@ export function openPerson(id) {
   return openSheet('person', () => {
     const s = ui.state, p = s.people[id];
     if (!p) return [head('They are gone')];
-    const legend = getLegend(p.legend), child = isChild(p), kin = bondsOf(s, p).sort((a, b) => KIN.indexOf(a.kind) - KIN.indexOf(b.kind)).slice(0, 6);
+    const legend = getLegend(p.legend), child = isChild(p), kin = bondsOf(s, p).sort((a, b) => KIN.indexOf(a.kind) - KIN.indexOf(b.kind)).slice(0, 8);
     return [
       el(`div.who${legend ? '.famous' : ''}`, faceOf(p, s), el('div', el('h2', nameOf(p)),
         legend ? el('p.who-title', titleOf(legend)) : null,
-        child ? null : el('div.who-stars', stars(p.stars, { big: true }), el('span', `${goodAt(p)}.`)),
+        child ? el('p', `${old(p)}.`) : el('div.who-stars', stars(p.stars, { big: true }), el('span', `${goodAt(p)}.`)),
         legend ? null : el('p', aboutOf(p)))),
-      child ? growing(s, p) : nextStar(s, p),
+      el('div.says', el('span', `${doing(s, p)}.`), el('q', thinks(s, p))),
       legend ? el('div.power', emblem('star', 30), el('span', el('b', legend.power), storyOf(s, legend, p))) : null,
-      child ? null : atWork(s, p),
-      p.pin && canWork(p) ? el('div.kept', el('span', 'Stays here because you said so.'), el('button.small-act', { type: 'button', dataset: { act: 'unpin' }, onclick: () => choose(unpin(ui.state, [id]), { quiet: true }) }, 'Let them move')) : null,
+      child ? growing(s, p) : atWork(s, p),
+      atHome(s, p),
       kin.length ? el('div.kin', kin.map(({ kind, who }) => el('button.kin-one', { type: 'button', onclick: () => openPerson(who.id) }, faceOf(who, s), el('b', who.firstName), el('span', kind)))) : null,
-      p.history.length ? el('div.history', [...p.history].reverse().slice(0, 5).map((h) => el('div', el('i', `Day ${h.day}`), el('span', h.text)))) : null,
-      canWork(p) ? el('div.sheet-foot', act(p.room == null ? 'Give them a job' : 'Give them another job', { id: 'job', kind: p.room == null ? 'main' : 'plain', onclick: () => openJobs(id) })) : null,
+      p.history.length ? [label('Their life here'), el('div.history', [...p.history].reverse().slice(0, 6).map((h) => el('div', el('i', `Day ${h.day}`), el('span', h.text))))] : null,
+      canWork(p) ? el('div.sheet-foot', jobButtons(p)) : null,
     ];
   }, { label: 'Somebody' });
 }
 
-/** How far the next star is, or why today does not count towards it. */
-function nextStar(s, p) {
-  const days = daysToNext(p), room = roomOf(s, p);
-  if (!days) return note('5 stars. Nobody is better.', 'good');
-  const left = Math.ceil(days - p.learned - 1e-6), trade = lower(goodAt(p));
-  const why = learning(s, p) ? (days - p.learned < 1 ? 'Less than a day of work to the next star.' : `${many(left, 'day')} of work to the next star.`)
-    : p.hurt ? 'Nobody earns stars in bed.' : p.home ? 'Nobody earns stars at home.' : !room ? 'They earn stars by working.'
-      : !starsAt(p, room.type) ? `Not earning stars here. They are ${trade}.` : isRunning(s, room) ? 'Not earning stars today.' : 'Not earning stars while the room is dark.';
-  return el('div.next-star', bar(p.learned / days), el('span', why));
-}
+/** People choose for themselves. The player may choose for them, and may let go again. */
+const jobButtons = (p) => el(`div.two${p.pin ? '' : '.alone'}`,
+  p.pin ? act('Let them choose', { id: 'unpin', kind: 'plain', onclick: () => choose(unpin(ui.state, p.id), { title: `${p.firstName} chooses for themselves again.` }) }) : null,
+  act(p.room == null ? 'Give them a job' : 'Move them', { id: 'job', kind: 'plain', onclick: () => openJobs(p.id) }));
 
-/** The room they work in and what they do there in a day, or where else they are. */
+/** Where they work, how it suits them, and what comes of it. */
 function atWork(s, p) {
-  const room = roomOf(s, p), away = p.out || p.hurt || p.home || !room ? note(`${whereabouts(s, p)}.`, p.hurt ? 'bad' : '') : null;
-  if (away) return away;
-  const def = getRoom(room.type), right = starsAt(p, room.type) > 0;
-  return el('button.choice', { type: 'button', onclick: () => openRoom(room.id) }, roomThumb(room),
-    el('span.choice-words', el('b', `${def.name}, level ${room.floor}`), el(`span${right ? '.good' : ''}`, room.type === 'barracks' && s.squads[room.id] ? `In the ${s.squads[room.id].name}` : right ? 'Good at this' : 'Not good at this')),
-    el(`span.person-value${right ? '.good' : ''}`, does(room.type, shareOf(s, room, p), { short: true })));
+  const room = roomOf(s, p);
+  if (!room) return p.hurt || p.out ? null : el('div.choice.still', el('span.thumb.none', emblem('no_crew', 30)), el('span.choice-words', el('b', 'No job yet'), el('span', reckon(s).openJobs > 0 ? 'They will find one by themselves.' : 'Every job is taken.')));
+  const right = starsAt(p, room.type) > 0, squad = room.type === 'barracks' && s.squads[room.id], days = daysToNext(p), gives = wouldDo(room.type, shareOf(s, room, p));
+  const line = squad ? `In ${squadName(squad.name)}.` : right ? [p.stars === 5 ? 'Nobody is better at it.' : 'Good at this.', learning(s, p) && days ? `Next star in ${days - p.learned <= 1 ? 'a day' : `${Math.ceil(days - p.learned)} days`}.` : ''].join(' ').trim() : `Would do better elsewhere. ${goodAt(p)}.`;
+  return el('button.choice', { type: 'button', onclick: () => openLevel(room.floor) }, roomThumb(room),
+    el('span.choice-words', el('b', `${nameOfPlace(room)}, level\u00a0${room.floor}`), el('span', line), p.pin ? el('span.pinned', 'You put them here.') : null), gives ? el(`span.person-value${right ? '.good' : ''}`, gives) : null);
 }
 
-/** When a child starts work and as what. With two trades in the family, the player may say which. */
+/** Where they live, what it is like there and why, and what they would like near it. */
+function atHome(s, p) {
+  const room = homeOf(s, p), miss = misses(s, p);
+  if (!room) return el('div.choice.still.bad', el('span.thumb.none', emblem('bed', 34)), el('span.choice-words', el('b', 'No bed'), el('span', 'They sleep at the Gate. More Homes would help.')));
+  const c = comforts(s).homes.get(room.id), why = c?.why.find((w) => (c.word === 'Rough' ? w.n < 0 : w.n > 0) && w.room), near = why && theRoom(s.silo.rooms[why.room]);
+  return el('button.choice', { type: 'button', onclick: () => openLevel(room.floor) }, roomThumb(room),
+    el('span.choice-words', el('b', `${room.name || 'Home'}, level\u00a0${room.floor}`), el('span', near ? `${why.n < 0 ? 'Noise from' : 'Near'} ${near}.` : 'Nothing much is near it.'), miss ? el('span', `Would like ${aRoom(miss)} near home.`) : null), wordTag(homeWord(s, room)));
+}
+
+/** When a child starts work, and as what. */
 function growing(s, p) {
-  const t = takesAfter(s, p), other = parentsOf(s, p).find((x) => x.talent !== t.talent), then = other && takesAfter(s, { ...p, after: other.id });
-  const start = (x) => `start with ${many(x.stars, 'star')}`;
-  return [
-    el('div.next-star', bar(p.age / BAL.people.worksFrom), el('span', `${p.firstName} is ${p.age < 1 ? 'a baby' : Math.floor(p.age)}. Grown up ${grownWhen(s, p)}. Will be ${lower(TALENTS[t.talent].good)}${t.who ? `, like ${t.who.firstName},` : ''} and ${start(t)}.`)),
-    other ? act(`Take after ${other.firstName} instead`, { id: 'after', kind: 'plain', sub: `${TALENTS[then.talent].good}, and ${start(then)}.`, onclick: () => choose(takeAfter(ui.state, p.id, other.id), { quiet: true }) }) : null,
-  ];
+  const t = takesAfter(s, p);
+  return el('div.choice.still', el('span.thumb.none', emblem('child', 32)), el('span.choice-words', el('b', `Grown up ${grownWhen(s, p)}`), el('span', `Will be ${lower(TALENTS[t.talent].good)}${t.who ? `, like ${t.who.firstName}` : ''}.`)));
 }
 
 // ---------------------------------------------------------- where they work ---
 
-/** Whoever the player sends somewhere is not moved again by anybody else. */
-const stays = () => el('p.stays', 'They stay there until you move them.');
-
-/** Every room with a place for them, what they would do there, and what it would change. */
+/** Every place with jobs, the best for them first. One tap and they are there. */
 function openJobs(id) {
-  let pick = null, all = false;
+  let all = false;
   return openSheet('jobs', (sheet) => {
     const s = ui.state, p = s.people[id];
     if (!p) return [head('They are gone')];
-    const rooms = Object.values(s.silo.rooms).filter((r) => getRoom(r.type).crew && inUse(s, r) && r.id !== p.room);
-    const gap = (r) => placesIn(r) - r.staff.length;
-    // Where they are good, then where there is a place: a full room costs somebody else theirs.
-    rooms.sort((a, b) => starsAt(p, b.type) - starsAt(p, a.type) || (gap(b) > 0) - (gap(a) > 0) || a.floor - b.floor || a.slot - b.slot);
-    const chosen = pick && s.silo.rooms[pick], a = chosen ? place(s, id, pick) : null, shown = all ? rooms : rooms.slice(0, MOST_ROOMS);
+    const send = (r) => { if (choose(place(ui.state, id, r.id), { title: `${p.firstName} works at ${theRoom(r)} now.`, line: 'They stay there until you let them choose again.' })) sheet.close(); };
+    const gap = (r) => placesIn(r) - r.staff.length, spots = Object.values(s.silo.rooms).filter((r) => getRoom(r.type).jobs && inUse(s, r) && r.id !== p.room);
+    // Where they are good, then where there is a place: a full one costs somebody else theirs.
+    spots.sort((a, b) => starsAt(p, b.type) - starsAt(p, a.type) || (gap(b) > 0) - (gap(a) > 0) || a.floor - b.floor);
     return [
-      head(`Where should ${p.firstName} work?`, [stars(p.stars), ` ${goodAt(p)}.`]),
-      el('div.choices', shown.map((r) => {
-        const def = getRoom(r.type), good = starsAt(p, r.type) > 0;
-        return el(`button.choice${pick === r.id ? '.picked' : ''}`, { type: 'button', 'aria-pressed': pick === r.id ? 'true' : 'false', onclick: () => { pick = r.id; sheet.refresh(); } },
-          roomThumb(r), el('span.choice-words', el('b', `${def.name}, level ${r.floor}`), el('span', gap(r) > 0 ? many(gap(r), 'empty place') : 'Full. One would leave.')), el(`span.person-value${good ? '.good' : ''}`, does(r.type, shareOf(s, r, p), { short: true })));
-      })),
-      shown.length < rooms.length ? el('button.more', { type: 'button', onclick: () => { all = true; sheet.refresh(); } }, `Show all ${rooms.length} rooms`) : null,
-      rooms.length ? null : note('There is no other lit room that needs people.'),
-      el('div.sheet-foot', act(chosen ? `Send ${p.firstName}` : 'Pick a room', { id: 'send', off: !chosen ? 'Tap one to see what it would change.' : a.ok ? '' : a.why, sub: a ? turns(would(a), watch(chosen.type), 3) : null, onclick: () => { if (choose(place(ui.state, id, pick), { title: `${p.firstName} went to the ${getRoom(chosen.type).name}.`, first: watch(chosen.type) })) sheet.close(); } }), stays()),
+      head(`Where should ${p.firstName} work?`, `${goodAt(p)}. They stay where you put them.`),
+      spots.length ? el('div.choices', (all ? spots : spots.slice(0, JOBS)).map((r) => {
+        const good = starsAt(p, r.type) > 0, a = place(s, id, r.id), line = !a.ok ? a.why : a.instead ? `Full. They would take ${a.instead.firstName}’s place.` : many(gap(r), 'free job');
+        return el(`button.choice${a.ok ? '' : '.off'}`, { type: 'button', dataset: { room: r.id }, 'aria-disabled': a.ok ? undefined : 'true', onclick: () => send(r) }, roomThumb(r),
+          el('span.choice-words', el('b', `${nameOfPlace(r)}, level\u00a0${r.floor}`), el('span', line)), el(`span.person-value${good ? '.good' : ''}`, wouldDo(r.type, shareOf(s, r, p)) || (good ? 'good at it' : '')));
+      })) : note('Nowhere else has jobs yet.'),
+      !all && spots.length > JOBS ? el('button.more', { type: 'button', onclick: () => { all = true; sheet.refresh(); } }, `Show all ${spots.length} places`) : null,
     ];
   }, { label: 'Where should they work' });
 }
 
 // ----------------------------------------------------------- who goes in here ---
 
-/** Choose people for a room: the free ones first, then those who would leave another. */
+/** Choose people for one level: whoever has no job first, then those who would leave another. */
 export function openPicker(id) {
   const picked = new Set();
   let order = [], at = null;
   return openSheet('pick', (sheet) => {
-    const s = ui.state, room = s.silo.rooms[id], def = getRoom(room.type);
+    const s = ui.state, room = s.silo.rooms[id], name = theRoom(room);
     const gaps = Math.max(0, placesIn(room) - room.staff.length), most = Math.max(1, gaps);
     for (const x of [...picked]) if (!s.people[x] || !canWork(s.people[x]) || s.people[x].room === id) picked.delete(x);
     const by = (a, b) => starsAt(b, room.type) - starsAt(a, room.type) || a.stars - b.stars || a.id - b.id;
-    // First those who would hardly be missed, so that the top of the list is never the next thing to go wrong.
-    // What a row says about it changes as others are picked; the order does not.
-    if (at !== s.rev) { at = s.rev; order = leastMissed(s, everybody(s).filter((p) => canWork(p) && p.room != null && p.room !== id), room.type, by).map((p) => p.id); }
+    if (at !== s.rev) { at = s.rev; order = everybody(s).filter((p) => canWork(p) && p.room != null && p.room !== id).sort(by).map((p) => p.id); }
     const free = freePeople(s).sort(by), busy = order.map((x) => s.people[x]);
-    const loss = (p) => missed(s, p, room.type, [...picked].filter((x) => x !== p.id).map((x) => s.people[x])).why;
-    const row = (p) => {
-      const good = starsAt(p, room.type) > 0;
-      return personRow(p, s, { picked: picked.has(p.id), good, line: p.room == null ? goodAt(p) : `${whereabouts(s, p)}${loss(p) ? `. ${loss(p)}` : ''}`, value: does(room.type, shareOf(s, room, p), { short: true }),
-        onclick: () => { if (picked.has(p.id)) picked.delete(p.id); else { if (picked.size >= most) picked.delete([...picked][0]); picked.add(p.id); } sheet.refresh(); } });
-    };
+    const row = (p) => personRow(p, s, {
+      picked: picked.has(p.id), good: starsAt(p, room.type) > 0, line: p.room == null ? goodAt(p) : whereabouts(s, p), value: wouldDo(room.type, shareOf(s, room, p)) || null,
+      onclick: () => { if (picked.has(p.id)) picked.delete(p.id); else { if (picked.size >= most) picked.delete([...picked][0]); picked.add(p.id); } sheet.refresh(); },
+    });
     const answer = () => { const list = [...picked].map((who) => place(ui.state, who, id)); return list.find((x) => !x.ok) || { ...list[0], actions: list.flatMap((x) => x.actions) }; };
     const chosen = [...picked].map((x) => s.people[x].firstName), a = picked.size ? answer() : null;
     return [
-      head(gaps ? 'Who should work here?' : 'Who should swap in?', gaps ? `The ${def.name} has ${many(gaps, 'empty place')}. A green number is somebody good at it.` : `The ${def.name} is full. One of them will make way.`),
-      free.length ? [label('Nothing to do'), el('div.people-list', free.slice(0, 40).map(row))] : note('Nobody is free. Anybody you pick leaves another room.'),
-      busy.length ? [label('Already working'), el('div.people-list', busy.slice(0, 40).map(row))] : null,
+      head(gaps ? 'Who should work here?' : 'Who should swap in?', gaps ? `${upper(name)} has ${many(gaps, 'free job')}.` : `${upper(name)} is full. One of them will make way.`),
+      free.length ? [label('No job yet'), el('div.people-list', free.slice(0, SHOWN).map(row))] : null,
+      busy.length ? [label('Already working'), el('div.people-list', busy.slice(0, SHOWN).map(row))] : null,
       el('div.sheet-foot', act(chosen.length ? `Send ${names(chosen)}` : gaps > 1 ? `Pick up to ${gaps}` : 'Pick somebody', {
-        id: 'send', off: !chosen.length ? 'Tap a face to see what it would change.' : a.ok ? '' : a.why, sub: a ? turns(would(a), watch(room.type), 3) : null,
+        id: 'send', off: !chosen.length ? 'They stay where you put them.' : a.ok ? '' : a.why, sub: a ? turns(would(a), mainNumber(room.type), 2) : null,
         onclick: () => {
-          if (!choose(answer(), { title: `${names(chosen)} went to the ${def.name}.`, first: watch(room.type) })) return;
+          if (!choose(answer(), { title: `${names(chosen)} went to ${name}.`, first: mainNumber(room.type) })) return;
           picked.clear();
           // Straight back to the silo when every place is taken: that is the thing to look at.
           const now = ui.state.silo.rooms[id];
           if (now.staff.length >= placesIn(now)) closeSheets(); else sheet.close();
         },
-      }), stays()),
+      })),
     ];
   }, { label: 'Who should work here' });
 }

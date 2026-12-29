@@ -92,12 +92,13 @@
 
 .title-sub {
   position: relative; /* over the shadow of the name */
-  font-family: var(--font-body);
+  font-family: var(--font-text);
   font-weight: 500;
   font-size: 15px;
   line-height: 20px;
   color: var(--t-cream);
   max-width: 24em;
+  text-wrap: balance;
   margin-top: 6px;
   text-shadow: 0 1px 2px rgba(var(--t-shade), 0.95), 0 0 12px rgba(var(--t-shade), 0.8);
 }
@@ -113,7 +114,7 @@
   padding: 3px 10px 4px;
   border-radius: 999px;
   background: rgba(var(--t-shade), 0.55);
-  font-family: var(--font-body);
+  font-family: var(--font-text);
   font-weight: 600;
   font-size: 12px;
   line-height: 16px;
@@ -188,7 +189,7 @@
   text-shadow: 0 1px 0 rgba(var(--t-shade), 0.45);
 }
 .title-btn-sub {
-  font-family: var(--font-body);
+  font-family: var(--font-text);
   font-weight: 500;
   font-size: 14px;
   line-height: 18px;
@@ -238,7 +239,7 @@
 }
 .title-confirm-a {
   margin-top: 2px;
-  font-family: var(--font-body);
+  font-family: var(--font-text);
   font-weight: 500;
   font-size: 14px;
   line-height: 19px;
@@ -298,7 +299,7 @@
   box-shadow: 0 0 9px 2px rgba(240, 165, 58, 0.75);
 }
 .title-diff-name { font-family: var(--font-display); font-weight: 400; font-size: 16px; line-height: 20px; }
-.title-diff-line { font-family: var(--font-body); font-weight: 500; font-size: 14px; line-height: 18px; }
+.title-diff-line { font-family: var(--font-text); font-weight: 500; font-size: 14px; line-height: 18px; }
 
 /* Short screens: the name gives way before the menu does. */
 @media (max-height: 700px) {
