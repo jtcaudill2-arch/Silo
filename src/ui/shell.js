@@ -11,18 +11,26 @@ import { on } from '../core/events.js';
 import { firstCard } from '../sim/guide.js';
 import { anyRunning } from '../sim/reckon.js';
 import { atDoor } from '../sim/lives.js';
-import { el, emblem, same, sheetOpen, closeSheets, faceOf, turns } from './kit.js';
+import { theSilo } from '../data/silos.js';
+import { squads } from '../sim/fights.js';
+import { hold } from '../sim/gate.js';
+import { raidToday } from '../sim/raids.js';
+import { el, emblem, same, takeOver, sheetOpen, closeSheets, faceOf, turns } from './kit.js';
 import { ui, whenSaid } from './ctx.js';
 import { BUTTONS, openPanel, panelOpen } from './nav.js';
 import { mountHud, drawHud, resetHud } from './hud.js';
 import { hear, newsNow, newsRead, pressing, resetNews } from './news.js';
-import { mountSpeeds, drawSpeeds, watchNeeds, runClock, resetSpeeds, knowNeeds, setSpeed, speedNow, goOn, touch } from './speeds.js';
+import { mountSpeeds, drawSpeeds, watchNeeds, runClock, resetSpeeds, knowNeeds, setSpeed, speedNow, slowFor, goOn, touch } from './speeds.js';
 import { openNeed, openMood } from './needPages.js';
 import { openWhatsNew, pictureFor } from './today.js';
+import { homeCall, keepBrought } from './brought.js';
 import { openGate } from './gate.js';
+import { openLevel } from './level.js';
 import { openPerson } from './people.js';
 import { openQuestion } from './question.js';
-import { openFight } from './fightView.js';
+import { openFight, watchFar, unread, openReport } from './fightView.js';
+import { squadName, upper, openGets } from './squads.js';
+import { walkNow } from '../render/walk.js';
 import * as audio from '../audio/audio.js';
 
 export { setSpeed, speedNow };
@@ -40,11 +48,11 @@ let onEnd = () => {};
 function drawCard() {
   const row = $('card-row'), s = ui.state;
   if (said && (performance.now() >= said.until || said.still?.() === false || pressing())) said = null;
-  const news = playing ? newsNow(!said && !sheetOpen() && !s.fight && !s.meta.gameOver) : null, a = playing && !s.meta.gameOver ? firstCard(s) : null;
+  const news = playing ? newsNow(!said && !unread(s) && !sheetOpen() && !(s.fight && !s.fight.quiet) && !s.meta.gameOver) : null, a = playing && !s.meta.gameOver ? firstCard(s) : null;
   row.classList.toggle('over', !a);
   const node = said ? saidCard(said) : news ? newsCard(s, news) : a ? helpCard(a) : null;
   if (!node) { if (row.firstChild) row.replaceChildren(); return; }
-  if (!row.firstChild || !same(row.firstChild, node)) row.replaceChildren(node);
+  if (row.firstChild && same(row.firstChild, node)) takeOver(row.firstChild, node); else row.replaceChildren(node); // two of them may be told in the same words, and Undo is for the last
 }
 
 function saidCard({ title, moved, first, line, buttons }) {
@@ -54,7 +62,7 @@ function saidCard({ title, moved, first, line, buttons }) {
 }
 function newsCard(s, line) {
   const to = newsTarget(s, line), go = () => { newsRead(); to(); draw(); };
-  if (line.slowed) return el('div.card.news.bad.slowed', { role: 'status' }, el('span.card-pic', pictureFor(s, line)), el('button.card-why', { type: 'button', onclick: go }, line.text), goOn(line.slowed));
+  if (line.slowed) return el('div.card.news.bad.slowed', { role: 'status' }, el('span.card-pic', pictureFor(s, line)), el('button.card-why', { type: 'button', onclick: go }, line.text), goOn(line.slowed, line.since));
   return el(to ? 'button.card.news' : 'div.card.news', { type: to ? 'button' : undefined, role: to ? undefined : 'status', class: line.tone === 'bad' ? 'bad' : undefined, onclick: to ? go : undefined }, el('span.card-pic', pictureFor(s, line)), el('span.card-why', line.text));
 }
 const helpCard = (a) => el('div.card.first', { id: 'card', dataset: { card: a.id } }, el('span', el('b.card-need', a.title), el('span.card-why', a.line)),
@@ -67,16 +75,20 @@ function tell({ title, moved = [], first = null, line = '', buttons = null, stil
 }
 
 /** What a tap on a line of news opens, or null. */
-function newsTarget(s, { kind, who, floor, build, need }) {
+function newsTarget(s, { kind, who, floor, build, need, to, set, tone, silo, squad }) {
   const person = who.find((id) => s.people[id]);
   switch (kind) {
     case 'group': case 'legend': if (s.door || s.group) return () => openGate(); break;
-    case 'raid': return s.met.barracks ? () => openPanel('squads') : () => openNeed('safety');
+    case 'raid': return () => openLevel(1); // the Gate: how it would go, and what could be done
     case 'short': return need ? () => openNeed(need) : null;
     case 'left': return s.short.food ? () => openNeed('food') : s.short.water ? () => openNeed('water') : () => openMood();
-    case 'opens': return build ? () => openPanel('build', { type: build }) : null;
+    case 'opens': if (to) return to === 'gate' ? () => openLevel(1) : () => openPanel('world'); return build ? () => openPanel('build', { type: build }) : null;
     case 'wish': return () => openMood();
-    case 'gift': return () => openPanel('world');
+    case 'train': if (s.group) return () => openGate(); return () => openPanel('world');
+    case 'gift': case 'home': return () => openPanel('world');
+    case 'gear': return set && tone === 'good' && squad == null ? () => openGets(set) : () => openPanel('squads'); // the Armory is done: who gets them? Unless they have them already
+    case 'fight': if (silo) return () => openPanel('squads'); break; // how it went far away stands there until they are home
+    case 'later': if (silo) return () => openPanel('world'); break; // the Laboratory has stopped
     case 'room': case 'door': case 'thief': case 'moved': return floor ? () => goTo({ floor }) : null;
   }
   return person != null ? () => openPerson(person) : null;
@@ -91,9 +103,15 @@ export function goTo(target) {
 
 // ---------------------------------------------------- a face, and the buttons ---
 
-/** Whoever would like a word: somebody at the Gate first, then a question. */
+/** Whoever would like a word: a squad that has got somewhere, one that is home with something, somebody at the Gate, then a question. `says` hangs under the face, in place of a line of news. */
 function wantsWord(s) {
   const q = s.questions.open, n = s.group?.people.length;
+  if (s.fight?.quiet) {
+    const who = squads(s).filter((x) => x.away === s.fight.trip), them = who.length === 1 ? squadName(who[0]) : 'your squads', says = `${upper(them)} ${/s$/.test(them) ? 'are' : 'is'} ${s.fight.from ? `at ${theSilo(s.fight.from)}` : 'there'}.`;
+    return { id: `far ${s.fight.id}`, p: s.people[s.fight.who[0]], name: `${says} Watch them`, says, mark: '!', go: watchFar };
+  }
+  const b = homeCall(s);
+  if (b) return b;
   if (s.door) return { id: `door ${s.door.id}`, p: atDoor(s).person, name: 'Somebody everybody has heard of is at the Gate', mark: '★' };
   if (s.group) return { id: `group ${s.group.id}`, p: s.group.people[0], name: `${n} ${n === 1 ? 'person is' : 'people are'} at the Gate`, mark: n };
   return q ? { id: `ask ${q.id} ${q.day}`, p: s.people[q.a], name: 'Somebody wants a word', mark: '?' } : null;
@@ -103,12 +121,21 @@ function drawCaller() {
   if (box.hidden !== !who) { box.hidden = !who; if (who) audio.play('decision'); else delete box.dataset.id; }
   if (!who || box.dataset.id === `${who.id} ${who.mark}`) return;
   box.dataset.id = `${who.id} ${who.mark}`; box.dataset.n = who.mark;
-  box.replaceChildren(who.p ? faceOf(who.p, ui.state) : emblem('talk', 46));
+  box.replaceChildren(who.node || (who.p ? faceOf(who.p, ui.state) : emblem(who.pic || 'talk', 42)), ...(who.says ? [el('span.caller-say', who.says)] : []));
   box.setAttribute('aria-label', who.name);
 }
-const openCaller = () => (ui.state.door || ui.state.group ? openGate() : openQuestion());
+const openCaller = () => { const go = wantsWord(ui.state)?.go; if (go) go(); else if (ui.state.door || ui.state.group) openGate(); else openQuestion(); };
+/** What a face at the edge says already is not said once more as news. A squad that came home with something is one of those. */
+function told(item) {
+  if (item.kind === 'home') keepBrought(item);
+  if (item.kind === 'far' && item.slow && playing) slowFor({ ...item, text: '' }, () => !ui.state.fight?.quiet);
+  return item.kind === 'far' || (item.kind === 'home' && (!!item.treasure || !!item.taken));
+}
+/** Raiders come this evening, and it is not sure how that ends: two parts of a day are seconds at full speed. */
+const alarming = (item) => item.kind === 'raid' && raidToday(ui.state) && hold(ui.state).chance < BAL.fight.words.sure;
+const raidOver = () => { const s = ui.state; return !s.raids.coming && !s.fight && !unread(s); };
 
-/** Squads once there is a Barracks, and the world once there is a Radio Room to hear it on. */
+/** Squads once there is a Barracks, and the world once anybody in it is known. */
 const HAS = { squads: (s) => Object.values(s.silo.rooms).some((r) => r.type === 'barracks'), world: (s) => anyRunning(s, 'radio_room') || Object.values(s.silos).some((x) => x.met) };
 const met = new Set();
 function drawNav() {
@@ -136,26 +163,26 @@ export function draw() {
 /** Tell the picture what lies on the glass, so that no sign is left half under it. */
 function layOver() {
   const { offsetLeft, offsetTop } = $('controls'), box = (n, x = 0, y = 0) => ({ x: n.offsetLeft + x, y: n.offsetTop + y, w: n.offsetWidth, h: n.offsetHeight });
-  ui.renderer.over = sheetOpen() ? [] : [...[...$('controls').children].map((n) => box(n, offsetLeft, offsetTop)), ...($('caller').hidden ? [] : [box($('caller'), -8)])];
+  ui.renderer.over = sheetOpen() ? [] : [...[...$('controls').children].map((n) => box(n, offsetLeft, offsetTop)), ...($('caller').hidden ? [] : [box($('caller'), -8), ...[...$('caller').querySelectorAll('.caller-say')].map((n) => box(n, $('caller').offsetLeft, $('caller').offsetTop))])];
 }
 
-/** Whatever has to be seen first: the end, what is new in an old silo, or a fight. */
+/** Whatever has to be seen first: the end, what is new in an old silo, what raiders did when nobody was looking any more, or a fight. */
 export async function greet() {
   const s = ui.state;
   if (s.meta.gameOver) { await onEnd(); return; }
-  if (s.flags.news26) openWhatsNew(() => { ui.store.dispatch({ type: 'FLAG', flags: { news26: false } }); greet(); });
-  else if (s.fight) await fight();
+  const { news26, news27 } = s.flags; // news26 is what the old things came to, in scrap, or true
+  if (news26 || news27) openWhatsNew({ city: !!news26, scrap: +news26 }, () => { ui.store.dispatch({ type: 'FLAG', flags: { news26: false, news27: false } }); greet(); });
+  else if (unread(s) && !fighting) { await openReport(unread(s)); greet(); }
+  else if (s.fight && !s.fight.quiet) await fight();
   else draw();
 }
 
 let fighting = false;
 async function fight() {
-  if (fighting || !ui.state.fight) return;
+  if (fighting || !ui.state.fight || ui.state.fight.quiet) return;
   fighting = true;
   closeSheets(true);
-  if (speedNow() > 1 && ui.state.fight.where === 'door') setSpeed(1); // a raid. After a fight anywhere else the clock goes on as it was
-  await openFight();
-  fighting = false;
+  try { await openFight(); } finally { fighting = false; }
   ui.game.holdIfWaiting();
   greet();
 }
@@ -167,14 +194,14 @@ export function mountShell({ ended }) {
   $('caller').addEventListener('click', openCaller);
   ui.store.subscribe(draw);
   whenSaid(tell);
-  on('news', (item) => { if (playing) hear(item); });
+  on('news', (item) => { if (!told(item) && playing && !(alarming(item) && slowFor(item, raidOver))) hear(item); });
   on('started', () => { if (playing) audio.play('day'); });
   on('sheet', draw);
   on('game-over', () => { if (playing) greet(); });
   on('fight', () => fight());
-  // The clock and the card have their own times to keep.
+  // The clock and the card have their own times to keep. While raiders run down the stair nothing lies on the glass.
   let last = 0;
-  ui.game.onFrame(() => { const t = performance.now(); if (t - last > F.shellMs) { last = t; runClock(playing); drawCard(); layOver(); } });
+  ui.game.onFrame(() => { document.body.classList.toggle('walking', !!walkNow()); const t = performance.now(); if (t - last > F.shellMs) { last = t; runClock(playing); drawCard(); layOver(); } });
 }
 
 /** The player is through the door, or back at it. */

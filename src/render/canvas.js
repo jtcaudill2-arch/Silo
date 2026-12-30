@@ -31,6 +31,8 @@ import { finished, startDue, stepCrew, drawDone } from './works.js';
 import { stepPlan, drawPlan, drawPlanMarks } from './plan.js';
 import { signsInView, drawSigns, drawPressed, drawThumb, drawCarry, isClose } from './signs.js';
 import { isLit, lampsOn } from './lit.js';
+import { stepWalk, drawWalk, drawWalkOver } from './walk.js';
+import { drawName } from './tags.js';
 import { roomOn } from '../sim/reckon.js';
 import { on } from '../core/events.js';
 
@@ -394,6 +396,7 @@ export class SiloRenderer {
     if (this.glide) this.stepGlide(dt);
     else if (!this.loose) this.targetY = this.clampCamera(this.targetY); // back within bounds when the sheet has gone
     if (this.carry) this.scrollForCarry(dt);
+    const walk = stepWalk(state, this); // raiders inside: the glass goes with them
     stepPlan(state, this, dt);
     scene.stepLight(state, dt, this.rushing);
 
@@ -418,9 +421,10 @@ export class SiloRenderer {
     this.people = citizensInView(state, this);
     stepComings(state, this); // seen from the next frame on
     startDue(state, this, range);
-    const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker: this.flicker(state), people: drawCitizens, onRoom: (room) => this.watchLight(room) }));
+    const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker: this.flicker(state), people: walk ? (...a) => { drawCitizens(...a); drawWalk(...a); } : drawCitizens, onRoom: (room) => this.watchLight(room) }));
     drawBerths(ctx, state, range, this);
     this.wash(ctx, state, range);
+    if (walk) drawWalkOver(ctx, state, this);
     // Things that glow or move over the top of it.
     scene.drawRaiders(ctx, state, this);
     scene.drawLodgers(ctx, state, range, this);
@@ -433,7 +437,8 @@ export class SiloRenderer {
 
     // Signs are in screen pixels: a price is one size however far back you stand.
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    this.signs = signsInView(state, this);
+    this.signs = walk ? [] : signsInView(state, this);
+    if (walk) { for (let n = range.from; n <= Math.min(range.to, lastOpenFloor(state)); n++) drawName(ctx, state, this, n); ctx.restore(); return; } // nothing to press, and nothing over anybody's head
     if (this.pressed) drawPressed(ctx, this);
     if (!this.blackout) fx.drawFloats(ctx, dt, state.settings.reducedMotion, this);
     if (this.carry) drawCarry(ctx, state, this);

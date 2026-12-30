@@ -6,6 +6,7 @@
  *   goal, hint   what brings them: short for the card, whole for the wall
  *   have, want   how near that is
  *   power        what they do, in a line. The rules ask people.js legendHere(state, id)
+ *   place        where their story puts them, a place of their own trade: they go to work there once there is one
  *   story        who they are
  *   look, wear   what they look like, over what their seed would have given them
  *                (render/look.js), and their own clothes, which they keep on at work
@@ -23,7 +24,7 @@ const bestBorn = (s) => Object.values(s.people).reduce((n, p) => (p.born ? Math.
 /** In the order they come if two are ready at once. */
 export const LEGENDS = [
   {
-    id: 'tinker', firstName: 'Hob', lastName: 'Tansley', name: 'the Tinker', gender: 'm', age: 48, talent: 'machines',
+    id: 'tinker', firstName: 'Hob', lastName: 'Tansley', name: 'the Tinker', gender: 'm', age: 48, talent: 'machines', place: 'recycling',
     goal: '30 people', hint: 'Comes when 30 people live here.', have: people, want: 30,
     power: `Every Scrapyard makes ${L.yard} more scrap a day.`,
     story: 'Came with a cart of broken things. By supper, two of them worked.',
@@ -31,7 +32,7 @@ export const LEGENDS = [
     wear: { top: '#e2b23a', sleeve: '#3f8f8a', legs: '#4a5568', boots: '#3b3436', wear: ['check', 'straps', 'belt'], detail: '#a8642c', hat: 'goggles', gloves: '#5a4336', rolled: true },
   },
   {
-    id: 'teacher', firstName: 'June', lastName: 'Vesper', name: 'the Teacher', gender: 'f', age: 44, talent: 'science',
+    id: 'teacher', firstName: 'June', lastName: 'Vesper', name: 'the Teacher', gender: 'f', age: 44, talent: 'science', place: 'schoolhouse',
     goal: '5 children raised here', hint: 'Comes when 5 children born here have grown up.', have: (s) => s.stats.raised || 0, want: 5,
     power: 'Children start with 1 more star.',
     story: 'Taught at a school with one book. Everybody who went there can still say all of it.',
@@ -39,7 +40,7 @@ export const LEGENDS = [
     wear: { top: '#d9a032', sleeve: '#d9a032', legs: '#5b4636', boots: '#5a4032', wear: ['cardigan', 'pen'], detail: '#f7eec8', hat: 'pencil' },
   },
   {
-    id: 'wall', firstName: 'Zuri', lastName: 'Rookwood', name: 'the Wall', gender: 'f', age: 38, talent: 'fighting',
+    id: 'wall', firstName: 'Zuri', lastName: 'Rookwood', name: 'the Wall', gender: 'f', age: 38, talent: 'fighting', place: 'barracks',
     goal: '3 fights won at the Gate', hint: 'Comes when you have won 3 fights at the Gate.', have: (s) => s.raids.won, want: 3,
     power: `The Gate is ${L.door} stronger.`,
     story: 'Held a door shut for two days once, and was found asleep against it, still holding.',
@@ -55,7 +56,7 @@ export const LEGENDS = [
     wear: { top: '#7a3b2c', sleeve: '#7a3b2c', legs: '#4a4048', boots: '#2d2a30', wear: ['apron', 'belt'], apron: '#5d4632', hat: 'welder', gloves: '#c99a3f', rolled: true },
   },
   {
-    id: 'cook', firstName: 'Marigold', lastName: 'Tupp', name: 'the Cook', gender: 'f', age: 52, talent: 'growing',
+    id: 'cook', firstName: 'Marigold', lastName: 'Tupp', name: 'the Cook', gender: 'f', age: 52, talent: 'growing', place: 'cafeteria',
     goal: '10 happy days running', hint: 'Comes when the silo has been happy for 10 days running.', have: (s) => s.stats.happyDays || 0, want: 10,
     power: 'Every home is nicer to live in.',
     story: 'Can make soup out of anything. Has asked people not to ask.',
@@ -63,9 +64,9 @@ export const LEGENDS = [
     wear: { top: '#f0c24a', sleeve: '#f0c24a', legs: '#3f7a4a', boots: '#6b4a2e', wear: ['bib', 'sash'], bib: '#3f7a4a', sash: '#e2552f', hat: 'flowers', rolled: true },
   },
   {
-    id: 'mapmaker', firstName: 'Corin', lastName: 'Ashdown', name: 'the Mapmaker', gender: 'm', age: 35, talent: 'fighting',
-    goal: '8 trips outside', hint: 'Comes when you have made 8 trips outside.', have: (s) => s.stats.trips, want: 8,
-    power: `Every trip that wins brings ${L.map} more scrap.`,
+    id: 'mapmaker', firstName: 'Corin', lastName: 'Ashdown', name: 'the Mapmaker', gender: 'm', age: 35, talent: 'fighting', place: 'barracks',
+    goal: '5 raids on other silos', hint: 'Comes when your squads have been on 5 raids.', have: (s) => s.stats.trips, want: 5,
+    power: `Every raid you win brings home ${L.map} more scrap.`,
     story: 'Has a map with nothing on it but the places where somebody was still alive.',
     look: { tone: 4, style: 'buzz', hair: '#241c22', beard: 'stubble', glasses: false, build: 1, tall: 1.05, freckles: false },
     wear: { top: '#d8bf8a', sleeve: '#d8bf8a', legs: '#5a5648', boots: '#4a3326', wear: ['coat', 'belt', 'pack'], hat: 'brim' },
@@ -79,7 +80,7 @@ export const LEGENDS = [
     wear: { top: '#5a3f7a', sleeve: '#5a3f7a', legs: '#3a3a52', boots: '#2d2a30', wear: ['waistcoat', 'pen'], waistcoat: '#d99a35', hat: 'lamp' },
   },
   {
-    id: 'surgeon', firstName: 'Isolde', lastName: 'Penhallow', name: 'the Surgeon', gender: 'f', age: 61, talent: 'medicine',
+    id: 'surgeon', firstName: 'Isolde', lastName: 'Penhallow', name: 'the Surgeon', gender: 'f', age: 61, talent: 'medicine', place: 'clinic',
     goal: '15 hurt people made well', hint: 'Comes when 15 hurt people have been made well.', have: (s) => s.stats.healed || 0, want: 15,
     power: 'Hurt people are up a day sooner.',
     story: 'Walked in, washed both hands, and asked who was first.',
@@ -95,7 +96,7 @@ export const LEGENDS = [
     wear: { top: '#2f5fa0', sleeve: '#2f5fa0', legs: '#26304a', boots: '#4a3326', wear: ['robe', 'sash', 'collar'], sash: '#f1e3c0', hat: 'circlet' },
   },
   {
-    id: 'stoker', firstName: 'Magda', lastName: 'Ember', name: 'the Stoker', gender: 'f', age: 50, talent: 'machines',
+    id: 'stoker', firstName: 'Magda', lastName: 'Ember', name: 'the Stoker', gender: 'f', age: 50, talent: 'machines', place: 'generator_hall',
     goal: '30 levels in use', hint: 'Comes when 30 levels are in use.', have: built, want: 30,
     power: `Every Generator makes ${L.stoke} more power.`,
     story: 'Lays one hand on a wall, and can tell you which Generator is tired.',
@@ -103,7 +104,7 @@ export const LEGENDS = [
     wear: { top: '#3a4258', sleeve: '#3a4258', legs: '#3a4258', boots: '#26242a', wear: ['zip', 'embers', 'belt'], hat: 'goggles', gloves: '#c8782f', rolled: true },
   },
   {
-    id: 'voice', firstName: 'Juniper', lastName: 'Vale', name: 'the Voice', gender: 'f', age: 29, talent: 'science',
+    id: 'voice', firstName: 'Juniper', lastName: 'Vale', name: 'the Voice', gender: 'f', age: 29, talent: 'science', place: 'radio_room',
     goal: '150 people', hint: 'Comes when 150 people live here.', have: people, want: 150,
     power: 'Everybody who comes to the Gate has 1 more star.',
     story: 'Talked into an empty radio every night for six years. It was not empty.',

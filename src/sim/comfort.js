@@ -8,6 +8,7 @@
  */
 import { BAL } from '../config/balance.js';
 import { getRoom, aRoom, CHOICES } from '../data/rooms.js';
+import { isOpenTo } from './build.js';
 import { reckon, goShort } from './reckon.js';
 import { legendHere } from './people.js';
 
@@ -23,6 +24,7 @@ export function everywhere(state) {
     if (n) out.push({ n: Math.min(C.little, Math.round(most * Math.min(1, n / reckon(state).people / C.worst))), text });
   }
   if (legendHere(state, 'cook')) out.push({ n: C.cook, text: 'The Cook’s suppers' });
+  if (state.won.dogs) out.push({ n: BAL.places.dogs, text: 'Four dogs about the place' });
   let deaths = 0;
   for (const m of state.moods) { if (m.death) deaths += m.n; else out.push({ n: m.n, text: m.text }); }
   if (deaths) out.push({ n: Math.max(M.deathMost, deaths), text: 'People have died' });
@@ -54,22 +56,22 @@ export function comforts(state) {
 /** How much more so many people want of home than the first few did. Never so much that it makes Homes Rough, or anybody unhappy. */
 export const biggerWish = (people) => -(C.big.findLast(([from]) => people >= from)?.[1] || 0);
 
-/** Each step of it is said once, when it comes. */
+/** Each step of it is said once, when it comes, and on a day with nothing else that is new: guide.js. */
 export function wantMore(state) {
   const n = reckon(state).people, steps = C.big.map(([from]) => from).filter((from) => n >= from && !state.met[`wish_${from}`]);
-  if (!steps.length) return null;
-  return { actions: steps.map((from) => ({ type: 'MET', key: `wish_${from}` })), news: [{ kind: 'wish', tone: 'close', who: [], text: `${steps.at(-1)} people make a big silo. Everybody wants a little more near home now.` }] };
+  if (!steps.length || state.flags.newAt === state.clock.day) return null;
+  return { actions: [...steps.map((from) => ({ type: 'MET', key: `wish_${from}` })), { type: 'FLAG', flags: { newAt: state.clock.day } }], news: [{ kind: 'wish', tone: 'close', who: [], text: `${steps.at(-1)} people make a big silo. Everybody wants a little more near home now.` }] };
 }
 
-/** What Homes on level `n` are like to live in, or would be: {value, word, why}. */
+/** What Homes on level `n` are like to live in, or would be: {value, word, why}. `all`: what is felt everywhere, and, as {type, n}, what will be near them soon. */
 export function comfortAt(state, n, rank = 1, all = everywhere(state)) {
-  const r = reckon(state), why = r.around(n, rank);
+  const r = reckon(state), why = r.around(n, rank), loud = [...why, ...all.filter((x) => x.type)].reduce((k, x) => k + x.n, C.start) < C.rough; // nobody new moves in there, however good the suppers are: reckon.js
   if (r.dark.has(String(n))) why.push({ n: C.dark, text: 'No power', room: null });
   for (const x of all) if (x.n) why.push({ n: x.n, text: x.text, room: null });
   why.sort((a, b) => b.n - a.n);
-  const sum = why.reduce((s, x) => s + x.n, C.start), wish = Math.min(biggerWish(r.people), Math.max(0, sum - C.rough));
+  const sum = why.reduce((s, x) => s + x.n, C.start), wish = loud ? 0 : Math.min(biggerWish(r.people), Math.max(0, sum - C.rough));
   if (wish) why.push({ n: -wish, text: 'It is a big silo now. People want more near home.', room: null });
-  const value = clamp(sum - wish);
+  const value = Math.min(clamp(sum - wish), loud ? C.rough - 1 : Infinity);
   return { value, word: homeWord(value), why };
 }
 /** Homes, in a word. */
@@ -91,7 +93,7 @@ export function moodOf(state) {
  * done, and nothing says where: that is the player's to decide.
  */
 export function wants(state) {
-  const r = reckon(state), n = new Map(CHOICES.filter((t) => getRoom(t).nice && state.stats.most >= getRoom(t).at).map((t) => [t, 0]));
+  const r = reckon(state), n = new Map(CHOICES.filter((t) => getRoom(t).nice && isOpenTo(state, t)).map((t) => [t, 0]));
   let quiet = 0;
   for (const h of r.homes) {
     const who = r.living.get(h.id).length, near = r.reaching(h.floor);

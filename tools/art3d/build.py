@@ -1,23 +1,24 @@
 """
 build.py - render every room and pack them for the game.
 
-  python build.py render [place,place] [v=1,2,3,d,1n,2n,3n] [jobs=3] [samples=12]
+  python build.py render [place,place] [v=1,2,3,4,d,1n,2n,3n] [jobs=3] [samples=12]
   python build.py pack            # what is in the cache -> assets/rooms/*.pack and assets/art.json
 
 Every place is a whole level, drawn in the three finishes of its three ranks and
-once in the dark, and those with a sky once more in each finish for the night. A
-render is kept in tools/art3d/.cache (or in ART_CACHE) under a hash of the files
-it came from, so only what changed is drawn again. Some places borrow shapes from
-another's file; after changing those, render the borrowers with their cache
-folder deleted. Pictures not in the cache are left as they are.
+once in the dark, and those with a sky once more in each finish for the night. The
+Gate has a fourth rank. A render is kept in tools/art3d/.cache (or in ART_CACHE)
+under a hash of the files it came from, so only what changed is drawn again. Some
+places borrow shapes from another's file; after changing those, render the borrowers
+with their cache folder deleted. Pictures not in the cache are left as they are.
 """
 import hashlib, io, json, os, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(os.path.dirname(HERE)); sys.path.insert(0, HERE)
 CACHE = os.environ.get('ART_CACHE') or f'{HERE}/.cache'; ASSETS = f'{ROOT}/assets'
 PLACES = json.load(open(f'{HERE}/places.json'))  # every place there is, and the level with nothing on it
 BAYS = 6  # a level, from wall to wall
-NIGHTS = ('park',)  # places with a sky
-variants = lambda room: ('1', '2', '3', 'd') + (('1n', '2n', '3n') if room in NIGHTS else ())
+NIGHTS = ('park', 'orchard')  # places with a sky
+FOURTH = ('airlock',)  # places with a fourth rank
+variants = lambda room: ('1', '2', '3') + (('4',) if room in FOURTH else ()) + ('d',) + (('1n', '2n', '3n') if room in NIGHTS else ())
 QUALITY = 78
 
 

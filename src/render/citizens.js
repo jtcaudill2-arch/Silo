@@ -6,18 +6,20 @@
  * draws the list.
  */
 import { BAL } from '../config/balance.js';
-import { squads, guns } from '../sim/fights.js';
+import { squads } from '../sim/fights.js';
+import { gearOf } from '../sim/gear.js';
+import { gunOf } from '../data/treasures.js';
 import { atDoor } from '../sim/lives.js';
 import { drawPole } from './floors.js';
+import { walkNow } from './walk.js';
 import { stepMoments, jumping } from './comings.js';
-import { OUR_GUNS } from './battleScene.js';
 import { lookOf } from './look.js';
 import { paintPerson, newFrame } from './people.js';
 import { drawBag } from './person.js';
 import { condition } from './roles.js';
-import { clearOfStair, FEET } from './spots.js';
-import { follow } from './crowd.js';
-import { poseOf, clothesOf, doingNow } from './acts.js';
+import { clearOfStair, FEET, WATER } from './spots.js';
+import { follow, OUTSIDE } from './crowd.js';
+import { poseOf, clothesOf, doingNow, BY_HAND } from './acts.js';
 import * as creatures from './creatures.js';
 import { drawIcon } from '../ui/icons.js';
 import { puff, shine } from './life.js';
@@ -30,8 +32,8 @@ const R = BAL.render, { floorHeight: FLOOR_H, floorWidth: WORLD_W } = R, MID = W
 /** On the landing, somebody is in front of the stair, not behind it. */
 const LANDING = R.stairWidth / 2 + 6;
 
-/** What each squad carries: barracks id -> gun. */
-const armed = kept((state) => new Map(squads(state).map((q) => [q.id, OUR_GUNS[guns(q.room).level]])));
+/** What each squad carries: barracks id -> {gun, wear}. */
+const armed = kept((state) => new Map(squads(state).map((q) => [q.id, { gun: gunOf(q.gun), wear: gearOf(state, q.id).shown }])));
 
 /**
  * Whoever is waiting to be let in, one of the few. They are not one of ours
@@ -48,22 +50,33 @@ function atTheDoor(state) {
 /** Up at a top bunk there is no room to stand: whoever climbs in or out is only seen from where their head is under the ceiling. */
 const headroom = (w) => (w.climbs && w.steps == null ? Math.max(w.y, (w.n - 1) * R.floorHeight + R.roomTop + R.personHeight * 1.12) : w.y);
 
+/** Raiders inside: these go on as they are. */
+const HELD = new Set(['sleep', 'injured', 'cradle', 'sit', 'dine', 'chat', 'swim', 'splash', 'climb', 'haul', 'ask', 'guard']);
+
+/** How far down somebody in the Pool goes, so that their head and shoulders are out of it, whatever size they are. */
+const sunk = (w) => w.dip * Math.max(-4, (w.n - 1) * FLOOR_H + R.roomTop + WATER.top + R.personHeight * w.s * (lookOf(w.c).high || 1) * 0.64 - w.y);
+
 /**
  * Everybody on the glass, and what each of them is doing. Kept apart from the
  * drawing so the answer can be looked at without a canvas. Each is {c, x, y, s,
- * pose, role, flip, phase, stair, behind, alpha, gun, ball, bag, w}: `c` is the
+ * pose, role, flip, phase, stair, behind, alpha, gun, wear, ball, bag, holds, w}: `c` is the
  * person, and `w` what crowd.js remembers of them.
  */
 export function citizensInView(state, cam) {
   const crowd = follow(state, cam), { from, to } = cam.visibleFloorRange();
   if (crowd.list && crowd.list.from === from && crowd.list.to === to && crowd.list.at === cam.time) return crowd.list;
+  const gone = state.settings.reducedMotion && walkNow(); // with less motion nobody is seen running: they have got away already
   const out = [], up = jumping(state, cam), t = (cam.worldTime ?? cam.time) * 0.001;
   for (const w of crowd.who.values()) {
     const n = w.steps ?? w.n;
     if (n < from - 1 || n > to + 1 || w.alpha <= 0.01 || w.away || w.wait > 0 && w.alpha < 1) continue;
-    const act = poseOf(state, crowd, w), it = { c: w.c, w, x: w.x, y: headroom(w), s: w.s, pose: act.pose, phase: act.phase, flip: w.flip, alpha: w.alpha, role: clothesOf(state, w), stair: w.steps != null || (Math.abs(w.x - MID) < LANDING && !w.still), behind: w.steps != null && w.behind, ball: act.ball, bag: w.still && w.load === 'bag' && act.pose !== 'lug' };
-    if (it.role === 'militia') it.gun = armed(state).get(w.c.room);
+    if (gone && (w.n === 1 || gone.floors.includes(w.n))) continue;
+    if (crowd.inside && w.n === 1 && w.still && w.goal?.why === 'guard') continue; // whoever kept watch is hurt, or has got away: nobody runs past a guard
+    const act = poseOf(state, crowd, w), it = { c: w.c, w, x: w.x, y: headroom(w) + (w.dip > 0 ? sunk(w) : 0), s: w.s, pose: act.pose, phase: act.phase, flip: w.flip, alpha: w.alpha, role: clothesOf(state, w), stair: w.steps != null || (Math.abs(w.x - MID) < LANDING && !w.still), behind: w.steps != null && w.behind, ball: act.ball, bag: w.still && w.load === 'bag' && act.pose !== 'lug', holds: w.load === 'goods' ? w.holds : null };
+    if (it.role === 'militia') Object.assign(it, armed(state).get(w.c.room));
     if (up.has(w.c.id) && w.still && !['sleep', 'injured'].includes(it.pose)) it.pose = 'cheer';
+    if (w.dip > 0) it.under = true;
+    if (crowd.inside && w.still && w.n <= crowd.deep && !HELD.has(it.pose)) { it.pose = 'listen'; it.ball = false; it.flip = w.x > MID; } // whoever they pass stops what they were doing and looks at the stair
     out.push(it);
   }
   const who = from <= 1 && !cam.blackout ? atTheDoor(state) : null;
@@ -105,6 +118,22 @@ export function graveAt(state, worldX, worldY) {
   }
   return best;
 }
+
+/** Whoever is out on the open ground, on the way to the big door or from it, one after another. `y` is where their feet are. */
+export function drawOutside(ctx, state, cam, y) {
+  const crowd = cam.crowd;
+  if (!crowd?.outside.length || cam.camY > 0) return;
+  const k = cam.scale * (cam.dpr || 1), { far, speed } = OUTSIDE;
+  for (const p of crowd.outside) {
+    const off = Math.abs(crowd.now - p.at) * speed, militia = clothesOf(state, { c: p.c, back: true, goal: null }), it = militia === 'militia' ? armed(state).get(p.c.room) : null;
+    if (off > far) continue; // not in sight yet
+    ctx.save(); ctx.translate(MID + p.side * off, y - (p.c.id % 3)); ctx.globalAlpha = Math.max(0, Math.min(1, off / 9, (far - off) / 30));
+    paintPerson(ctx, { look: lookOf(p.c), role: p.c.door ? 'resident' : militia, action: p.c.hurt ? 'injured' : BY_HAND[p.load] || 'walk', holds: p.holds, seed: p.c.id, size: R.personHeight, flip: p.out ? p.side < 0 : p.side > 0, phase: (off / R.crowd.stride + (p.c.id % 7) / 7) % 1, gun: it?.gun, wear: it?.wear, t: crowd.now }, k);
+    ctx.restore();
+  }
+}
+/** Is somebody on the doorstep, or are squads on their way through it, so that the big door is open for them? */
+export const atHatch = (cam) => !!cam.crowd && (cam.crowd.leaves || cam.crowd.outside.some((p) => Math.abs(cam.crowd.now - p.at) * OUTSIDE.speed < 30));
 
 /** The person under a tap, or null. The nearest wins, in a box a little bigger than they are. */
 export function personAt(state, worldX, worldY, cam) {
@@ -175,8 +204,9 @@ export function drawCitizens(ctx, state, cam, only = null) {
     ctx.save();
     ctx.translate(p.x, p.y);
     if (p.alpha < 1) ctx.globalAlpha = Math.max(0, p.alpha);
+    if (p.under) { const floor = p.w.n * FLOOR_H - R.roomTop - p.y; ctx.beginPath(); ctx.rect(-40, -60, 80, 60 + floor); ctx.clip(); } // nobody's feet go through the bottom of it
     if (p.bag) { ctx.translate(p.flip ? 6 : -6, 0); drawBag(ctx, R.personHeight); ctx.translate(p.flip ? -6 : 6, 0); }
-    paintPerson(ctx, { look: lookOf(p.c), role: p.role, action: p.pose, t, seed: p.c.id, size: R.personHeight * p.s, flip: p.flip, phase: p.phase, gun: p.gun, extra: condition(p.c), shadow: !p.behind && (!p.stair || p.w?.steps == null) }, k);
+    paintPerson(ctx, { look: lookOf(p.c), role: p.role, action: p.pose, t, seed: p.c.id, size: R.personHeight * p.s, flip: p.flip, phase: p.phase, gun: p.gun, wear: p.wear, holds: p.holds, extra: condition(p.c), shadow: !p.behind && (!p.stair || p.w?.steps == null) }, k);
     if (p.ball) drawBall(ctx, p, t);
     if (p.c.door && p.c.legend) doorStar(ctx, t, R.personHeight * lookOf(p.c).tall);
     ctx.restore();

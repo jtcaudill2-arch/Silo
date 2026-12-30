@@ -8,6 +8,7 @@
  *      and the other Barracks while the squads are weaker than the next raid
  *   3  somebody in the wrong trade goes where they are good, or changes places
  *   4  where there is plenty of food, water or power, whoever can be spared leaves
+ *   5  a legend goes to the place of their story, once there is one, and stays
  * Never moved: anybody the player placed, children, the hurt, people outside,
  * and the squads once raiders have been seen.
  */
@@ -15,12 +16,14 @@ import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { reckon, placesIn, inUse, starsAt, shareOf, enough } from './reckon.js';
 import { everybody, canWork, freePeople, legendHere } from './people.js';
-import { doorStrength, guns } from './fights.js';
+import { getLegend } from '../data/legends.js';
+import { addsTo, best } from './fights.js';
+import { adds } from './gate.js';
 import { nextRaid } from './raids.js';
 
-const M = BAL.moving;
+const M = BAL.moving, sum = (list) => list.reduce((n, x) => n + x, 0);
 /** What nobody can do without, and what it makes. */
-export const NEEDED = { generator_hall: 'power', water_reclaimer: 'water', hydroponics: 'food' };
+export const NEEDED = { generator_hall: 'power', water_reclaimer: 'water', hydroponics: 'food', orchard: 'food' };
 /** Where the rest go, the most use first. */
 const ORDER = { recycling: 3, barracks: 2.5, radio_room: 2 };
 
@@ -43,14 +46,25 @@ export class Board {
     for (const x of this.rooms) if (x.type !== 'generator_hall' && NEEDED[x.type]) this.made[NEEDED[x.type]] += this.crew.get(x.id).filter(canWork).reduce((n, p) => n + this.share(x, p), 0);
     this.raid = !!state.raids.coming;
     this.door = this.rooms.find((x) => x.type === 'barracks'); // the first Barracks, which is always kept full
-    this.guard = doorStrength(state).strength - nextRaid(state) * BAL.needs.safe; // how much stronger the squads are than they have to be
+    this.short = nextRaid(state) * BAL.needs.safe - adds(state).reduce((n, x) => n + x.n, 0); // what the squads have to be worth
+    this.spare = null;
     this.moves = new Map(); // person id -> where they were
   }
   /** What somebody adds there. The Stoker does something for every Generator with anybody in it, so that comes and goes with the only one. */
   share(x, p) { return shareOf(this.state, x, p) + (x.type === 'generator_hall' && legendHere(this.state, 'stoker') && this.crew.get(x.id).every((q) => q === p) ? BAL.legends.stoke : 0); }
-  /** What somebody adds to the squads in Barracks `x`: more in a better one (strengthOf in fights.js). */
-  fights(p, x) { return BAL.fight.person * x.rank + BAL.fight.star * starsAt(p, 'barracks') + guns(x).each; }
-  stays(p) { return p.pin || p.out || !canWork(p) || (this.raid && this.at.get(p.id)?.type === 'barracks'); }
+  /** What somebody adds to the squad in Barracks `x`, with what it carries. */
+  fights(p, x) { return addsTo(this.state, x.id, p); }
+  /** How much stronger the squads at home are than they have to be, as at the Gate: the best people of all of them, as many as there is room for. */
+  get guard() {
+    if (this.spare != null) return this.spare;
+    const all = this.rooms.filter((x) => x.type === 'barracks').map((x) => [x, this.crew.get(x.id)]).filter(([, who]) => !who.some((p) => p.out)).flatMap(([x, who]) => who.map((p) => this.fights(p, x)));
+    return (this.spare = sum(best(all, (n) => n)) - this.short);
+  }
+  /** How many there are at home to meet raiders. No more than BAL.fight.most of them fight. */
+  squads() { return this.rooms.filter((x) => x.type === 'barracks').flatMap((x) => this.crew.get(x.id)).filter((p) => !p.out).length; }
+  /** The Stoker at a Generator: that is where they are looked for. */
+  athome(p, x = this.at.get(p.id)) { return !!p.legend && !!x && getLegend(p.legend)?.place === x.type; }
+  stays(p) { return p.pin || this.athome(p) || p.out || !canWork(p) || (this.raid && this.at.get(p.id)?.type === 'barracks'); }
   gap(x) { return placesIn(x) - this.crew.get(x.id).length; }
   leave(p) {
     const x = this.at.get(p.id);
@@ -59,9 +73,9 @@ export class Board {
     this.crew.set(x.id, this.crew.get(x.id).filter((q) => q !== p));
     this.at.delete(p.id);
     if (NEEDED[x.type]) this.made[NEEDED[x.type]] -= this.share(x, p);
-    if (x.type === 'barracks') this.guard -= this.fights(p, x);
+    if (x.type === 'barracks') this.spare = null;
   }
-  go(p, x) { this.leave(p); this.crew.get(x.id).push(p); this.at.set(p.id, x); if (NEEDED[x.type]) this.made[NEEDED[x.type]] += this.share(x, p); if (x.type === 'barracks') this.guard += this.fights(p, x); }
+  go(p, x) { this.leave(p); this.crew.get(x.id).push(p); this.at.set(p.id, x); if (NEEDED[x.type]) this.made[NEEDED[x.type]] += this.share(x, p); if (x.type === 'barracks') this.spare = null; }
   swap(p, q) { const to = this.at.get(q.id), was = this.at.get(p.id); this.leave(q); this.go(p, to); if (was) this.go(q, was); }
 
   /** Would it be missed there? A little under one hand is worth more than no hand at all. */
@@ -108,7 +122,7 @@ export function jobFor(b, p) {
     if (b.gap(x) <= 0) continue;
     const needed = NEEDED[x.type], n = b.crew.get(x.id).length, closed = closes(x) && !enough(x, n);
     const points = (x === short ? 100 : needed && b.made[needed] >= b.need[needed] ? -10 : 0)
-      + (closed ? 25 : 0) + (x.type === 'barracks' && n < placesIn(x) / 2 ? 12 : 0) + starsAt(p, x.type) * 6 + (ORDER[x.type] || 0) - x.floor * 0.01;
+      + (closed ? 25 : 0) + (x.type === 'barracks' && n < placesIn(x) / 2 ? 12 : 0) + starsAt(p, x.type) * 6 + (ORDER[x.type] || 0) - x.floor * 0.01 + (b.athome(p, x) ? 15 : 0);
     if (points > most) { most = points; best = x; }
   }
   return best;
@@ -139,7 +153,7 @@ export function changeJobs(state, b = new Board(state), n = M.jobs[0] + Math.flo
   for (let x = shortNow(b); x && call(x);) x = shortNow(b);
   if (b.door) while (b.gap(b.door) > 0 && call(b.door));
   for (const x of b.rooms) if (closes(x)) while (!enough(x, b.crew.get(x.id).length) && call(x));
-  for (const x of b.rooms) if (x.type === 'barracks') while (b.guard < 0 && b.gap(x) > 0 && call(x));
+  for (const x of b.rooms) if (x.type === 'barracks') while (b.guard < 0 && b.squads() < BAL.fight.most && b.gap(x) > 0 && call(x));
 
   // The wrong trade: an open job in the right one, or somebody to change places with.
   const wrong = everybody(state).filter((p) => !b.stays(p) && b.at.has(p.id) && !starsAt(p, b.at.get(p.id).type)).sort((p, q) => q.stars - p.stars || p.id - q.id);
@@ -166,6 +180,13 @@ export function changeJobs(state, b = new Board(state), n = M.jobs[0] + Math.flo
       const to = b.rooms.filter((y) => !NEEDED[y.type] && b.gap(y) > 0).sort((y, z) => starsAt(p, z.type) - starsAt(p, y.type) || (ORDER[z.type] || 0) - (ORDER[y.type] || 0))[0];
       if (to) { b.go(p, to); n--; }
     }
+  }
+
+  // A legend, to the place of their story: an open job there, or somebody to change places with.
+  for (const p of everybody(state).filter((x) => x.legend && getLegend(x.legend)?.place && b.at.has(x.id) && !b.stays(x))) {
+    if (n <= 0) break;
+    const there = b.rooms.filter((x) => b.athome(p, x)), open = there.find((x) => b.gap(x) > 0), q = there.flatMap((x) => b.crew.get(x.id)).find((o) => !o.legend && !b.stays(o));
+    if (open && b.spared(p)) { b.go(p, open); n--; } else if (q) { b.swap(p, q); n -= 2; }
   }
   const out = actionsFor(b);
   return out.moves.length ? out : null;

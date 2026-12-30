@@ -4,16 +4,19 @@
  * else, swap it with another one, and give it a name.
  */
 import { BAL } from '../config/balance.js';
-import { getRoom, titleOf, several } from '../data/rooms.js';
+import { getRoom, titleOf, several, betterTo } from '../data/rooms.js';
 import { NICE_NAMES } from '../data/levelNames.js';
-import { reckon, roomOn, isNear, isBusy } from '../sim/reckon.js';
+import { reckon, roomOn, isNear, isBusy, reachOf } from '../sim/reckon.js';
 import { comforts } from '../sim/comfort.js';
-import { raise, raiseCost, raiseAll, alike, lower, makeGrand, grandsLeft, nextGrand, swap, rename, rankFrom, most, wouldReach } from '../sim/build.js';
+import { grandSpot } from '../sim/guide.js';
+import { raise, raiseCost, raiseAll, alike, lower, makeGrand, grandsLeft, grandCost, nextGrand, swap, rename, rankFrom, most, wouldReach } from '../sim/build.js';
+import { squads } from '../sim/fights.js';
+import { peopleBy } from '../sim/guests.js';
 import { tried } from '../core/preview.js';
 import { el, openSheet, topSheet, closeSheets, head, act, turns, price, emblem } from './kit.js';
 import { ui, choose, would } from './ctx.js';
 import { openBuild } from './build.js';
-import { mainNumber, people, names } from './words.js';
+import { mainNumber, many, people, names } from './words.js';
 import { strip, plate, above } from './strip.js';
 import { roughOn } from './where.js';
 
@@ -23,19 +26,24 @@ const S = BAL.silo;
 
 const nod = (x) => { x.classList.remove('nod'); void x.offsetWidth; x.classList.add('nod'); };
 
+/** What comes of it, in one line. A bigger squad is no more help at the door once there are enough to fill it, and nobody gets off a train where nobody fits in. */
+const gives = (s, type, rank) => (type === 'station' && !peopleBy(s) ? 'More people would come with each train, but the silo is full.' : type === 'barracks' && squads(s).reduce((n, q) => n + q.who.length, 0) >= BAL.fight.most ? 'More than can fight at the Gate at once. One squad can go outside while the others guard.' : betterTo(type, rank));
+
 /** The next step up: how it will look, what it gives and what it costs. */
 export function better(s, room, opts) {
   const next = room.rank + 1, def = getRoom(room.type);
+  if (def.fixed) return null;
   if (next > S.ranks) return grand(s, room, opts);
   const a = raise(s, room.floor), name = next === S.ranks ? 'the Best' : 'Better', moved = a.ok || a.short ? turns(would(a), mainNumber(room.type), 1) : [];
-  return el(`button.better${a.ok ? '' : '.off'}`, { type: 'button', dataset: { act: 'raise' }, 'aria-disabled': a.ok ? undefined : 'true', onclick: (e) => {
+  const one = isNear(room.type) && (grandsLeft(s) > 0 || grandSpot(s, true)?.id === room.id), paid = one && grandCost(s); // "One more place can be Grand" leads here, so it is said here too
+  return el(`button.better${a.ok ? '' : '.off'}`, { type: 'button', dataset: { act: `raise-${next}` }, 'aria-disabled': a.ok ? undefined : 'true', onclick: (e) => {
     const now = ui.state, b = raise(now, room.floor);
     if (!b.ok) nod(e.currentTarget);
     choose(b, { sound: 'upgrade', quiet: true });
   } },
   strip(room.type, { rank: next }),
-  el('span.better-top', el('b', def.fixed ? 'Make the Gate stronger' : `Make ${def.many ? 'them' : 'it'} ${name}`), a.cost ? price(a.cost) : null),
-  moved.length ? el('span.better-line.up', moved) : null, el('span.better-line', def.better), isNear(room.type) && grandsLeft(s) > 0 ? el('span.better-line', `${next === S.ranks ? 'Then' : 'Once it is the Best'} you may make it Grand. It would reach ${people(grandNear(s, room))}.`) : null,
+  el('span.better-top', el('b', `Make ${def.many ? 'them' : 'it'} ${name}`), a.cost ? price(a.cost) : null),
+  moved.length ? el('span.better-line.up', moved) : null, el('span.better-line', gives(s, room.type, next)), one ? el('span.better-line', `${next === S.ranks ? 'Then' : 'Once it is the Best'} you may make it Grand${paid ? `, for ${paid} scrap` : ''}. It would reach ${people(grandNear(s, room))}.`) : null,
   a.ok ? null : el('span.better-off', emblem(a.short ? 'wait' : 'lock', 20), a.why));
 }
 
@@ -45,6 +53,7 @@ export function better(s, room, opts) {
  * `rank`: only the ones that are that good now. Without it, the plainest.
  */
 export function allBetter(s, type, rank = null) {
+  if (getRoom(type).fixed) return null;
   const from = [1, 2].find((k) => (!rank || k === rank) && most(s) >= rankFrom(k + 1) && alike(s, type, k).length >= S.together);
   if (!from) return null;
   const all = alike(s, type, from).length, have = Object.values(s.silo.rooms).filter((x) => x.type === type).length, some = Math.floor(s.stores.scrap / raiseCost({ type, rank: from }));
@@ -61,7 +70,7 @@ export function allBetter(s, type, rank = null) {
       const { from: top, to: end } = ui.renderer.visibleFloorRange(), { floors } = a.raised;
       if (!floors.some((k) => k > top && k < end)) ui.renderer.focusFloor(floors[0], false, BAL.feel.levelAt);
     } },
-    el('span.better-top', el('b', text), price(a.cost)), el('span.better-line', moved.length ? moved : up ? `${people(up)} would like it better at home.` : getRoom(type).better),
+    el('span.better-top', el('b', text), price(a.cost)), el('span.better-line', moved.length ? moved : up ? `${people(up)} would like it better at home.` : gives(s, type, from + 1)),
     a.ok ? null : el('span.better-off', emblem('wait', 20), a.why));
   };
   return [card('raise-all', all, `Make ${all === have ? `all ${all}` : `${all} of ${have}`} ${name} ${how}`), some > 1 && some < all ? card('raise-some', some, `Only ${some} of them now`) : null];
@@ -70,14 +79,14 @@ export function allBetter(s, type, rank = null) {
 /** How many people would live near it if it were Grand. */
 const grandNear = (s, room) => wouldReach(s, room.floor, room.type, { rank: S.ranks, grand: true }).near;
 
-/** At the top of its kind. One of the few that may be Grand, or nothing more to do. */
+/** At the top of its kind. One of the few that may be Grand, or one more of them for scrap, or nothing more to do. */
 function grand(s, room, opts) {
   if (!isNear(room.type)) return null;
-  if (room.grand) return el('div.grand-one', emblem('crown', 32), el('p', el('b', 'It is Grand.'), ` It reaches ${BAL.grand.reach} levels up and down.`));
-  const a = makeGrand(s, room.floor);
-  if (!a.ok) return nextGrand(s) && !grandsLeft(s) ? el('div.grand-one.not', emblem('crown', 28), el('p', `At ${nextGrand(s)} people you may make ${nextGrand(s) === BAL.grand.at[0] ? 'one' : 'one more'} place Grand.`)) : null;
-  return el('div.grand-ask', el('div.grand-one', emblem('crown', 36), el('p', el('b', `You may make ${grandsLeft(s) === 1 ? 'one place' : `${grandsLeft(s)} places`} Grand.`), ` ${grandsLeft(s) === 1 ? 'It reaches' : 'Each reaches'} ${BAL.grand.reach} levels up and down, not ${BAL.reach.near}. On this level it would reach ${people(grandNear(s, room))}.`)),
-    act(opts.sure ? 'Yes, this one' : 'Make this one Grand', { id: 'grand', onclick: () => {
+  if (room.grand) return el('div.grand-one', emblem('crown', 32), el('p', el('b', 'It is Grand.'), ` It reaches ${reachOf(room)} levels up and down.`));
+  const a = makeGrand(s, room.floor), left = grandsLeft(s), title = grandCost(s) ? 'One more place may be Grand.' : `You may make ${left === 1 ? 'one place' : `${left} places`} Grand.`;
+  if (!a.ok && !a.short) return nextGrand(s) && !left ? el('div.grand-one.not', emblem('crown', 28), el('p', `At ${nextGrand(s)} people you may make ${nextGrand(s) === BAL.grand.at[0] ? 'one' : 'one more'} place Grand.`)) : null;
+  return el('div.grand-ask', el('div.grand-one', emblem('crown', 36), el('p', el('b', title), ` ${left > 1 ? 'Each reaches' : 'It reaches'} ${reachOf({ ...room, grand: true })} levels up and down, not ${reachOf(room)}. On this level it would reach ${people(grandNear(s, room))}.`)),
+    act(opts.sure ? 'Yes, this one' : 'Make this one Grand', { id: opts.sure ? 'grand-sure' : 'grand', cost: a.cost, off: a.ok ? '' : a.why, onclick: () => {
       if (!opts.sure) { opts.sure = true; topSheet().refresh(); return; }
       choose(makeGrand(ui.state, room.floor), { sound: 'won', quiet: true });
     } }));
@@ -114,7 +123,9 @@ export function openSwap(n, to = null) {
       shown.length < list.length ? el('button.more', { type: 'button', dataset: { act: 'all' }, onclick: () => { opts.all = true; topSheet().refresh(); } }, `Show all ${list.length} levels`) : null,
       a ? el('div.sheet-foot', act(`Swap ${n} and ${opts.to}`, { id: 'swap', cost: a.cost, off: a.ok ? '' : a.why, sub: a.ok ? moves(s, a, n, opts.to) : null, onclick: () => {
         const to = opts.to;
-        if (!choose(swap(ui.state, n, to), { title: `Levels ${n} and ${to} have changed places.`, sound: 'lift', buttons: [['Swap back', () => choose({ ...swap(ui.state, n, to), cost: 0, ok: true, actions: [{ type: 'SWAP', a: n, b: to }, { type: 'STORES', add: { scrap: a.cost } }] }, { title: 'As it was.', line: 'You have all the scrap back.', sound: 'cancel' })]] })) return;
+        // Back costs nothing, but only while both levels may still be moved.
+        const back = () => { const b = swap(ui.state, n, to), can = b.ok || b.short; return { ...b, ok: can, why: can ? '' : b.why, cost: 0, actions: can ? [{ type: 'SWAP', a: n, b: to }, { type: 'STORES', add: { scrap: a.cost } }] : [] }; };
+        if (!choose(swap(ui.state, n, to), { title: `Levels ${n} and ${to} have changed places.`, sound: 'lift', buttons: [['Swap back', () => choose(back(), { title: 'As it was.', line: 'You have all the scrap back.', sound: 'cancel' })]], still: () => back().ok })) return;
         closeSheets(true); ui.renderer.focusFloor(to, false, BAL.feel.levelAt);
       } })) : null,
     ];
@@ -133,14 +144,14 @@ function felt(s, a, to = (n) => n) {
     if (will.word === 'Rough' && is.word !== 'Rough') rough.push(at);
     else if (!who && will.word && will.word !== is.word) bare ||= `Homes on level ${at} would go from ${is.word} to ${will.word}.`;
   }
-  return { up, down, bare, rough };
+  return { up, down, bare, rough, beds: reckon(then).beds - r.beds };
 }
 
-/** What a swap does to people's homes: "12 people would like it better at home." Or to the ones nobody lives in: "Homes on level 3 would go from Rough to Plain." */
+/** What a swap does to people's homes: "12 people would like it better at home." Or to the ones nobody lives in: "Homes on level 3 would go from Rough to Plain." And how many beds anybody new would take: an empty one in Rough Homes is none. */
 function moves(s, a, x, y) {
-  const { up, down, bare, rough } = felt(s, a, (n) => (n === x ? y : n === y ? x : n));
+  const { up, down, bare, rough, beds } = felt(s, a, (n) => (n === x ? y : n === y ? x : n)), room = beds ? ` You would have ${many(Math.abs(beds), beds > 0 ? 'more bed' : 'bed fewer', beds > 0 ? 'more beds' : 'beds fewer')}.` : '';
   const say = names([up && `${people(up)} would like it better at home`, down && `${up ? down : people(down)} would not${up ? '' : ' like it as much at home'}`].filter(Boolean));
-  return rough.length ? `${say ? `${say}. ` : ''}${roughOn(rough.sort((p, q) => p - q))}` : say ? `${say}.` : bare || 'It is all the same to people at home.';
+  return `${rough.length ? `${say ? `${say}. ` : ''}${roughOn(rough.sort((p, q) => p - q))}` : say ? `${say}.` : bare || (room ? '' : 'It is all the same to people at home.')}${room}`.trim();
 }
 
 // ---------------------------------------------------------------------- a name ---

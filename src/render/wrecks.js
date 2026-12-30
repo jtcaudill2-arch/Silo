@@ -41,18 +41,18 @@ export function wreckLamp(ctx, room, y, time) {
   ctx.restore();
 }
 
-let pages = new Map(); // level -> {c, k}: it never changes, and it is a lot of lines
+const pages = new Map(), PAGES = 16; // level and size -> a canvas: it never changes, and it is a lot of lines. As many as there are levels on the glass at once
 /** What they did to it: cracks up the wall and across the glass, and boards knocked down across the front. `k` dots to a world unit. */
 export function drawWreck(ctx, room, y, k) {
   if (typeof document === 'undefined') return;
-  let page = pages.get(room.floor);
-  if (page?.k !== k) {
-    if (pages.size > 4) pages = new Map();
-    const c = document.createElement('canvas'); c.width = Math.round(WIDE * k); c.height = Math.round(HIGH * k);
-    const q = c.getContext('2d'); q.scale(k, k); paintWreck(q, room.floor * 31);
-    pages.set(room.floor, (page = { c, k }));
+  const key = `${room.floor} ${k}`; let page = pages.get(key);
+  if (!page) {
+    if (pages.size >= PAGES) { const [old, c] = pages.entries().next().value; pages.delete(old); c.width = c.height = 0; }
+    page = document.createElement('canvas'); page.width = Math.round(WIDE * k); page.height = Math.round(HIGH * k);
+    const q = page.getContext('2d'); q.scale(k, k); paintWreck(q, room.floor * 31);
+    pages.set(key, page);
   }
-  ctx.drawImage(page.c, 0, y, WIDE, HIGH);
+  ctx.drawImage(page, 0, y, WIDE, HIGH);
 }
 function paintWreck(ctx, seed) {
   for (let bay = 0; bay < WIDE / BAY; bay++) {

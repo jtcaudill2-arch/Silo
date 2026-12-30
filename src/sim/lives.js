@@ -9,11 +9,17 @@ import { BAL, TIME } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { getRoom, theRoom, isOrAre, TALENTS, CHOICES } from '../data/rooms.js';
 import { LEGENDS, getLegend, isMet, isReady, legendName } from '../data/legends.js';
-import { reckon, canCome, noBed, isRunning, bedsIn } from './reckon.js';
+import { GEAR, getTreasure } from '../data/treasures.js';
+import { SILOS, theSilo } from '../data/silos.js';
+import { reckon, canBeBorn, noBed, isRunning, anyRunning, bedsIn } from './reckon.js';
 import { comforts } from './comfort.js';
-import { everybody, isChild, canWork, makePerson, firstNames, nameOf, legendHere, partnerOf, parentsOf, related } from './people.js';
+import { everybody, isChild, canWork, makePerson, firstNames, call, apart, named, nameOf, legendHere, partnerOf, parentsOf, childrenOf, related } from './people.js';
 import { groupNext } from './groups.js';
-import { upper } from './fights.js';
+import { raidToday } from './raids.js';
+import { upper, low, squadName } from './fights.js';
+import { homeAt } from './outside.js';
+import { lineRuns, peopleBy, couldLeave, gateOn } from './guests.js';
+import { treasureOf } from './treasure.js';
 
 const P = BAL.people, W = BAL.work, L = BAL.legends;
 const STEP = 1 / TIME.cyclesPerDay;
@@ -66,7 +72,7 @@ export function grow(state) {
   for (const p of everybody(state)) {
     if (!isChild(p)) continue;
     if (p.age + more < P.worksFrom - 1e-6) { actions.push({ type: 'PERSON', id: p.id, patch: { age: p.age + more } }); continue; }
-    const t = takesAfter(state, p), like = t.who ? `, like ${t.who.firstName}` : '';
+    const t = takesAfter(state, p), like = t.who ? `, like ${apart([p, t.who])[1]}` : '';
     actions.push({ type: 'PERSON', id: p.id, patch: { age: P.grownAge, talent: t.talent, stars: t.stars, learned: 0, grown: state.clock.day } }, { type: 'NOTE', who: p.id, text: `Grew up. ${TALENTS[t.talent].good}${like}.` });
     if (p.born) actions.push({ type: 'STAT', key: 'raised' });
     news.push({ kind: 'grown', tone: 'good', who: [p.id], text: `${p.firstName} has grown up. ${TALENTS[t.talent].good}${like}.` });
@@ -94,7 +100,7 @@ export const couples = (state) => everybody(state).flatMap((a) => { const b = !i
 
 export function births(state) {
   const actions = [], news = [], rng = dice(state, 'baby');
-  let next = state.nextPerson, beds = canCome(state), taken = null;
+  let next = state.nextPerson, beds = canBeBorn(state), taken = null;
   const more = new Map(); // babies on each level so far
   const all = couples(state).map(([a, b]) => ({ a, b, roll: rng.next(), chance: a.out || b.out ? 0 : hopes(state, a, b).chance }));
   const due = !state.stats.families && state.clock.cycle >= streamFor(state.meta.seed, 'first baby').int(...P.baby.first);
@@ -102,12 +108,12 @@ export function births(state) {
   for (const { a, b, roll, chance } of all) {
     if (beds <= 0 || (roll >= chance && a !== first?.a)) continue;
     taken ??= firstNames(state);
-    const baby = makePerson(streamFor(state.meta.seed, 'baby', next), next++, { age: 0, lastName: a.lastName, kin: [a.id, b.id, ...a.kin.slice(0, 2), ...b.kin.slice(0, 2)], day: state.clock.day, taken });
+    const baby = makePerson(streamFor(state.meta.seed, 'newborn', next), next++, { age: 0, lastName: a.lastName, kin: [a.id, b.id, ...a.kin.slice(0, 2), ...b.kin.slice(0, 2)], day: state.clock.day, taken });
     Object.assign(baby, { born: true, home: reckon(state).living.get(a.home).length + (more.get(a.home) || 0) < bedsIn(state.silo.rooms[a.home]) ? a.home : null });
     more.set(a.home, (more.get(a.home) || 0) + 1);
-    taken.add(baby.firstName); beds--;
-    actions.push({ type: 'JOIN', people: [baby], how: `Born here, to ${a.firstName} and ${b.firstName}.` }, { type: 'STAT', key: 'families' }, ...[a, b].map((p) => ({ type: 'BOND', a: p.id, b: baby.id, kind: 'child', back: 'parent' })));
-    news.push({ kind: 'born', tone: 'good', who: [baby.id, a.id, b.id], text: `${a.firstName} and ${b.firstName} have a baby: ${baby.firstName}.` });
+    call(taken, baby); beds--;
+    actions.push({ type: 'JOIN', people: [baby], how: `Born here, to ${apart([a, b]).join(' and ')}.` }, { type: 'STAT', key: 'families' }, ...[a, b].map((p) => ({ type: 'BOND', a: p.id, b: baby.id, kind: 'child', back: 'parent' })));
+    news.push({ kind: 'born', tone: 'good', who: [baby.id, a.id, b.id], text: `${apart([a, b]).join(' and ')} have a baby: ${baby.firstName}.` });
   }
   return { actions, news };
 }
@@ -133,11 +139,29 @@ export function pairUp(state) {
     const b = rng.pick(who.filter((x) => x !== a && !gone.has(x.id) && !related(a, x) && Math.abs(a.age - x.age) < 15));
     if (!b) continue;
     gone.add(a.id); gone.add(b.id);
-    const where = room.type === 'residences' ? 'at home' : room.type === 'park' && !room.name ? 'in the Park' : `at ${theRoom(room)}`;
-    actions.push({ type: 'BOND', a: a.id, b: b.id, kind: 'partner' }, { type: 'NOTE', who: a.id, text: `Fell for ${b.firstName} ${where}.` }, { type: 'NOTE', who: b.id, text: `Fell for ${a.firstName} ${where}.` }, ...[[a, b], [b, a]].map(([p, q]) => ({ type: 'PERSON', id: p.id, patch: { date: { cycle: state.clock.cycle, floor: room.floor, who: q.id } } })));
-    news.push({ kind: 'pair', tone: 'good', who: [a.id, b.id], text: `${a.firstName} and ${b.firstName} met ${where}. They are a couple now.`, floor: room.floor });
+    const where = room.type === 'residences' ? 'at home' : ['park', 'orchard'].includes(room.type) && !room.name ? `in the ${getRoom(room.type).name}` : `at ${theRoom(room)}`;
+    actions.push({ type: 'BOND', a: a.id, b: b.id, kind: 'partner' }, { type: 'NOTE', who: a.id, text: `Fell for ${apart([a, b])[1]} ${where}.` }, { type: 'NOTE', who: b.id, text: `Fell for ${apart([a, b])[0]} ${where}.` }, ...[[a, b], [b, a]].map(([p, q]) => ({ type: 'PERSON', id: p.id, patch: { date: { cycle: state.clock.cycle, floor: room.floor, who: q.id } } })));
+    news.push({ kind: 'pair', tone: 'good', who: [a.id, b.id], text: `${apart([a, b]).join(' and ')} met ${where}. They are a couple now.`, floor: room.floor });
   }
   return { actions, news };
+}
+
+/**
+ * A full silo lives on: some of its places are for children, and while there are
+ * more grown-ups than that leaves room for, a few of them go to live in another
+ * silo each morning. Nobody is sent away. They are the ones who would like to see
+ * another place: single, not one of the twelve, in no squad and nowhere the player
+ * put them, first those with no family here and then whoever has just grown up.
+ */
+export function outgrown(state) {
+  const adults = everybody(state).filter((p) => !isChild(p)), over = adults.length - (P.full - P.young);
+  if (over <= 0) return null;
+  const kin = (p) => +Object.entries(p.bonds).some(([id, kind]) => (kind === 'child' || kind === 'parent') && state.people[id]);
+  const free = adults.filter((p) => !p.out && !p.hurt && !p.legend && !p.pin && !partnerOf(state, p) && !childrenOf(state, p).some(isChild) && state.silo.rooms[p.room]?.type !== 'barracks');
+  const go = free.sort((a, b) => kin(a) - kin(b) || (b.grown || 0) - (a.grown || 0) || a.stars - b.stars || a.id - b.id).slice(0, Math.min(over, P.youngGo));
+  if (!go.length) return null;
+  const friends = SILOS.filter((s) => state.silos[s.id].stance === 'friend' || state.silos[s.id].taken), to = friends.length ? streamFor(state.meta.seed, 'where to', state.clock.day).pick(friends) : null;
+  return { actions: go.map((p) => ({ type: 'LEAVE', who: p.id })), news: [{ kind: 'moved', tone: 'good', who: [], text: `${named(apart(go), 2)} ${go.length === 1 ? 'has' : 'have'} gone to live in ${to ? theSilo(to.id) : 'another silo'}.` }] };
 }
 
 // -------------------------------------------------------------- the legends ---
@@ -160,11 +184,11 @@ export function letIn(state) {
 export function legends(state) {
   const { cycle, day, shift } = state.clock;
   if (state.door) {
-    if (cycle < state.door.until && !state.raids.coming) return null;
+    if (cycle < state.door.until && !raidToday(state)) return null;
     const d = atDoor(state), l = getLegend(d.id);
     return { actions: letIn(state).actions, news: [{ kind: 'came', tone: 'good', who: [d.person.id], text: `${legendName(l)}, came in. ${l.power}` }] };
   }
-  if (shift !== 1 || state.raids.coming || reckon(state).freeBeds <= 0 || day - (state.flags.legendAt || 0) < L.gap) return null;
+  if (shift !== 1 || raidToday(state) || canBeBorn(state) <= 0 || day - (state.flags.legendAt || 0) < L.gap) return null;
   const l = LEGENDS.find((x) => !x.own && !isMet(state, x) && isReady(state, x));
   if (!l) return null;
   return { actions: [{ type: 'DOOR', door: { id: l.id, since: cycle, until: cycle + L.waits } }], news: [{ kind: 'legend', tone: 'good', who: [], text: `${legendName(l)}, is at the Gate.` }] };
@@ -184,13 +208,21 @@ export function nextThings(state) {
   const { cycle, day, shift } = state.clock, out = [];
   const add = (kind, parts, text, more = {}) => out.push({ kind, parts: Math.max(1, Math.ceil(parts - 1e-6)), text, who: null, ...more });
   const from = (d, s) => (d - day) * TIME.cyclesPerDay + s - shift;
-  const kids = everybody(state).filter(isChild).sort((a, b) => b.age - a.age).slice(0, 3);
-  for (const p of kids) add('grown', partsToGrow(state, p), `${p.firstName} grows up`, { who: p.id });
-  for (const t of state.trips) add('home', from(t.back, 0), 'A squad comes home', { who: t.who[0] ?? null });
+  const kids = everybody(state).filter(isChild).sort((a, b) => b.age - a.age).slice(0, 4);
+  // Those who grow up together are one line, or there would be room for nothing else.
+  const by = new Map(); for (const p of kids) { const at = partsToGrow(state, p); by.set(at, [...(by.get(at) || []), p]); }
+  for (const [at, all] of by) add('grown', at, `${named(apart(all), 2)} ${all.length === 1 ? 'grows' : 'grow'} up`, { who: all[0].id });
+  // With a train they are home on the same day, and else in the morning.
+  for (const t of state.trips) add('home', homeAt(state, t) - cycle, t.won && t.treasure ? `A squad comes home with ${low(getTreasure(t.treasure).name)}` : 'A squad comes home', { who: t.who[0] ?? null });
+  if (state.making && anyRunning(state, 'armory')) { const { set, for: whose } = state.making, name = GEAR[state.won[GEAR[set].better] ? GEAR[set].better : set].name, q = state.squads[whose]; add('gear', from(state.making.ready, 0), q ? `${name} for ${squadName(q.name)}` : `The Armory has made ${low(name)}`); }
+  if (state.study && anyRunning(state, 'laboratory')) add('study', from(state.study.ready, 0), `The Laboratory has worked out ${low(treasureOf(state.study.silo).name)}`);
+  if (state.line && lineRuns(state, state.line.silo) && peopleBy(state) && couldLeave(state, state.line.silo)) add('train', from(state.line.next, 0), `The train from ${theSilo(state.line.silo)}`);
+  const walking = state.guests.filter((x) => x.from !== 'train' && x.at > day && gateOn(state, x) === x.at); // not while others go first
+  for (const x of walking) add('group', from(x.at, 0), `${x.count} ${x.count === 1 ? 'person' : 'people'} from ${theSilo(x.silo)}`);
   const dig = state.silo.digging;
   if (dig) add('door', dig.until - cycle, `Levels ${dig.floor} to ${dig.to} open`, { floor: dig.floor });
   for (const x of Object.values(state.silo.rooms)) if (x.busyUntil > cycle) add('room', x.busyUntil - cycle, `${upper(theRoom(x))} ${isOrAre(x)} ready`, { floor: x.floor });
-  if (state.raids.coming) add('raid', from(state.raids.coming.day, 2), 'Raiders at the Gate');
+  if (state.raids.coming && from(state.raids.coming.day, 2) > 0) add('raid', from(state.raids.coming.day, 2), 'Raiders at the Gate'); // once they are there it is not something to come
   const g = groupNext(state);
   if (g) add('group', g, 'More people at the Gate');
   return out.sort((a, b) => a.parts - b.parts);

@@ -1,12 +1,17 @@
 /**
- * balance.js: every tunable number in Deepwater.
+ * balance.js: every tunable number in Deepwater. The ones about raids and
+ * fights are in raids.js, and are read in here.
  *
  * The rules are meant to be done in the head: small whole numbers, all of them
  * for one day, and bonuses that are added, never multiplied. If a number
  * changes how the game plays, it lives here and nowhere else.
  */
 
+import { RAIDS } from './raids.js';
+
 export const BAL = {
+  ...RAIDS,
+
   meta: {
     nameLength: 18, // of a level, or of the silo
     autosaveEveryTicks: 15,
@@ -55,7 +60,7 @@ export const BAL = {
     more: 0.25, // each further place of the same kind costs this much of its price more
     rank: [1, 4, 12], // times the price of the place (data/rooms.js): to build it, and to make it Better, and Best
     swap: 20, // two levels change places
-    mend: 0.5, // of its price
+    mend: 1, // times its price, as good as it was
     round: 5,
   },
 
@@ -71,7 +76,8 @@ export const BAL = {
   beds: [16, 24, 32],
   ranksFrom: [0, 30, 120], // the most people the silo has ever had, for each rank to be on offer
   // One place each time so many have lived here can be made Grand: it reaches further and counts for more, for good.
-  grand: { at: [150, 250, 350, 500], reach: 6, nice: 10 },
+  // The last of those comes before the silo is full, whether babies are born or not. From then on there is one more for scrap: the first for this much, and each further one for so much more.
+  grand: { at: [150, 250, 350, 450], more: [4000, 2000], reach: 6, nice: 10 },
 
   // What is near what. Levels up and down.
   reach: { near: 3, noise: 1 },
@@ -92,8 +98,9 @@ export const BAL = {
     full: 1.25, // times what is needed fills the bar
     bedsLow: 4, bedsShare: 0.06, spare: 1.1, powerLow: 3,
     idle: [0.05, 0.2], // of the workers with nothing to do are too many, and far too many
-    safe: 1.1, safeLow: 0.85, // times the raiders
+    safe: 1.15, // times the raiders: how strong people see to it by themselves that the Gate is. You would most likely hold then
     hands: 0.7, // of those who come to live here are old enough to work, as good as always
+    guards: 30, // people to each Barracks, at the least, that Safety asks for
   },
 
   // People find their own homes and jobs, a few of them in each part of the day.
@@ -116,13 +123,13 @@ export const BAL = {
     near: 0.6, // what had been spent on a level is enough for a rank from this share of what it costs
     oneFor: { recycling: 45, park: 40, cafeteria: 90, market: 200, schoolhouse: 200, music_hall: 200, clinic: 300, radio_room: 500 }, // more than one for each so many people, and the others can be turned into something else
     power: 1, // to spare, over what the top bar calls enough
-    squad: 1.3, // times the raiders: how strong the squads are to be on the first morning
     squadFor: 12, // people living here to each squad that keeps its name, at least
     yard: 3, // people in a Scrapyard on the first morning, at least
     abed: 0.4, // of the grown-ups may be in bed, and the rest are well again
     few: 10, // with fewer people than this somebody is found asleep, or it would soon be nobody
     group: 4, // days until the first group is at the Gate
     fight: 0.9, // a fight that was on: they are at most this many times as strong as us
+    quiet: 3, // days before raiders come to a silo from before they could get in, at least
     // Where things go, in points: what a level was, for each bay of it; Homes with a noise next door; Homes with nowhere nice near; and each ten of comfort.
     move: { bay: 3, noise: 12, bare: 5, comfort: 1.5 },
     bare: 0.25, // no more than this share of the Homes with nowhere nice near, if there are levels for it
@@ -131,7 +138,8 @@ export const BAL = {
   people: {
     start: 20,
     startChildren: 4,
-    full: 500, // as many as one silo can look after: nobody else comes, and no more babies
+    full: 500, // as many as one silo can look after: no more babies
+    young: 25, youngGo: 5, // of those places are kept for children: nobody comes from outside to them, and while there are more grown-ups than that leaves room for, at most so many a day go to live in other silos
     worksFrom: 16,
     hurtDays: 4, // days in bed; a day less with a Clinic, and with each rank of it, and with the Surgeon
 
@@ -141,12 +149,12 @@ export const BAL = {
     dieFrom: 6, // and somebody dies each morning
     leavesFrom: 12, // an unhappy silo of at least this many loses one a day
 
-    // Who walks in by themselves: so many a day, and this many times as many into a happy silo.
-    walkIn: { base: 0.8, happy: 2 },
+    // Who walks in by themselves: so many a day, and this many times as many into a happy silo. One every few days: most people come in groups.
+    walkIn: { base: 0.2, happy: 2 },
     // And the groups.
     // The first on the first night. Days between them, until day `early` and after it, and with a Radio Room; how big they are:
     // some, and a share of the people here, times `happy` if they are, more or less; the least and the most; parts of a day they wait.
-    group: { every: [3, 5], early: 9, radio: 4, base: 3, share: 0.02, happy: 2, spread: [0.7, 1.5], least: 5, most: 30, waits: 8 },
+    group: { every: [4, 7], early: 16, radio: 4, base: 8, share: 0.005, happy: 1.6, spread: [0.7, 1.5], least: 5, most: 30, waits: 8, longer: 8, somebody: 0.5, somebodyStars: 3, family: 0.4 }, // longer: and up to so many more while Homes are being built. From another silo: how often one of them is somebody, how good they are, and how often it is a big family if there is one
     visitorStars: [[1, 60], [2, 30], [3, 10]], // stars, and how many in 100 have that many
     visitorAge: [19, 48],
     childIn: 0.25, // of a group are children
@@ -168,73 +176,22 @@ export const BAL = {
   legends: {
     gap: 3, // days between one and the next
     waits: 4, // parts of a day they stand at the door before they come in by themselves
-    yard: 30, stoke: 10, door: 40, lock: 40, map: 100, study: 1, // what each adds: data/legends.js says it in words
+    yard: 30, stoke: 10, door: 10, lock: 40, map: 100, study: 1, // what each adds: data/legends.js says it in words
   },
 
   // What has happened lately, in every home.
-  mood: { death: -4, deathMost: -12, deathDays: 3, won: 6, wonDays: 3, lost: -10 },
-
-  // Strength is a sum too: five for each person, five for each star in a fight, and what they carry on top.
-  fight: {
-    person: 5, star: 5, perWin: 1, mostWins: 5,
-    guns: [0, 5, 10], // pipe guns, rifles and magnetic rifles, by the rank of their Barracks
-    gate: [0, 40, 100], // what a better Gate adds, by its rank
-    right: 1.25, // the plan that suits them makes us this much stronger
-    safe: 0.5, // holding the line: this share of the usual people hurt
-    steep: 5.2, // how sharply the stronger side wins: twice as strong is 97 in 100
-    // Of those who fought, how many are hurt: [least, most] of them, times how close it was.
-    hurtWon: [0.2, 0.7], hurtLost: [0.5, 1],
-    diesWon: 0.05, diesLost: 0.25, // each hurt person, on Standard
-    pullOutHurt: 0.35, // of those who would still have been hurt, when they are pulled out
-    seconds: { easy: 8, close: 20 }, // a fight that is never in doubt, and one that is
-    named: 4, // of those who are hurt, in the report; the others are counted
-    mostShown: 14, shotEvery: [0.16, 0.42], flee: 0.35,
-  },
-
-  raids: {
-    firstWarning: 7, // the morning; they come on the evening of the day after
-    notice: 3, // days a Barracks has to have been on offer before they are seen: time to build one, and for people to go there
-    first: 0.6, // the very first ones are this strong: one squad is a match for them
-    every: 6, // days from one to the next
-    // How strong they are: so much for each person here, more with every raid beaten. Losing never makes it worse.
-    each: 1.4, won: 0.2, most: 4, least: 30,
-    spread: 0.3, // and more or less by so much
-    takeShare: 0.25, takeMost: 600, // of the scrap, if they get in
-    payPer: 3, payRound: 10, // scrap for each point of their strength to make them go away
-    from: { near: 4, far: 8 }, // raids beaten before the harder silos start to come
-  },
-
-  // Outside. A trip is a walk, one fight, and what they can carry home.
-  outside: {
-    places: {
-      near: { days: 1, strength: [0.5, 0.8], haul: [1.5, 2.5], joins: 0.35, from: 0 },
-      waste: { days: 2, strength: [1.0, 1.4], haul: [3.5, 5], joins: 0.35, from: 100 },
-      scar: { days: 3, strength: [1.6, 2.0], haul: [6, 9], pages: 1, joins: 0, from: 200 },
-    }, // strength and scrap for each person in the silo; how many have to have lived here
-    least: 20, // the weakest thing out there
-    joins: [1, 4], // people who come back with them
-    silo: { days: 1, robShare: 0.6, haul: [5, 8], takenGives: 0.6, takeFrom: 250 },
-  },
-
-  silos: {
-    friend: 40, enemy: -40, // liking, from -100 to 100
-    gift: 15, rob: -60, take: -100,
-    giftEach: 1.5, // scrap for each person here, for a present
-    grow: 1, // how strong they are, for each person in this silo above the first 60: they grow as well
-    friendSends: 0.15, friendGift: 1.5, // a morning; scrap for each person here
-    toWin: { friends: 8, taken: 3, pages: 3 }, // the three endings
-  },
+  mood: { death: -4, deathMost: -12, deathDays: 3, won: 6, wonDays: 3, lost: -10, home: 3, homeDays: 2, train: 3, trainDays: 3 }, // home: a squad brought a treasure; train: the first one
 
   thieves: { from: 8, empty: 3, chance: 0.15, gap: 3, takes: 0.5, staysFor: 3 }, // days a level has to have been empty; chance for each such level; scrap for each person here; days before they move on
-  lodgers: { fromLevel: 11, fromDay: 20, chance: 0.18, strength: [20, 4], count: [5, 12] }, // strength: at least, and for each level
+  lodgers: { fromLevel: 11, fromDay: 20, chance: 0.18, strength: [5, 1], count: [5, 12] }, // strength: at least, and for each level
 
-  questions: { from: 6, every: 5, waits: 2, again: 24, size: 40 }, // days; and the people an amount of scrap in data/questions.js is meant for: it grows with the silo
+  questions: { from: 6, every: 5, waits: 2, again: 24, size: 40, little: 4 }, // days; and the people an amount of scrap in data/questions.js is meant for: it grows with the silo. A mood of less than `little` makes people "a little happier"
 
-  // Easier or harder changes three things only: raiders, the scrap you start with, and how long people put up with being hungry.
+  // Easier or harder changes three things only: raiders and what they do, the scrap you start with, and how long people put up with being hungry.
   difficulty: {
-    calm: { raid: 0.7, stores: 1.4, dies: 0.35, short: 2 },
+    calm: { raid: 0.7, stores: 1.4, dies: 0, levels: 1, short: 2 }, // levels: raiders wreck no more than this
     standard: { raid: 1, stores: 1, dies: 1, short: 1 },
-    hard: { raid: 1.3, stores: 0.8, dies: 1.3, short: 1 },
+    hard: { raid: 1.3, stores: 0.8, dies: 1.3, short: 1 }, // so that they get in about 13, 23 and 34 times in 100, if somebody sees to the Gate: on Calm they stop spending on it sooner
   },
 
   // ------------------------------------------------- what is on the glass ---
@@ -438,5 +395,4 @@ export const BAL = {
 export const TIME = {
   ticksPerCycle: BAL.time.TICKS_PER_CYCLE,
   cyclesPerDay: BAL.time.CYCLES_PER_DAY,
-  ticksPerDay: BAL.time.TICKS_PER_CYCLE * BAL.time.CYCLES_PER_DAY,
 };

@@ -11,6 +11,7 @@ import { FONTS } from './canvas.js';
 import { emit } from './fx.js';
 import { shine } from './life.js';
 import { lookOf } from './look.js';
+import { nameEdge } from './tags.js';
 import { drawThoughts } from './thoughts.js';
 
 const R = BAL.render, C = R.crowd, M = R.moments;
@@ -77,7 +78,7 @@ export function drawMoments(ctx, state, cam) {
     let i = 0;
     for (const [id, at] of m.spots) {
       ctx.save(); ctx.translate(cam.screenX(at.x), cam.screenY(at.y)); ctx.scale(px, px); ctx.globalAlpha = fade;
-      if (m.kind === 'star') drawStars(ctx, state.people[id]?.firstName || '', m, k, still, fade, cam.screenX(at.x) / px, cam.w / px, () => sparks(at, cam));
+      if (m.kind === 'star') drawStars(ctx, state.people[id]?.firstName || '', m, k, still, fade, cam.screenX(at.x) / px, cam.w / px, () => sparks(at, cam), nameEdge(state, cam, cam.screenY(at.y) - 36 * px, cam.screenY(at.y) - 8 * px) / px);
       else if (m.kind === 'grown') drawSparkle(ctx, k, still, at.tall * (cam.scale / px), fade);
       else drawHeart(ctx, k, still, i, m.kind === 'born' && id === m.ids[0] ? 17 : 24);
       ctx.restore(); i++;
@@ -90,11 +91,11 @@ const pop = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k 
 
 const sparks = (at, cam) => { for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283; emit(at.x, at.y - 22 / cam.scale, Math.cos(a) * (16 + (i % 3) * 8), Math.sin(a) * 18 - 10, 620 + (i % 4) * 120, '#ffd76a', 0.7, 34, 'spark'); } };
 
-/** All the stars they have now, the new one landing last, on a plate with their name. `from` the left of the glass, which is `wide`. */
-function drawStars(ctx, name, m, k, still, fade, from, wide, burst) {
+/** All the stars they have now, the new one landing last, on a plate with their name. `from` the left of the glass, which is `wide`, and nothing goes over the names of levels, which end at `edge`. */
+function drawStars(ctx, name, m, k, still, fade, from, wide, burst, edge) {
   const n = Math.max(1, m.stars), step = 15, big = 34, rise = still ? 1 : 1 - (1 - Math.min(1, k * 4)) ** 3, y = -10 - rise * 12;
   ctx.font = `700 14px ${FONTS.display}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  const words = ctx.measureText(name)?.width || name.length * 8, w = words + 26 + (n - 1) * step + 28, left = Math.max(4 - from, Math.min(wide - from - w - 10, -w / 2));
+  const words = ctx.measureText(name)?.width || name.length * 8, w = words + 26 + (n - 1) * step + 28, left = Math.min(wide - from - w - 10, Math.max(4 - from, edge - from, -w / 2));
   ctx.fillStyle = 'rgba(29,18,24,.92)'; ctx.beginPath(); ctx.roundRect(left, y - 12, w, 24, 12); ctx.fill(); ctx.strokeStyle = 'rgba(240,194,74,.85)'; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.fillStyle = '#fff1d0'; ctx.fillText(name, left + 11, y + 1);
   const x0 = left + words + 25;

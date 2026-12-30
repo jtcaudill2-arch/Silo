@@ -7,6 +7,7 @@
  */
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
+import { getTreasure } from '../data/treasures.js';
 import { SQUAD_NAMES } from '../data/names.js';
 import { registerReducers } from './store.js';
 import { placesIn, starsAt, inUse } from '../sim/reckon.js';
@@ -29,9 +30,11 @@ function release(state, id) {
 function empty(state, room) {
   for (const id of [...room.staff]) { release(state, id); if (state.people[id]) state.people[id].pin = false; }
 }
+/** A level nobody can work on until it is mended. Its people keep it as `last`, whatever they do in the meantime, and go back to it. */
+const wreckedAt = (state, id) => !!state.silo.rooms[id]?.wrecked;
 /** Back to the work they had, if there is still a place for them. */
 function back(state, p) {
-  if (p.hurt || p.out) return;
+  if (p.hurt || p.out || wreckedAt(state, p.last)) return;
   const room = state.silo.rooms[p.last], ready = room && inUse(state, room) && placesIn(room);
   if (ready && room.staff.length >= placesIn(room)) { // whoever took the place makes way for somebody better at it, or put there by the player
     const other = room.staff.map((id) => state.people[id]).filter((q) => !q.pin && !q.out && (p.pin || starsAt(q, room.type) < starsAt(p, room.type))).sort((a, b) => starsAt(a, room.type) - starsAt(b, room.type))[0];
@@ -48,9 +51,12 @@ function muster(state) {
   for (const id of Object.keys(state.squads)) if (rooms[id]?.type !== 'barracks') delete state.squads[id];
   for (const room of Object.values(rooms)) if (room.type === 'barracks' && !state.squads[room.id]) {
     const taken = new Set([...Object.values(state.squads), ...Object.values(rooms).map((r) => r.was?.squad)].map((s) => s?.name));
-    state.squads[room.id] = { name: SQUAD_NAMES.find((n) => !taken.has(n)) || `Squad ${room.id}`, wins: 0 };
+    state.squads[room.id] = { name: SQUAD_NAMES.find((n) => !taken.has(n)) || `Squad ${room.id}`, wins: 0, gun: null, wear: null };
   }
 }
+
+/** One set of it, if there is one nobody carries. Whatever a squad had may have been given to another since. */
+const left = (state, set) => (set && Object.values(state.squads).filter((q) => q.gun === set || q.wear === set).length < state.sets[set] ? set : null);
 
 function gone(state, id) {
   release(state, id);
@@ -101,7 +107,6 @@ const REDUCERS = {
       empty(s, had);
       for (const p of all) { if (p.home === had.id) p.home = null; if (p.last === had.id) { p.last = null; p.pin = false; } }
       delete s.silo.rooms[had.id];
-      s.stats.changed++;
     }
     floor.thief = null;
     const room = addRoom(s, a.floor, a.to);
@@ -119,19 +124,18 @@ const REDUCERS = {
     else {
       const { staff, pinned = [], living = [], hurt = [], squad, ...was } = room.was, here = (list) => list.map((id) => s.people[id]).filter(Boolean);
       s.silo.rooms[a.floor] = { ...was, staff: [] };
-      if (squad) s.squads[was.id] = squad;
+      if (squad) s.squads[was.id] = { ...squad, gun: left(s, squad.gun), wear: left(s, squad.wear) };
       // From wherever they have gone since, but for anybody the player has sent somewhere else.
       for (const p of here(staff)) if (!p.pin) REDUCERS.PLACE(s, { who: p.id, room: was.id, pin: pinned.includes(p.id) });
       for (const p of here(living)) p.home = was.id;
-      for (const p of here(hurt)) if (p.hurt && !p.last) { p.last = was.id; p.pin = pinned.includes(p.id); }
+      for (const p of here(hurt)) if ((p.hurt || was.wrecked) && !p.last) { p.last = was.id; p.pin = pinned.includes(p.id); }
       // Somewhere else that is being changed as well, they were only until this was put back.
       const work = new Set([...staff, ...hurt]), beds = new Set(living);
       for (const { was: other } of Object.values(s.silo.rooms)) if (other) for (const k of ['staff', 'pinned', 'hurt', 'living']) other[k] = (other[k] || []).filter((id) => !(k === 'living' ? beds : work).has(id));
-      s.stats.changed--;
     }
     muster(s);
   },
-  BUILT: (s, a) => { const room = s.silo.rooms[a.id]; if (room) { room.was = null; room.paid = 0; room.busyUntil = 0; room.busySince = 0; room.fresh = false; s.stats.built++; } },
+  BUILT: (s, a) => { const room = s.silo.rooms[a.id]; if (room) { room.was = null; room.paid = 0; room.busyUntil = 0; room.busySince = 0; room.fresh = false; } },
   /** Two levels change places, and everything that knows a level by its number with them. */
   SWAP: (s, a) => {
     const { rooms } = s.silo, x = rooms[a.a], y = rooms[a.b], other = { [a.a]: String(a.b), [a.b]: String(a.a) };
@@ -142,8 +146,8 @@ const REDUCERS = {
     delete s.squads[a.a]; delete s.squads[a.b];
     if (teams[0]) s.squads[a.b] = teams[0];
     if (teams[1]) s.squads[a.a] = teams[1];
+    if (s.making && other[s.making.for]) s.making.for = other[s.making.for]; // what the Armory makes for one of them
     for (const n of [a.a, a.b]) Object.assign(s.silo.floors[n - 1], { thief: null, opened: s.clock.day }); // whichever is empty now has only just become so
-    s.stats.changed++;
   },
   DIG: (s, a) => { s.silo.digging = { floor: a.floor, to: a.to, since: a.since, until: a.until, plans: {} }; },
   /** What goes on a level that is being cut open. It is paid for already. `to` null: nothing after all. */
@@ -156,7 +160,7 @@ const REDUCERS = {
   /** A kind of place, or a rank, has been announced. */
   MET: (s, a) => { s.met[a.key] = s.clock.day; },
   GUIDE_DONE: (s) => { s.guide.done = true; },
-  /** A group at the Gate: {id, from, floor, since, until, people}, or nobody. Their numbers are theirs from now on. */
+  /** A group at the Gate: {id, from, floor, silo, since, until, people}, or nobody. Their numbers are theirs from now on. */
   GROUP: (s, a) => {
     const left = new Set((s.group?.people || []).filter((p) => !s.people[p.id] && !a.group?.people.includes(p)).map((p) => String(p.id)));
     if (left.size) for (const p of Object.values(s.people)) for (const id of Object.keys(p.bonds)) if (left.has(id)) delete p.bonds[id]; // a friend who went on
@@ -183,7 +187,8 @@ const REDUCERS = {
     if (!p || !room || p.hurt || p.out) return;
     if (!room.staff.includes(p.id) && room.staff.length >= placesIn(room)) return;
     release(s, p.id);
-    p.room = room.id; p.last = null; p.pin = !!a.pin; // `pin`: the player put them there
+    if (a.pin || !wreckedAt(s, p.last)) p.last = null;
+    p.room = room.id; p.pin = !!a.pin; // `pin`: the player put them there
     room.staff.push(p.id);
   },
   HOME: (s, a) => { const p = s.people[a.who], room = s.silo.rooms[a.floor]; if (p) p.home = room?.type === 'residences' ? room.id : null; },
@@ -193,11 +198,10 @@ const REDUCERS = {
     if (!p) return;
     const trip = p.out && s.trips.find((t) => t.id === p.out);
     if (trip && !trip.fought && s.fight?.trip !== trip.id) trip.who = trip.who.filter((id) => id !== p.id); // hurt before they got there, so they go no further
-    p.last = p.room ?? p.last;
+    if (!wreckedAt(s, p.last)) p.last = p.room ?? p.last;
     release(s, p.id);
     p.hurt = a.days ?? BAL.people.hurtDays; p.out = null;
     if (a.how) note(s, p.id, a.how);
-    s.stats.hurt++;
   },
   HEAL: (s, a) => {
     const p = s.people[a.who];
@@ -214,23 +218,72 @@ const REDUCERS = {
     const floor = s.silo.rooms[p.room]?.floor ?? s.silo.rooms[p.last]?.floor ?? s.silo.rooms[p.home]?.floor ?? 1;
     for (const id of Object.keys(p.bonds)) note(s, id, `Lost ${nameOf(p)}. ${a.cause}.`);
     s.graves.push({ id: p.id, name: nameOf(p), firstName: p.firstName, age: Math.floor(p.age), gender: p.gender, portraitSeed: p.portraitSeed, day: s.clock.day, cause: a.cause, floor, seen: false });
-    s.stats.deaths++;
     s.moods.push({ n: BAL.mood.death, death: true, text: `${p.firstName} died`, until: s.clock.day + BAL.mood.deathDays });
     gone(s, p.id);
   },
   /** One of the few is at the door: {id, since, until}, or nobody is. */
   DOOR: (s, a) => { s.door = a.door; },
-  LEAVE: (s, a) => { if (s.people[a.who]) { s.stats.left++; gone(s, a.who); } },
+  LEAVE: (s, a) => { if (s.people[a.who]) gone(s, a.who); },
   GRAVE_SEEN: (s, a) => { const g = s.graves.find((x) => x.id === a.id); if (g) g.seen = true; },
   MOOD: (s, a) => { s.moods.push({ n: a.n, text: a.text, until: s.clock.day + a.days }); },
   MOODS_FADE: (s) => { s.moods = s.moods.filter((m) => m.until > s.clock.day); },
 
-  /** Pages of the Origin Record, from the Scar. */
-  PAGES: (s, a) => { s.research.pages += a.n; },
+  // ----------------------------------------- the Gate, and what was won ---
+  /** What stands on one of the spots beside the door from the morning of `ready`: {what, ready, was: what stands there until then, worn, paid}, or null for nothing. `undone`: the free one was taken back at once, and is still to be had. */
+  SPOT: (s, a) => {
+    if (!(a.spot in s.gate.spots)) return;
+    s.gate.spots[a.spot] = a.thing ? { broken: false, ...a.thing } : null;
+    if (a.undone) delete s.met.spot; else if (a.thing) s.met.spot ??= s.clock.day; // the first thing of all is free, and this knows whether that has been
+  },
+  /** Sets for a whole squad, more or fewer. */
+  SETS: (s, a) => { if (a.set in s.sets) s.sets[a.set] = Math.max(0, s.sets[a.set] + (a.add ?? 1)); },
+  /** A treasure is home. Only the first time counts, and a page of the Record is one more of them. */
+  WON: (s, a) => {
+    if (s.won[a.id] || !getTreasure(a.id)) return;
+    s.won[a.id] = s.clock.day;
+    if (getTreasure(a.id).kind === 'page') s.pages++;
+  },
+  /** What the Armory is making, {set, ready, for: the squad it is for}; what the Laboratory is at, {silo, ready}; where the train goes, {silo, next}. Null for nothing. */
+  MAKING: (s, a) => { s.making = a.order || null; },
+  STUDY: (s, a) => { s.study = a.study || null; },
+  LINE: (s, a) => { s.line = a.line || null; },
+  /** People of another silo set out for the Gate: `add` {id, from, silo, count, at}. Or they are there, or went home: `drop`, by their id. */
+  GUESTS: (s, a) => {
+    if (a.add) { s.guests.push(a.add); if (s.silos[a.add.silo]) s.silos[a.add.silo].gone += a.add.count; }
+    if (a.drop != null) s.guests = s.guests.filter((g) => g.id !== a.drop);
+  },
+  /** One page of the Origin Record more, or several: for a squad that was already on its way to the Scar. */
+  PAGES: (s, a) => { s.pages = Math.min(BAL.silos.toWin.pages, s.pages + a.n); },
+
+  /**
+   * Everything raiders do inside, at once: {from, enemy, count, floors: [levels
+   * they wreck, in the order they get there], spot: what they break at the Gate,
+   * or null, scrap: what they take}. Whoever worked on those levels goes back
+   * when they are mended.
+   */
+  RAIDED: (s, a) => {
+    for (const n of a.floors) {
+      const room = s.silo.rooms[n];
+      if (!room) continue;
+      room.wrecked = true;
+      for (const id of [...room.staff]) { const p = s.people[id]; release(s, id); if (p) p.last = room.id; }
+    }
+    if (a.spot != null && s.gate.spots[a.spot]) s.gate.spots[a.spot].broken = true;
+    s.stores.scrap = Math.max(0, s.stores.scrap - a.scrap);
+    if (s.silos[a.from]) s.silos[a.from].holds += a.scrap;
+  },
+  /** Levels and spots mended, and everybody is back at work there. */
+  MENDED: (s, a) => {
+    for (const n of a.spots || []) if (s.gate.spots[n]) s.gate.spots[n].broken = false;
+    const rooms = (a.floors || []).map((n) => s.silo.rooms[n]).filter((r) => r?.wrecked);
+    for (const room of rooms) room.wrecked = false;
+    for (const room of rooms) for (const p of Object.values(s.people)) if (p.last === room.id) back(s, p);
+  },
 
   // ------------------------------------------ squads, raids, trips, silos ---
   SQUAD: (s, a) => { if (s.squads[a.id]) Object.assign(s.squads[a.id], a.patch); },
-  RAIDS: (s, a) => { Object.assign(s.raids, a.patch); },
+  /** One more of them is over: the soft one after the update as well (core/to27.js). */
+  RAIDS: (s, a) => { if (a.patch.count > s.raids.count) delete s.flags.soft27; Object.assign(s.raids, a.patch); },
   TRIP: (s, a) => { s.trips.push(a.trip); s.nextTrip = a.trip.id + 1; for (const id of a.trip.who) if (s.people[id]) s.people[id].out = a.trip.id; },
   TRIP_SET: (s, a) => { const t = s.trips.find((x) => x.id === a.id); if (t) Object.assign(t, a.patch); },
   TRIP_HOME: (s, a) => {
@@ -243,7 +296,7 @@ const REDUCERS = {
   FIGHT: (s, a) => {
     if (!a.fight) s.fight = null;
     else if (a.merge) Object.assign(s.fight, a.fight);
-    else s.fight = { id: s.nextFight++, tactic: null, ...a.fight };
+    else s.fight = { id: s.nextFight++, push: null, ...a.fight }; // sim/fights.js says what is in it
   },
 
   // ------------------------------------- questions ---
@@ -258,7 +311,7 @@ const REDUCERS = {
   /** What the player calls the silo. */
   SILO_NAME: (s, a) => { s.meta.siloName = a.name; },
   GAME_OVER: (s, a) => { s.meta.gameOver = { day: s.clock.day, reason: a.reason, text: a.text || '' }; if (a.ending) { s.meta.ending = a.ending; } },
-  KEEP_PLAYING: (s) => { if (s.meta.ending) s.meta.endings.push(s.meta.ending); s.meta.gameOver = null; s.meta.ending = null; },
+  KEEP_PLAYING: (s) => { if (s.meta.ending) { s.meta.endings.push(s.meta.ending); s.flags[`ended_${s.meta.ending}`] = s.meta.gameOver?.day ?? s.clock.day; } s.meta.gameOver = null; s.meta.ending = null; },
 };
 
 /** Put a place on an open level. It is known by the number of its level. */

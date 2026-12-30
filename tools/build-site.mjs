@@ -13,6 +13,7 @@ import { createHash } from 'node:crypto';
 import { readFile, writeFile, mkdir, rm, readdir, stat, cp } from 'node:fs/promises';
 import { join, relative, sep, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -83,6 +84,10 @@ await writeFile(join(OUT, '.nojekyll'), '', 'utf8');
 /* ------------------------------------------------------------------ verify */
 
 const sw = await readFile(join(ROOT, 'sw.js'), 'utf8');
+try { new Script(sw); } catch (err) {
+  console.error(`build-site: sw.js is no script: ${err.message}. No phone would keep the game, or be told of a new one.`);
+  process.exit(1);
+}
 const block = sw.match(/PRECACHE:BEGIN[\s\S]*?PRECACHE:END/);
 if (!block) {
   console.error('build-site: no PRECACHE block in sw.js — run `npm run precache`');

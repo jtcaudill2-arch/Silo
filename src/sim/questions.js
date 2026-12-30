@@ -5,16 +5,21 @@
  * read every one of them:
  *   stores {scrap: 5}  mood [n, why, days]   join n   leave 'a'   hurt 'a'
  *   heal 'a'   liking [siloId, n]   note 'text' on their page   talent 'science' (for a)
+ *   star 'a'  one more    cousin 'radio' | 'raid'  how the one who is asked for gets here
  * Amounts of scrap grow with the silo. Nobody comes to live here without a bed.
+ * A question may be about another silo, `open.silo`: then liking ['silo', n] is
+ * theirs, and whoever joins with `came: true` is from there.
  */
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { QUESTIONS, getQuestion } from '../data/questions.js';
 import { reckon, canCome, bedDays } from './reckon.js';
 import { TALENTS } from '../data/rooms.js';
-import { getSilo } from '../data/silos.js';
-import { everybody, isChild, makeGroup, freePeople } from './people.js';
+import { getSilo, theSilo } from '../data/silos.js';
+import { everybody, isChild, makeGroup, freePeople, apart } from './people.js';
 import { like } from './rivals.js';
+import { setOut } from './guests.js';
+import { raidToday } from './raids.js';
 
 const Q = BAL.questions;
 /** An amount as big as this silo is: {scrap: 60} of {scrap: 15} with four times as many people. No more goes than there is. */
@@ -43,8 +48,9 @@ function whoFor(state, q, rng) {
 
 /** The words with the names in. */
 export function words(state, text, open) {
-  const name = (id) => state.people[id]?.firstName || state.graves.find((g) => g.id === id)?.firstName || 'Somebody';
-  return text.replace(/\{a\}/g, name(open.a)).replace(/\{b\}/g, name(open.b));
+  const who = (id) => state.people[id] || state.graves.find((g) => g.id === id), [a, b] = [who(open.a), who(open.b)], [one, other] = a && b ? apart([a, b].map((p) => ({ lastName: p.name?.split(' ').at(-1), ...p }))) : [a?.firstName, b?.firstName];
+  const home = state.people[open.a]?.came ?? open.silo;
+  return text.replace(/\{a\}/g, one || 'Somebody').replace(/\{b\}/g, other || 'Somebody').replace(/\{silo\}/g, () => theSilo(open.silo)).replace(/\{Silo\}/g, () => getSilo(open.silo).name).replace(/\{home\}/g, () => theSilo(home));
 }
 
 /** The question that is waiting, ready to show: {id, a, b, text, answers:[{label, cost, risk, ok, why}]}. */
@@ -55,11 +61,14 @@ export function waiting(state) {
     ...open, icon: q.icon || null, text: words(state, q.text, open),
     answers: q.answers.map((a) => {
       const cost = a.cost ? sized(state, a.cost, 0) : null, short = Object.entries(cost || {}).find(([k, n]) => state.stores[k] < n);
-      const why = short ? `You have ${Math.floor(state.stores[short[0]])} ${short[0]}.` : a.effect?.join > canCome(state) ? 'There is no bed for them.' : '';
+      const why = short ? `You have ${Math.floor(state.stores[short[0]])} ${short[0]}.` : a.effect?.join > canCome(state) ? 'There is no bed for them.' : a.unless?.(state, open) || '';
       return { label: words(state, a.label, open), cost, risk: a.risk?.in10 || 0, does: tells(state, a.effect, open), later: !!a.later, ok: !why, why };
     }),
   };
 }
+
+/** Which silo an effect is about. */
+const likes = (effect, open) => (effect.liking?.[0] === 'silo' ? open.silo : effect.liking?.[0]);
 
 /** Turn an effect into actions. */
 function effectActions(state, effect, open, rng, have) {
@@ -67,12 +76,16 @@ function effectActions(state, effect, open, rng, have) {
   const out = [], id = (k) => open[k];
   if (effect.stores) out.push({ type: 'STORES', add: sized(state, effect.stores, have) });
   if (effect.mood) out.push({ type: 'MOOD', n: effect.mood[0], text: effect.mood[1], days: effect.mood[2] });
-  if (effect.join) out.push({ type: 'JOIN', people: makeGroup(state, rng, effect.join), how: effect.how || 'You said yes.' });
+  const from = effect.came ? open.silo : null;
+  if (effect.join) out.push({ type: 'JOIN', people: makeGroup(state, rng, effect.join, { came: from }), how: words(state, effect.how || 'You said yes.', open) }, ...(from ? [{ type: 'SILO', id: from, patch: { gone: state.silos[from].gone + effect.join } }] : []));
+  if (effect.star && state.people[id(effect.star)]) out.push({ type: 'PERSON', id: id(effect.star), patch: { stars: Math.min(5, state.people[id(effect.star)].stars + 1), learned: 0 } });
+  if (effect.cousin && state.people[open.a]) out.push(effect.cousin === 'radio' ? setOut(state, 'radio', state.people[open.a].came, 1, BAL.silos.invite.days, open.a) : { type: 'FLAG', flags: { cousin: { silo: state.people[open.a].came, of: open.a } } });
   if (effect.leave && state.people[id(effect.leave)] && !state.people[id(effect.leave)].legend) out.push({ type: 'LEAVE', who: id(effect.leave) });
   if (effect.hurt && state.people[id(effect.hurt)]) out.push({ type: 'HURT', who: id(effect.hurt), days: bedDays(state) });
   if (effect.heal && state.people[id(effect.heal)]) out.push({ type: 'HEAL', who: id(effect.heal), by: Infinity });
   if (effect.talent && state.people[open.a]) out.push({ type: 'PERSON', id: open.a, patch: { talent: effect.talent, ...(isChild(state.people[open.a]) ? { taught: true } : {}) } }); // a child who has learned a trade keeps it
-  if (effect.liking && state.silos[effect.liking[0]]) out.push(like(state, ...effect.liking));
+  const them = likes(effect, open);
+  if (them && state.silos[them]) out.push(like(state, them, effect.liking[1]));
   if (effect.note && state.people[open.a]) out.push({ type: 'NOTE', who: open.a, text: words(state, effect.note, open) });
   return out;
 }
@@ -82,13 +95,15 @@ export function tells(state, effect, open, have) {
   if (!effect) return '';
   const name = (id) => words(state, `{${id}}`, open), days = (n) => `${n} ${n === 1 ? 'day' : 'days'}`, out = [];
   for (const [k, n] of Object.entries(sized(state, effect.stores, have))) out.push(n < 0 ? `−${-n} ${k}.` : `+${n} ${k}.`);
-  if (effect.mood) out.push(`People are ${effect.mood[0] > 0 ? 'happier' : 'less happy'} for ${days(effect.mood[2])}.`);
+  if (effect.mood) out.push(`People are ${Math.abs(effect.mood[0]) < Q.little ? 'a little ' : ''}${effect.mood[0] > 0 ? 'happier' : 'less happy'} for ${days(effect.mood[2])}.`);
   if (effect.join) out.push(effect.join === 1 ? 'One more person lives here.' : `${effect.join} more people live here.`);
   if (effect.leave) out.push(`${name(effect.leave)} leaves.`);
   if (effect.hurt) out.push(`${name(effect.hurt)} is hurt for ${days(bedDays(state))}.`);
   if (effect.heal) out.push(`${name(effect.heal)} is well again.`);
   if (effect.talent) out.push(`${name('a')} is ${TALENTS[effect.talent].good.toLowerCase()} now.`);
-  if (effect.liking) out.push(`${getSilo(effect.liking[0]).name} likes you ${effect.liking[1] > 0 ? 'more' : 'less'}.`);
+  if (effect.star) out.push(`${name(effect.star)} has one more star.`);
+  if (effect.cousin) out.push(effect.cousin === 'radio' ? `They are here in ${days(BAL.silos.invite.days)}.` : 'They come home with the next squad that wins there.');
+  if (effect.liking) out.push(`${getSilo(likes(effect, open)).name} likes you ${Math.abs(effect.liking[1]) < BAL.silos.gift ? 'a little ' : ''}${effect.liking[1] > 0 ? 'more' : 'less'}.`);
   return out.join(' ');
 }
 
@@ -104,7 +119,7 @@ export function answer(state, n) {
     ...effectActions(state, took.effect, open, rng, have),
     ...(open.a != null && state.people[open.a] && took.effect?.leave !== 'a' ? [{ type: 'NOTE', who: open.a, text: say }] : []),
     ...(open.b != null && state.people[open.b] && took.effect?.leave !== 'b' ? [{ type: 'NOTE', who: open.b, text: say }] : []),
-    ...(a.later && !other ? [{ type: 'ASK_LATER', item: { id: q.id, n, a: open.a ?? null, b: open.b ?? null, day: state.clock.day + a.later.days } }] : []),
+    ...(a.later && !other ? [{ type: 'ASK_LATER', item: { id: q.id, n, a: open.a ?? null, b: open.b ?? null, silo: open.silo ?? null, day: state.clock.day + a.later.days } }] : []),
     { type: 'ASK', question: null },
   ];
   return { ok: true, actions, say, went: other ? 'bad' : 'good', did: [Object.entries(shown.cost || {}).map(([k, n]) => `−${n} ${k}.`).join(' '), tells(state, took.effect, open, have), a.later && !other ? 'You will hear more about it.' : ''].filter(Boolean).join(' ') };
@@ -114,13 +129,14 @@ export function answer(state, n) {
 export function part(state) {
   const { day, shift } = state.clock, { open, last, asked } = state.questions;
   if ((shift !== 1 && shift !== 2) || open || day < Q.from || (last && day - last < Q.every)) return null;
-  if (state.raids.coming || state.fight || state.door || state.group || !state.guide.done) return null;
+  if (raidToday(state) || state.fight || state.door || state.group || !state.guide.done || state.flags.newAt === day) return null; // enough for one day
   const rng = streamFor(state.meta.seed, 'question', day);
   const list = QUESTIONS.filter((q) => day >= (q.from || Q.from) && (!asked[q.id] || day - asked[q.id] >= Q.again) && (!q.when || q.when(state)));
-  for (const q of rng.shuffle(list).sort((a, b) => (asked[a.id] ? 1 : 0) - (asked[b.id] ? 1 : 0))) {
-    const who = whoFor(state, q, rng);
-    if (q.who && (who.a == null || (q.who.startsWith?.('pair') && who.b == null))) continue;
-    return { actions: [{ type: 'ASK', question: { id: q.id, day, ...who } }] };
+  // Those nobody has asked yet first, and of these the ones about something that has just happened.
+  for (const q of rng.shuffle(list).sort((a, b) => (asked[a.id] ? 2 : a.soon ? 0 : 1) - (asked[b.id] ? 2 : b.soon ? 0 : 1))) {
+    const who = whoFor(state, q, rng), silo = q.silo ? q.silo(state, rng) : null;
+    if ((q.who && (who.a == null || (q.who.startsWith?.('pair') && who.b == null))) || (q.silo && silo == null)) continue;
+    return { actions: [{ type: 'ASK', question: { id: q.id, day, ...who, ...(silo == null ? {} : { silo }) } }] };
   }
   return null;
 }

@@ -14,7 +14,7 @@ import { getEnemy } from '../data/enemies.js';
 import { reckon, bedsIn, isBusy } from '../sim/reckon.js';
 import { comforts, homeWord } from '../sim/comfort.js';
 import { mendCost } from '../sim/build.js';
-import { kept, lampsOn, isLit } from './lit.js';
+import { kept, lampsOn, isLit, isWrecked } from './lit.js';
 
 /** How it is to live somewhere, as a face. */
 export const FACES = { Lovely: 'mood_happy', Plain: 'mood_fine', Rough: 'mood_unhappy' };
@@ -28,11 +28,11 @@ function noteFor(state, floor, room) {
   if (floor.lodgers) { const { count, id } = floor.lodgers, who = getEnemy(id); return { kind: 'clear', text: says(count, who.one, who.name), wrong: true }; }
   if (!room) return floor.thief ? { kind: 'thief', text: 'Thief', icon: 'search', wrong: true } : null;
   if (isBusy(state, room)) return { kind: 'work', icon: 'build' };
-  if (room.wrecked) return { kind: 'mend', text: 'Mend', price: mendCost(room), wrong: true };
+  if (isWrecked(room)) return { kind: 'mend', text: 'Mend', price: mendCost(room), wrong: true };
   if (!lampsOn(state, room)) return { kind: 'dark', text: 'No power', icon: 'no_power', wrong: true };
   if (room.type === 'residences') {
-    const face = FACES[homeWord(comforts(state).homes.get(room.id)?.value ?? 0)];
-    return { kind: 'homes', text: `${reckon(state).living.get(room.id)?.length || 0} of ${bedsIn(room)}`, face };
+    const n = reckon(state).living.get(room.id)?.length || 0, face = n ? FACES[homeWord(comforts(state).homes.get(room.id)?.value ?? 0)] : null; // nobody lives there, so nobody is unhappy with it
+    return { kind: 'homes', text: `${n} of ${bedsIn(room)}`, face };
   }
   if (room.floor === 1) { const n = reckon(state).homeless.length; return n ? { kind: 'beds', text: `${says(n, 'needs', 'need')} a bed`, icon: 'bed' } : null; }
   if (isLit(state, room)) return null;

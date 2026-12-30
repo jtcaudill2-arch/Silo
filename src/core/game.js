@@ -12,12 +12,13 @@ import { emit } from './events.js';
 import { theRoom, isOrAre } from '../data/rooms.js';
 import { asleepOn, findOn } from '../data/levels.js';
 import { reckon, isBusy } from '../sim/reckon.js';
-import { count, named } from '../sim/people.js';
+import { count, named, nameOf } from '../sim/people.js';
 import { settle } from '../sim/spots.js';
 import { findHomes } from '../sim/homes.js';
 import { levelCost } from '../sim/build.js';
 import { DAY, PART } from '../sim/index.js';
-import { autoFight, upper } from '../sim/fights.js';
+import { overBy } from '../sim/outside.js';
+import { autoFight, resolve, settle as settleFight, upper } from '../sim/fights.js';
 import { lodgersOn } from '../sim/thieves.js';
 import { started } from '../sim/guide.js';
 
@@ -43,6 +44,8 @@ export class Game {
     });
     this.loop.setTick(store.state.clock.tick);
     this.frameHooks = new Set();
+    this.leaping = false; // time is being pushed on by hand, and nobody sees it go by
+    this.faced = { id: null, ms: 0 }; // the fight far away that waits, and how long somebody could have gone to watch it
     this.unstick();
   }
 
@@ -52,8 +55,9 @@ export class Game {
   stop() { this.loop.stop(); }
   setSpeed(m) { this.loop.setSpeed(m); }
 
-  /** Put a different silo in the slot. The clock goes with it. */
+  /** Put a different silo in the slot. The clock goes with it, and nobody has waited for a fight in this one yet: its numbers begin at 1 as well. */
   reset(state) {
+    this.faced = { id: null, ms: 0 };
     this.store.replace(state);
     this.loop.setTick(state.clock.tick);
     this.loop.accumulator = 0;
@@ -63,7 +67,7 @@ export class Game {
 
   /** A silo may have been saved half way through anything. The clock only waits for what is still there to wait for. */
   unstick() {
-    const { wait, fight } = this.state, is = fight ? 'fight' : wait === 'start' && !started(this.state) ? 'start' : null;
+    const { wait, fight } = this.state, is = fight && !fight.quiet ? 'fight' : wait === 'start' && !started(this.state) ? 'start' : null;
     if (is !== wait && !(this.auto && fight)) this.store.dispatch({ type: 'WAIT', for: is });
   }
 
@@ -71,6 +75,39 @@ export class Game {
     this.state.clock.tick = t;
     this.state.clock.tickOfCycle = t % TIME.ticksPerCycle;
     this.store.dirty = true;
+    const { fight } = this.state;
+    if (!fight?.quiet) return;
+    if (t >= (this.leaping ? fight.until : overBy(this.state))) this.farAway();
+    else this.holdForFar();
+  }
+
+  /** It waits in real time: at eight times the speed half a part of a day is over before a thumb gets there. While a page is open, or the clock stands, it does not count. */
+  wait(dt) {
+    const { fight } = this.state;
+    this.holdForFar();
+    if (!fight?.quiet) return;
+    if (this.faced.id !== fight.id) this.faced = { id: fight.id, ms: 0 };
+    if (this.loop.speed && [...this.loop.holders].every((who) => who === 'far') && (this.faced.ms += dt) >= BAL.fight.waitsMs) this.farAway();
+  }
+
+  /** With a train they have to be home the same evening, which at that speed is sooner. So in the last moment before that the clock stands until the time to come and watch is over. */
+  holdForFar() { this.loop.hold('far', !this.leaping && !!this.state.fight?.quiet && this.loop.tick >= overBy(this.state) - 1); }
+
+  /** Nobody came to watch: a fight outside goes on by itself, as hard as they were told to push, and comes as news. */
+  farAway() {
+    const { state } = this, { fight } = state, out = settleFight(state, fight, resolve(state, fight, fight.push));
+    const trip = state.trips.find((t) => t.id === fight.trip), ours = this.keepTaken(out.actions);
+    this.store.dispatchAll(out.actions);
+    this.holdForFar();
+    if (!ours) emit('news', { ...out.news, silo: fight.from ?? null, treasure: (out.news.tone === 'good' && trip?.treasure) || null }); // a silo that is ours now says so itself
+    this.settle();
+  }
+
+  /** A silo is taken: nothing here is bigger, so it waits at the edge of the screen until it has been looked at (ui/brought.js), and whatever waited there comes after it. True if that is what happened. */
+  keepTaken(actions) {
+    const won = actions.find((a) => a.type === 'SILO' && a.patch.taken), trip = won && this.state.trips.find((t) => t.silo === won.id);
+    if (won) this.store.dispatch({ type: 'FLAG', flags: { brought: { taken: true, silo: won.id, treasure: null, who: trip?.who || [], squads: trip?.squads || [], day: this.day, then: this.state.flags.brought || null } } });
+    return !!won;
   }
 
   /** The clock stands still for a fight, until there will be food and water in a new silo, and once it is over. */
@@ -125,15 +162,16 @@ export class Game {
   /** The next levels are open. What is behind the doors is yours at once, and the crew starts on whatever was chosen for them. */
   openLevels({ floor, to, plans }) {
     const { state, store } = this, { seed } = state.meta, more = [];
-    let scrap = 0, back = 0;
+    let scrap = 0, back = 0; const lived = [];
     for (let n = floor; n <= to; n++) {
       const plan = plans[n], lodgers = lodgersOn(state, n), asleep = lodgers ? 0 : asleepOn(n, seed, count(state));
       store.dispatch({ type: 'LEVEL', floor: n, asleep, lodgers });
       if (!lodgers && !asleep) scrap += findOn(n, seed, levelCost(floor));
-      if (lodgers) { more.push(`Somebody lives on level ${n}.`); back += plan?.paid || 0; }
+      if (lodgers) { lived.push(n); back += plan?.paid || 0; }
       else if (plan) store.dispatch({ type: 'BUILD', floor: n, to: plan.to, paid: plan.paid, until: state.clock.cycle + BAL.silo.buildParts });
     }
     store.dispatch({ type: 'DUG' });
+    if (lived.length) more.push(`Somebody lives on level${lived.length > 1 ? 's' : ''} ${named(lived, 9)}.`);
     if (scrap + back) store.dispatch({ type: 'STORES', add: { scrap: scrap + back } });
     if (back) more.push(`You have back the ${back} scrap for what was going there.`);
     if (scrap) more.push(`There was ${scrap} scrap behind the doors.`);
@@ -159,23 +197,26 @@ export class Game {
   together(item) {
     const more = TOGETHER[item.kind], { diary, clock, people } = this.state, today = diary.at(-1)?.day === clock.day ? diary.at(-1).news : [];
     const had = more && today.findLast((n) => n.kind === item.kind);
-    const who = [...(had?.who || []), ...(more ? more.who(item.who) : item.who)], names = who.map((id) => people[id]?.firstName).filter(Boolean);
+    const who = [...(had?.who || []), ...(more ? more.who(item.who) : item.who)], they = who.map((id) => people[id]).filter(Boolean);
+    const names = they.map((p) => (they.some((q) => q !== p && q.firstName === p.firstName) ? nameOf(p) : p.firstName)); // two of a name in one line: which of them?
     return had && names.length > 1 ? { ...item, who, instead: true, text: more.text(named(names), who.length) } : { ...item, who };
   }
 
   /** The player has chosen something. `answer` is what sim/build.js and the others gave back. */
   choose(answer) {
     if (!answer?.ok) return false;
+    this.keepTaken(answer.actions);
     this.store.dispatchAll(answer.actions);
     this.settle();
     if (this.state.wait === 'start' && started(this.state)) { this.store.dispatch({ type: 'WAIT', for: null }); this.holdIfWaiting(); emit('started'); }
     return true;
   }
 
-  /** A fight stops the clock until it has been watched. */
+  /** A fight stops the clock until it has been watched. One far away does not: it waits a little (farAway). */
   checkFight() {
     if (!this.state.fight || this.state.wait === 'fight') return;
     if (this.auto) { while (this.state.fight) this.store.dispatchAll(autoFight(this.state)); return; }
+    if (this.state.fight.quiet) return;
     this.store.dispatch({ type: 'WAIT', for: 'fight' });
     this.holdIfWaiting();
     emit('fight', this.state.fight);
@@ -183,6 +224,7 @@ export class Game {
 
   frame(dt, simDt = dt) {
     this.store.dispatch({ type: 'PLAYED_MS', ms: dt, emit: false, quiet: true });
+    this.wait(dt);
     this.holdIfWaiting();
     // Trouble in the picture must not take the numbers and the buttons with it.
     for (const fn of this.frameHooks) try { fn(dt, simDt); } catch (err) { console.error('[frame]', err); }
@@ -192,6 +234,9 @@ export class Game {
   onFrame(fn) { this.frameHooks.add(fn); return () => this.frameHooks.delete(fn); }
 
   /** Run whole parts, or days, with nothing on the screen. */
-  runParts(n) { for (let i = 0; i < n; i++) { this.loop.tick += TIME.ticksPerCycle - 1 - (this.loop.tick % TIME.ticksPerCycle); this.loop.stepOneTick(); } }
+  runParts(n) {
+    this.leaping = true;
+    try { for (let i = 0; i < n; i++) { this.loop.tick += TIME.ticksPerCycle - 1 - (this.loop.tick % TIME.ticksPerCycle); this.loop.stepOneTick(); } } finally { this.leaping = false; }
+  }
   runDays(n) { this.runParts(n * TIME.cyclesPerDay); }
 }

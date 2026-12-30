@@ -1,0 +1,4 @@
+{
+  "turret": [30, 26], "turret_base": [30, 26], "turret_head": [30, 26],
+  "trap": [40, 10], "bags": [40, 16], "watch": [24, 34]
+}

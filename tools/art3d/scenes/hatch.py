@@ -2,25 +2,35 @@
 hatch.py - the way in: a low concrete bunker over the head of the stair.
 
   python hatch.py OUT [draft] [night]
+  python hatch.py OUT doors=1,2,3,4 [night] [pics=DIR]     only the door, once for each of its steps
 
 240 world units wide; the ground is 24 up from the bottom of the picture, and the shaft down to
-level 1 is cut open under it.
+level 1 is cut open under it. The door of each step is the piece of the picture inside DOOR, drawn
+again with the round door of the hall in it, and is laid over the whole.
 """
 from surface_kit import *
+from rooms import airlock as gate
 
 X0, X1, S0, S1 = -12.0, 12.0, -2.4, 9.9
+STEP = 0                                    # which door is in it; 0 is the plain one the whole picture was made with
+DOOR = (585, 348, 855, 582)                 # left, top, right, bottom in dots of the whole, six to a world unit
 
 
 def door():
     conc = mat('#b3a894', .85, wear=.9); dark = mat('#5a4f4a', .8, wear=.7); st = mat('#7f8a90', .4, .5, wear=.6)
     paint = mat('#d9702f', .45, wear=.7, coat=.2); y = 1.35
     # the frame: a deep collar with stripes round it
-    box(0, y + .2, 0, 4.3, .9, 3.75, dark, .12)
+    if STEP:        # open in the middle, for the round one
+        for q in (-1, 1): box(q * 1.95, y + .2, 0, .4, .9, 3.75, dark, .12)
+        box(0, y + .2, 3.1, 4.3, .9, .65, dark, .12)
+    else: box(0, y + .2, 0, 4.3, .9, 3.75, dark, .12)
     n = 9
     for i in range(n):
         box(-1.92 + i * .48, y - .28, 3.28, .245, .06, .34, 'yellow' if i % 2 == 0 else 'ink', .02, tilt=0)
     for s in (-1, 1):
         for i in range(7): box(s * 1.98, y - .28, .1 + i * .46, .26, .06, .235, 'yellow' if i % 2 == 0 else 'ink', .02)
+    box(0, y - .3, 0, 3.7, .7, .08, mat('#6f6a66', .7, wear=.6), .03)
+    if STEP: return step(y)
     # the leaf
     box(0, y - .22, .06, 3.5, .34, 3.12, paint, .14)
     box(0, y - .42, .26, 3.05, .1, 2.72, mat('#c55f26', .5, wear=.6), .1)
@@ -32,7 +42,16 @@ def door():
     cyl(0, y - .55, 1.72, .5, .16, st, axis='y', bevel=.05)
     props.wheel(0, y - .62, 1.72, .56, 'cream')
     for s in (.7, 2.4): cyl(-1.78, y - .42, s, .13, .5, 'steel', bevel=.04)
-    box(0, y - .3, 0, 3.7, .7, .08, mat('#6f6a66', .7, wear=.6), .03)
+
+
+def step(y, k=.75):
+    """The door of the hall seen from the other side of it: the same paint, and by night the lamps inside shining through the old one's cracks."""
+    was = set(bpy.context.scene.collection.objects); gate.bulkhead(0, STEP, 'bare', wide=1.86 / k); gate.leaves(0, STEP)
+    if STEP == 1: cyl(-.62, 3.42, gate.DOOR_Z + 1.42, .145, .05, glow('#ffc070', 2.6) if NIGHT else 'ink', axis='y')        # there is a lamp behind this window, not a sky
+    cyl(0, 4.0, gate.DOOR_Z, gate.DOOR_R + .2, .1, glow('#ffb45a', {1: 5, 2: 3.5}.get(STEP, 1.2)) if NIGHT else 'ink', axis='y', bevel=0)
+    objs = [o for o in bpy.context.scene.collection.objects if o not in was]
+    e = bpy.data.objects.new('door', None); bpy.context.scene.collection.objects.link(e); e.scale = (k, k, k); e.location = (0, y - .3 - 3.35 * k, .02)
+    for o in objs: o.parent = e
 
 
 def bunker():
@@ -123,15 +142,31 @@ def shaft():
     ball(.9, 1.45, -.75, .12, glow('#ffc067', 10)); light(.7, .8, -.8, 14, '#ffbe70', .2, 'POINT'); light(0, .1, -1.0, 6, '#ffbe70', .4, 'POINT')
 
 
+def build():
+    kit.reset(); random.seed(7)
+    ground(); bunker(); roof_kit(); clutter(); shaft()
+    if NIGHT: world('#31477a', .20); sun(.32, '#8fb0ea', (46, 0, -30), .4); return .35
+    for node, v in GLOWS: node.inputs['Emission Strength'].default_value = v * .12
+    world('#cfe0f2', .75); sun(4.4, '#ffe6bd', (50, 0, -38), .2); return -.08
+
+
+def soft_edge(png, k=5):
+    """So that the piece does not show a seam in the whole."""
+    from PIL import Image; import numpy as np
+    im = np.array(Image.open(png).convert('RGBA')).astype('f4'); h, w = im.shape[:2]; x, y = (np.minimum(np.arange(n), n - 1 - np.arange(n)) + .5 for n in (w, h)); im[..., 3] = 255 * np.clip(x / k, 0, 1)[None, :] * np.clip(y / k, 0, 1)[:, None]; Image.fromarray(im.astype('u1')).save(png)
+
+
 if __name__ == '__main__':
     out, draft, kw = args(); NIGHT = 'night' in sys.argv
     if NIGHT: out = os.path.dirname(out) if os.path.basename(out) == 'night' else out
-    kit.reset(); random.seed(7)
-    ground(); bunker(); roof_kit(); clutter(); shaft()
-    if NIGHT: world('#31477a', .20); sun(.32, '#8fb0ea', (46, 0, -30), .4); ex = .35
+    px = 30 if draft else 60; n = int(kw.get('samples', 10 if draft else 48))
+    if 'doors' in kw:
+        W, H_ = (X1 - X0) * 60, (S1 - S0) * 60
+        for STEP in [int(q) for q in kw['doors'].split(',')]:
+            name = f'hatch_door_{STEP}' + ('_night' if NIGHT else ''); ex = build()
+            shoot(f'{out}/{name}.png', X0, X1, S0, S1, 60, n, exposure=ex, cut=(DOOR[0] / W, DOOR[1] / H_, DOOR[2] / W, DOOR[3] / H_)); soft_edge(f'{out}/{name}.png')
+            if 'pics' in kw: webp(f'{out}/{name}.png', f'{kw["pics"]}/{name}.webp')
     else:
-        for node, v in GLOWS: node.inputs['Emission Strength'].default_value = v * .12
-        world('#cfe0f2', .75); sun(4.4, '#ffe6bd', (50, 0, -38), .2); ex = -.08
-    px = 30 if draft else 60; name = 'hatch_night' if NIGHT else 'hatch'
-    shoot(f'{out}/{name}.png', X0, X1, S0, S1, px, int(kw.get('samples', 10 if draft else 48)), exposure=ex)
-    if not draft: webp(f'{out}/{name}.png', f'{out}/{name}.webp')
+        ex = build(); name = 'hatch_night' if NIGHT else 'hatch'
+        shoot(f'{out}/{name}.png', X0, X1, S0, S1, px, n, exposure=ex)
+        if not draft: webp(f'{out}/{name}.png', f'{out}/{name}.webp')

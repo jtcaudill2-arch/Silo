@@ -8,7 +8,8 @@ import { BAL } from '../config/balance.js';
 import { reckon, bedsIn } from './reckon.js';
 import { comforts } from './comfort.js';
 import { theRoom } from '../data/rooms.js';
-import { everybody, isChild, partnerOf, childrenOf } from './people.js';
+import { theFamily } from '../data/names.js';
+import { everybody, isChild, partnerOf, childrenOf, apart } from './people.js';
 
 const M = BAL.moving;
 
@@ -30,7 +31,7 @@ export function households(state) {
 /** "The Lunds", "Gerda and Patrick", "Milly, Alma and the children", or somebody's name. */
 export function called(who, alone = who[0].firstName) {
   const [a, b] = who, one = who.every((p) => p.lastName === a.lastName);
-  return !b ? alone : one ? `The ${a.lastName}${/s$/.test(a.lastName) ? '' : 's'}` : who.length === 2 ? `${a.firstName} and ${b.firstName}` : `${a.firstName}${isChild(b) ? '' : `, ${b.firstName}`} and the children`;
+  return !b ? alone : one ? theFamily(a.lastName) : who.length === 2 ? apart(who).join(' and ') : `${a.firstName}${isChild(b) ? '' : `, ${apart([a, b])[1]}`} and the children`;
 }
 
 /**

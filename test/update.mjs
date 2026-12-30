@@ -175,6 +175,20 @@ try {
   host.hang = null;
   await poor.close();
 
+  // ---- a first visit on which a file is lost: nothing is on the phone yet, and the page has to start itself again ----
+  // The first version here is the one from before the page could do that. A browser asks again by itself when it is refused, and not always as often: so the file is lost until the page itself is asked for again.
+  host.build = two;
+  for (const [what, how] of [['is refused', 'refuse'], ['never comes', 'hang']]) {
+    const first = await browser.newContext(like()), page = await first.newPage(), was = host[how];
+    let times = 0, pages = 0;
+    host[how] = (path) => { pages += path === 'index.html'; return path === 'src/sim/raids.js' && ++times > 0 && pages < 2; };
+    await page.goto(HOME, { waitUntil: 'commit' });
+    ok(await page.waitForSelector('#title-primary:not([disabled])', { timeout: 150000 }).then(() => true, () => false) && times > 1 && pages > 1, `a first visit on which a file ${what} starts itself again`, `asked ${times} times, of ${pages} pages`);
+    host[how] = was;
+    await first.close();
+  }
+  host.build = one;
+
   // ---- the first launch, and never past the title ---------------------------
   // One file is lost on the way, as happens on a phone.
   let asks = 0; // the page asks for it first, then the worker
@@ -271,7 +285,7 @@ try {
   // Left in the phone's own database as that version leaves it, with the game never opened here since.
   {
     host.refuse = () => false;
-    const file = JSON.parse(gunzipSync(readFileSync(new URL('./saves/v25-day-90.json.gz', import.meta.url)))), old = file.format ? file.state : file, day = old.clock.day;
+    const file = JSON.parse(gunzipSync(readFileSync(new URL('./saves/v26-day-90.json.gz', import.meta.url)))), old = file.format ? file.state : file, day = old.clock.day;
     const living = Object.values(old.people).map((x) => `${x.firstName} ${x.lastName}`);
     const ctx = await browser.newContext(like()), page = await ctx.newPage(), p = { page, ctx, do: (fn, arg) => page.evaluate(fn, arg), wait: (ms) => page.waitForTimeout(ms) }, errors = [];
     await page.goto(`${HOME}manifest.webmanifest`);
@@ -283,7 +297,7 @@ try {
       ask.onerror = () => no(ask.error);
       ask.onsuccess = () => {
         const db = ask.result, put = db.transaction('saves', 'readwrite');
-        put.objectStore('saves').put({ key: 'slot:0', slot: 0, savedAt: Date.now() - 60000, schemaVersion: 25, summary: { siloName: state.meta.siloName, day: state.clock.day, people: Object.keys(state.people).length }, state });
+        put.objectStore('saves').put({ key: 'slot:0', slot: 0, savedAt: Date.now() - 60000, schemaVersion: 26, summary: { siloName: state.meta.siloName, day: state.clock.day, people: Object.keys(state.people).length }, state });
         put.oncomplete = () => { db.close(); yes(); };
       };
     }), old);
@@ -297,8 +311,8 @@ try {
     none(living.filter((n) => !now.people.includes(n)), '  everybody who lived there still does');
     ok(now.day === day && now.name === old.meta.siloName, '  on the same day', `${now.name}, day ${now.day}`);
     await press(p, 'ok'); await tap(p, '#gear');
-    const out = await tap(p, '.set-row:has-text("from before the update")', 'download'), kept = JSON.parse(readFileSync(await out.path(), 'utf8'));
-    ok(kept.schemaVersion === 25 && JSON.stringify(kept.state) === JSON.stringify(old), '  and the silo as it was can be taken out to a file', `${out.suggestedFilename()}, schema ${kept.schemaVersion}`);
+    const out = await tap(p, '.set-row:has-text("A copy from before")', 'download'), kept = JSON.parse(readFileSync(await out.path(), 'utf8'));
+    ok(kept.schemaVersion === 26 && JSON.stringify(kept.state) === JSON.stringify(old), '  and the silo as it was can be taken out to a file', `${out.suggestedFilename()}, schema ${kept.schemaVersion}`);
     await shut(p); await p.do(() => DEEPWATER.autosave.saveNow('test'));
     await until(async () => String(await kept(page)) === String(four.files.length)); await page.close();
 

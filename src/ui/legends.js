@@ -143,7 +143,7 @@ function doorway(person) {
 /** The open door of the airlock, from the painting the fights use, and the light that comes in with them. */
 function scene(ctx, w, h, img, t) {
   ctx.fillStyle = '#6a4436'; ctx.fillRect(0, 0, w, h);
-  if (img) { const cut = img.width * 0.4, high = cut * (h / w); ctx.drawImage(img, img.width * 0.59, img.height * 0.32, cut, high, 0, 0, w, h); }
+  if (img) { const cut = img.width * 0.4, high = cut * (h / w); ctx.drawImage(img, img.width * 0.409, img.height * 0.21, cut, high, 0, 0, w, h); }
   const x = w / 2, y = h * 0.5;
   ctx.save(); ctx.translate(x, y); ctx.globalCompositeOperation = 'lighter';
   for (let i = 0; i < 9; i++) {

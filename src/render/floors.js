@@ -11,12 +11,14 @@ import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { roomOn, isBusy } from '../sim/reckon.js';
 import { FLOOR_H, WORLD_W } from './canvas.js';
-import { isLit, lampsOn } from './lit.js';
+import { isLit, lampsOn, isWrecked } from './lit.js';
 import { withAlpha, mix } from './colour.js';
 import { drawLife, shine } from './life.js';
-import { drawPets } from './pets.js';
+import * as pets from './pets.js';
 import { drawSite, drawDig, showing, sweptTo } from './works.js';
 import { drawEyes, wreckLamp, drawWreck } from './wrecks.js';
+import { drawStands, darkHall } from './gateHall.js';
+import { drawInUse } from './places.js';
 import * as art from './art.js';
 import * as scene from './scene.js';
 
@@ -128,7 +130,7 @@ function drawFloor(ctx, floor, n, cam) {
 // ---------------------------------------------------------------- places ---
 
 /** Its picture, or the nearest thing to it that has arrived. */
-const pictureOf = (type, rank, dark, small) => art.roomPic(type, rank, dark, small) || art.standIn(type, rank, dark, small);
+const pictureOf = (type, rank, dark, small) => (dark && type === 'airlock' && darkHall(rank, small)) || art.roomPic(type, rank, dark, small) || art.standIn(type, rank, dark, small);
 
 /** A lit place at `night` of the way from day to night: one picture, or two while the one turns into the other. `part`: 'bg' or 'fg'. */
 function layPlace(ctx, cam, type, rank, y, night, part) {
@@ -138,8 +140,9 @@ function layPlace(ctx, cam, type, rank, y, night, part) {
   ctx.globalAlpha = night; lay(ctx, cam, late[part], y, part === 'fg' ? late.at : WHOLE); ctx.globalAlpha = 1;
   return day;
 }
-/** Only a Park has a sky. */
-const nightIn = (state, cam, room) => (room.type === 'park' && !cam.blackout ? Math.round(scene.skyNight(state) * 50) / 50 : 0);
+/** Only a Park and an Orchard have a sky. */
+const SKIES = new Set(['park', 'orchard']);
+const nightIn = (state, cam, room) => (SKIES.has(room.type) && !cam.blackout ? Math.round(scene.skyNight(state) * 50) / 50 : 0);
 
 /** The place itself, behind whoever is in it. drawRoomFront goes over them. Returns how dim it is, 0 to 1. */
 function drawRoom(ctx, room, state, cam, flicker) {
@@ -153,12 +156,15 @@ function drawRoom(ctx, room, state, cam, flicker) {
   else if (dark) lay(ctx, cam, p.bg, y);
 
   if (dark) {
+    if (room.type === 'airlock' && !cam.blackout) drawStands(ctx, state, cam, y, 'back', true);
     // The lit picture is sent for before the lamps are on, so they do not come on over the dark one.
     if (cam.due?.has(room.floor)) art.roomPic(room.type, room.rank, false, small);
     return 0;
   }
   // Just made better: as it was, until the light has passed over it.
   behindSweep(ctx, room, state, cam, (rank) => layPlace(ctx, cam, room.type, rank, y, night, 'bg'));
+  if (room.type === 'airlock' && !cam.blackout) drawStands(ctx, state, cam, y, 'back', false);
+  if (lit) drawInUse(ctx, state, cam, room, y, 'back', small ? cam.scale * (cam.dpr || 1) : 0);
 
   // How bright the lamps are: full, low with nobody in, lower in Homes at night, or just catching.
   let lamp = lit ? 1 : F.standbyLamp;
@@ -218,7 +224,7 @@ function dimPeople(ctx, room, cam, part) {
   else if (stair) {
     const left = stairLeft(), w = BAL.render.stairWidth, side = BAL.render.personHeight / 2;
     ctx.drawImage(stair, left, y - TOP, w, FLOOR_H + 0.25);
-    if (p && !room.wrecked) { // that has more drawn over it than its picture
+    if (p && !isWrecked(room)) { // that has more drawn over it than its picture
       ctx.save(); ctx.beginPath(); for (const x of [left - side, left + w]) ctx.rect(x, y + 3, side, ROOM_H - 6); ctx.clip(); // inside a golden frame
       lay(ctx, cam, p.bg, y); ctx.restore();
     }
@@ -232,11 +238,13 @@ function drawRoomFront(ctx, room, state, cam, dim = 0) {
   const y = (room.floor - 1) * FLOOR_H + TOP;
   if (isBusy(state, room) && !cam.blackout) { drawFrame(ctx, y); return; }
   const dark = !lampsOn(state, room), small = isFar(cam), p = pictureOf(room.type, room.rank, dark, small);
+  if (room.type === 'airlock' && !cam.blackout) drawStands(ctx, state, cam, y, 'front', dark);
   if (p?.fg) {
     if (dark) lay(ctx, cam, p.fg, y, p.at); else layPlace(ctx, cam, room.type, room.rank, y, nightIn(state, cam, room), 'fg');
     if (dim > 0) { ctx.globalAlpha = dim * WASH; lay(ctx, cam, p.shade, y, p.at); ctx.globalAlpha = 1; }
   }
-  if (room.wrecked && !cam.blackout) drawWreck(ctx, room, y, small ? 3 : 5);
+  if (!dark && isLit(state, room)) drawInUse(ctx, state, cam, room, y, 'front', small ? cam.scale * (cam.dpr || 1) : 0);
+  if (isWrecked(room) && !cam.blackout) drawWreck(ctx, room, y, small ? 3 : 5);
   drawFrame(ctx, y);
   if (room.grand) goldFrame(ctx, y, state.settings.reducedMotion ? null : showing(cam, room.floor), dark);
 
@@ -333,16 +341,18 @@ export function drawSilo(ctx, state, cam, range, { flicker = 1, people, onRoom }
     rooms.push(room); onRoom?.(room);
     dims.push(drawRoom(ctx, room, state, cam, flicker));
   }
-  if (cam.scale * (cam.dpr || 1) > 1.8) for (const room of rooms) if (isLit(state, room) && !cam.blackout) drawPets(ctx, room, state.settings.reducedMotion ? 0 : (cam.worldTime ?? cam.time) * 0.001);
+  if (cam.scale * (cam.dpr || 1) > 1.8) for (const room of rooms) if (isLit(state, room) && !cam.blackout) pets.drawPets(ctx, room, state.settings.reducedMotion ? 0 : (cam.worldTime ?? cam.time) * 0.001);
   people?.(ctx, state, cam, 'rooms');
+  if (!cam.blackout) pets.drawDogs(ctx, state, cam, 'rooms');
   const dark = cam.blackout ? [] : rooms.filter((r) => !lampsOn(state, r) && !isBusy(state, r)), on = dark.length ? peopled(cam) : null;
   for (const room of dark) {
     if (on.has(room.floor)) dimPeople(ctx, room, cam, 'rooms');
-    (room.wrecked ? wreckLamp : emergencyLamp)(ctx, room, (room.floor - 1) * FLOOR_H + TOP, state.settings.reducedMotion ? 0 : cam.time);
+    (isWrecked(room) ? wreckLamp : emergencyLamp)(ctx, room, (room.floor - 1) * FLOOR_H + TOP, state.settings.reducedMotion ? 0 : cam.time);
   }
   rooms.forEach((room, i) => drawRoomFront(ctx, room, state, cam, dims[i]));
   drawStair(ctx, state, range, cam);
   people?.(ctx, state, cam, 'stair');
+  if (!cam.blackout) pets.drawDogs(ctx, state, cam, 'stair');
   for (const room of dark) if (on.has(room.floor)) dimPeople(ctx, room, cam, 'stair');
   return rooms;
 }

@@ -10,13 +10,18 @@
  *   hands   there are places enough, and too few people to work in them
  *   coming  the levels being built that will help, and `then`, how full the bar is once they are ready
  *   soon    it is not good now, and will be as soon as those are ready
+ *   hold    for Safety: what hold() in gate.js says, which is all there is to say about it
+ *   help    for Safety: what whatHelps() in gate.js says, the best first
+ *
+ *   underWay(state, type)  what is being built, or will be as soon as its level is open: [{floor, type, rank, in: parts of a day until it is ready, or null}]
+ *   readyWhen(state, x)    and when that is: "this evening", "tomorrow", "soon"
  */
-import { BAL } from '../config/balance.js';
-import { getRoom } from '../data/rooms.js';
+import { BAL, TIME } from '../config/balance.js';
+import { getRoom, aRoom } from '../data/rooms.js';
 import { reckon, isBusy, bedsAt, jobsAt, powerFor, fullMakes } from './reckon.js';
 import { canDo, canFeed } from './hands.js';
-import { doorStrength } from './fights.js';
-import { nextRaid } from './raids.js';
+import { squads, squadsHome } from './fights.js';
+import { hold, whatHelps } from './gate.js';
 import { isOpenTo, nextOpening, nextGrand } from './build.js';
 
 const N = BAL.needs, P = BAL.people;
@@ -45,10 +50,10 @@ export function needs(state) {
   add('work', 'Work', r.jobs, r.workers, !state.guide.done ? 'good' : r.idle > Math.max(3, r.workers * N.idle[1]) ? 'short' : r.idle > Math.max(1, r.workers * N.idle[0]) ? 'tight' : 'good',
     `${s(r.jobs, 'job')} for ${s(r.workers, 'worker')}.${r.openJobs && !r.idle ? ` ${r.openJobs} with nobody to do them.` : ''}`, `${PEOPLE(r.idle)} ${r.idle === 1 ? 'has' : 'have'} nothing to do. Any place with jobs will do.`, wantedWork(state));
   if (Object.values(state.silo.rooms).some((x) => x.type === 'barracks') || state.raids.coming || state.raids.count) {
-    const us = Math.round(doorStrength(state).strength), them = Math.round(nextRaid(state)), real = state.raids.coming || state.raids.count;
-    // Until the first raiders have been seen it is no alarm: a new Barracks takes a part of the day to fill.
-    add('safety', 'Safety', us, them, real && us < them * N.safeLow ? 'short' : us < them * N.safe ? 'tight' : 'good',
-      `Your squads: ${us}. Raiders: about ${them}.`, !us ? 'Nobody is guarding the Gate.' : us < them * N.safeLow ? 'Raiders would most likely get in.' : 'It would be close.', ['barracks']);
+    const h = hold(state), seen = state.raids.coming || state.raids.count, home = squadsHome(state).length, help = whatHelps(state);
+    // Until the first raiders have been seen it is no alarm: a new Barracks takes a part of the day to fill. Nor is it on the evening they were beaten: more will come next time, and that is for tomorrow.
+    const beaten = state.raids.row > 0 && state.raids.next === state.clock.day + BAL.raids.every, level = h.tone === 'good' ? 'good' : h.tone === 'close' || !seen || beaten ? 'tight' : 'short';
+    list.push({ id: 'safety', name: 'Safety', have: Math.round(h.share * 100), want: 100, share: h.share, level, line: h.words, more: level === 'good' ? '' : safer(state, home, help), build: ['barracks'], hands: squads(state).length > 0 && !help.some((x) => x.act.kind === 'barracks' && !x.act.floor), hold: h, help }); // when one more Barracks is not among what helps, there are enough of them
   }
   const under = underWay(state);
   for (const n of list) {
@@ -61,10 +66,20 @@ export function needs(state) {
   return list;
 }
 
+/** What to do about the Gate: who is missing, or the one thing that would help most now. */
+function safer(state, home, help) {
+  const none = !home && !Object.values(state.silo.rooms).some((r) => r.type === 'barracks' && !isBusy(state, r)), [first] = underWay(state, 'barracks'), best = help.find((x) => !x.act.ordered); // the one that was asked for has been ordered
+  return first && (none || !best) ? `A Barracks will be ready ${readyWhen(state, first)}.` : [!home && 'Nobody is guarding the Gate.', best ? best.line : home && 'There is little more to be done before they come.'].filter(Boolean).join(' ');
+}
+
 const NOBODY = 'There are open jobs, and nobody is free to take them.';
 
-/** What is being built, or will be as soon as its level is open. */
-const underWay = (state) => [...Object.values(state.silo.rooms).filter((x) => isBusy(state, x)), ...Object.entries(state.silo.digging?.plans || {}).map(([n, p]) => ({ floor: Number(n), type: p.to, rank: 1 }))];
+export const underWay = (state, type = null) => [...Object.values(state.silo.rooms).filter((x) => isBusy(state, x)).map((x) => ({ ...x, in: x.busyUntil - state.clock.cycle })), ...Object.entries(state.silo.digging?.plans || {}).map(([n, p]) => ({ floor: Number(n), type: p.to, rank: 1, in: null }))]
+  .filter((x) => !type || x.type === type).sort((a, b) => (a.in ?? Infinity) - (b.in ?? Infinity));
+export function readyWhen(state, x) {
+  const at = state.clock.shift + (x.in ?? Infinity), parts = TIME.cyclesPerDay;
+  return at < parts ? (at >= 2 ? 'this evening' : 'this afternoon') : at < 2 * parts ? 'tomorrow' : 'soon';
+}
 /** What one of them will add to a bar. Homes too noisy to move into add nothing. */
 const makes = (what) => (state, x) => (getRoom(x.type).makes === what ? fullMakes(state, x.type, x.rank) : 0);
 const ADDS = {
@@ -104,5 +119,5 @@ export function roomFor(state) {
 /** What growing gives next: {at, text}, or null at the end of it. */
 export function comesNext(state) {
   const place = nextOpening(state), grand = nextGrand(state), rank = [2, 3].map((k) => ({ at: BAL.ranksFrom[k - 1], text: k === 2 ? 'Better levels' : 'The best levels' })).find((x) => state.stats.most < x.at);
-  return [place && { at: place.at, text: getRoom(place.type).many ? getRoom(place.type).name : `A ${getRoom(place.type).name}` }, rank, grand && { at: grand, text: 'A Grand place' }].filter(Boolean).sort((a, b) => a.at - b.at)[0] || null;
+  return [place && { at: place.at, text: aRoom(place.type).replace(/^./, (c) => c.toUpperCase()) }, rank, grand && { at: grand, text: 'A Grand place' }].filter(Boolean).sort((a, b) => a.at - b.at)[0] || null;
 }

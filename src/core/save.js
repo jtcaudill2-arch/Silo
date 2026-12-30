@@ -17,6 +17,7 @@ import { on } from './events.js';
 import { haveSilo } from './onePage.js';
 import { reckon } from '../sim/reckon.js';
 import { MIGRATIONS, REBUILT_FROM, after, latestVersion } from './migrations.js';
+import { shaped } from './shape.js';
 
 const DB_NAME = 'deepwater';
 const DB_VERSION = 1;
@@ -108,6 +109,7 @@ const keptKey = (slot, savedAt = '') => `slot:${slot}:kept:${savedAt}`;
 const beforeKey = (slot, version) => `slot:${slot}:before${version > REBUILT_FROM ? `:${version}` : ''}`; // as it was before the rules changed
 const lastKey = (slot) => `deepwater:last:${slot}`; // in localStorage
 const markKey = (slot) => `deepwater:saved:${slot}`; // likewise: when the save in the database was made
+const blindKey = (slot) => `deepwater:blind:${slot}`; // likewise: the database would not open, so whatever is begun now may be over a silo nobody saw
 const SETTINGS_KEY = 'deepwater:settings'; // likewise
 
 /**
@@ -148,9 +150,11 @@ export async function saveGame(state, slot = state.meta.slot ?? 0) {
     const prev = await wrap(store.get(primaryKey(slot)));
     if (prev && prev.savedAt !== now) store.put({ ...prev, key: backupKey(slot) });
     if (prev && isBefore(prev)) await keepBefore(store, prev, slot); // never the last there is of an old silo
+    if (prev?.state && isBlind(slot) && prev.state.meta?.seed !== state.meta.seed) store.put({ ...prev, key: keptKey(slot, prev.savedAt) }); // begun while this one could not be reached: it is set aside, and offered at the title
     store.put(record);
     await done;
   });
+  blind(slot, false);
   const last = readLast(slot);
   if (last && last.savedAt < now) dropLast(slot);
   try {
@@ -194,6 +198,31 @@ function readLast(slot) {
   }
 }
 
+/** Nobody could say what silo there is here. The first save after it sets that one aside, if it is another. */
+function blind(slot, is) {
+  try {
+    if (is) localStorage.setItem(blindKey(slot), '1');
+    else localStorage.removeItem(blindKey(slot));
+  } catch {
+    /* no storage */
+  }
+}
+function isBlind(slot) {
+  try {
+    return !!localStorage.getItem(blindKey(slot));
+  } catch {
+    return false;
+  }
+}
+/** Has a silo ever been kept on this phone? Asked when the database cannot say. */
+export function hasBeen(slot = 0) {
+  try {
+    return !!(localStorage.getItem(markKey(slot)) || localStorage.getItem(lastKey(slot)));
+  } catch {
+    return false;
+  }
+}
+
 function dropLast(slot) {
   try {
     localStorage.removeItem(lastKey(slot));
@@ -207,16 +236,15 @@ function dropLast(slot) {
  * a closing page left comes first if it is the newest, then the save, then the
  * backup. The newest of them that cannot be opened is set aside, and null means
  * that nothing could be. `usedBackup` is whether something newer was passed over,
- * and `converted` whether this is an old silo made again by the new rules.
+ * and `converted` whether this is an old silo made again by the new rules. It throws
+ * when the database refuses: then there may be a silo, and nobody can say.
  */
 export async function loadGame(slot = 0) {
   const last = readLast(slot);
-  const db = await withDB((open) => open).catch((err) => {
-    if (!last) throw err;
-    return null;
-  });
+  let unread = null; // there may be a silo, and the database would not hand it over
+  const db = await withDB((open) => open).catch((err) => { unread = err; return null; });
   const read = async (key) => (db ? withDB((open) => wrap(tx(open, STORE, 'readonly').get(key))) : null);
-  const primary = await read(primaryKey(slot)).catch(() => null);
+  const primary = await read(primaryKey(slot)).catch((err) => { unread = err; return null; });
   newest = Math.max(newest, last?.savedAt || 0, primary?.savedAt || 0);
 
   const tries = [() => read(primaryKey(slot)), () => read(backupKey(slot))];
@@ -238,6 +266,7 @@ export async function loadGame(slot = 0) {
         const raw = await get(); // afresh: opening it has changed the one that was opened
         await withDB((open) => keepBefore(tx(open, STORE, 'readwrite'), raw, slot)).catch((e) => console.error('[save] no copy from before the change:', e));
       }
+      if (primary?.state?.meta?.seed === state.meta.seed) blind(slot, false);
       return { state, savedAt: record.savedAt, usedBackup: failed, converted };
     } catch (err) {
       console.error('[save] could not be opened:', err);
@@ -245,6 +274,7 @@ export async function loadGame(slot = 0) {
       failed = true;
     }
   }
+  if (unread) { blind(slot, true); throw unread; }
   return null;
 }
 
@@ -330,7 +360,7 @@ export async function deleteSlot(slot) {
 
 // ------------------------------------------------------------- migration ---
 
-/** Apply every migration between `from` and the current schema version. */
+/** Apply every migration between `from` and the current schema version. Throws when what comes out is no whole silo. */
 export function migrate(state, from) {
   let v = from || 0;
   const target = latestVersion();
@@ -347,6 +377,7 @@ export function migrate(state, from) {
     state = step(state) || state;
     v = after(v);
   }
+  shaped(state);
   state.meta.schemaVersion = target;
   return state;
 }
@@ -449,7 +480,7 @@ export function importSave(text) {
 // ---------------------------------------------------------------- autosave --
 
 /** Something paid for, answered, sent or moved, and somebody new. The daily pay moves the stores too, but does not announce it. */
-const WORTH_SAVING = ['STORES', 'ROOM', 'BUILD', 'BUILD_UNDO', 'SWAP', 'DIG', 'PLAN', 'PLACE', 'UNPLACE', 'TRIP', 'ASK', 'JOIN', 'GROUP', 'DOOR', 'GUIDE_DONE', 'GAME_OVER', 'KEEP_PLAYING'];
+const WORTH_SAVING = ['STORES', 'ROOM', 'BUILD', 'BUILD_UNDO', 'SWAP', 'DIG', 'PLAN', 'PLACE', 'UNPLACE', 'TRIP', 'ASK', 'JOIN', 'GROUP', 'DOOR', 'SPOT', 'SETS', 'SQUAD', 'WON', 'MAKING', 'STUDY', 'LINE', 'GUESTS', 'RAIDED', 'MENDED', 'GUIDE_DONE', 'GAME_OVER', 'KEEP_PLAYING'];
 
 export class Autosave {
   constructor(store, { intervalMs = BAL.meta.autosaveEveryTicks * BAL.time.TICK_MS } = {}) {

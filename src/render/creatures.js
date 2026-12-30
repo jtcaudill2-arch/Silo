@@ -929,6 +929,88 @@ function hen(c, { t, s, r, act }) {
   if (asleep) zzz(c, 13, -20, t, s);
 }
 
+/**
+ * The four dogs. Which one it is goes by the seed, so that each is the same dog
+ * wherever it is seen; how big each is, and what it is called, is in pets.js.
+ * ears: they hang, stand up, or cannot make up their mind.
+ */
+const DOG_COATS = [
+  { fur: '#dc9d58', pale2: '#f8ead0', ear: '#93582f', ears: 'hang', blaze: 1, sock: 1, collar: '#3f8fae' },
+  { fur: '#4d4653', pale2: '#efe6d8', ear: '#3b3541', ears: 'up', bib: 1, collar: '#d8452f' },
+  { fur: '#f3e8d4', pale2: '#fffaf0', ear: '#a8643a', ears: 'half', patch: '#bd7a45', collar: '#2f9b8f' },
+  { fur: '#a99d90', pale2: '#e9dfcd', ear: '#7f7469', ears: 'hang', shag: 1, bib: 1, collar: '#e0a23c' },
+];
+function dogHead(c, x, y, a, coat, { shut, look = 0.6, pant = 0, t = 0, s = 0 }) {
+  const { fur, pale2, ear, ears, blaze, patch, shag } = coat, o = look * 2.6, nx = 5.4 + look * 5.2, flap = sin(t * 9 + s) * pant * 0.06;
+  c.save(); c.translate(x, y); c.rotate(a);
+  const hung = (d) => (g) => { const q = turned(d * 6.4 + o * 0.5, -5, d * -0.22 + flap * d); g.moveTo(...q(-2.6 * d, -2)); g.bezierCurveTo(...q(3.4 * d, -5), ...q(7.4 * d, 0), ...q(6 * d, 8.4)); g.bezierCurveTo(...q(5 * d, 13), ...q(0.4 * d, 12), ...q(-0.6 * d, 6)); g.closePath(); };
+  const upright = (d) => (g) => { const q = turned(d * 5.4 + o * 0.4, -5.6, d * 0.2); g.moveTo(...q(-4, 1.6)); g.quadraticCurveTo(...q(-2.4, -9), ...q(d * 1.4, -11.4)); g.quadraticCurveTo(...q(4.6, -6), ...q(4, 2)); g.closePath(); };
+  const tipped = (d) => (g) => { const q = turned(d * 5.4 + o * 0.4, -6, d * 0.24); g.moveTo(...q(-4, 1.6)); g.quadraticCurveTo(...q(-3, -7), ...q(0, -8)); g.quadraticCurveTo(...q(d * 9, -8), ...q(d * 8.4, 0)); g.quadraticCurveTo(...q(d * 5, -1), ...q(4, 2)); g.closePath(); };
+  const earOf = (d) => (ears === 'hang' ? hung(d) : ears === 'up' || d < 0 ? upright(d) : tipped(d));
+  shape(c, darker(ear, 0.16), earOf(1), 1.6);
+  if (ears !== 'hang') shape(c, ear, earOf(-1), 1.6);
+  const skull = oval(0, 0, 8.8, 8.4), snout = oval(nx - 1.4, 3.4, 5.8, 4.5), tuft = shag ? (shut === 1 ? [oval(-1, -8, 5.4, 3.6)] : [oval(-5, 5.4, 5, 4.6), oval(3, 7, 5, 3.8), oval(-1, -8, 5.4, 3.6)]) : []; // lying down, none under the chin
+  merge(c, fur, [skull, snout, ...tuft], 1.6);
+  within(c, (g) => { skull(g); snout(g); }, (g) => {
+    if (patch) spot(g, patch, oval(-4 + o * 0.6, -3, 5.6, 6));
+    if (blaze) spot(g, pale2, (q) => { q.moveTo(o - 0.4, -9); q.quadraticCurveTo(o + 3.4, -9, o + 3.6, -2); q.lineTo(o + 9, 10); q.lineTo(o - 5, 10); q.quadraticCurveTo(o - 0.4, 0, o - 0.4, -9); q.closePath(); });
+    else spot(g, pale2, oval(nx - 0.4, 5, 6.6, 4.8), 0.92);
+  });
+  round(c, skull, 0, 0, 9.4, 0.7);
+  if (ears === 'hang') shape(c, ear, earOf(-1), 1.6);
+  if (pant > 0.05) shape(c, '#ee8a86', (g) => { g.moveTo(nx - 3.4, 6); g.quadraticCurveTo(nx - 3.6, 9 + pant * 3.4, nx - 1.4, 9 + pant * 3.4); g.quadraticCurveTo(nx + 0.6, 9 + pant * 3.4, nx + 0.4, 6); g.closePath(); }, 1.1);
+  line(c, INK, 1.2, (g) => { g.moveTo(nx - 6, 5); g.quadraticCurveTo(nx - 3, 8.2, nx + 0.4, 6); g.quadraticCurveTo(nx + 2, 6.4, nx + 2.6, 4.6); });
+  shape(c, '#2b1f26', oval(nx + 1.6, 0.9, 2.5, 1.9), 0.8); spot(c, '#ffffff', oval(nx + 0.9 * lit, 0.2, 0.8, 0.5), 0.85);
+  for (const d of [-1, 1]) {
+    const ex = o + (d < 0 ? -3.2 : 3.4), ey = -1.6;
+    if (shut > 0.6) line(c, INK, 1.3, (g) => { g.moveTo(ex - 1.7, ey); g.quadraticCurveTo(ex, ey + 1.6, ex + 1.7, ey); });
+    else { spot(c, '#1b1016', oval(ex, ey, 1.75, 1.95)); spot(c, '#ffffff', oval(ex - 0.6 * lit, ey - 0.8, 0.6, 0.6)); }
+    if (shag) shape(c, lighter(fur, 0.16), (g) => { g.moveTo(ex - 3.2, ey - 4.6); g.quadraticCurveTo(ex, ey - 7.2, ex + 3.2, ey - 4.4); g.quadraticCurveTo(ex + 2.6, ey - 2, ex + 1, ey - 2.6); g.quadraticCurveTo(ex - 0.6, ey - 1.8, ex - 2.4, ey - 2.2); g.closePath(); }, 0.8);
+  }
+  c.restore();
+}
+/** A band round the neck between two points, with a round tag that catches the light. */
+function collar(c, x0, y0, x1, y1, col) {
+  line(c, INK, 4.6, (g) => { g.moveTo(x0, y0); g.lineTo(x1, y1); }); line(c, col, 2.5, (g) => { g.moveTo(x0, y0); g.lineTo(x1, y1); });
+  const x = mix(x0, x1, 0.7), y = mix(y0, y1, 0.7) + 2.6; shape(c, '#f7c04a', oval(x, y, 1.6, 1.7), 0.9);
+}
+function dog(c, { t, s, act }) {
+  const coat = DOG_COATS[abs(floor(s)) % DOG_COATS.length], { fur, pale2, bib, sock, shag, patch } = coat, foot = sock || bib ? pale2 : darker(fur, 0.05), o = { line: 1.6 };
+  const mood = 0.5 + 0.5 * sin(t * 0.31 + s * 1.7), wag = sin(t * (6 + mood * 5) + s) * (0.35 + mood * 0.65), shut = blinkAt(t, s), pant = smooth(sin(t * 0.21 + s * 2.3) * 3) * (0.8 + sin(t * 9 + s) * 0.2);
+  const tail = (pts, w = [2.7, 2.5, 1.9]) => limb(c, pts, shag ? w.map((r) => r * 1.35) : w, fur, { ...o, n: 5 });
+  const saddle = (g, x, y) => { if (patch) { spot(g, patch, oval(x, y, 7, 6)); } };
+  if (act === 'sleep') {
+    const b = sin(t * 1.05 + s) * 0.45, curl = (g) => { g.moveTo(-17, -4); g.bezierCurveTo(-18, -14 - b, -6, -17 - b, 3, -15 - b); g.bezierCurveTo(13, -13, 17, -7, 16, -3); g.quadraticCurveTo(15, 0, 9, 0); g.lineTo(-12, 0); g.quadraticCurveTo(-17, 0, -17, -4); g.closePath(); };
+    shape(c, fur, curl, 1.6); within(c, curl, (g) => { saddle(g, -7, -13); if (bib) spot(g, pale2, oval(9, -2, 9, 4)); }); round(c, curl, -1, -8, 16, 0.9);
+    line(c, darker(fur, 0.4), 1.3, (g) => { g.moveTo(-9, -9 - b); g.bezierCurveTo(-3, -11 - b, 0, -6, -2.6, -2.4); }, 0.8);
+    tail([[-15, -4], [-8, -2.2], [1, -2]]); shape(c, foot, oval(15.6, -1.9, 4.2, 2.1), 1.5);
+    dogHead(c, 10.6, -7.8, 0.26, { ...coat, ears: 'hang' }, { shut: 1, look: 0.55, t, s }); zzz(c, 20, -20, t, s); return;
+  }
+  if (act === 'walk' || act === 'stand') {
+    const go = act === 'walk', p = t * 1.75 + s * 0.31, w = p * TAU, y = -17.4 + (go ? sin(w * 2) * 0.7 : sin(t * 1.7 + s) * 0.15);
+    tail([[-11, y - 3], [-17, y - 8], [-19 + wag * 1.6, y - 15 + wag * 2.6]]);
+    const leg = (x, d, far, back) => { const q = go ? step(p + d) : [0, 0], h = [x, y + 3], e = [x + q[0] * 6.4 + (back ? -1.4 : 1), -1.7 - q[1] * 3.6], b = reach(h[0], h[1], e[0], e[1], 7.6, 7.4, back ? -1 : 1); limb(c, b, back ? [4.2, 2.6, 2.1] : [3.4, 2.5, 2.1], far ? darker(fur, 0.24) : fur, o); shape(c, far ? darker(foot, 0.2) : foot, oval(e[0] + 1.2, e[1] + 0.1, 3.1, 1.8), 1.5); };
+    leg(-8, 0.5, 1, 1); leg(8.4, 0, 1, 0);
+    const body = (g) => { g.moveTo(-13.4, y - 1); g.bezierCurveTo(-13.6, y - 8, -4, y - 7, 3, y - 7.6); g.bezierCurveTo(9, y - 10, 16, y - 9, 15.4, y - 2); g.bezierCurveTo(15, y + 7, 7, y + 8.4, 1, y + 6); g.bezierCurveTo(-5, y + 4.4, -12.6, y + 7, -13.4, y - 1); g.closePath(); };
+    const wool = shag ? [-9, -3, 3, 9].map((q) => oval(q, y + 5.2, 4.2, 3.4)) : [];
+    merge(c, fur, [body, ...wool], 1.6); within(c, body, (g) => { saddle(g, -4, y - 6); spot(g, pale2, oval(12, y + 5, 8, 6)); if (sock) spot(g, pale2, oval(0, y + 7, 10, 3)); }); round(c, body, 0, y, 15, 0.8);
+    leg(-9, 0, 0, 1); leg(6.8, 0.5, 0, 0);
+    collar(c, 7.8, y - 7.6, 16, y - 2.6, coat.collar);
+    dogHead(c, 16.6, y - 12 + (go ? sin(w * 2 - 0.6) * 0.8 : 0), go ? -0.05 : sin(t * 0.6 + s) * 0.08, coat, { t, s, shut, look: 0.95, pant: go ? 0.7 + sin(t * 9) * 0.2 : pant }); return;
+  }
+  // sitting, and glad about it
+  tail([[-8, -4], [-15.6, -4.4], [-20.4 + abs(wag) * 1.4, -9 - wag * 3.4]]);
+  limb(c, [[5.4, -15], [8, -2.4]], [3, 2.5], darker(fur, 0.24), o); shape(c, darker(foot, 0.2), oval(9.6, -1.7, 3.2, 1.9), 1.5);
+  const body = (g) => { g.moveTo(-11.6, 0); g.bezierCurveTo(-16.4, -10, -9, -20.6, -1, -24); g.bezierCurveTo(8, -27, 11, -18, 9, -8); g.quadraticCurveTo(8, 0, 4, 0); g.closePath(); };
+  merge(c, fur, [body, ...(shag ? [oval(5.4, -13, 5, 5), oval(3.6, -8, 4.6, 4.6), oval(-11, -9, 4.4, 5)] : [])], 1.6);
+  within(c, body, (g) => { saddle(g, -9, -13); spot(g, pale2, oval(7.6, -13, 4.8, 9.6, 0.12)); }); round(c, body, -2, -11, 15, 0.9);
+  line(c, darker(fur, 0.42), 1.4, (g) => { g.moveTo(-9, -10.4); g.bezierCurveTo(-1, -12.4, 2, -5, -0.8, -1); }, 0.8);
+  shape(c, foot, oval(-0.4, -1.8, 4.1, 2.1), 1.5);
+  limb(c, [[2.4, -15], [4.4, -2.6]], [3.2, 2.6], fur, o); shape(c, foot, oval(6, -1.8, 3.4, 2), 1.5);
+  collar(c, -3.4, -20.6, 8.2, -18.4, coat.collar);
+  dogHead(c, 3.6, -28.4, sin(t * 0.47 + s) * 0.12 + (sin(t * 0.19 + s * 3) > 0.8 ? 0.24 : 0), coat, { t, s, shut, look: mix(0.3, 0.95, 0.5 + 0.5 * sin(t * 0.4 + s)), pant });
+}
+
 // --------------------------------------------------------------- the lot ---
 const BEAST = { husk, shambler, ravager, bloater, alpha, broodmother };
 // how wide, how deep; once it is down, how far it moves and how wide it gets; where it starts
@@ -958,8 +1040,8 @@ export function drawCreature(ctx, kind, o = {}) {
   ctx.restore(); pale = 0; lit = 1; fine = 1;
 }
 
-const SMALL = { cat: { draw: cat, h: 32, w: 13 }, rat: { draw: rat, h: 13, w: 11 }, hen: { draw: hen, h: 29, w: 10 } };
-/** Small life in the silo. `size` is the animal's own height. action: idle, walk or sleep. */
+const SMALL = { cat: { draw: cat, h: 32, w: 13 }, rat: { draw: rat, h: 13, w: 11 }, hen: { draw: hen, h: 29, w: 10 }, dog: { draw: dog, h: 37, w: 16 } };
+/** Small life in the silo: cat, rat, hen, dog. `size` is the animal's own height. action: idle, walk or sleep, and a dog can `stand`; which of the four it is goes by its seed. */
 export function drawAnimal(ctx, kind, { size = 8, t = 0, seed = 0, flip = false, action = 'idle', shadow = true } = {}) {
   const K = SMALL[kind]; if (!K) return;
   const g = size / K.h; lit = flip ? -1 : 1; veil = ctx.globalAlpha;

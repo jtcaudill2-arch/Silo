@@ -1,0 +1,83 @@
+/* world.css: the other silos, sending squads there, and what they bring home.
+   The bar and the sentence of how it would go, and the three ways to push, are
+   in fight.css. */
+
+/* ------------------------------------------------------------ pictures --- */
+.w-view, .w-view canvas, .w-pic, .w-pic canvas { display: block; width: 100% !important; height: 100% !important; object-fit: cover; }
+.w-banner { display: block; flex: 0 0 auto; } .w-banner canvas { display: block; }
+.w-pic { border-radius: 12px; overflow: hidden; background: var(--well); }
+span.w-pic:has(.icon) { display: grid; place-items: center; }
+
+/* ----------------------------------------------------------- the list --- */
+.w-row { padding: 9px 9px 9px 12px; min-height: 90px; }
+.w-row .choice-words { gap: 2px; } .w-row .choice-words b { font-size: 21px; line-height: 24px; } .w-row .choice-words span { font-size: 15px; line-height: 19px; }
+.choice-words .bad, .w-trip .bad { color: var(--danger) !important; }
+.w-row.out { background: #5b211e; }
+.w-row.fresh { box-shadow: inset 0 0 0 2px var(--sodium); }
+.w-new { margin-left: 8px; padding: 1px 8px 2px; border-radius: 9px; background: var(--sodium); color: #2c1a18; font: 800 13px/17px var(--font-text); vertical-align: 3px; }
+.w-has { position: relative; flex: 0 0 104px; height: 74px; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 2px var(--edge); }
+.w-has > span:not(.w-pic) { position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 4px 3px; text-align: center; font: 800 13px/16px var(--font-text); color: var(--bone); background: linear-gradient(to top, rgba(20, 9, 15, .92), rgba(20, 9, 15, .7) 60%, transparent); }
+.w-has > .icon { position: absolute; top: 4px; left: 5px; } .w-has.gone > span:not(.w-pic) { color: var(--good); }
+.w-row { position: relative; } .w-can { position: absolute; top: 5px; right: 5px; display: flex; flex-direction: row-reverse; gap: 4px; }
+.w-mark { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #2f6b4a; box-shadow: 0 0 0 2px var(--edge); } .w-mark.come { background: #31627f; }
+.w-marks { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; margin: 0; padding: 2px 0; font: 600 14px/28px var(--font-text); color: var(--bone-dim); } .w-marks span { display: flex; align-items: center; gap: 6px; } .w-marks .w-mark { width: 26px; height: 26px; }
+.w-dark { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 12px 8px; justify-items: center; margin-top: 6px; } .w-dark .w-banner { filter: grayscale(1) brightness(.26); }
+.w-trip { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 7px 14px 7px 12px; border-radius: 16px; background: var(--sodium-dim); text-align: left; }
+.w-trip > span:not(.w-banner) { flex: 1; font: 600 15px/19px var(--font-text); } .w-trip b { display: block; font: 400 18px/21px var(--font-display); } .w-trip .crew-faces { flex: 0 1 auto; }
+.w-roads { display: grid; gap: 12px; margin-top: 4px; }
+.w-road { display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; } .w-road b { font: 400 17px/20px var(--font-display); } .w-road i { font: 400 16px/20px var(--font-num); font-style: normal; } .w-road span { grid-column: 1 / -1; font: 600 14px/18px var(--font-text); color: var(--bone-dim); } .w-road .bar { grid-column: 1 / -1; height: 8px; margin-top: 3px; } .w-road.seen i { display: flex; align-items: center; gap: 6px; color: var(--good); }
+
+/* ---------------------------------------------------------- one silo --- */
+.w-place { position: sticky; top: -136px; z-index: 1; height: 176px; margin: -18px -16px 0; overflow: hidden; box-shadow: 0 3px 0 var(--edge); }
+.w-place > .w-view { position: absolute; inset: 0; }
+.w-place > .w-banner { position: absolute; left: 22px; bottom: 14px; filter: drop-shadow(0 4px 5px rgba(12, 4, 9, .6)); }
+.w-place > div { position: absolute; left: 0; right: 0; bottom: 0; padding: 24px 16px 9px 104px; background: linear-gradient(to top, rgba(25, 12, 20, .92), rgba(25, 12, 20, .7) 62%, transparent); }
+.w-place.w-taken { height: 240px; top: -200px; } .w-taken > .w-banner + .w-banner { left: 100px; } .w-taken:has(.w-banner + .w-banner) > div { padding-left: 182px; }
+.w-sends { display: flex; align-items: center; gap: 12px; margin: 0; font: 400 19px/24px var(--font-display); }
+.w-place h2 { font: 400 29px/32px var(--font-display); text-shadow: 0 2px 0 var(--edge); } .w-place p { margin: 0; font: 600 16px/20px var(--font-text); color: var(--bone); text-shadow: 0 1px 0 var(--edge); }
+.sheet:has(.w-place, .w-won) :is(.sheet-shut, .sheet-back) { background: rgba(25, 12, 20, .72); }
+.w-who { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font: 600 18px/23px var(--font-text); }
+.w-line-of { margin: -6px 0 0; font: 600 15px/20px var(--font-text); color: var(--bone-dim); text-wrap: pretty; }
+.w-treasure { position: relative; height: 168px; margin: 0; border-radius: 16px; overflow: hidden; box-shadow: 0 0 0 2px var(--edge), 0 6px 14px rgba(14, 6, 10, .4); }
+.w-treasure figcaption { position: absolute; left: 0; right: 0; bottom: 0; padding: 34px 14px 9px; background: linear-gradient(to top, rgba(25, 12, 20, .94), rgba(25, 12, 20, .66) 55%, transparent); }
+.w-treasure b { display: block; font: 400 23px/26px var(--font-display); color: #ffcf7e; } .w-treasure span:not(.w-pic) { font: 600 16px/20px var(--font-text); }
+.w-had { display: flex; align-items: center; gap: 10px; margin: 0; font: 600 17px/22px var(--font-text); color: var(--good); }
+.w-facts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.w-facts > div { display: flex; align-items: center; gap: 9px; min-height: 68px; padding: 6px 8px; border-radius: 14px; background: rgba(33, 23, 32, .45); font: 600 14px/17px var(--font-text); color: var(--bone-dim); }
+.w-facts b { display: flex; align-items: center; gap: 5px; font: 400 18px/21px var(--font-display); color: var(--bone); }
+.w-foes, .w-facts .foe { flex: 0 0 auto; display: block; height: 56px; border-radius: 10px; overflow: hidden; background: rgba(28, 8, 10, .45); } .w-foes canvas { display: block; height: 56px !important; width: auto !important; } .w-facts .foe { width: 56px; }
+.w-who .stance { font: 400 18px/23px var(--font-display); }
+.w-feel { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding-top: 14px; border-top: 2px solid var(--hairline); font: 700 14px/18px var(--font-text); color: var(--bone-dim); } .w-feel .bar { flex: 1; } .w-feel .bar.friend i { background: #4fae78; } .w-feel .bar.enemy i { background: #d9634a; }
+.stance.friend, .stance.taken { color: var(--good); } .stance.wary { color: #ffcf7e; } .stance.enemy { color: var(--danger); }
+.w-ways { display: grid; gap: 8px; }
+
+/* ------------------------------------------------------------ sending --- */
+.w-night { height: 112px; } .w-night > div { padding-left: 118px; padding-bottom: 9px; } .w-night > .w-banner { left: 58px; bottom: 12px; } .w-night h2 { font-size: 26px; line-height: 29px; } .w-night > div p { padding-right: 42px; }
+.w-prize { display: flex; align-items: center; gap: 12px; font: 600 15px/20px var(--font-text); color: var(--bone-dim); }
+.w-prize > .w-pic { flex: 0 0 104px; width: 104px; height: 74px; box-shadow: 0 0 0 2px var(--edge); } .w-prize div > * { display: block; } .w-prize b { font: 700 16px/21px var(--font-text); color: var(--bone); }
+.w-prize .close { color: #ffcf7e; } .w-prize .bad { color: var(--danger); }
+.w-goer { display: grid; gap: 3px; padding: 8px 12px 7px; min-height: 0; } .w-goer[aria-disabled] { opacity: .6; }
+.w-goer > span:not(.w-top) { font: 600 15px/19px var(--font-text); color: var(--bone-dim); }
+.w-top { display: flex; align-items: center; gap: 10px; min-height: 28px; } .w-top b { flex: 1; font: 400 19px/22px var(--font-display); }
+.w-gear { display: flex; gap: 7px; } .w-out { font: 800 15px/20px var(--font-text); color: var(--bone-dim); }
+.w-tick { flex: 0 0 26px; height: 26px; display: grid; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 2.5px #7a6a68; } .w-tick.on { background: var(--sodium); box-shadow: none; }
+.w-line { display: block; height: 58px; overflow: hidden; } .w-line canvas { display: block; max-width: 100%; }
+.w-foot { gap: 8px; } .w-foot .tab { min-height: 40px; font-size: 16px; } .w-foot .note { text-align: center; line-height: 20px; }
+
+/* --------------------------------------------------- what they brought --- */
+.w-won { position: relative; margin: -18px -16px 0; overflow: hidden; box-shadow: 0 3px 0 var(--edge); }
+.w-won .w-pic { border-radius: 0; }
+.w-won > div { position: absolute; left: 0; right: 0; bottom: 0; padding: 46px 16px 11px; background: linear-gradient(to top, rgba(25, 12, 20, .95), rgba(25, 12, 20, .66) 55%, transparent); }
+.w-won h2 { font: 400 28px/31px var(--font-display); color: #ffcf7e; text-shadow: 0 2px 0 var(--edge); } .w-won p { margin: 1px 0 0; font: 600 17px/21px var(--font-text); color: var(--bone); }
+.w-says { display: flex; align-items: center; gap: 14px; margin: 0; font: italic 600 18px/24px var(--font-text); } .w-says small { display: block; font: 800 14px/18px var(--font-text); color: var(--bone-faint); }
+.w-came { display: flex; align-items: center; width: 100%; text-align: left; gap: 12px; padding: 9px 12px; border-radius: 16px; background: rgba(33, 23, 32, .45); font: 600 16px/21px var(--font-text); } .w-came .crew-faces { flex: 0 1 auto; } .w-came > span:last-child { flex: 1; } .w-came b { display: block; font: 400 18px/22px var(--font-display); }
+
+@media (max-height: 700px) {
+  .w-place { height: 140px; margin-top: -14px; top: -98px; } .w-place.w-taken { height: 204px; top: -162px; } .w-place > .w-banner { bottom: 8px; } .w-night { height: 88px; } .w-night > .w-banner { bottom: 6px; } .w-place > div { padding-bottom: 7px; } .w-place h2 { font-size: 26px; line-height: 29px; }
+  .w-treasure { height: 140px; } .w-won { margin-top: -14px; } .w-foot { gap: 6px; } .w-goers { gap: 6px; } .w-goer { padding: 6px 12px; } .w-foot .act { min-height: 50px; padding: 5px 12px 6px; }
+}
+html.large-text :is(.w-row .choice-words span, .w-trip > span, .w-road span, .w-facts > div, .w-prize) { font-size: 16px; line-height: 20px; }
+html.large-text :is(.w-who, .w-prize b, .w-came, .w-won p, .w-place p) { font-size: 18px; line-height: 23px; }
+
+/* ---- what is new, and the small things on other pages ---- */
+.new-both { display: flex; align-items: center; justify-content: center; gap: 4px; }

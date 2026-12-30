@@ -9,16 +9,18 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { BAL } from '../src/config/balance.js';
 import { ROOM_LIST, CHOICES } from '../src/data/rooms.js';
-import { ENEMIES } from '../src/data/enemies.js';
+import { ENEMIES, KINDS } from '../src/data/enemies.js';
+import { GEAR, SPOTS, DOORS, TREASURES } from '../src/data/treasures.js';
 import { jobsAt } from '../src/sim/reckon.js';
 import { POSES, OUTFITS, GUNS } from '../src/render/person.js';
 import { CREATURES } from '../src/render/creatures.js';
 import { citizenRole } from '../src/render/roles.js';
-import { PLACES, OUR_GUNS, threatKind } from '../src/render/battleScene.js';
+import { PLACES, threatKind } from '../src/render/battleScene.js';
 import { ICONS, hasIcon } from '../src/ui/icons.js';
 import { PICS } from '../src/ui/words.js';
 import { ok, none, finish } from './harness.mjs';
 
+const NIGHTS = ['park', 'orchard'];
 const ROOT = new URL('..', import.meta.url), read = (p) => readFileSync(new URL(p, ROOT), 'utf8');
 const where = process.argv.find((a) => a.startsWith('--assets='))?.slice(9), ASSETS = where ? pathToFileURL(`${where.replace(/\/$/, '')}/`) : new URL('assets/', ROOT);
 const files = readdirSync(new URL('src/', ROOT), { recursive: true }).map((f) => `src/${f}`).filter((f) => /\.(js|css)$/.test(f));
@@ -40,7 +42,7 @@ const index = JSON.parse(readFileSync(new URL('art.json', ASSETS), 'utf8'));
   for (const id of levels) {
     let bytes;
     try { bytes = readFileSync(new URL(`rooms/${id}.pack`, ASSETS)); } catch { missing.push(id); continue; }
-    for (const v of ['1', '2', '3', 'd']) {
+    for (const v of ['1', '2', '3', 'd', ...(id === 'airlock' ? ['4'] : []), ...(NIGHTS.includes(id) ? ['1n', '2n', '3n'] : [])]) { // the Gate has a fourth door, and a Park and an Orchard a night
       const p = index.rooms[id]?.pics[v], is = `${id}, ${v === 'd' ? 'dark' : `rank ${v}`}`;
       if (!p) { missing.push(is); continue; }
       for (const s of [p.bg, p.fg].filter(Boolean)) {
@@ -51,7 +53,7 @@ const index = JSON.parse(readFileSync(new URL('art.json', ASSETS), 'utf8'));
       if (p.fg && (p.fg[2] < -2 || p.fg[3] < -2 || p.fg[2] + p.fg[4] > wide + 2 || p.fg[3] + p.fg[5] > high + 4)) bad.push(`${is}: its front hangs over the edge`);
       if (p.marks.some((m) => m.x < -2 || m.x > wide + 2 || m.y < -2 || m.y > high + 2)) bad.push(`${is} has a mark off the picture`);
       for (const m of p.marks) if ((m.k === 'post' || m.k === 'spot') && m.a && !POSES[m.a]) bad.push(`${is} asks somebody to ${m.a}`);
-      if (v === 'd' || id === 'empty') continue;
+      if (v === 'd' || v.endsWith('n') || id === 'empty') continue;
       // Counted in the picture itself: render/spots.js makes up a place for anybody there is none for.
       const posts = p.marks.filter((m) => m.k === 'post').length, jobs = jobsAt(id, Number(v));
       if (posts < jobs) short.push(`${is}: ${posts} for ${jobs}`);
@@ -71,11 +73,16 @@ const index = JSON.parse(readFileSync(new URL('art.json', ASSETS), 'utf8'));
   for (const [k, p] of Object.entries(PLACES)) { pics.add(`battle_${p.pic || k}`); pics.add(`battle_front_${p.front}`); }
   BAL.silo.tiers.forEach((_, i) => pics.add(`rock${i}`));
   const there = new Set(readdirSync(new URL('pics/', ASSETS)).map((f) => f.replace('.webp', '')));
+  // Those put together from a name and a number, or a name and what is won.
+  for (const d of DOORS.filter(Boolean)) for (const n of [`battle_door_${d.step}`, `hatch_door_${d.step}`, `hatch_door_${d.step}_night`]) pics.add(n);
+  for (const what of Object.keys(SPOTS)) for (const n of what === 'turret' ? ['turret', 'turret_base', 'turret_head'] : [what]) pics.add(n);
+  for (const n of ['rifles', 'magnetic', 'autoguns', 'armor', 'plate', 'bag', 'bags']) pics.add(`rack_${n}`);
+  for (const n of ['train', 'station_front_1', 'station_front_2', 'station_front_3']) pics.add(n);
   none([...pics].filter((n) => !there.has(n) || !index.pics[n]), `${pics.size} other pictures, all there`);
 
   // Those asked for by name, and those a table names: {icon: 'crate'}.
   const icons = new Set([...text.matchAll(/(?<![.\w])(?:emblem|icon|drawIcon)\((?:ctx,\s*|g,\s*)?'(\w+)'/g), ...text.matchAll(/\bicon: '(\w+)'/g)].map((m) => m[1]));
-  for (const id of [...Object.values(PICS), ...CHOICES.map((id) => `room_${id}`)]) if (id) icons.add(id);
+  for (const id of [...Object.values(PICS), ...CHOICES.map((id) => `room_${id}`), ...[...TREASURES, ...Object.values(SPOTS), ...Object.values(GEAR), ...DOORS.filter(Boolean)].map((x) => x.pic), ...Object.keys(KINDS)]) if (id) icons.add(id);
   none([...icons].filter((n) => !hasIcon(n) || !/<(path|circle|rect|ellipse|g|polygon|line)/.test(ICONS[n])), `${icons.size} icons, all drawn`);
 
   const mb = ['rooms/', 'pics/'].flatMap((d) => readdirSync(new URL(d, ASSETS)).map((f) => statSync(new URL(d + f, ASSETS)).size)).reduce((a, b) => a + b, 0) / 1e6;
@@ -87,7 +94,7 @@ const index = JSON.parse(readFileSync(new URL('art.json', ASSETS), 'utf8'));
   const worker = { age: 30, hurt: 0, room: 1, out: null };
   none(ROOM_LIST.filter((r) => r.jobs && !OUTFITS[citizenRole(worker, r.id)]).map((r) => r.name), 'every job has clothes');
   ok(citizenRole(worker) === 'resident' && !OUTFITS.resident, 'and a uniform means somebody is at work');
-  none(OUR_GUNS.filter((g) => !GUNS[g]), 'every gun is drawn in the hand');
+  none(Object.values(GEAR).filter((x) => x.slot === 'gun' && !GUNS[x.drawn]).map((x) => x.id), 'every gun is drawn in the hand');
   none(Object.keys(ENEMIES).flatMap((id) => [0, 1, 2, 3].map((i) => threatKind(id, i))).filter((k) => !CREATURES[k] && !OUTFITS[k] && k !== 'resident'), 'every enemy looks like something');
 }
 

@@ -68,20 +68,22 @@ function partsAt(k) {
       const f = Math.round(face * 4) / 4;
       stamp(ctx, picture(`t${idOf(look)}|${idOf(outfit)}|${f}`, TORSO, s, (g) => drawTorsoOf(g, outfit, look, f, role)));
     },
+    /** Anything they carry that looks the same on everybody. */
+    part(ctx, key, box, make) { stamp(ctx, picture(`p${key}`, box, s, make)); },
   };
 }
 
 /** How long each loop lasts, in seconds, for those with a beat of their own. A walk is timed by the ground it covers. */
 const SECONDS = {
   work: 1.26, type: 0.7, hammer: 0.74, tend: 2.86, talk: 2.4, chat: 2.4, fight: 2.1, injured: 1.85, cheer: 1.26, held: 1.57, play: Math.PI / 4, wave: Math.PI / 4,
-  sway: 1.5, eat: 2.38, dine: 2.5, strum: 1.5, drum: 0.75, sing: 2.99, dance: 1.5, yawn: 5.7, ask: 0.9, cradle: 4.5,
+  sway: 1.5, eat: 2.38, dine: 2.5, strum: 1.5, drum: 0.75, sing: 2.99, dance: 1.5, yawn: 5.7, ask: 0.9, cradle: 4.5, swim: 1.61, splash: 1.11,
 };
 /** Pictures in a loop: more for whoever is going somewhere. */
 const LOOP = 10, STILL = 6, SLOW = new Set(['idle', 'listen', 'read', 'sit', 'carry', 'haul', 'lug', 'cradle']);
 /** Room round a figure, in shares of their height: behind, in front, over the head. Most need little. */
 const roomFor = (back, front, up) => ({ ox: back * R.personHeight, oy: up * R.personHeight, w: (back + front) * R.personHeight, h: (up + 0.08) * R.personHeight });
 const SLIM = roomFor(0.32, 0.46, 1.2), WIDE = roomFor(0.6, 0.62, 1.36);
-const REACHES = new Set(['hammer', 'cheer', 'wave', 'stretch', 'hail', 'fight', 'climb', 'ask', 'dance', 'sing', 'held', 'haul', 'strum', 'yawn']);
+const REACHES = new Set(['hammer', 'cheer', 'wave', 'stretch', 'hail', 'fight', 'climb', 'ask', 'dance', 'sing', 'held', 'haul', 'strum', 'yawn', 'swim', 'splash', 'flee', 'run', 'rush', 'loot', 'charge']);
 
 /**
  * Somebody, standing at the origin.
@@ -95,9 +97,9 @@ export function paintPerson(ctx, o, k) {
   if (size * k > FAR) { drawFigure(ctx, { ...o, cache: partsAt((size / 100) * k) }); return; }
   const small = o.look.stage === 'baby' || o.look.stage === 'crawler', loop = o.phase == null && SLOW.has(o.action) ? STILL : LOOP, long = SECONDS[o.action] || 4;
   const at = o.phase ?? (o.t || 0) / long + (o.seed || 0) * 0.37, n = Math.floor((((at % 1) + 1) % 1) * loop);
-  const like = `f${idOf(o.look)}|${o.role}|${o.action}|${o.gun || ''}|${x.bandage ? 1 : 0}${o.shadow === false ? 1 : 0}${o.phase == null ? 1 : 0}|`;
+  const like = `f${idOf(o.look)}|${o.role}|${o.action}|${o.gun || ''}|${o.wear || ''}|${o.band || ''}|${o.holds || ''}|${o.sling ? 1 : 0}|${x.bandage ? 1 : 0}${o.shadow === false ? 1 : 0}${o.phase == null ? 1 : 0}|`;
   const u = (n + 0.5) / loop, when = (SECONDS[o.action] ? u : Math.min(u, 1 - u)) * long; // one with no beat of its own goes there and back, so the ends meet
-  const box = small || REACHES.has(o.action) ? WIDE : SLIM, W = R.personHeight; // always made at full size, whatever size it is wanted
+  const box = small || o.gun || o.holds || o.wear === 'bags' || REACHES.has(o.action) ? WIDE : SLIM, W = R.personHeight; // always made at full size, whatever size it is wanted
   let p = kept.has(like + n) || (spent < BUDGET && (o.seed || 0) % TURNS === turn) ? null : nearest(like, n, loop) || (spent < BUDGET ? null : last.get(o.look));
   p ||= picture(like + n, box, k, (g) => drawFigure(g, { ...o, size: W, flip: false, phase: o.phase == null ? undefined : u, t: when, seed: 0, cache: partsAt((W / 100) * k) }));
   if (p.c.width) last.set(o.look, p); else { last.delete(o.look); return; }

@@ -8,6 +8,7 @@ import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { isChild } from '../sim/people.js';
 import { roomOn } from '../sim/reckon.js';
+import { raidToday } from '../sim/raids.js';
 import { shiftFraction } from './lit.js';
 import { citizenRole } from './roles.js';
 import { follow } from './crowd.js';
@@ -19,7 +20,11 @@ const { crowd: C, growing: G } = BAL.render;
 const BAND = { tend: 'strum', hammer: 'drum', talk: 'sing' };
 /** Making a level better, or cutting the next one, on open floor. */
 const BUILDS = ['hammer', 'work', 'hammer', 'tend', 'carry', 'read'];
-const BY_HAND = { box: 'haul', crate: 'carry', bag: 'lug', tray: 'eat' };
+/** On the slide: up the ladder, a moment at the top, down it, and back through the water. */
+const RIDE = { up: 'climb', top: 'sit', down: 'sit', in: 'cheer', back: 'swim' };
+/** Ground covered by two steps of somebody who runs. */
+const RUN = 27;
+export const BY_HAND = { box: 'haul', crate: 'carry', goods: 'carry', bag: 'lug', sack: 'loot', tray: 'eat' };
 
 /** Whose turn it is to speak, of the people standing together. */
 function speaks(crowd, w, mates) {
@@ -31,10 +36,12 @@ function speaks(crowd, w, mates) {
 export function poseOf(state, crowd, w) {
   const p = w.c, { shift } = state.clock, still = w.still || w.wait > 0, held = !!w.held && !still, stride = (w.along / C.stride) % 1;
   if (w.dead) return { pose: 'idle' };
+  if (w.lined && w.goal?.why === 'out') return { pose: 'guard' }; // in the line before the door, until it is their turn
   if (w.rise > 0) return { pose: 'stretch' };
   if (!still) {
     if (w.climbs) return { pose: 'climb', phase: stride };
     const phase = held || w.slow ? undefined : stride;
+    if (w.goal?.why === 'flee' && !w.baby) return { pose: 'flee', phase: (w.along / RUN) % 1 };
     if (p.hurt > 0) return { pose: 'injured', phase };
     if (w.baby) return { pose: 'cradle', phase };
     if (BY_HAND[w.load]) return { pose: BY_HAND[w.load], phase };
@@ -47,6 +54,8 @@ export function poseOf(state, crowd, w) {
   if (w.baby) return { pose: 'cradle' };
   if (w.load === 'box') return { pose: 'haul' };
   if (p.age < G.stands) return { pose: 'idle' };
+  if (a === 'swim' || a === 'slide') { const pose = a === 'swim' ? 'swim' : RIDE[w.ride?.on] || 'swim'; return { pose, phase: pose === 'climb' ? stride : undefined }; }
+  if (a === 'splash') return { pose: beat % 3 ? 'splash' : 'cheer' };
   if (w.stop) return { pose: mates.length ? (speaks(crowd, w, mates) ? 'talk' : 'listen') : 'idle' };
   if (why === 'crew') return { pose: w.goal.at !== 'room' && !place?.extra ? a : BUILDS[(w.goal.i + beat) % BUILDS.length] };
   if (why === 'work') {
@@ -55,6 +64,11 @@ export function poseOf(state, crowd, w) {
     if (a === 'talk') return { pose: beat % 3 ? 'talk' : 'read' };
     return { pose: w.off && a === 'idle' ? 'read' : a };
   }
+  if (why === 'hold') return { pose: 'ask' };
+  if (why === 'flee') return { pose: beat % 2 ? 'listen' : 'idle' };
+  if (why === 'guard') return { pose: raidToday(state) || beat % 3 ? 'guard' : 'idle' };
+  if (why === 'patrol') return { pose: beat % 3 ? 'idle' : mates.length ? 'talk' : 'read' };
+  if (place?.deep && a === 'talk') return { pose: beat % 3 === 0 ? 'splash' : mates.length ? (speaks(crowd, w, mates) ? 'talk' : 'listen') : 'swim' };
   if (why === 'tend') return { pose: a };
   if (w.load === 'crate') return { pose: 'carry' };
   if (a === 'queue') return { pose: place.turn ? 'idle' : 'talk' };
@@ -81,18 +95,22 @@ export function poseOf(state, crowd, w) {
 /** What they have on: their work clothes from when they set off for it until they leave. */
 export function clothesOf(state, w) {
   const why = w.goal?.why;
+  if (w.wet || (w.still && w.place?.wet)) return 'swimmer';
+  if (why === 'flee' || why === 'hold') return citizenRole(w.c, w.goal.was ? state.silo.rooms[w.c.room]?.type : null);
+  if (why === 'guard' || w.back || w.c.out) { const type = state.silo.rooms[w.c.room]?.type; return w.back && type === 'barracks' ? 'militia' : citizenRole(w.c, type); } // until they have put their things away, the hurt too
   return citizenRole(w.c, why === 'work' ? roomOn(state, w.goal.n)?.type : why === 'errand' || why === 'patrol' ? state.silo.rooms[w.c.room]?.type : why === 'crew' ? 'site' : why === 'tend' ? 'park' : null);
 }
 
 // ---------------------------------------------------------------- in words ---
 
+const INSIDE = new Set(['park', 'orchard', 'laboratory', 'armory']);
 /** "at the Market", "in the Park", "at home". */
 function at(type, n) {
   if (!type) return `on level ${n}`;
   if (type === 'residences') return 'at home';
   if (type === 'schoolhouse') return 'at School';
   const name = getRoom(type).name.replace(/^The /, '');
-  return `${type === 'park' ? 'in' : 'at'} the ${name}`;
+  return `${INSIDE.has(type) ? 'in' : 'at'} the ${name}`;
 }
 const upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -103,6 +121,8 @@ export function doingNow(state, person, cam) {
   if (!w || !w.goal) return person.hurt ? 'In bed' : 'At home';
   const { why, n } = w.goal, room = roomOn(state, n), type = room?.type, there = room?.name ? `at ${room.name}` : at(type, n), name = (id) => (state.people[id] || crowd.who.get(id)?.c)?.firstName;
   if (w.waits) return 'Waiting at the Gate';
+  if (why === 'flee') return 'Getting out of the way';
+  if (why === 'hold') return 'Holding the stair';
   if (w.stop) { const who = name(w.stop.who); return who ? `Stopping for a word with ${who}` : 'Stopping for a word'; }
   if (w.n !== n || w.steps != null) { // on the way
     if (why === 'home' || why === 'bed') return w.load === 'bag' && crowd.fast === false && !w.served ? 'On the way home' : 'Going home';
@@ -113,6 +133,7 @@ export function doingNow(state, person, cam) {
     if (why === 'out') return 'On the way out';
     if (why === 'errand') return `Taking a crate to ${there.replace(/^(at|in|on) /, '')}`;
     if (why === 'patrol') return 'On patrol';
+    if (why === 'guard') return 'Going to guard the Gate';
     return `Walking to ${there.replace(/^(at|in|on) /, '')}`;
   }
   const { pose } = poseOf(state, crowd, w), mate = crowd.with(w)[0], friend = mate && name(mate.id), home = type === 'residences';
@@ -120,7 +141,8 @@ export function doingNow(state, person, cam) {
   if (pose === 'sleep') return why === 'clinic' ? 'In bed at the Clinic' : person.hurt ? 'Hurt, and in bed' : 'Asleep';
   if (person.hurt) return 'Hurt, and resting';
   if (why === 'crew') return w.goal.at === 'stair' || w.goal.at === 'cut' ? 'Cutting the next levels' : `Building on level ${n}`;
-  if (why === 'work') return type === 'barracks' ? 'On duty at the Barracks' : type === 'music_hall' ? 'Playing at the Music hall' : `Working ${there}`;
+  if (why === 'guard') return 'Guarding the Gate';
+  if (why === 'work') return type === 'barracks' ? 'On duty at the Barracks' : type === 'sheriff' ? 'Working for the Sheriff' : type === 'music_hall' ? 'Playing at the Music hall' : `Working ${there}`;
   if (why === 'tend') return 'Looking after the Park';
   if (why === 'patrol') return 'On patrol';
   if (why === 'errand') return `Bringing a crate to ${there.replace(/^(at|in|on) /, '')}`;
@@ -130,6 +152,7 @@ export function doingNow(state, person, cam) {
   if (pose === 'dance') return friend ? `Dancing with ${friend}` : 'Dancing';
   if (pose === 'eat' || pose === 'dine') return friend ? `Eating with ${friend}` : home ? 'Eating at home' : `Eating ${there}`;
   if (why === 'school') return 'At School';
+  if (pose === 'swim' || pose === 'splash' || (w.place?.a === 'slide' && w.still)) return pose === 'swim' ? 'Swimming' : w.place.a === 'slide' ? 'On the slide' : friend ? `Splashing ${friend}` : 'Splashing about';
   if (isChild(person) && person.age < G.teen && ['play', 'cheer', 'listen', 'talk'].includes(pose)) return friend ? `Playing with ${friend}` : 'Playing';
   if (friend) return `${pose === 'sit' || pose === 'chat' ? 'Sitting' : 'Talking'} with ${friend}`;
   if (why === 'gate') return 'Waiting for a bed';

@@ -53,7 +53,8 @@ const VEIL_MS = 700, VEIL_WAIT_MS = 1800;
  * animation frame, before the caller has loaded anything.
  *
  *   handle.firstPaint      a promise, for anybody measuring
- *   handle.setSave(s, soon) what `loadGame` found (or null), and a few lines of what comes next in it
+ *   handle.setSave(s, soon, now) what `loadGame` found (or null), and a few lines of what comes next in it, or what goes on `now`
+ *   handle.setUnreached(again) there may be a silo on this phone, and the phone does not say
  *   handle.setReducedMotion(b)
  *   handle.ready(opts)     the game is built; wire Settings up
  *   handle.choice()        resolves 'continue' | 'new' when the player picks
@@ -152,6 +153,13 @@ export function openTitle({ onFirstPaint } = {}) {
     replace.addEventListener('click', () => pick('new'));
     menu.append(keep, replace);
     replace.focus?.();
+  }
+
+  /** A card over the buttons, with one of its own. */
+  function tell(text, button, onclick) {
+    kept.replaceChildren(el('div.title-confirm-a', text), el('button.title-export', { type: 'button', onclick }, button));
+    kept.hidden = false;
+    root.classList.add('is-full');
   }
 
   function restoreMenu() {
@@ -403,13 +411,13 @@ export function openTitle({ onFirstPaint } = {}) {
     choice: () => chosen,
     difficulty: () => difficulty,
 
-    setSave(summary, next = []) {
+    setSave(summary, next = [], now = false) {
       save = summary || null;
       primaryLabel.textContent = !save ? 'New silo' : lost(save) ? 'How it ended' : 'Continue';
       primarySub.textContent = !save ? '' : lost(save) ? `Lost on day ${save.day}` : start(dayOf(save));
       fresh.hidden = fresh.disabled = !save;
       soon.hidden = !save || lost(save) || !next.length;
-      soon.replaceChildren(el('b', 'Soon'), ...next.map((text) => el('span', text)));
+      soon.replaceChildren(el('b', now ? 'Now' : 'Soon'), ...next.map((text) => el('span', text)));
       if (!save && keepNew) line.textContent = keepNew;
       if (save?.levels) line.textContent = `${save.siloName}. You have opened ${save.levels} of its ${TOTAL} levels.`;
       restoreMenu();
@@ -419,12 +427,11 @@ export function openTitle({ onFirstPaint } = {}) {
 
     /** There is a save here this version cannot open. `another` is whether it could open one. */
     setKept(onExport, another) {
-      kept.replaceChildren(
-        el('div.title-confirm-a', `${another ? 'An older silo' : 'Your silo'} could not be opened. It is still here, and safe.`),
-        el('button.title-export', { type: 'button', onclick: onExport }, 'Save it as a file')
-      );
-      kept.hidden = false;
-      root.classList.add('is-full');
+      tell(`${another ? 'An older silo' : 'Your silo'} could not be opened. It is still here, and safe.`, 'Save it as a file', onExport);
+    },
+
+    setUnreached(again) {
+      tell('Your silo cannot be reached right now. Close the game and open it again.', 'Try again', again);
     },
 
     setReducedMotion(on) {

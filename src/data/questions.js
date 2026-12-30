@@ -8,12 +8,15 @@
  *   who       'anybody' | 'worker' | 'child' | 'old' | 'pair' (two who are close) |
  *             'talent:machines' | 'room:hydroponics' | 'newcomer', or a function (s, rng) => person
  *             A pair also fills {b}. Left out: nobody, and `icon` is the picture.
- *   text      at most 35 words. {a} is their first name, {b} the other's.
- *   answers   exactly two: {
+ *   silo      a function (s, rng) => id, when it is about another silo: {silo} in the words, {Silo} where a sentence begins
+ *   soon      it is about something that has just happened, and comes before the others
+ *   text      at most 35 words. {a} is their first name, {b} the other's, {home} the silo {a} came from.
+ *   answers   two, or three when there are three things somebody would really do: {
  *       label   at most 6 words
  *       cost    {scrap: 5}: what it takes, shown on the button. Every amount of
  *               scrap here is for a silo of forty people and grows with it
  *               (sim/questions.js), so the words never name a number of it.
+ *       unless  a function (s, open) => why it cannot be done, or ''
  *       effect  see sim/questions.js
  *       say     what happened, one or two sentences, in the past tense
  *       risk    {in10: 3, effect, say}: how often it goes the other way, shown on the button
@@ -25,7 +28,10 @@
  */
 import { reckon, anyRunning } from '../sim/reckon.js';
 import { everybody, hurtPeople, isChild } from '../sim/people.js';
+import * as rivals from '../sim/rivals.js';
+import { couldLeave } from '../sim/guests.js';
 import { getRoom } from './rooms.js';
+import { SILOS } from './silos.js';
 
 // ------------------------------------------------- what has to be true first ---
 const all = (...tests) => (s) => tests.every((t) => t(s));
@@ -33,7 +39,17 @@ const once = (id) => (s) => !s.questions.asked[id];
 const beds = (n) => (s) => reckon(s).freeBeds >= n;
 const has = (type) => (s) => anyRunning(s, type);
 const kids = (s) => everybody(s).filter((p) => isChild(p) && p.age > 5 && !p.hurt);
-const talks = (id) => (s) => s.silos[id].met && !s.silos[id].taken && s.silos[id].stance !== 'enemy';
+/** On the radio, and willing to talk: a silo that was robbed listens again after a gift. */
+const talks = (id) => (s) => rivals.talks(s, id) && !s.silos[id].taken && rivals.listens(s, id);
+const onRadio = (more = () => true) => (s, rng) => rng.pick(SILOS.filter((x) => talks(x.id)(s) && more(s, x)))?.id ?? null;
+/** Came from another silo, and there is somebody left there to miss. */
+const fromElsewhere = (more = () => true) => (s, rng) => rng.pick(grown(s).filter((p) => p.came && !p.legend && !s.silos[p.came].taken && more(s, p)));
+const lately = (s, day, days) => !!day && s.clock.day - day <= days;
+/** Squads who have just won at another silo that is not ours: {silo, who}, those of them the news of it named who are up and about. Only one goes out at a time, so it is the silo they were sent to last. */
+const cameBack = (s) => {
+  const news = (s.diary || []).flatMap((d) => d.news).findLast((n) => n.kind === 'home'), x = SILOS.map((y) => s.silos[y.id]).sort((a, b) => b.robbed - a.robbed)[0];
+  return news?.tone === 'good' && !s.trips.length && !x.taken && lately(s, x.robbed, 9) ? { silo: x.id, who: news.who.map((id) => s.people[id]).filter((p) => p && !p.hurt && !p.out) } : null;
+};
 
 const grown = (s) => everybody(s).filter((p) => !isChild(p) && !p.hurt && !p.out);
 const oldest = (s) => grown(s).filter((p) => p.age > 55).sort((a, b) => b.age - a.age)[0];
@@ -468,6 +484,127 @@ export const QUESTIONS = [
         label: 'Wave again', effect: { liking: [11, 3] }, say: '{a} went out to the same spot and waved at nobody, very politely.',
         later: { days: 9, effect: { stores: { scrap: 20 }, liking: [11, 4], note: 'Ninefold waved back again. It took nine days.' }, say: 'The Council of Nine has met, and waves back to {a}. It has sent a barrel of scrap, in case waving is hard on the arms.' },
       },
+    ],
+  },
+
+  // ---------------------------------------------- squads, and who came with them ---
+  {
+    id: 'banner', soon: true, who: (s, rng) => rng.pick(cameBack(s)?.who || []), silo: (s) => cameBack(s)?.silo ?? null,
+    text: '{a} came home from {silo} with their banner under one arm. It is very large. {a} says nobody told them not to.',
+    answers: [
+      { label: 'Hang it over the stair', effect: { mood: [5, 'Their banner over our stair', 4] }, say: 'It hangs over the stair now, and people take the long way to walk under it. {a} straightens it every morning.' },
+      { label: 'Send it back, washed', effect: { liking: ['silo', 25] }, say: '{a} walked it back to {silo}, folded. They looked at it for a long time, and then they gave {a} soup.' },
+      { label: 'Cut it into blankets', effect: { stores: { scrap: 30 }, liking: ['silo', -10] }, say: 'It made nine blankets, and the pole made scrap. {a} has the one corner that was left.' },
+    ],
+  },
+  {
+    id: 'child_letter', soon: true, icon: 'talk', silo: (s) => SILOS.find((x) => s.silos[x.id].stance === 'enemy' && lately(s, s.silos[x.id].robbed, 10) && s.silos[x.id].wins && s.won[x.treasure])?.id ?? null,
+    text: 'There is a letter from {silo}, in very large writing. A child there wants to know if we have finished with what our squad took, and if they could have it back then.',
+    answers: [
+      { label: 'Write back, with a present', cost: { scrap: 30 }, effect: { liking: ['silo', 30] }, say: 'Eleven people helped with the letter. The box had a ball in it, and pencils, and a good many other things nobody will talk about.' },
+      { label: 'Say that we still need it', effect: { liking: ['silo', 5] }, say: 'It was a short letter, and it took all evening. {Silo} has not answered, but somebody there has stopped shouting on the stair.' },
+    ],
+  },
+  {
+    id: 'cousin', soon: true, who: fromElsewhere((s, p) => s.silos[p.came].met && couldLeave(s, p.came) > 0 && s.clock.day - p.joined > 1), when: all((s) => !s.flags.cousin || !s.people[s.flags.cousin.of] || s.silos[s.flags.cousin.silo].taken, beds(1)), // one cousin at a time
+    text: '{a} has a cousin in {home} who would come at once, if anybody asked. {a} has been keeping half of every supper for them, just in case.',
+    answers: [
+      { label: 'Ask for them by radio', cost: { scrap: 20 }, unless: (s, open) => { const id = s.people[open.a]?.came; return !id || talks(id)(s) ? '' : rivals.talks(s, id) ? 'They are too angry to listen. A gift would help.' : 'No Radio Room can reach them.'; }, effect: { cousin: 'radio' }, say: 'It took all evening to find the right cousin. They are packing, and want to know if there are really lamps.' },
+      { label: 'Fetch them with the squad', effect: { cousin: 'raid' }, say: '{a} has given the squad a drawing of the cousin, with arrows. The next time somebody of ours goes to {home}, they will look.' },
+      { label: 'Not now', say: '{a} nodded, and ate both halves.' },
+    ],
+  },
+  {
+    id: 'left_behind', soon: true, who: fromElsewhere((s, p) => s.clock.day - p.joined < 12 && !Object.values(p.bonds).includes('child')),
+    text: '{a} left something under a floor board in {home}, and cannot sleep for thinking of it. {a} could be there and back in two days, alone, and very quietly.',
+    answers: [
+      {
+        label: 'Let {a} go and get it', say: '{a} left before the lamps came on, in somebody else’s soft shoes.',
+        later: { days: 2, effect: { stores: { scrap: 60 }, note: 'Went back for a tin box, and brought half of it to share.' }, say: '{a} is back with a tin box. Half of what was in it is for all of us. The other half is a photograph.' },
+        risk: { in10: 2, effect: { leave: 'a' }, say: '{a} went, and has written to say that the bed there was still made. There was a little drawing of our stair at the bottom.' },
+      },
+      { label: 'Give {a} a floor board here', cost: { scrap: 10 }, effect: { mood: [3, 'A place to keep things', 3] }, say: '{a} has a loose board of their own now, and has already put something under it. Three neighbors have asked for one too.' },
+    ],
+  },
+  {
+    id: 'own_corner', who: fromElsewhere((s, p) => grown(s).filter((x) => x.came === p.came).length > 5), when: once('own_corner'),
+    text: '{a} and the others from {home} eat together, sing songs nobody here knows, and have hung up a lamp of their own. It is a good lamp. Some people mind it.',
+    answers: [
+      {
+        label: 'Let them have their corner', effect: { mood: [5, 'New songs on the stair', 3] }, say: 'By the end of the week there were more of us in the corner than of them. {a} is teaching everybody the second verse.',
+        risk: { in10: 3, effect: { mood: [-3, 'Two ends of one table', 3] }, say: 'Somebody took the lamp down in the night, and nobody will say who. {a} hung it up again, a little higher.' },
+      },
+      { label: 'One long table for all', cost: { scrap: 20 }, effect: { mood: [4, 'One very long table', 4] }, say: 'The table had to be built in three parts, and nobody can find the end of it. {a} sits in the middle, under the lamp.' },
+    ],
+  },
+  {
+    id: 'night_watch', soon: true, who: 'room:barracks', when: (s) => s.raids.count > 0 && s.moods.some((m) => m.text === 'Raiders got in'),
+    text: '{a} has stood at the Gate every night since raiders got in, and will not come down. {a} says that somebody has to, and that it may as well be somebody who is awake.',
+    answers: [
+      { label: 'Stand there too', effect: { mood: [5, 'You stood at the Gate yourself', 3] }, say: 'You talked about soup until it got light. By then there were nine of you, and somebody had brought chairs.' },
+      { label: 'Let {a} teach the others', effect: { star: 'a' }, unless: (s, open) => (s.people[open.a]?.stars < 5 ? '' : 'They know everything there is to know.'), say: '{a} showed the whole squad where they had stood, and where they should have. {a} slept until noon after that.' },
+    ],
+  },
+
+  // ----------------------------------------------------------- the new places ---
+  {
+    id: 'four_dogs', soon: true, who: 'anybody', when: (s) => !!s.won.dogs,
+    text: 'The four dogs sleep wherever they like. Last night that was on {a}, all four of them. {a} has come to ask whose dogs they are, and has brought them along.',
+    answers: [
+      { label: 'They are everybody’s', effect: { mood: [4, 'Dogs in and out of every door', 4] }, say: 'There is a list on the stair now of whose turn it is. The dogs have not read it, and went home with {a} again.' },
+      { label: 'They guard the scrap at night', effect: { stores: { scrap: 40 } }, say: 'Nobody has been near the scrap since, and a good deal of it has turned up again. The dogs are asleep on top of it, with {a}.' },
+    ],
+  },
+  {
+    id: 'tin_badge', soon: true, who: 'child', when: has('sheriff'),
+    text: '{a} has made a badge out of a tin lid and would like to be a deputy. {a} has already written down four people for running on the stair.',
+    answers: [
+      {
+        label: 'Make {a} a deputy', effect: { mood: [5, 'The smallest deputy there is', 4] }, say: '{a} stood very straight for the whole of it. People have started to walk on the stair, and to salute.',
+        risk: { in10: 3, effect: { mood: [-2, 'Everybody has been written down', 3] }, say: '{a} has filled two books by now. You are on the first page, twice.' },
+      },
+      { label: 'Read the list', effect: { stores: { scrap: 30 } }, say: 'One of the four was running because of what was in the sack. The Sheriff has the sack, and {a} has a biscuit.' },
+    ],
+  },
+  {
+    id: 'jumping', soon: true, who: 'anybody', when: has('pool'),
+    text: '{a} jumps into the Pool from the top rail every evening, and shouts first. Some people come to watch. Some people only came to swim.',
+    answers: [
+      {
+        label: 'An hour for jumping', effect: { mood: [6, 'The jumping hour', 3] }, say: 'The first hour had thirty people in it, and most of the water was on the floor after. {a} was given a towel to keep.',
+        risk: { in10: 3, effect: { hurt: 'a', mood: [2, 'The jumping hour', 2] }, say: '{a} went first, and landed on somebody’s rubber boat. The boat is fine.' },
+      },
+      { label: 'Swimming lessons instead', cost: { scrap: 20 }, effect: { mood: [4, 'Everybody can swim', 5] }, say: '{a} teaches them, standing in the water with both arms out. The oldest one in the class had never been in water above the knee.' },
+    ],
+  },
+  {
+    id: 'first_apples', soon: true, who: 'room:orchard', silo: onRadio((s, x) => x.treasure !== 'orchard'), when: has('orchard'), // not the silo the trees came from
+    text: 'The first apples are ripe. There is one crate of them, and {a} has counted: one each, or a crate for {silo}, who have told us on the radio that they have never seen one.',
+    answers: [
+      { label: 'One each', effect: { mood: [6, 'The first apples', 3] }, say: 'Nobody spoke for a whole minute. {a} went round afterwards and asked for the seeds back.' },
+      { label: 'Send the crate to {silo}', effect: { liking: ['silo', 25] }, say: '{Silo} kept one of the apples in a glass box. The rest were gone before {a} had put the crate down.' },
+      { label: 'Plant all of them', say: '{a} dug a hundred little holes, and will not let anybody walk there.', later: { days: 6, effect: { stores: { scrap: 50 }, mood: [3, 'Little apple trees for everybody', 3], note: 'Planted the first apples, and traded half of the little trees.' }, say: '{a}’s little trees have come up. There is one for every door that wants one, and the others went for a cart of scrap.' } },
+    ],
+  },
+  {
+    id: 'wrong_train', soon: true, icon: 'talk', silo: (s) => (s.line && s.flags.train ? s.line.silo : null), when: all(has('station'), beds(1)),
+    text: 'Somebody was still on the train from {silo} when the lamps went out, fast asleep, with a very big drum. They have never heard of us. They like the stair.',
+    answers: [
+      { label: 'Give them a bed', effect: { join: 1, came: true, how: 'Fell asleep on the train from {silo}, and stayed.' }, say: 'They asked if anybody would mind the drum. Everybody said no at once, and it turned out that some of them did.' },
+      { label: 'Wake them for the next train', cost: { scrap: 5 }, effect: { liking: ['silo', 10] }, say: 'They had breakfast, waved from the last window, and could be heard for quite a while. {Silo} says thank you, and that it had been so quiet.' },
+    ],
+  },
+  {
+    id: 'asks_help', soon: true, who: 'room:radio_room', silo: onRadio((s, x) => x.mood !== 'Happy'),
+    text: '{a} has {silo} on the radio. Their pumps have stopped, and they need a cart of pipe before tonight. You can hear how much they hate to ask.',
+    answers: [
+      { label: 'Send the cart', cost: { scrap: 40 }, effect: { liking: ['silo', 25] }, say: 'The cart went off at a run. Late that night the radio came on, and it was only the sound of water. {a} left it on.' },
+      {
+        label: 'Send {a} with a wrench', effect: { liking: ['silo', 10] }, say: '{a} was there and back by breakfast, and wet to the neck. The pumps run, and somebody there held the lamp all night.',
+        later: { days: 3, effect: { join: 1, came: true, how: 'Held the lamp while {a} mended the pumps in {silo}.', note: 'Mended the pumps in {silo}, in one night.' }, say: 'Whoever held the lamp for {a} in {silo} is at the Gate, with the lamp, and wants to know if we have pumps too.' },
+        risk: { in10: 3, effect: { liking: ['silo', 25], hurt: 'a' }, say: '{a} mended three pumps, and the fourth one fell over. They carried {a} home to us, all of them, singing.' },
+      },
+      { label: 'Say that we cannot', effect: { liking: ['silo', -10] }, say: 'There was a long silence, and then somebody in {silo} said that it was all right. {a} says it did not sound all right.' },
     ],
   },
 ];

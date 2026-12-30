@@ -6,12 +6,24 @@
  *   a tap         onSign, or onTap once it is clear that no second one is coming
  *   two taps      close up on whatever was under them, or back out to whole levels
  *   held          on somebody: pick them up and carry them
+ *   any tap       while raiders run down the stair: that is enough of it
  */
 import { BAL } from '../config/balance.js';
 import { personAt } from './citizens.js';
 import { signAt, canCarry } from './signs.js';
+import { walkNow, stopWalk } from './walk.js';
 
-const F = BAL.feel, R = BAL.render;
+const F = BAL.feel, R = BAL.render, CLICK_MS = 350; // and a click comes no later than this
+
+/**
+ * The browser's own click follows a finger by a moment, or never comes. What
+ * opened under the finger in between must not hear it.
+ */
+export function swallowClick(ms = CLICK_MS) {
+  const stop = (e) => { e.stopPropagation(); e.preventDefault(); };
+  document.addEventListener('click', stop, { capture: true, once: true });
+  setTimeout(() => document.removeEventListener('click', stop, { capture: true }), ms);
+}
 
 /** `cam` is the SiloRenderer. */
 export function bindFingers(cam) {
@@ -20,6 +32,7 @@ export function bindFingers(cam) {
   let speedX = 0, speedY = 0; // world units per ms, smoothed across recent moves
   let holding = 0; // the timer that turns a finger held on somebody into picking them up
   let first = null; // a tap that may turn out to be half of two: {x, y, timer}
+  let enough = null; // the finger that has seen enough of the raiders on the stair
 
   // Live fingers. Two are a pinch, and the drag waits while there is one.
   const points = new Map();
@@ -32,6 +45,9 @@ export function bindFingers(cam) {
   const again = (x, y) => first && Math.hypot(x - first.x, y - first.y) < F.doublePx;
 
   function down(e) {
+    // Whoever has seen enough of it. It ends when the finger is gone again, or the card that comes next would lie under it.
+    if (walkNow()) { enough = e.pointerId; canvas.setPointerCapture?.(enough); return; }
+    enough = null;
     // The first finger on the glass: any other still counted here was taken away without a word.
     if (e.isPrimary) { points.clear(); pinch = null; cam.carry = null; }
     points.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -85,6 +101,7 @@ export function bindFingers(cam) {
   }
 
   function up(e) {
+    if (enough === e.pointerId) { enough = null; swallowClick(F.strayMs); stopWalk(); return; }
     points.delete(e.pointerId);
     if (pinch) { // the finger still down does not become a drag, or the silo would jump
       if (points.size < 2) { pinch = null; dragging = false; cam.settleZoom(); }
@@ -115,13 +132,14 @@ export function bindFingers(cam) {
     const hit = cam.hitTest(x, y);
     // The level answers at once, and what it opens waits to see whether this is the first of two.
     if (hit) cam.pressed = { floor: hit.floor, at: cam.time };
-    first = { x, y, timer: setTimeout(() => { first = null; if (hit) cam.onTap?.(hit); }, cam.blackout ? 0 : F.doubleMs) };
+    first = { x, y, timer: setTimeout(() => { first = null; if (hit) cam.onTap?.(hit); else cam.onAbove?.(cam.worldAt(x, y)); }, cam.blackout ? 0 : F.doubleMs) };
   }
 
   canvas.addEventListener('pointerdown', down);
   canvas.addEventListener('pointermove', move);
   canvas.addEventListener('pointerup', up);
   canvas.addEventListener('pointercancel', (e) => {
+    enough = null;
     points.delete(e.pointerId);
     dragging = false; clearTimeout(holding);
     cam.carry = null;

@@ -14,6 +14,7 @@ import { reckon } from '../sim/reckon.js';
 import { el, framed, topSheet } from './kit.js';
 import { ui } from './ctx.js';
 import { roomPicture } from './pictures.js';
+import { drawWreck } from '../render/wrecks.js';
 
 const R = BAL.render, WIDE = R.floorWidth, HIGH = R.roomHeight;
 
@@ -54,7 +55,7 @@ const slide = (t) => { const k = Math.abs(((t / TURN) % 1) * 2 - 1), u = Math.ma
 export function windowOn(state, room, { h = 112, rank = room.rank, dark = false } = {}) {
   const { posts, spots } = dark ? { posts: [], spots: [] } : peopleOn(state, room), marks = art.roomMarks(room.type, rank);
   const stand = (list, kind) => { const at = marks.filter((m) => m.k === kind); return list.slice(0, at.length).map((p, i) => ({ look: lookOf(p), role: citizenRole(p, kind === 'post' ? room.type : null), at: at[Math.floor((i * at.length) / Math.min(list.length, at.length))] })); };
-  const who = [...stand(posts, 'post'), ...stand(spots, 'spot')], key = `window ${room.floor} ${room.type} ${rank} ${dark} ${h} ${marks.length} ${[...posts, ...spots.slice(0, 14)].map(lookKey).join()}`;
+  const who = [...stand(posts, 'post'), ...stand(spots, 'spot')], key = `window ${room.floor} ${room.type} ${rank} ${dark} ${!!room.wrecked} ${h} ${marks.length} ${[...posts, ...spots.slice(0, 14)].map(lookKey).join()}`;
   return framed(key, 'window', () => {
     const w = 390, c = document.createElement('canvas'), k = Math.min(3, globalThis.devicePixelRatio || 1), s = h / HIGH, still = !!state.settings.reducedMotion;
     c.width = w * k; c.height = h * k; c.dataset.part = '1'; // one that has stopped is not hung again
@@ -70,6 +71,7 @@ export function windowOn(state, room, { h = 112, rank = room.rank, dark = false 
       ctx.drawImage(p.bg, 0, 0, WIDE, HIGH);
       for (const [i, x] of who.entries()) { ctx.save(); ctx.translate(x.at.x, x.at.y); drawFigure(ctx, { look: x.look, role: x.role, action: x.at.a, flip: !!x.at.f, t: t + i * 1.7, seed: i, size: R.personHeight * x.at.s }); ctx.restore(); }
       if (p.fg) ctx.drawImage(p.fg, ...p.at);
+      if (room.wrecked) drawWreck(ctx, room, 0, 5); // the boards and the cracks that are there in the silo
       return !!whole;
     };
     const go = (now) => {

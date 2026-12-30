@@ -56,16 +56,26 @@ function tagStamp(cam, one, px) {
       if (!text) return;
       g.textAlign = 'left'; g.font = font; g.fillStyle = one.grand ? '#4a2a10' : one.unlit || one.shut ? '#cdbfb0' : CREAM;
       g.fillText(text, nw + 5, h / 2 + 0.6);
-      const r = px * 0.32, x = nw + 11 + long, top = h / 2 - (one.rank > 2 ? 3.6 : 1.4);
+      const r = px * 0.32, x = nw + 11 + long, gap = one.rank > 3 ? 3.7 : 4.4, top = h / 2 - 1.4 - ((one.rank - 2) * gap) / 2;
       g.strokeStyle = one.unlit ? '#a98a4c' : '#ffc64f'; g.lineWidth = 2.1; g.lineCap = g.lineJoin = 'round';
-      for (let i = 0; i < one.rank - 1; i++) { g.beginPath(); g.moveTo(x, top + i * 4.4 + r); g.lineTo(x + r, top + i * 4.4); g.lineTo(x + r * 2, top + i * 4.4 + r); g.stroke(); }
+      for (let i = 0; i < one.rank - 1; i++) { g.beginPath(); g.moveTo(x, top + i * gap + r); g.lineTo(x + r, top + i * gap); g.lineTo(x + r * 2, top + i * gap + r); g.stroke(); }
     }];
   });
 }
 
+/**
+ * Where the name of a level goes, down the glass: its upper left corner. That of
+ * the Gate is over it, on the concrete the silo is shut with, so that it is not
+ * in front of the big door; and comes down with the top of the glass when that is lower.
+ */
+function nameAt(cam, n, h) {
+  const y = cam.screenY((n - 1) * FLOOR_H);
+  return n > 1 ? y + EDGE + 1 : Math.max(y - h + 1, Math.min(y + EDGE + 1, 2));
+}
 /** Only the name of level n, for when something else is going on. */
 export function drawName(ctx, state, cam, n) {
-  put(ctx, tagStamp(cam, said(state)[n - 1], lettering(state, cam)), Math.max(0, cam.screenX(0)) + EDGE + 4, cam.screenY((n - 1) * FLOOR_H) + EDGE + 3);
+  const px = lettering(state, cam);
+  put(ctx, tagStamp(cam, said(state)[n - 1], px), Math.max(0, cam.screenX(0)) + EDGE + (n > 1 ? 4 : 0), nameAt(cam, n, tagHigh(px)) + (n > 1 ? 2 : 0));
 }
 
 /** A few words and a small picture on a plate. */
@@ -84,12 +94,20 @@ function noteStamp(cam, note, px) {
   });
 }
 
+/** What of the glass, from the left, is under the names of levels between these two heights. */
+export function nameEdge(state, cam, y0, y1) {
+  const px = lettering(state, cam), h = tagHigh(px), left = Math.max(0, cam.screenX(0)) + EDGE, first = Math.max(1, Math.floor((cam.camY + y0 / cam.scale) / FLOOR_H)), all = said(state);
+  let edge = 0;
+  for (let n = first; n <= first + 3 && all[n - 1]; n++) { const y = nameAt(cam, n, h); if (y < y1 && y + h > y0) edge = Math.max(edge, left + tagStamp(cam, all[n - 1], px).w + 3); }
+  return edge;
+}
+
 /** Is there nothing written on level n above this x on the glass? Something `half` as wide would go there. */
 export function clearOfSigns(state, cam, n, x, half) {
   const one = said(state)[n - 1], px = lettering(state, cam), left = Math.max(0, cam.screenX(0)) + EDGE;
   if (!one) return true;
   const note = one.note && noteStamp(cam, one.note, px);
-  return x - half > left + tagStamp(cam, one, px).w && (!note || x + half < rightEdge(cam, n) - note.w);
+  return x - half > left + (n > 1 ? tagStamp(cam, one, px).w : 0) && (!note || x + half < rightEdge(cam, n) - note.w);
 }
 
 /** How far along the crew is: a bar that fills up. */
@@ -134,11 +152,11 @@ export function drawTags(ctx, state, cam, quiet = 0) {
   const px = lettering(state, cam), h = tagHigh(px), all = said(state), { from, to } = cam.visibleFloorRange(), left = Math.max(0, cam.screenX(0)) + EDGE, dig = state.silo.digging;
   for (let n = from; n <= to; n++) {
     const one = all[n - 1], y = cam.screenY((n - 1) * FLOOR_H) + EDGE + 1;
-    if (!one || y > cam.h || y < -h - 40) continue;
-    const seen = overAt(cam, 'left').reduce((k, b) => k * (1 - under(b, y, y + h)), 1);
+    if (!one || y > cam.h + h || y < -h - 40) continue;
+    const top = nameAt(cam, n, h), seen = overAt(cam, 'left').reduce((k, b) => k * (1 - under(b, top, top + h)), 1);
     const digging = dig && n >= dig.floor && n <= dig.to, fresh = showing(cam, n), named = SAID.has(fresh?.kind) ? Math.max(0, Math.min(1, fresh.k * 6 - 4.6)) : 1; // it is up in large letters first
     const hop = fresh?.kind === 'raised' && !state.settings.reducedMotion ? 1 + 0.22 * Math.sin(Math.PI * Math.min(1, fresh.k * 3)) : 1, tag = tagStamp(cam, one, px);
-    put(ctx, tag, left - (tag.w * (1 - hop)) / 2, y, (one.shut && !digging ? 0.55 : 1) * named * seen, hop);
+    put(ctx, tag, left - (tag.w * (1 - hop)) / 2, top, (one.shut && !digging ? 0.55 : 1) * named * seen, hop);
     const { note } = one, fade = note?.kind === 'homes' ? 1 : 1 - 0.75 * quiet;
     const plus = one.empty || (digging && !one.name);
     let right = rightEdge(cam, n, plus) - (plus ? PLUS * 2 + 8 : 0);

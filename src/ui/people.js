@@ -6,7 +6,7 @@
 import { getRoom, aRoom, theRoom, TALENTS } from '../data/rooms.js';
 import { getLegend } from '../data/legends.js';
 import { place, unpin, pinned } from '../sim/spots.js';
-import { reckon, noBed, placesIn, inUse, shareOf, starsAt } from '../sim/reckon.js';
+import { reckon, placesIn, inUse, shareOf, starsAt } from '../sim/reckon.js';
 import { comforts } from '../sim/comfort.js';
 import { nobodyComes } from '../sim/groups.js';
 import { households, called } from '../sim/homes.js';
@@ -14,6 +14,8 @@ import { everybody, freePeople, isChild, canWork, aboutOf, bondsOf, nameOf } fro
 import { daysToNext, learning, takesAfter, partsToGrow } from '../sim/lives.js';
 import { tripAt } from '../sim/outside.js';
 import { squadName } from '../sim/fights.js';
+import { gearOf, gearName } from '../sim/gear.js';
+import { theSilo } from '../data/silos.js';
 import { el, openSheet, closeSheets, head, act, turns, faceOf, personRow, roomThumb, note, label, emblem, stars } from './kit.js';
 import { ui, choose, would } from './ctx.js';
 import { registerPanel } from './nav.js';
@@ -22,6 +24,8 @@ import { soonText } from './today.js';
 import { doing, thinks, misses } from './minds.js';
 import { legendWall, titleOf, storyOf } from './legends.js';
 import { openLevel } from './level.js';
+import { roomLine } from './hud.js';
+import { bannerOf } from './otherSilo.js';
 
 const SHOWN = 30; // rows before "Show more"
 const NEW_DAYS = 3; // days somebody counts as new
@@ -59,11 +63,8 @@ registerPanel('people', (sheet, opts) => {
   ];
 }, { label: 'People' });
 
-/** Is there a bed for the next one, or why is nobody coming? */
-function whoIsNext(s) {
-  const beds = reckon(s).freeBeds;
-  return nobodyComes(s) || (beds > 0 ? `${many(beds, 'bed is', 'beds are')} free.` : beds < 0 ? `${people(-beds)} without a bed.` : noBed(s));
-}
+/** Is there room for the next one, as the top of the screen says it, or why is nobody coming? */
+const whoIsNext = (s) => nobodyComes(s) || `${roomLine(s)}.`;
 
 /** The ways to look through them. Each is {id, name, list, line, sort}, and one with nobody in it is not offered. */
 function filters(s) {
@@ -148,7 +149,8 @@ export function openPerson(id) {
       el(`div.who${legend ? '.famous' : ''}`, faceOf(p, s), el('div', el('h2', nameOf(p)),
         legend ? el('p.who-title', titleOf(legend)) : null,
         child ? el('p', `${old(p)}.`) : el('div.who-stars', stars(p.stars, { big: true }), el('span', `${goodAt(p)}.`)),
-        legend ? null : el('p', aboutOf(p)))),
+        legend ? null : el('p', aboutOf(p)),
+        p.came ? el('p.who-came', bannerOf(p.came, 17, 22), `Came from ${theSilo(p.came)}.`) : null)),
       el('div.says', el('span', `${doing(s, p)}.`), el('q', thinks(s, p))),
       legend ? el('div.power', emblem('star', 30), el('span', el('b', legend.power), storyOf(s, legend, p))) : null,
       child ? growing(s, p) : atWork(s, p),
@@ -170,10 +172,13 @@ function atWork(s, p) {
   const room = roomOf(s, p);
   if (!room) return p.hurt || p.out ? null : el('div.choice.still', el('span.thumb.none', emblem('no_crew', 30)), el('span.choice-words', el('b', 'No job yet'), el('span', reckon(s).openJobs > 0 ? 'They will find one by themselves.' : 'Every job is taken.')));
   const right = starsAt(p, room.type) > 0, squad = room.type === 'barracks' && s.squads[room.id], days = daysToNext(p), gives = wouldDo(room.type, shareOf(s, room, p));
-  const line = squad ? `In ${squadName(squad.name)}.` : right ? [p.stars === 5 ? 'Nobody is better at it.' : 'Good at this.', learning(s, p) && days ? `Next star in ${days - p.learned <= 1 ? 'a day' : `${Math.ceil(days - p.learned)} days`}.` : ''].join(' ').trim() : `Would do better elsewhere. ${goodAt(p)}.`;
+  const line = squad ? `In ${squadName(squad.name)}, with ${carried(s, room.id)}.` : right ? [p.stars === 5 ? 'Nobody is better at it.' : 'Good at this.', learning(s, p) && days ? `Next star in ${days - p.learned <= 1 ? 'a day' : `${Math.ceil(days - p.learned)} days`}.` : ''].join(' ').trim() : `Would do better elsewhere. ${goodAt(p)}.`;
   return el('button.choice', { type: 'button', onclick: () => openLevel(room.floor) }, roomThumb(room),
     el('span.choice-words', el('b', `${nameOfPlace(room)}, level\u00a0${room.floor}`), el('span', line), p.pin ? el('span.pinned', 'You put them here.') : null), gives ? el(`span.person-value${right ? '.good' : ''}`, gives) : null);
 }
+
+/** "rifles and padded armor": what their squad carries. */
+function carried(s, id) { const { gun, shown } = gearOf(s, id); return names([gun || 'pipe', shown].filter(Boolean).map((x) => lower(gearName(x)))); }
 
 /** Where they live, what it is like there and why, and what they would like near it. */
 function atHome(s, p) {

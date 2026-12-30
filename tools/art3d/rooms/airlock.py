@@ -4,17 +4,10 @@ from rooms.things import *
 
 THEME = {1: dict(THEMES['surface'], wall='#9ba2a4', dado='#697278', trim='#3d3f42', floor='#77756f', plan='plates', ceil='#62625f', fill='#ffe3b4'),
          2: dict(THEMES['surface'], wall='#a4bacb', dado='#5a7890', trim='#2c3e4e', floor='#7d858c', plan='plates', ceil='#6a7c8a', fill='#ffe3b4'),
-         3: dict(THEMES['surface'], wall='#b7d3e8', dado='#3f7099', trim='#243f58', floor='#8b97a0', plan='tiles', ceil='#7f9db3', fill='#ffe3b4')}
-WEAR = {1: .95, 2: .5, 3: .25}
+         3: dict(THEMES['surface'], wall='#b7d3e8', dado='#3f7099', trim='#243f58', floor='#8b97a0', plan='tiles', ceil='#7f9db3', fill='#ffe3b4'),
+         4: dict(THEMES['surface'], wall='#cfe0ea', dado='#2f5f8a', trim='#1f3850', floor='#9aa6ae', plan='tiles', ceil='#8fabc0', fill='#ffe3b4')}
+WEAR = {1: .95, 2: .5, 3: .25, 4: .1}
 DAY = '#8fd2ff'         # what comes in from outside
-
-
-def rr(x, z, w, h, r, n=7):
-    """Corners rounded: the outline of a door."""
-    out = []
-    for cx, cz, a0 in ((x + w / 2 - r, z + h - r, 0), (x - w / 2 + r, z + h - r, 90), (x - w / 2 + r, z + r, 180), (x + w / 2 - r, z + r, 270)):
-        for i in range(n): a = math.radians(a0 + 90 * i / (n - 1)); out.append((cx + math.cos(a) * r, cz + math.sin(a) * r))
-    return out
 
 
 def frame(a, b, y, d, m, bevel=.05):
@@ -62,56 +55,143 @@ def circle(x, z, r, n=48, a0=0):
     return [(x + math.cos(math.radians(a0) + k * math.tau / n) * r, z + math.sin(math.radians(a0) + k * math.tau / n) * r) for k in range(n)]
 
 
-def great_door(x, tier):
-    """The hero: a round door in a steel bulkhead. Two leaves lock into each other, and daylight leaks round the edge."""
-    wr = WEAR[tier]; z = 2.1; R = 1.92; hw = 3.3; y0 = 3.35
-    steel = mat({1: '#6d7c87', 2: '#6f8696', 3: '#7690a4'}[tier], .42, .3, wear=wr); dk = mat('#33424d', .45, .25, wear=wr); br = mat('brass', .3, .6)
-    leaf_m = mat({1: '#c08a34', 2: '#f0ae2e', 3: '#f6b735'}[tier], .38, .1, wear=wr, coat=.3); hi = mat({1: '#cf9c4c', 2: '#f8c452', 3: '#ffd06a'}[tier], .38, .1, wear=wr, coat=.3)
-    # the bulkhead: a wall of plate with a round hole in it
-    n = 64; inner = circle(x, z, R + .28, n); outer = []
+# ------------------------------------------------------------------ the door ---
+# Its four steps, one colour each. The same door hangs in the hall, on the surface (scenes/hatch.py)
+# and in a fight (scenes/battle_places.py), so it is built here once, in parts.
+DOOR_Z, DOOR_R, BOSS = 2.1, 1.92, .62       # the middle of it above the floor, the hole it fills, and the round lock on the left leaf that the right one closes round
+PAINT = {1: '#d4622a', 2: '#b6c6d2', 3: '#1b5236', 4: '#22242b'}
+EDGE = {1: '#a3441c', 2: '#98a9b6', 3: '#2f7a50', 4: '#3b3e48'}
+PLATE = {1: '#77726c', 2: '#4f6e86', 3: '#98a6a0', 4: '#7c93a6'}     # the wall of steel round it
+DARK = {1: '#4a4240', 2: '#2c4254', 3: '#2f4038', 4: '#2b3440'}
+RUST = {1: 1.0, 2: .35, 3: .3, 4: .12}
+
+
+def leaf(x, s, r, z=DOOR_Z, g=.03):
+    """Half a round door, seen from the front. s=-1 is the left one, which has the lock on it."""
+    top, m = math.sqrt(r * r - g * g), 30; e = math.asin(g / r); b = BOSS if s < 0 else BOSS + 2 * g; q = math.asin(g / b)
+    arc = [(x + s * math.sin(e + (math.pi - 2 * e) * i / m) * r, z + math.cos(e + (math.pi - 2 * e) * i / m) * r) for i in range(m + 1)]
+    lock = [(x + math.cos(a) * b, z + math.sin(a) * b) for a in [-math.pi / 2 + (-q if s < 0 else q) + (math.pi + (2 * q if s < 0 else -2 * q)) * i / 18 for i in range(19)]]
+    return arc + lock
+
+
+def bolts(points, y, r=.05, m='steel', h=.05):
+    for x, z in points: cyl(x, y, z, r, h, m, axis='y', bevel=r * .35)
+
+
+def patch(x, z, w, h, y, c, tilt=0, wear=1.0):
+    """An odd plate over a hole, and the screws somebody had."""
+    a = math.radians(tilt); box(x, y - .03, z - h / 2, w, .07, h, mat(c, .6, .15, wear=wear), .025, tilt=tilt)
+    bolts([(x + (p * (w / 2 - .09)) * math.cos(a) + (q * (h / 2 - .09)) * math.sin(a), z - (p * (w / 2 - .09)) * math.sin(a) + (q * (h / 2 - .09)) * math.cos(a)) for p in (-1, 1) for q in (-1, 1)], y - .08, .042, 'steel')
+
+
+def spokes(x, y, z, r, m, t=.06, n=5):
+    """A wheel worth turning."""
+    ring(x, y, z, r, t, m); cyl(x, y + .02, z, r * .26, .16, m, axis='y', bevel=.03); ball(x, y - .08, z, r * .16, m)
+    for k in range(n): a = k * math.tau / n + math.pi / 2; pipe([(x, y, z), (x + math.cos(a) * r, y, z + math.sin(a) * r)], t * .62, m)
+
+
+def bulkhead(x, rank, how='shut', wide=None):
+    """The wall the door hangs in: a round hole in a lot of steel. how: 'shut' with what holds the door and the daylight behind it, 'open' without, for a fight that comes in through the hole, and 'bare', the steel and the rim alone, for the surface."""
+    z, R, y0, n = DOOR_Z, DOOR_R, 3.35, 64; hw = {1: 2.9, 2: 3.2, 3: 3.35, 4: 3.5}[rank] if wide is None else wide; wr = RUST[rank]
+    steel = mat(PLATE[rank], .45, .25, wear=max(.3, wr)); dk = mat(DARK[rank], .45, .25, wear=max(.25, wr)); br = mat('brass', .28, .6); a0 = .13
+    inner = circle(x, z, R + .28, n); outer = []
     for px, pz in inner:
         ux, uz = (px - x) / (R + .28), (pz - z) / (R + .28); k = min(hw / max(1e-6, abs(ux)), ((H - .02 - z) if uz > 0 else z) / max(1e-6, abs(uz))); outer.append((x + ux * k, z + uz * k))
     frame(outer, inner, y0, .82, steel, .05)
-    frame(circle(x, z, R + .34, n), circle(x, z, R + .06, n), y0 - .22, .5, dk, .07)
-    frame(circle(x, z, R + .15, n), circle(x, z, R - .02, n), y0 - .3, .2, mat('yellow', .42, wear=wr, coat=.3) if tier < 3 else br, .04)
-    cyl(x, 4.12, z, R + .3, .1, glow(DAY, {1: 2.0, 2: 2.6, 3: 3.4}[tier], dark='#22303c'), axis='y', bevel=0)
-    # two leaves, hooked together down the middle
-    r = R - .1; seam = [(.0, 1.2), (.0, .62), (.34, .3), (.34, -.3), (.0, -.62), (.0, -1.2)]
+    out = .5 + .1 * rank        # every step stands further out into the hall
+    frame(circle(x, z, R + .34, n), circle(x, z, R + .06, n), y0 - out + .28, out, dk, .07)
+    frame(circle(x, z, R + .17, n), circle(x, z, R - .02, n), y0 - out + .2, .2, {1: mat('#7a4a34', .6, .2, wear=1), 2: mat('yellow', .4, wear=.3, coat=.4), 3: br, 4: mat('#5b6672', .28, .6, wear=.1)}[rank], .04)
+    ry = y0 - out + .26
+    bolts([p for p in circle(x, z, R + .26, {1: 14, 2: 24, 3: 18, 4: 24}[rank], 7) if p[1] > .12], ry, {1: .05, 2: .05, 3: .085, 4: .06}[rank], {1: 'steel', 2: 'steel', 3: br, 4: 'chrome'}[rank], {1: .05, 2: .05, 3: .12, 4: .06}[rank])
+    if how == 'bare': return
     for s in (-1, 1):
-        g = .035 * s; top = math.degrees(math.acos(max(-1, min(1, (seam[0][0] + g - .17) / r)))); bot = -math.degrees(math.acos((seam[-1][0] + g - .17) / r))
-        mid = [(x + sx - .17 + g, z + sz) for sx, sz in seam]; m = 22
-        a, b = (top, 360 + bot) if s < 0 else (top, bot)
-        arc = [(x + math.cos(math.radians(a + (b - a) * i / m)) * r, z + math.sin(math.radians(a + (b - a) * i / m)) * r) for i in range(m + 1)]
-        slab(arc + mid[::-1], 3.5, .26, leaf_m, .06)
-        cx = x + s * .98; cyl(cx, 3.44, z + .5, .52, .16, hi, axis='y', bevel=.05); cyl(cx, 3.36, z + .5, .42, .14, dk, axis='y', bevel=.04); cyl(cx, 3.29, z + .5, .33, .05, glow(DAY, {1: 2.4, 2: 3.2, 3: 4.2}[tier]), axis='y'); ring(cx, 3.28, z + .5, .36, .055, br)
-        if tier == 3: ball(cx - .08, 3.26, z + .43, .1, glow('#ffffff', 3), sx=1.6, sy=.1, sz=.6); ball(cx + .06, 3.26, z + .49, .09, glow('#ffffff', 3), sx=1.5, sy=.1, sz=.6)
-        else: pipe([(cx - .32, 3.25, z + .5), (cx + .32, 3.25, z + .5)], .025, 'steel_dark'); pipe([(cx, 3.25, z + .18), (cx, 3.25, z + .82)], .025, 'steel_dark')
-        light(cx, 3.0, z + .5, 5, DAY, .3, 'POINT')
-        slab(rr(cx - s * .02, z - .98, .92, .62, .22), 3.42, .12, hi, .04); [cyl(cx + q * .34, 3.4, z - .68 + w * .2, .045, .05, 'steel', axis='y', bevel=.015) for q in (-1, 1) for w in (-1, 1)]
-    # the wheel that locks it
-    slab(rr(x, z - .5, 1.05, 1.0, .3), 3.26, .26, dk, .05); wheel(x, 3.24, z, .4 if tier < 3 else .44, 'red'); cyl(x, 3.06, z, .11, .1, br, axis='y')
-    for k in range(24):
-        a = k * math.tau / 24 + .13; cyl(x + math.cos(a) * (R + .24), y0 - .24, z + math.sin(a) * (R + .24), .055, .06, 'steel' if tier < 3 else br, axis='y', bevel=.02) if z + math.sin(a) * (R + .24) > .12 else None
-    for s in (-1, 1):       # four rams hold it shut
-        ram(x + s * 2.95, 3.62, x + s * 1.5, 3.1, 2.95, dk); ram(x + s * 2.95, .74, x + s * 1.5, 1.16, 2.95, dk)
-        if tier == 1:       # plates bolted over old holes
-            box(x + s * 2.85, y0 - .02, 1.75 + s * .12, .62, .06, .8, mat('#9a6a4a', .6, .2, wear=1), .02, tilt=4 * s); [cyl(x + s * 2.85 + a * .22, y0 - .07, 2.13 + s * .12 + b * .28, .04, .04, 'steel', axis='y', bevel=.01) for a in (-1, 1) for b in (-1, 1)]
-        else:               # lamps down each side, and braces across the steel
-            for k in range(5): box(x + s * 2.72, y0 - .02, 1.6 + k * .24, .3, .06, .14, glow('#ffb03a' if tier == 2 else '#7fe0b0', 3), .02)
-            box(x + s * 3.16, y0 - .1, 0, .26, .3, H, mat('#46586a', .4, .3, wear=wr), .05); box(x + s * 2.2, y0 - .06, H - .3, 2.0, .2, .28, mat('#46586a', .4, .3, wear=wr), .04)
-        if tier == 3: [cyl(x + s * 3.16, y0 - .27, .35 + k * .62, .06, .05, br, axis='y', bevel=.02) for k in range(7)]
-    if tier == 3: [ball(x + math.cos(a) * (R + .24), y0 - .3, z + math.sin(a) * (R + .24), .075, glow('#ffe2a0', 7)) for a in [k * math.tau / 24 + .13 + math.tau / 48 for k in range(24)] if z + math.sin(a) * (R + .24) > .3]
-    stripes(x - 1.45, x + 1.45, .02, .2, 2.93, 8); box(x, 3.15, 0, 3.0, .42, .2, dk, .03)
-    frame(circle(x, z, r - .02, n), circle(x, z, r - .09, n), 3.46, .05, glow('#ffd88a' if tier == 3 else DAY, {1: .6, 2: 1.2, 3: 2.6}[tier]), 0)
-    light(x, 2.5, z, {1: 10, 2: 22, 3: 34}[tier], DAY, 2.6, aim=(x, 0, .5))
+        if how == 'open': box(x + s * (hw - .16), y0 - .1, 0, .28, .3, H, dk, .05); box(x + s * 2.2, y0 - .06, H - .3, hw * 2 - 4.4, .2, .28, dk, .04); [box(x + s * 2.62, y0 - .02, 1.66 + k * .26, .3, .06, .15, glow('#ffb03a', 3), .02) for k in range(4)]
+        elif rank == 1:         # two thin arms, one of them mended, and plates over old holes
+            ram(x + s * 2.6, 3.7, x + s * 1.42, 3.2, 3.0, dk)
+            patch(x + s * 2.52, 1.9 + s * .3, .62, .85, y0 - .02, '#9a6a4a' if s < 0 else '#5f7f7a', 5 * s)
+        elif rank < 4:          # four, and braces up the steel
+            m = dk if rank == 2 else mat('#244636', .4, .3, wear=.3)
+            ram(x + s * 2.9, 3.66, x + s * 1.48, 3.14, 2.9, m); ram(x + s * 2.9, .7, x + s * 1.48, 1.12, 2.9, m)
+            box(x + s * (hw - .16), y0 - .1, 0, .28, .3, H, dk, .05); box(x + s * 2.2, y0 - .06, H - .3, hw * 2 - 4.4, .2, .28, dk, .04)
+            if rank == 2:
+                for k in range(4): box(x + s * 2.62, y0 - .02, 1.66 + k * .26, .3, .06, .15, glow('#ffb03a', 3), .02)
+            else: bolts([(x + s * (hw - .16), .32 + k * .62) for k in range(7)], y0 - .3, .085, br, .1); [spokes(x + s * 2.56, y0 - .22, zz, .27, br, .045, 4) for zz in (1.8, 2.5)]
+        else:                   # where the great bolts go in, and lamps down the steel
+            box(x + s * (hw - .2), y0 - .16, 0, .4, .42, H, dk, .06)
+            for zz in (z + .64, z - .64): box(x + s * 2.52, y0 - .5, zz - .37, .92, .72, .74, dk, .1); box(x + s * 2.52, y0 - .88, zz - .28, .66, .06, .56, mat('#59697a', .35, .4, wear=.15), .06); stripes(x + s * 2.52 - .3, x + s * 2.52 + .3, zz - .07, zz + .07, y0 - .93, 3)
+            for k in range(3): box(x + s * 2.52, y0 - .03, z - .2 + k * .15, .42, .06, .09, glow('#ffd27a', 4), .02)
+            for k in range(9): cyl(x + s * (hw - .2), y0 - .39, .3 + k * .48, .05, .05, 'chrome', axis='y', bevel=.015)
+    if how == 'open': return
+    if rank < 4: cyl(x, 4.12, z, R + .3, .1, glow(DAY, {1: 2.6, 2: 2.8, 3: 2.4}[rank], dark='#22303c'), axis='y', bevel=0); frame(circle(x, z, R - .1, n), circle(x, z, R - .17, n), 3.62, .05, glow(DAY, {1: 1.6, 2: 1.4, 3: .8}[rank]), 0)
+    else: cyl(x, 4.12, z, R + .3, .1, 'ink', axis='y', bevel=0)
+    stripes(x - 1.45, x + 1.45, .02, .2, 2.72, 8); box(x, 2.94, 0, 3.0, .42, .2, dk, .03)
+
+
+def leaves(x, rank):
+    """The door itself: two halves that close round the lock in the middle. Nothing on one half lies over the other, so that a fight can pull them apart."""
+    z, r = DOOR_Z, DOOR_R - {1: .12, 2: .08, 3: .05, 4: .03}[rank]; wr = RUST[rank]; br = mat('brass', .25, .65, coat=.2)
+    main = mat(PAINT[rank], {1: .6, 2: .32, 3: .38, 4: .28}[rank], {1: .05, 2: .35, 3: .1, 4: .3}[rank], wear=wr, coat={1: 0, 2: .2, 3: .3, 4: .5}[rank]); hi = mat(EDGE[rank], .42, .15, wear=wr, coat=.2); dk = mat(DARK[rank], .42, .25, wear=wr)
+    f = {1: 3.5, 2: 3.42, 3: 3.26, 4: 3.16}[rank]       # its face: each step is thicker than the last
+    for s in (-1, 1): slab(leaf(x, s, r), f, 3.78 - f, main, .06 if rank < 3 else .1)
+    if rank > 2: cyl(x, 3.8, z, r - .06, .04, 'ink', axis='y', bevel=0)       # no light through the crack: this one shuts
+    halves = lambda a, b, y, d, m, bev=.03: [frame_arc(x, z, a, b, y, d, m, s, bev) for s in (-1, 1)]
+    # the lock in the middle, and the wheel on it
+    cyl(x, f - .04, z, BOSS - .05, .16, dk if rank != 1 else hi, axis='y', bevel=.05)
+    if rank == 1:
+        spokes(x, f - .2, z, .34, mat('#d8cbb0', .5, wear=.8), .05, 4)
+        halves(r, r - .16, f - .05, .08, hi)
+        for px, pz, w, h, c, t in ((-1.08, .82, .8, .62, '#8b979c', -9), (-1.02, -.72, .95, .5, '#d3a94e', 6), (1.1, .5, .62, .86, '#4d8a84', 7), (.72, -1.08, .84, .5, '#93999a', -12), (1.28, -.48, .5, .52, '#7d4a34', 14), (.52, 1.22, .6, .42, '#7d4a34', 4)): patch(x + px, z + pz, w, h, f, c, t)
+        cyl(x - .62, f - .02, z + 1.42, .2, .06, dk, axis='y', bevel=.02); cyl(x - .62, f - .06, z + 1.42, .14, .04, glow(DAY, 2.6), axis='y')      # one small window, and the other has been a plate for years
+    elif rank == 2:
+        halves(r, r - .15, f - .06, .1, hi); yl = mat('yellow', .38, wear=.25, coat=.4)
+        for zz in (.86, -.86):      # the yellow bars
+            w = math.sqrt((r - .16) ** 2 - (abs(zz) + .22) ** 2)
+            for s in (-1, 1): box(x + s * (w / 2 + .05), f - .1, z + zz - .22, w - .1, .16, .44, yl, .06); bolts([(x + s * q, z + zz) for q in (.24, w - .16)], f - .2, .07, 'steel_dark')
+        for s in (-1, 1): box(x + s * 1.24, f - .04, z - .4, .5, .08, .8, hi, .08)
+        spokes(x, f - .24, z, .4, mat('red', .35, coat=.4), .06, 5)
+    elif rank == 3:
+        halves(r, r - .24, f - .14, .2, hi, .06); halves(r - .5, r - .62, f - .06, .1, hi, .04); bolts([p for p in circle(x, z, r - .12, 20, 9) if abs(p[0] - x) > .12], f - .2, .085, br, .13)
+        for s in (-1, 1): cyl(x + s * 1.08, f - .06, z, .37, .14, dk, axis='y', bevel=.04); spokes(x + s * 1.08, f - .22, z, .28, br, .05, 4); [box(x + s * .34, f - .07, z + q * 1.12 - .34, .3, .14, .68, hi, .06) for q in (-1, 1)]
+        spokes(x, f - .3, z, .47, br, .075, 6)
+    else:
+        halves(r, r - .2, f - .16, .22, hi, .06); halves(r - .3, r - .36, f - .05, .08, mat('chrome', .2, .7), .02)
+        ch = mat('#c9d2d8', .16, .8)
+        for s in (-1, 1):
+            for q in (-1, 1):       # the great bolts, shot home into the steel either side
+                zz = z + q * .64; cyl(x + s * 1.52, f - .26, zz, .25, 1.6, ch, axis='x', bevel=.06); [cyl(x + s * (1.52 - .6 + k * .52), f - .26, zz, .315, .16, br, axis='x', bevel=.04) for k in (0, 1)]; box(x + s * 1.12, f - .08, zz - .36, .66, .16, .72, hi, .06)
+        for k in (-2.5, -1.5, -.5, .5, 1.5, 2.5):       # and a row of lamps over them
+            cyl(x + k * .39, f - .06, z + 1.24, .165, .1, hi, axis='y', bevel=.02); ball(x + k * .39, f - .12, z + 1.24, .135, glow('#ffa024', 1.9), sy=.6); cyl(x + k * .39, f - .06, z - 1.24, .1, .1, br, axis='y', bevel=.02)
+        spokes(x, f - .26, z, .42, br, .07, 3); cyl(x, f - .16, z, .14, .24, glow('#ff5a34', 2.4), axis='y', bevel=.04)
+
+
+def frame_arc(x, z, a, b, y, d, m, s, bevel):
+    """Half a flat ring, from a to b, on the leaf at side s."""
+    n = 28; e = .035; A = [(x + s * max(e, math.sin(math.pi * i / n) * a), z + math.cos(math.pi * i / n) * a) for i in range(n + 1)]; B = [(x + s * max(e, math.sin(math.pi * i / n) * b), z + math.cos(math.pi * i / n) * b) for i in range(n + 1)]
+    return slab(A + B[::-1], y, d, m, bevel)
+
+
+def great_door(x, rank):
+    """The hero, and the light that comes in round it: less with every step, for each shuts better than the last."""
+    bulkhead(x, rank); leaves(x, rank)
+    light(x, 2.4, DOOR_Z, {1: 9, 2: 16, 3: 14, 4: 10}[rank], DAY if rank < 4 else '#ffe2b0', 2.6, aim=(x, 0, .5))
+    if rank > 2: light(x - 1.6, 1.2, 3.9, {3: 60, 4: 90}[rank], '#fff0dc', 1.4, aim=(x, 3.3, 1.9))      # dark paint wants a lamp on it
     mark('steam', x - 1.9, 2.9, .4, .35); mark('steam', x + 1.9, 2.9, .4, .35)
+    if rank == 4: mark('lamp', x, 3.0, DOOR_Z + 1.24, 1.0, '#ffe2a0'); mark('blink', x, 2.9, DOOR_Z, .16, 'red')
 
 
-def low_wall(x, w, tier, y=2.2):
-    """What stands before the door: sandbags first, then a proper wall."""
-    if tier == 1: sandbags(x, y, max(2, round(w / .68)), 3, seed=round(x)); return
-    m = mat('#8c98a1' if tier == 2 else '#7f97aa', .55, .1, wear=WEAR[tier]); box(x, y, 0, w, .5, .86, m, .07); box(x, y, .84, w + .1, .6, .12, mat('#3c4b57', .45, .2, wear=WEAR[tier]) if tier == 2 else mat('brass', .3, .6), .04)
-    stripes(x - w / 2 + .08, x + w / 2 - .08, .3, .56, y - .29, round(w / .42))
+SPOTS = (5.70, 11.31, 14.12)        # x 67, 119 and 145 in the game, where a turret, a trap, sandbags or a watch post can stand
+SPOT_Y = 1.85
+
+
+def ring_mark(x, y=SPOT_Y, wear=.5, seed=0):
+    """A ring of paint on the floor: something can stand here. Worn through in places."""
+    rnd = random.Random(seed + 3); n = 44; gaps = {rnd.randrange(n) for _ in range(round(wear * 9))}; m = mat('#f2c53d', .65, wear=.5 + wear * .4)
+    P = lambda i, a, b: (x + math.cos(i * math.tau / n) * a, y + math.sin(i * math.tau / n) * b)
+    def make(bm):
+        for i in range(n):
+            if i in gaps: continue
+            k = rnd.uniform(-.03, .03) * wear; q = [P(i, 1.5 + k, .98 + k), P(i + 1, 1.5 + k, .98 + k), P(i + 1, 1.24, .6), P(i, 1.24, .6)]; bm.faces.new([bm.verts.new((a, b, .02)) for a, b in q])
+    return _add(_mesh('ring_mark', make), m)
 
 
 def pump(x, tier, y=3.45):
@@ -119,7 +199,7 @@ def pump(x, tier, y=3.45):
     n = {1: 1, 2: 2, 3: 2}[tier]; c = {1: '#8f9aa0', 2: 'cream', 3: 'cream'}[tier]
     for i in range(n):
         cx = x + (i - (n - 1) / 2) * 1.2; tank(cx, y, .5, 2.3, c, .3, 'yellow' if tier < 3 else 'brass', '#58b8f0'); gauge(cx, y - .5, 2.98, .17, -40 + 70 * i); pipe([(cx, y, 2.8), (cx, y, H)], .1, mat('copper', .35, .4, wear=.4))
-    if tier == 1: barrel(x + 1.05, 3.3, m='#7a8792'); crate(x + 1.05, 3.4, 1.17, .55, rot=12)
+    if tier == 1: barrel(x - 1.1, 3.3, m='#7a8792'); crate(x - 1.1, 3.4, 1.17, .55, rot=12)
     pipe([(x + n * .45, y - .1, .75), (x + 1.9, y - .1, .75)], .12, mat('copper', .35, .4, wear=.4), flange=True); wheel(x + n * .45 + .42, y - .1, .75, .2)
 
 
@@ -140,15 +220,6 @@ def booth(x, tier):
     books(x - .8, x - .1, y1 - .2, 2.1, .36, .24, seed=3); box(x - .4, y1 - .2, 2.03, .95, .28, .06, 'wood', .02); mug(x + .55, y0 - .08, 1.37, 'red', 1.2)
     if tier > 1: hat(x + .5, y1 - .25, 2.05, '#33485e', .24); picture(x + .5, 1.5, .4, .34, 'boat', y=y1 - .05)
     if tier == 3: potplant(x - .7, y0 - .12, 1.37, .8, 'orange', seed=4); dome(x, y0 + .3, h + .42, .18, glow('#ffb03a', 3)); mark('blink', x, y0 + .3, h + .52, .22, 'amber')
-
-
-def barrier(x, tier, y=1.95, a=58):
-    """The striped arm, up. Come in."""
-    d = mat('#34434f', .45, .15, wear=WEAR[tier]); box(x, y, 0, .5, .5, 1.05, d, .06); box(x, y - .26, .42, .34, .04, .4, mat('yellow', .45, wear=WEAR[tier]), .02); L = 2.9; ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a)); n = 7
-    for i in range(n):
-        u0, u1 = L * i / n, L * (i + 1) / n; pipe([(x + ca * u0, y - .33, .95 + sa * u0), (x + ca * u1, y - .33, .95 + sa * u1)],   .115, mat('red' if i % 2 == 0 else 'white', .4, wear=WEAR[tier] * .6))
-    pipe([(x, y - .33, .95), (x - ca * .5, y - .33, .95 - sa * .5)], .06, 'steel_dark'); box(x - ca * .5, y - .33, .95 - sa * .5 - .16, .34, .26, .32, d, .05)
-    cyl(x, y - .33, .95, .17, .12, mat('brass', .3, .6), axis='y'); cyl(x + ca * L, y - .33, .95 + sa * L, .1, .06, glow('#ff4a2a', 2.5), axis='y'); mark('blink', x + ca * L, y - .35, .95 + sa * L, .14, 'red')
 
 
 def welcome(x, tier, w=5.0):
@@ -216,29 +287,33 @@ def notices(x, tier, w=2.2, z=1.5, h=1.45):
     for i, (dx, dz) in enumerate(P[:k]): note(x + dx * w / 2.2, y - .14, z + .06 + dz * (h - .1) / 1.45, .36, .4, ['paper', 'sky', 'cream', 'yellow', 'mint'][i % 5], rnd.uniform(-7, 7), ['red', 'teal'][i % 2], face=['#e0a880', None, None, '#a86f48', None][i % 5])
 
 
-def build(bays, tier):
-    W, t = shell(bays, THEME[tier], tier, beams=False); ribs((0, 5.0, 12.9, 17.6, 20.8, 27.2, 35.3, W), mat(t['trim'], .7, wear=WEAR[tier])); wash({1: 26, 2: 70, 3: 88}[tier], '#f4f2ee')
-    box(W / 2, DEPTH - .19, 1.36, W, .03, .09, mat('#c9a040' if tier == 1 else 'yellow', .5, wear=WEAR[tier]), .01)
-    # the way in: pump, door, wall, barrier, guard
-    pump(3.2, tier); great_door(8.35, tier); [beacon(8.35 + s * 2.35, 3.86, 3.05) for s in (-1, 1)]
-    low_wall(5.5, 1.5, tier); low_wall(11.2, 1.5, tier); control(12.55, tier); booth(15.6, tier); barrier(13.0, tier)
+def build(bays, rank):
+    tier = min(rank, 3)     # the hall is finished with the third step; the fourth is brass and more lamps
+    W, t = shell(bays, THEME[rank], tier, beams=False); ribs((0, 4.35, 12.5, 17.6, 20.8, 27.2, 35.3, W), mat(t['trim'], .7, wear=WEAR[rank])); wash({1: 26, 2: 70, 3: 88, 4: 96}[rank], '#f4f2ee')
+    box(W / 2, DEPTH - .19, 1.36, W, .03, .09, mat('#c9a040' if tier == 1 else 'yellow', .5, wear=WEAR[rank]) if rank < 4 else mat('brass', .3, .6), .01)
+    # the way in: air, the door, its buttons, the guard. The floor in front is for what the player puts there
+    pump(2.75, tier); great_door(8.35, rank); [beacon(8.35 + s * 2.35, 3.86, 2.95) for s in (-1, 1)]
+    control(13.75, tier); booth(16.4, tier)
+    for i, x in enumerate(SPOTS[:tier]): ring_mark(x, wear={1: .9, 2: .45, 3: .15}[tier], seed=i)
     # the hall: desk, benches, a piece of sky, news, a fire
     welcome(24.0, tier); reception(24.0, tier); seats(30.2, tier); sun_pipe(33.9, tier)
     notices(33.9, tier, w=2.3, z=1.54, h=1.08); stove(36.3, tier, 3.2)
-    if tier == 1:
-        for x in (3.2, 12.9, 21.0, 27.2, 31.0, 36.4): bulb(x, 1.7, .62, 95)
-    elif tier == 2:
-        for x in (3.2, 12.9, 21.0, 27.2, 31.0, 36.4): bell_lamp(x, 1.8, .6, power=95, shade='#e8a93a', r=.42)
+    lamps = (2.9, 13.9, 21.0, 27.2, 31.0, 36.4)
+    if rank == 1:
+        for x in lamps: bulb(x, 1.7, .62, 95)
+    elif rank < 4:
+        for x in lamps: bell_lamp(x, 1.8, .6, power=95 + 10 * (rank - 2), shade={2: '#e8a93a', 3: '#2b6a9c'}[rank], r=.42 + .04 * (rank - 2))
     else:
-        for x in (3.2, 12.9, 21.0, 27.2, 31.0, 36.4): bell_lamp(x, 1.8, .62, power=105, shade='#2b6a9c', r=.46)
-        potplant(21.6, 3.4, 0, 2.1, '#2b6a9c', seed=3); armchair(37.0, 1.5, '#c8553a', flip=True); potplant(35.0, 3.6, 0, 1.7, 'amber', seed=5); bulbs(27.4, 33.0, 2.2, 4.1, 13, .25); runner(24.0, 1.55, 5.0, 1.1, '#2b6a9c', 'amber'); cat(35.2, 2.2, 0, 1.15)
-    
-    front(suitcase, 37.3, .2, 0, .8, .5, 'leather') if tier < 3 else front(suitcase, 37.3, .2, 0, .8, .5, '#4f6f8f')
+        for x in lamps: globe_lamp(x, 1.8, .62, .3, power=112)
+    if rank > 2:
+        potplant(21.6, 3.4, 0, 2.1, '#2b6a9c', seed=3); armchair(37.0, 1.5, '#c8553a', flip=True); potplant(35.0, 3.6, 0, 1.7, 'amber', seed=5); bulbs(27.4, 33.0, 2.2, 4.1, 13, .25); cat(35.2, 2.2, 0, 1.15)
+        runner(24.0, 1.55, 5.0, 1.1, '#2b6a9c', 'amber')
+    if rank > 3: runner(30.2, 1.4, 5.8, 1.5, '#a5382e', 'brass'); potplant(27.2, 3.5, 0, 1.9, 'brass', seed=8)
+
+    front(suitcase, 37.3, .2, 0, .8, .5, 'leather' if rank < 3 else '#4f6f8f')
     front(boots, 1.0, .22)
-    for px in (5.2, 6.4, 7.6, 8.8, 10.0, 11.2): box(px, 1.6, 0, .7, .12, .012, mat('yellow', .6, wear=.8), 0)
-    # who works here, and who has just arrived
-    post(15.5, 'read', flip=True); post(23.4, 'work')
-    if tier > 1: post(12.0, 'tend')
-    if tier > 2: post(26.9, 'carry')
-    spot(4.9, 'talk'); spot(6.6, 'talk', flip=True); spot(10.6, 'idle'); spot(1.9, 'idle')
-    spot(21.6, 'idle'); spot(25.4, 'talk', flip=True); spot(28.5, 'sit', 1.35); spot(30.0, 'sit', 1.35); spot(31.5, 'sit', 1.35, flip=True); spot(33.0, 'sit', 1.35, flip=True); spot(34.6, 'read', flip=True); spot(36.95, 'sit', 1.4, flip=True) if tier == 3 else spot(37.0, 'idle', flip=True)
+    # who works here, and who has just arrived. Nobody stands where the rings are, nor in the way through the door
+    post(16.5, 'read', flip=True); post(23.4, 'work')
+    if rank > 1: post(2.2, 'tend')
+    if rank > 2: post(27.0, 'carry')
+    spot(3.95, 'idle'); spot(21.6, 'idle'); spot(25.4, 'talk', flip=True); spot(28.5, 'sit', 1.35); spot(30.0, 'sit', 1.35); spot(31.5, 'sit', 1.35, flip=True); spot(33.0, 'sit', 1.35, flip=True); spot(34.6, 'read', flip=True); spot(36.95, 'sit', 1.4, flip=True) if rank > 2 else spot(37.0, 'idle', flip=True)

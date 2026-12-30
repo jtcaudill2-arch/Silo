@@ -7,10 +7,12 @@
 import { getRoom, aRoom, theRoom, CHOICES } from '../data/rooms.js';
 import { reckon, starsAt, anyRunning } from '../sim/reckon.js';
 import { comforts } from '../sim/comfort.js';
+import { isOpenTo } from '../sim/build.js';
 import { isChild, partnerOf, childrenOf, parentsOf, bondsOf } from '../sim/people.js';
 import { goesOut, atSchool, learning } from '../sim/lives.js';
 import { tripAt } from '../sim/outside.js';
-import * as citizens from '../render/citizens.js';
+import { says } from '../sim/talk.js';
+import { doingNow } from '../render/citizens.js';
 import { ui } from './ctx.js';
 import { many } from './words.js';
 
@@ -23,7 +25,7 @@ export function doing(state, p, { level = true } = {}) {
   if (p.out) { const t = state.trips.find((x) => x.id === p.out); return t ? `Outside, ${tripAt(t)}` : 'Outside'; }
   if (p.hurt) return `Hurt, and in bed for ${many(Math.ceil(p.hurt), 'more day', 'more days')}`;
   // The picture knows better than the clock: some are late to bed, some stop for a word on the stair.
-  const seen = citizens.doingNow?.(state, p, ui.renderer);
+  const seen = doingNow(state, p, ui.renderer);
   if (seen) return seen;
   if (shift === NIGHT) return home ? `Asleep at home${on(home)}` : 'Asleep at the Gate';
   if (shift === EVENING) { const to = goesOut(state, p); return to && to !== home ? `Out at ${theRoom(to)}${on(to)}` : home ? `At home${on(home)}` : 'Looking for somewhere to sleep'; }
@@ -40,7 +42,7 @@ export function thinks(state, p) {
   if (!state.silo.rooms[p.home]) return 'I have nowhere to sleep.';
   if (state.short.food) return 'I am still hungry.';
   if (state.short.water) return 'I am so thirsty.';
-  const list = [...aboutHome(state, p), ...(isChild(p) ? asAChild(state, p) : [...aboutWork(state, p), ...aboutThem(state, p)]), ...aboutHere(state, p)];
+  const list = [...aboutHome(state, p), ...(isChild(p) ? asAChild(state, p) : [...aboutWork(state, p), ...aboutThem(state, p)]), ...says(state, p), ...aboutHere(state, p)];
   return list[(p.id * 5 + state.clock.cycle) % list.length];
 }
 
@@ -48,7 +50,7 @@ export function thinks(state, p) {
 export function misses(state, p) {
   const home = state.silo.rooms[p.home];
   if (!home) return null;
-  const near = reckon(state).reaching(home.floor), list = CHOICES.filter((t) => getRoom(t).nice && state.stats.most >= getRoom(t).at && !near[t]);
+  const near = reckon(state).reaching(home.floor), list = CHOICES.filter((t) => getRoom(t).nice && isOpenTo(state, t) && !near[t]);
   return list.length ? list[p.id % list.length] : null;
 }
 

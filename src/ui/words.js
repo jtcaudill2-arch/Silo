@@ -16,16 +16,16 @@ export const names = (list) => (list.length < 2 ? list[0] || '' : `${list.slice(
 /** What each number in core/preview.js is called: [name, unit after it]. */
 const KEYS = {
   beds: ['Beds', ''], food: ['Food', ' people'], water: ['Water', ' people'], power: ['Power', ' levels'], jobs: ['Jobs', ''],
-  scrap: ['Scrap', ' a day'], strength: ['Strength at the Gate', ''], mood: ['Mood', ''],
+  scrap: ['Scrap', ' a day'], safety: ['Safety at the Gate', ''], mood: ['Mood', ''],
 };
 /** The picture for each, in icons.js. */
 export const PICS = {
-  homes: 'bed', beds: 'bed', food: 'food', water: 'water', power: 'power', work: 'room_recycling', jobs: 'room_recycling', scrap: 'scrap', safety: 'squad', strength: 'squad', mood: 'heart', door: 'door',
+  homes: 'bed', beds: 'bed', food: 'food', water: 'water', power: 'power', work: 'room_recycling', jobs: 'room_recycling', scrap: 'scrap', safety: 'shield', mood: 'heart', door: 'door',
 };
 export const label = (key) => KEYS[key]?.[0] || key;
 
-/** One number that moves: {key, name, from, to, unit, up, bad}. `from` and `to` are ready to print. */
-export const move = ({ key, from, to }) => ({ key, name: label(key), from: String(Math.round(from)), to: String(Math.round(to)), unit: KEYS[key]?.[1] || '', up: to > from, bad: to < from });
+/** One number that moves: {key, name, from, to, unit, up, bad}. `from` and `to` are ready to print. How safe the Gate is has no number: `word` is all there is to say. */
+export const move = ({ key, from, to }) => ({ key, name: label(key), from: String(Math.round(from)), to: String(Math.round(to)), unit: KEYS[key]?.[1] || '', up: to > from, bad: to < from, word: key === 'safety' ? (to > from ? 'Safer at the Gate' : 'Less safe at the Gate') : '' });
 
 /** The numbers worth saying about a change, the one it is for first, at most `n`. */
 export function worthSaying(changes, first = null, n = 2) {
@@ -34,7 +34,7 @@ export function worthSaying(changes, first = null, n = 2) {
     .sort((a, b) => (b.key === first) - (a.key === first)).slice(0, n);
 }
 /** The number a kind of place is for. */
-export const mainNumber = (type) => ({ residences: 'beds', barracks: 'strength', airlock: 'strength' })[type] || getRoom(type).makes || null;
+export const mainNumber = (type) => ({ residences: 'beds', barracks: 'safety', airlock: 'safety' })[type] || getRoom(type).makes || null;
 
 /** "+4 food": what somebody would do in a place. */
 export const wouldDo = (type, n) => { const { makes } = getRoom(type); n = Math.round(n); return makes === 'food' ? `feeds ${n}` : makes === 'water' ? `water for ${n}` : makes === 'power' ? `power for ${n}` : makes === 'scrap' && n ? `+${n} scrap` : ''; };

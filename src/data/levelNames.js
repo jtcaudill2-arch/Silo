@@ -14,4 +14,10 @@ export const NICE_NAMES = {
   music_hall: ['The Songbird', 'Late Hours', 'The Bandstand', 'Fiddle Hall', 'The Low Note'],
   clinic: ['The Bandage', 'Get Well Corner', 'Warm Hands', 'Better Soon'],
   radio_room: ['The Long Ear', 'Night Signal', 'Hello Out There', 'The Listeners'],
+  pool: ['The Deep End', 'Warm Water', 'The Splash', 'Towel Street'],
+  orchard: ['Apple Hill', 'The Windfall', 'Ladder Lane', 'Blossom Row'],
+  sheriff: ['The Tin Star', 'Law and Order', 'The Night Bell', 'Lost and Found'],
+  armory: ['The Anvil Room', 'Bolt and Buckle', 'The Rack', 'Good Seams'],
+  laboratory: ['The Glass Room', 'Blue Smoke', 'Try It Again', 'The Long Bench'],
+  station: ['Platform One', 'Last Stop', 'The Whistle', 'All Aboard'],
 };

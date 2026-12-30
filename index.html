@@ -17,6 +17,7 @@
 <link rel="stylesheet" href="./src/ui/title.css">
 <link rel="stylesheet" href="./src/ui/doors.css">
 <link rel="stylesheet" href="./src/ui/fight.css">
+<link rel="stylesheet" href="./src/ui/world.css">
 <link rel="stylesheet" href="./src/ui/people.css">
 <link rel="stylesheet" href="./src/ui/rooms.css">
 <link rel="stylesheet" href="./src/ui/city.css">
@@ -73,22 +74,32 @@
 </noscript>
 
 <script>
-// A new version may take over while the files of this one are still coming in,
-// and half of each is no game. So it starts again. Later src/main.js sees to it.
-// All of it is on the phone by then, and comes up in a moment. If nothing has
-// after this long, a file was lost on the way: the worker stops waiting for it,
-// and the page starts again, twice at most.
-const worker = navigator.serviceWorker;
+// The page starts itself again, twice at most, when a file was lost on the way.
+// A phone that has the game brings all of it up in a moment, so there it is
+// certain after twelve seconds, and the worker stops waiting for that file. On
+// a first visit everything comes over the line, however slow it is: there it is
+// only certain when a file is refused, or nothing at all has come for a long while.
+const worker = navigator.serviceWorker, KEY = 'deepwater:again', LATE = 12000, SILENT = 25000;
+const opened = () => !document.getElementById('boot') && (sessionStorage.removeItem(KEY), true);
+const again = () => {
+  const times = Number(sessionStorage.getItem(KEY));
+  if (opened()) return;
+  if (times < 2) { sessionStorage.setItem(KEY, times + 1); worker?.controller?.postMessage('LET_GO'); location.reload(); }
+  else document.getElementById('boot-status').textContent = 'The door is stuck. Close the game and open it again.';
+};
 if (worker?.controller) {
+  // A new version may take over while the files of this one are still coming in,
+  // and half of each is no game. Later src/main.js sees to that.
   worker.addEventListener('controllerchange', window.startAgain = () => location.reload());
-  setTimeout(() => {
-    const key = 'deepwater:again', times = Number(sessionStorage.getItem(key));
-    if (!document.getElementById('boot')) sessionStorage.removeItem(key);
-    else if (times < 2) { sessionStorage.setItem(key, times + 1); worker.controller?.postMessage('LET_GO'); location.reload(); }
-    else document.getElementById('boot-status').textContent = 'The door is stuck. Close the game and open it again.';
-  }, 12000);
+  setTimeout(again, LATE);
+} else {
+  const last = () => Math.max(0, ...performance.getEntriesByType('resource').map((r) => r.responseEnd));
+  const watch = setInterval(() => {
+    if (opened()) clearInterval(watch);
+    else if (performance.now() - last() > SILENT) { clearInterval(watch); again(); }
+  }, 2000);
 }
 </script>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="./src/main.js" onerror="setTimeout(again, 2000)"></script>
 </body>
 </html>

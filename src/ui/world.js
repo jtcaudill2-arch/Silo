@@ -1,194 +1,116 @@
 /**
- * world.js: what is outside the Gate. The three places a squad can go, and the
- * other silos: who they are, how they feel, and what could be done about it.
+ * world.js: every silo anybody here has heard of, by its banner and by what it
+ * has. Whoever was at the Gate lately, or has our scrap, comes first, then
+ * whoever was only just heard of, then those we would beat. Two small marks
+ * say where we would win and who would come here if they were asked. Below
+ * them hang the banners nobody knows yet, in the dark.
  */
-import { senders } from '../sim/raids.js';
 import { BAL } from '../config/balance.js';
-import { PLACES } from '../data/enemies.js';
 import { SILOS, theSilo } from '../data/silos.js';
-import { getLegend, legendName } from '../data/legends.js';
-import { squads, strengthOf } from '../sim/fights.js';
-import { legendHere } from '../sim/people.js';
-import { send, placeNeeds, tripAt, promises, guardsOf } from '../sim/outside.js';
-import { reached, heard as talksTo, gift, giftCost, stanceFor, STANCES } from '../sim/rivals.js';
-import { most } from '../sim/build.js';
+import { getTreasure } from '../data/treasures.js';
+import { squads } from '../sim/fights.js';
+import { senders } from '../sim/raids.js';
+import { takes, tripAt, watching } from '../sim/outside.js';
+import { allOf } from '../sim/helpsThere.js';
+import { known, heard as hears, sendsUs } from '../sim/rivals.js';
+import { has, treasureOf } from '../sim/treasure.js';
+import { mood, livesIn, invite, gateOn } from '../sim/guests.js';
 import { ROADS } from '../sim/endings.js';
-import * as art from '../render/art.js';
-import { el, openSheet, closeSheets, head, act, faceOf, note, label, bar, emblem, framed } from './kit.js';
-import { canvas } from './pictures.js';
-import { ui, choose } from './ctx.js';
+import { most } from '../sim/build.js';
+import { getRoom } from '../data/rooms.js';
+import { el, head, act, note, label, bar, emblem, faceOf } from './kit.js';
+import { ui } from './ctx.js';
 import { registerPanel } from './nav.js';
-import { openNextUp } from './needPages.js';
-import { names } from './words.js';
+import { names, people } from './words.js';
 import { openLevel } from './level.js';
-import { squadName, upper, whereIs, backWhen, raidWhen, noSquad, pointAt } from './squads.js';
+import { openBuild } from './build.js';
+import { openNextUp } from './needPages.js';
+import { watchFar } from './fightView.js';
+import { squadName, upper, whereIs, backWhen, raidWhen, pointAt } from './squads.js';
+import { openSilo, bannerOf, treasureCard, inShort, holding } from './otherSilo.js';
 
-const O = BAL.outside, V = BAL.silos;
-const VIEW = { near: 'battle_near', waste: 'battle_mid', scar: 'battle_scar', silo: 'battle_silo' };
+export { openSilo };
+const LATELY = 6; // days somebody who was at the Gate stays at the top of the list
 
-/** A painted view, cut from its middle. */
-const view = (place, w = 528, h = 176) => framed(`view ${place} ${w}`, 'view', () => canvas(w, h, '', (ctx) => {
-  const img = art.pic(VIEW[place]);
-  if (!img) { ctx.fillStyle = '#4a3a3a'; ctx.fillRect(0, 0, w, h); return false; }
-  const k = Math.max(w / img.width, h / img.height);
-  ctx.drawImage(img, (w - img.width * k) / 2, (h - img.height * k) * 0.62, img.width * k, img.height * k);
-  return true;
-}));
+/** Who has been heard of since this page was last open. In a silo that never opened it, everybody is. */
+export const justHeard = (s) => { const list = known(s).map((x) => x.id), knew = s.flags.knew; return knew ? list.filter((id) => !knew.includes(id)) : list.length > 2 ? [] : list; };
+let fresh = []; // who is marked for as long as the page is open
 
-/** Other silos are worth a page once there is a radio, or one of them has been met. */
-const heard = (s) => Object.values(s.silos).some((x) => x.met || x.taken) || Object.values(s.silo.rooms).some((r) => r.type === 'radio_room');
-
-registerPanel('world', (sheet, opts) => {
-  const s = ui.state, both = heard(s), silos = both && opts.tab === 'silos';
-  const tab = (id, name, on) => el(`button.tab${on ? '.on' : ''}`, { type: 'button', role: 'tab', 'aria-selected': on ? 'true' : 'false', onclick: () => { opts.tab = id; sheet.body.scrollTop = 0; sheet.refresh(); } }, name);
+registerPanel('world', () => {
+  const s = ui.state, list = known(s), can = new Map(list.map((x) => [x.id, chances(s, x)])), any = (k) => [...can.values()].some((c) => c[k]);
+  for (const id of justHeard(s)) if (!fresh.includes(id)) fresh.push(id);
   return [
-    both ? head('World') : head('Outside', 'A squad can go out for you.'),
-    both ? el('div.tabs', { role: 'tablist' }, tab('out', 'Outside', !silos), tab('silos', 'Other silos', silos)) : null,
-    ...(silos ? silosTab(s) : outsideTab(s)),
-  ];
-}, { label: 'World' });
-
-// ----------------------------------------------------------------- outside ---
-
-function outsideTab(s) {
-  return [
+    head('World', list.length ? list.some((x) => has(s, x.id)) ? 'What do you want most?' : 'You have all that they had.' : 'You do not know of any other silo yet.'),
     ...s.trips.map((t) => tripRow(s, t)),
-    ...Object.entries(PLACES).map(([id, place]) => {
-      const needs = placeNeeds(s, id);
-      return el(`button.place${needs ? '.shut' : ''}`, { type: 'button', onclick: () => openSend({ place: id }) }, view(id),
-        el('span.place-words', el('b', place.name), el('span', needs ? `${needs} The most you have had is ${most(s)}.` : place.line)));
-    }),
-  ];
-}
-
-function tripRow(s, t) {
-  const list = squads(s).filter((q) => t.squads.includes(q.id));
-  return el('div.trip', el('div.crew-faces.small', t.who.map((id) => s.people[id]).filter(Boolean).slice(0, 6).map((p) => faceOf(p, s))),
-    el('span', el('b', list.length ? upper(names(list.map(squadName))) : upper(tripAt(t))), list.length ? `${whereIs(s, list[0])}.` : `Home ${backWhen(s, t.back)}.`));
-}
-
-/** "60 to 120 scrap" */
-const span = ([lo, hi], what) => `${lo === hi ? lo : `${lo} to ${hi}`} ${what}`;
-
-/** When a squad sent now is home again: the answer knows, or what it would have said. */
-const homeBy = (s, a, days) => a.actions.find((x) => x.type === 'TRIP')?.trip.back ?? s.clock.day + (s.clock.shift === 3 ? 1 : 0) + days;
-/** What one of the few does for a trip, in a line. */
-const helped = (s, id, text) => (legendHere(s, id) ? note(`${legendName(getLegend(id))}, ${text}`, 'gold') : null);
-
-/** What is at the far end: {name, line, view, them:[low, high], brings, icon, days}. */
-function goalOf(s, { place, silo, take }) {
-  if (place) {
-    const def = O.places[place], pr = promises(s, place);
-    const extra = def.pages ? ' and a page of the Origin Record' : def.joins && !/people/.test(PLACES[place].line) ? ', and sometimes people' : '';
-    return { name: PLACES[place].name, line: PLACES[place].line, view: place, them: pr.strength, days: def.days, icon: 'scrap', brings: `If they win, they bring home ${span(pr.haul, 'scrap')}${extra}.` };
-  }
-  const n = Math.round(guardsOf(s, silo) * (take ? 1 : O.silo.robShare));
-  return { name: `${take ? 'Take' : 'Rob'} ${theSilo(silo)}`, line: take ? 'By the front. They know you are coming.' : 'By the back, at night.', view: 'silo', them: [n, n], days: O.silo.days, icon: 'scrap', brings: take ? 'If you win, it is yours, and sends you scrap every day.' : `If they win, they bring home ${span(O.silo.haul.map((x) => Math.max(5, Math.round((x * Object.keys(s.people).length) / 5) * 5)), 'scrap')}.` };
-}
-
-/** Who goes, what they are up against, and what it leaves at home. */
-function openSend(goal) {
-  let picked = null;
-  return openSheet('send', (sheet) => {
-    const s = ui.state, all = squads(s).filter((q) => q.who.length), home = all.filter((q) => !q.away);
-    if (!picked) picked = new Set(home.length === 1 ? [home[0].id] : []); // no choice to make
-    for (const id of [...picked]) if (!home.some((q) => q.id === id)) picked.delete(id);
-    const g = goalOf(s, goal), going = home.filter((q) => picked.has(q.id)), a = send(s, [...picked], goal), back = homeBy(s, a, g.days), when = backWhen(s, back);
-    const top = [el('div.banner', view(g.view)), head(g.name, g.line)], needs = goal.place && placeNeeds(s, goal.place);
-    if (needs) return [...top, note(`Squads can go there at ${needs.replace(/^At /, '')} The most you have had is ${most(s)}.`, 'close'), act('What comes next', { id: 'show', kind: 'plain', onclick: openNextUp })];
-    if (!all.length) return [...top, ...noSquad(s)];
-    const who = going.length ? names(going.map(squadName)) : '', us = Math.round(strengthOf(s, going).strength);
-    return [
-      ...top,
-      el('p.fact', emblem(g.icon, 30), g.brings),
-      goal.place ? helped(s, 'mapmaker', `adds ${BAL.legends.map} scrap if they win.`) : null,
-      label('Who goes?'),
-      el('div.choices', all.map((q) => el(`button.choice.goer${picked.has(q.id) ? '.picked' : ''}`, {
-        type: 'button', 'aria-pressed': picked.has(q.id) ? 'true' : 'false', 'aria-disabled': q.away ? 'true' : undefined,
-        onclick: () => { if (q.away) return; if (!picked.delete(q.id)) picked.add(q.id); sheet.refresh(); },
-      }, el('span.choice-words', el('b', upper(squadName(q))), q.away ? el('span', `${whereIs(s, q)}.`) : el('span.crew-faces.small', q.who.map((id) => faceOf(s.people[id], s)))), el('span.person-value', q.away ? 'Out' : String(Math.round(q.strength)))))),
-      el('div.versus', el('span', el(`b${!going.length ? '' : us >= g.them[1] ? '.good' : us < g.them[0] ? '.bad' : '.close'}`, String(us)), 'You'), el('span', el('b', g.them[0] === g.them[1] ? String(g.them[0]) : `${g.them[0]} to ${g.them[1]}`), goal.place ? 'Whoever is out there' : 'Their guards')),
-      goal.silo && s.silos[goal.silo].stance !== 'enemy' ? note(goal.take ? 'If you lose, they are your enemy.' : 'They will be your enemy after this.', 'bad') : null,
-      // The warning stays with the button: further up it could be scrolled out of sight.
-      el('div.sheet-foot', going.length ? leaves(s, a, back) : null, act(going.length > 1 ? `Send ${going.length === 2 ? 'both' : `all ${going.length}`} squads` : who ? `Send ${who}` : 'Send them', {
-        id: 'send', off: a.ok ? '' : home.length ? a.why : 'Every squad is out.', sub: `Home ${when}.`,
-        onclick: () => { if (choose(send(ui.state, [...picked], goal), { title: `${upper(who)} ${going.length > 1 || /s$/.test(who) ? 'are' : 'is'} on the way.`, line: `Home ${when}.` })) closeSheets(true); },
-      })),
-    ];
-  }, { full: true, label: 'Send a squad' });
-}
-
-/** What it leaves behind: the Gate, and whether they are home before raiders come. */
-function leaves(s, a, back) {
-  const raid = s.raids.coming;
-  if (raid && a.note) return back > raid.day ? note(`Raiders come ${raidWhen(s)}, and nobody will be guarding the Gate.`, 'bad') : note('They will be home before the raiders come.', 'good');
-  return a.note ? note(a.note, 'close') : null;
-}
-
-// ------------------------------------------------------------- other silos ---
-
-/** Whose people come to our Gate now. The same list as in sim/raids.js. */
-const raidsUs = (s, x) => senders(s).some((q) => q.id === x.id);
-
-function silosTab(s) {
-  const list = reached(s);
-  if (!list.length) {
-    return pointAt(s, 'radio_room');
-  }
-  return [
-    el('div.choices', list.map((x) => el('button.choice', { type: 'button', onclick: () => openSilo(x.id) },
-      el('span.icon-tile.has', emblem('radio', 32)),
-      el('span.choice-words', el('b', x.name), el('span', x.line)),
-      el('span.feels', el(`b.stance.${x.stance}`, STANCES[x.stance]), raidsUs(s, x) ? el('span', 'Raids you') : null)))),
-    list.length < SILOS.length ? moreSilos(s) : null,
+    ...s.guests.map((g) => el('div.w-trip', bannerOf(g.silo, 34, 46), el('span', el('b', `${people(g.count)} from ${theSilo(g.silo)}`), atGate(s, g)))),
+    any('win') || any('come') ? el('p.w-marks', any('win') ? el('span', mark('win'), SAYS.win[1]) : null, any('come') ? el('span', mark('come'), SAYS.come[1]) : null) : null,
+    list.length ? el('div.choices', inOrder(s, list, can).map((x) => row(s, x, can.get(x.id)))) : null,
+    ...(list.length < SILOS.length ? moreSilos(s, list) : []),
     roads(s),
   ];
+}, { label: 'World', onClose: () => { fresh = []; if (justHeard(ui.state).length || !ui.state.flags.knew) ui.store.dispatch({ type: 'FLAG', flags: { knew: known(ui.state).map((x) => x.id) } }); } });
+
+/** When whoever is on the way here is at the Gate. Nobody can say when, while others are to be seen to first. */
+function atGate(s, g) {
+  const day = gateOn(s, g), { day: now } = s.clock;
+  return day == null ? 'They come in after the others at the Gate.' : `At the Gate ${day === now ? 'today' : day === now + 1 ? 'tomorrow' : `on day ${day}`}.`;
 }
 
-/** How to hear more of them: a better Radio Room, or one that works at all. */
-function moreSilos(s) {
-  const room = Object.values(s.silo.rooms).filter((r) => r.type === 'radio_room').sort((a, b) => b.rank - a.rank)[0];
-  if (!talksTo(s)) return el('div.choices', pointAt(s, 'radio_room'));
-  return room && room.rank < BAL.silo.ranks ? act(`Hear more of them`, { id: 'radio', kind: 'plain', sub: 'A better Radio Room reaches further.', onclick: () => openLevel(room.floor) }) : null;
+// ------------------------------------------------------------- squads outside ---
+
+function tripRow(s, t) {
+  const list = squads(s).filter((q) => t.squads.includes(q.id)), here = s.fight?.quiet && s.fight.trip === t.id, out = list.find((q) => q.away === t.id);
+  const how = here ? 'They are fighting now. Watch them.' : out ? `${whereIs(s, out)}.` : `${t.fought && list.length ? `They ${t.won ? 'won' : 'lost'}, and everybody is hurt. ` : ''}Home ${backWhen(s, t)}.`; // whoever is hurt is in bed already
+  return el(here ? 'button.w-trip' : 'div.w-trip', here ? { type: 'button', dataset: { act: 'watch' }, onclick: watchFar } : {}, t.silo ? bannerOf(t.silo, 34, 46) : el('div.crew-faces.small', t.who.map((id) => s.people[id]).filter(Boolean).slice(0, 3).map((p) => faceOf(p, s))),
+    el('span', el('b', list.length ? upper(names(list.map(squadName))) : upper(tripAt(t))), how));
+}
+
+// ------------------------------------------------------------------ the list ---
+
+/** The one thing to say about a silo besides what it is like: [words, tone, does it stand out]. */
+function about(s, x) {
+  const coming = s.raids.coming?.from === x.id;
+  if (x.taken) return [`It sends you ${sendsUs(s, x.id)} scrap a day.`, 'good'];
+  if (coming) return [`At your Gate ${raidWhen(s)}.`, 'bad', true];
+  if (x.holds) return x.stance === 'friend' ? [holding(x), 'good'] : [holding(x), 'bad', true];
+  if (x.raided && s.clock.day - x.raided <= LATELY) return [`They were at your Gate on day ${x.raided}.`, 'bad', true];
+  if (s.raids.count && senders(s).some((q) => q.id === x.id)) return ['They raid you.', 'bad'];
+  return x.stance === 'friend' ? ['A friend.', 'good'] : null;
+}
+/** Would we win there with whoever is at home, and would anybody come if we asked them now? */
+function chances(s, x) {
+  const win = !x.taken && x.stance !== 'friend' && !watching(s, x.id) && (has(s, x.id) || !takes(s, x.id)) && allOf(s, x.id, !takes(s, x.id));
+  return { win: !!win && win.tone === 'good', come: invite(s, x.id).ok };
+}
+const SAYS = { win: ['sword', 'You would most likely win'], come: ['population', 'Some would come'] };
+const mark = (k) => el(`i.w-mark.${k}`, { role: 'img', 'aria-label': SAYS[k][1] }, emblem(SAYS[k][0], 18));
+
+/** Those who want something from us, then who is new, then who still has something, the ones we would beat before the others, and last whoever has nothing left to give. */
+const inOrder = (s, list, can) => { const place = (x) => (x.taken ? 5 : about(s, x)?.[2] ? 0 : fresh.includes(x.id) ? 1 : has(s, x.id) ? (can.get(x.id).win ? 2 : 3) : 4); return [...list].sort((a, b) => place(a) - place(b)); };
+
+function row(s, x, can) {
+  const t = getTreasure(has(s, x.id)), more = about(s, x), isNew = fresh.includes(x.id), gone = treasureOf(x.id);
+  return el(`button.choice.w-row${more?.[2] ? '.out' : ''}${isNew ? '.fresh' : ''}`, { type: 'button', dataset: { silo: String(x.id) }, onclick: () => openSilo(x.id) },
+    bannerOf(x.id),
+    el('span.choice-words', el('b', x.name, isNew ? el('i.w-new', 'New') : null), el('span', `${people(livesIn(s, x.id))}. ${mood(s, x.id)}.`), more ? el(`span.${more[1]}`, more[0]) : null),
+    el(`span.w-has${t ? '' : '.gone'}`, treasureCard((t || gone).id, 100, 70), el('span', t ? inShort(t) : 'You have it'), t ? null : emblem('check', 22)), can.win || can.come ? el('span.w-can', can.win ? mark('win') : null, can.come ? mark('come') : null) : null);
+}
+
+/** The banners nobody here knows yet, in the dark, and how to find out whose they are: a Radio Room, one that works at all, or a better one. */
+function moreSilos(s, list) {
+  const room = Object.values(s.silo.rooms).filter((r) => r.type === 'radio_room').sort((a, b) => b.rank - a.rank)[0], def = getRoom('radio_room'), soon = most(s) >= def.at;
+  const dark = el('div.w-dark', { role: 'img', 'aria-label': `${SILOS.length - list.length} silos nobody here knows yet` }, SILOS.filter((x) => !list.some((y) => y.id === x.id)).map((x) => bannerOf(x.id)));
+  if (room && !hears(s)) return [dark, ...pointAt(s, 'radio_room')];
+  if (room) return [dark, room.rank < BAL.silo.ranks ? act('Hear more of them', { id: 'radio', kind: 'plain', sub: 'A better Radio Room reaches further.', onclick: () => openLevel(room.floor) }) : null];
+  return [dark, note(`A Radio Room finds ${list.length ? 'the others' : 'them'}.${soon ? '' : ` You can build one at ${def.at} people.`}`), soon ? act('Build a Radio Room', { id: 'show', onclick: () => openBuild({ type: 'radio_room' }) }) : act('What comes next', { id: 'show', kind: 'plain', onclick: openNextUp })];
 }
 
 /** The three ways the story can end, once there is a first step on any of them. */
 function roads(s) {
-  if (!Object.values(s.silos).some((x) => x.taken || x.stance === 'friend' || x.stance === 'enemy')) return null;
-  return el('div.roads', label('How this could end'), ROADS.map((r) => {
-    const have = Math.min(r.want, r.have(s));
-    return el('div.road', el('b', r.name), el('i', `${have} of ${r.want}`), el('span', r.line), bar(have / r.want));
+  if (!Object.values(s.silos).some((x) => x.taken || x.stance === 'friend') && !s.pages) return null;
+  return el('div.w-roads', label('How this could end'), ROADS.map((r) => {
+    const have = Math.min(r.want, r.have(s)), day = s.flags[`ended_${r.id}`];
+    if (s.meta.endings.includes(r.id)) return el('div.w-road.seen', el('b', r.name), el('i', emblem('check', 20), day ? `Day ${day}` : 'Seen'), el('span', r.line));
+    return el('div.w-road', el('b', r.name), el('i', `${have} of ${r.want}`), el('span', r.line), bar(have / r.want));
   }));
-}
-
-/** What a kindness would do to how they feel. */
-function kinder(m, by) {
-  const next = stanceFor(Math.min(100, m.liking + by));
-  if (next !== m.stance) return next === 'friend' ? 'This makes them a friend.' : 'They will talk to you again.';
-  return by >= V.gift ? 'They will like you more.' : 'They will like you a little more.';
-}
-
-function openSilo(id) {
-  let said = '';
-  return openSheet('other', (sheet) => {
-    const s = ui.state, x = reached(s).find((y) => y.id === id);
-    if (!x) return [head('Nobody answers')];
-    if (x.taken) return [el('div.banner', view('silo')), head(x.name, x.line), note('This silo is yours.', 'good')];
-    const give = gift(s, id), far = talksTo(s) ? '' : 'Nobody is at the radio.';
-    const take = send(s, squads(s).filter((q) => q.who.length && !q.away).map((q) => q.id), { silo: id, take: true });
-    const done = (what) => { said = what; sheet.refresh(); };
-    return [
-      head(x.name, x.line),
-      el('div.feel', el('div', el('span', 'How they feel'), el(`b.stance.${x.stance}`, STANCES[x.stance])), bar((x.liking + 100) / 200, x.stance), el('div.feel-ends', el('span', 'Enemy'), el('span', 'Friend'))),
-      raidsUs(s, x) ? note('They raid you. Friends never do.', 'bad') : x.stance === 'friend' ? note('Friends send you scrap now and then.', 'good') : null,
-      act('Send a gift', {
-        id: 'gift', kind: 'plain', cost: giftCost(s), off: far || give.why, sub: kinder(x, V.gift),
-        onclick: () => { if (choose(gift(ui.state, id), { title: `A gift went to ${theSilo(id)}.`, line: 'They will remember it.', sound: 'crate' })) done('They will remember that.'); },
-      }),
-      said ? note(said, 'good') : null,
-      el('div.force', label('By force'),
-        act('Rob them', { id: 'rob', kind: 'plain', sub: x.stance === 'enemy' ? null : 'They will be your enemy.', onclick: () => openSend({ silo: id }) }),
-        act('Take the silo', { id: 'take', kind: 'plain', off: /people\.$/.test(take.why) ? `${take.why} The most you have had is ${most(s)}.` : '', sub: x.stance === 'enemy' ? 'Win, and it is yours.' : 'Win, and it is yours. Lose, and they are your enemy.', onclick: () => openSend({ silo: id, take: true }) })),
-    ];
-  }, { full: true, label: 'Another silo' });
 }

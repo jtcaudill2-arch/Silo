@@ -14,7 +14,7 @@ const start = (text) => text[0].toUpperCase() + text.slice(1);
 
 /** What BAL.difficulty does, in one line each. */
 export const DIFFICULTIES = [
-  { id: 'calm', name: 'Calm', line: 'Weaker raiders. More scrap at the start.' },
+  { id: 'calm', name: 'Calm', line: 'Weaker raiders, and nobody dies fighting them. More scrap at the start.' },
   { id: 'standard', name: 'Standard', line: 'The way it is meant to be.' },
   { id: 'hard', name: 'Hard', line: 'Stronger raiders. Less scrap at the start.' },
 ];
@@ -66,7 +66,7 @@ export const ENDINGS = {
   record: {
     title: 'The Origin Record',
     text: () => [
-      'The pages from the Scar are a list of names, made in one room in one long night. The sky was going bad, and there were beds for only a few.',
+      'The three pages are a list of names, made in one room in one long night. The sky was going bad, and there were beds for only a few.',
       'Beside each name somebody wrote why: mends pumps, good with children, sings. Everybody who came down was told they had been chosen, and nobody was told about the rest.',
       'The last page has the day the doors were meant to open again. It was forty years ago, and nobody was left who knew.',
       'Last night your people stood at the open Gate and read out every name. It took until morning.',

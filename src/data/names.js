@@ -63,13 +63,18 @@ export const SQUAD_NAMES = [
 ];
 
 /** The caller passes the dice, so the same silo always has the same people. */
-/** Not a first name in `taken` if it can be helped: most lines about somebody use nothing else. */
-export function makeName(rng, gender, taken = null) {
+/**
+ * Not a first name in `taken` if it can be helped: most lines about somebody use nothing else.
+ * And never the whole name of somebody who is here: with `family` it is the first name that gives way.
+ */
+export function makeName(rng, gender, taken = null, family = null) {
   const pool = gender === 'f' ? FIRST_NAMES_F : gender === 'm' ? FIRST_NAMES_M : FIRST_NAMES_N;
+  const surname = () => (rng.chance(0.26) ? rng.pick(FOUNDER_SURNAMES) : rng.pick(SURNAMES));
   let first = rng.pick(pool);
   for (let i = 0; i < 12 && taken?.has(first); i++) first = rng.pick(pool);
-  const last = rng.chance(0.26) ? rng.pick(FOUNDER_SURNAMES) : rng.pick(SURNAMES);
-  return { firstName: first, lastName: last };
+  let last = surname();
+  for (let i = 0; i < 40 && taken?.has(`${first} ${family || last}`); i++) if (family) first = rng.pick(pool); else last = surname();
+  return { firstName: first, lastName: family || last };
 }
 
 export function pickGender(rng) {
@@ -78,3 +83,5 @@ export function pickGender(rng) {
   if (r < 0.97) return 'm';
   return 'n';
 }
+/** A whole family: "The Lunds", "The Hatches", "The Millses" */
+export const theFamily = (lastName) => `The ${lastName}${/(s|x|z|ch|sh)$/.test(lastName) ? 'es' : 's'}`;

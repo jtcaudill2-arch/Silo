@@ -88,8 +88,8 @@ def sun(rx, rz, energy, color='#fff0d8', soft=0.12):
     return o
 
 
-def shoot(name, out, samples=12, scale=0.5, ambient=('#ffe9cf', 0.6), air=(30, 160, 0.8, 0.95), exposure=0.0, alpha=False):
-    """Render what has been built, 1600 x 800 at scale 1."""
+def shoot(name, out, samples=12, scale=0.5, ambient=('#ffe9cf', 0.6), air=(30, 160, 0.8, 0.95), exposure=0.0, alpha=False, cut=None):
+    """Render what has been built, 1600 x 800 at scale 1, or only the part of it inside cut=(left, top, right, bottom), in shares of the whole."""
     sc = bpy.context.scene
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam
     cam.location = (0, 0, EYE); cam.rotation_euler = (math.pi / 2, 0, 0)
@@ -104,6 +104,7 @@ def shoot(name, out, samples=12, scale=0.5, ambient=('#ffe9cf', 0.6), air=(30, 1
     bg = n['Background']; bg.inputs['Color'].default_value = rgb(ambient[0]); bg.inputs['Strength'].default_value = ambient[1]
     g = n.new('ShaderNodeGroup'); g.node_tree = group; see = n.new('ShaderNodeBackground'); l.new(g.outputs['Cloudy'], see.inputs['Color'])
     lp = n.new('ShaderNodeLightPath'); mx = n.new('ShaderNodeMixShader'); l.new(lp.outputs['Is Camera Ray'], mx.inputs[0]); l.new(bg.outputs[0], mx.inputs[1]); l.new(see.outputs[0], mx.inputs[2]); l.new(mx.outputs[0], n['World Output'].inputs['Surface'])
+    if cut: r.use_border = r.use_crop_to_border = True; r.border_min_x, r.border_max_y, r.border_max_x, r.border_min_y = cut[0] + 1e-5, 1 - cut[1] + 1e-5, cut[2] + 1e-5, 1 - cut[3] + 1e-5      # a hair over, or a dot is lost to rounding
     r.film_transparent = alpha; r.filepath = f'{out}/{name}.png'; bpy.ops.render.render(write_still=True)
 
 

@@ -11,11 +11,14 @@ import { BAL, TIME } from '../config/balance.js';
 import { FLOOR_H, WORLD_W } from './canvas.js';
 import { lastOpenFloor } from './floors.js';
 import { shiftFraction } from './lit.js';
-import { threatKind, GARRISON } from './battleScene.js';
-import { drawFigure, drawHead, OUTFITS } from './person.js';
-import { drawCreature, CREATURES } from './creatures.js';
+import { drawFoe, foeLook } from './foes.js';
+import { walkNow } from './walk.js';
+import { drawOutside, atHatch } from './citizens.js';
+import { drawHead, OUTFITS } from './person.js';
+import { CREATURES } from './creatures.js';
 import { lookOf, mixHex } from './look.js';
 import * as art from './art.js';
+import { raidToday } from '../sim/raids.js';
 
 export const SKY_H = 150;           // world units of open air above level 1
 const GROUND_H = 24;                // of which this much is soil and the silo's lid
@@ -84,7 +87,7 @@ function hourAt(phase, kind) {
     dark: a.stars + (b.stars - a.stars) * t, lamps: max(a.lamps + (b.lamps - a.lamps) * t, kind === 'storm' ? 0.6 : 0), stars: (a.stars + (b.stars - a.stars) * t) * (m ? 1 - m.by * 1.5 : 1),
   });
 }
-const hourNow = (state) => hourAt(dayPhase(state), weatherOn(state.clock.day).kind);
+export const hourNow = (state) => hourAt(dayPhase(state), weatherOn(state.clock.day).kind);
 /** How much of the night has fallen, 0 to 1, for the lamps indoors. */
 export const nightNow = (state) => hourNow(state).dark;
 /** How far a painted sky has turned from day to night, 0 to 1: well on its way by the evening. */
@@ -282,9 +285,37 @@ export function drawSurface(ctx, state, cam, camX) {
 }
 
 // ------------------------------------------------- the ground and the hatch ---
+const FIGHT = ['battle_airlock', 'battle_door_shade', 'battle_front_hall', ''];
 const HATCH = { x: 72, y: -GROUND_H - 99, w: 240, h: 123 };
+const DOOR = { x: 97.5, y: 58, w: 45, h: 39 }; // the big door, inside that picture
 /** Where a point of the hatch's model lands in the world. x, back and up in units of ten. */
 const spot = (x, back, up) => [WORLD_W / 2 + x * 10, -GROUND_H - (up * PITCH + back * BACK / 10) * 10];
+
+let nightDoor = null;
+/**
+ * The door of the silo by night, whole, on the piece of the night picture it
+ * hangs in. The one painted there is the first, and laid over it half see-through
+ * any other lets it show: so this piece is made once and faded in as it is.
+ */
+function doorByNight(night, door) {
+  if (!door) return null;
+  if (nightDoor?.night === night && nightDoor.door === door) return nightDoor.c;
+  const c = nightDoor?.c || surf(1, 1), k = night.width / HATCH.w, q = c.getContext('2d');
+  c.width = Math.round(DOOR.w * k); c.height = Math.round(DOOR.h * k);
+  q.drawImage(night, DOOR.x * k, DOOR.y * k, DOOR.w * k, DOOR.h * k, 0, 0, c.width, c.height); q.drawImage(door, 0, 0, c.width, c.height);
+  nightDoor = { c, night, door };
+  return c;
+}
+
+/** They are inside: the door pushed back on its hinge, and the light of the hall behind it. */
+function openHatch(ctx, door, light) {
+  const x = HATCH.x + DOOR.x + DOOR.w / 2, y = HATCH.y + DOOR.y + DOOR.h / 2 + 0.6, r = 15.2;
+  ctx.fillStyle = '#1a1016'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.save(); ctx.clip(); shine(ctx, '#ffb45c', x + 3, y + 5, 24, 20, 0.8); ctx.fillStyle = 'rgba(20,10,16,.55)'; ctx.fillRect(x - r, y + r * 0.72, r * 2, r); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.ellipse(x - r - 1, y, 4.6, r, 0, 0, 7); ctx.clip();
+  const k = door.width / DOOR.w; ctx.drawImage(door, (DOOR.w / 2 - r) * k, (DOOR.h / 2 - r) * k, r * 2 * k, r * 2 * k, x - r - 5.6, y - r, 9.2, r * 2);
+  ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = light; ctx.fillRect(x - r - 6, y - r, 10, r * 2); ctx.restore();
+}
 
 export function drawGround(ctx, state, cam) {
   if (cam.camY > 0) return;
@@ -305,16 +336,28 @@ export function drawGround(ctx, state, cam) {
   if (headless) return;
 
   const t = still(state) ? 0 : cam.time * 0.001, raid = raidToday(state);
-  const night = art.pic('hatch_night');
-  const hut = wash('hatch', key + !!night, (q, _, w, h2) => {
+  if (state.raids.coming) FIGHT.forEach((name) => art.pic(name || `battle_door_${state.silo.rooms[1]?.rank || 1}`)); // so that the hall they fight in is there at once
+  const night = art.pic('hatch_night'), step = Math.max(1, min(4, state.silo.rooms[1]?.rank || 1)), door = art.pic(`hatch_door_${step}`), late = h.lamps ? art.pic(`hatch_door_${step}_night`) : null;
+  /** The door of the step the silo has got to, over the one in the picture. */
+  const hang = (q, p, w) => { if (p) { const k = w / HATCH.w; q.drawImage(p, DOOR.x * k, DOOR.y * k, DOOR.w * k, DOOR.h * k); } };
+  const hut = wash('hatch', `${key}${!!night}${door ? step : 0}${!!late}`, (q, _, w, h2) => {
+    hang(q, door, w);
     tint(q, 'multiply', h.on, w, h2);
     if (!night || !h.lamps) return;
     // At dusk only what the lamps light up; by night the whole night picture.
-    q.globalCompositeOperation = 'lighten'; q.globalAlpha = h.lamps; q.drawImage(night, 0, 0, w, h2);
-    q.globalCompositeOperation = 'source-over'; q.globalAlpha = h.dark; q.drawImage(night, 0, 0, w, h2); q.globalAlpha = 1;
+    const own = doorByNight(night, late || door), k = w / HATCH.w, at = [DOOR.x * k, DOOR.y * k, DOOR.w * k, DOOR.h * k];
+    const fade = (how, by) => {
+      q.globalCompositeOperation = how; q.globalAlpha = by;
+      if (!own) { q.drawImage(night, 0, 0, w, h2); return; }
+      q.save(); q.beginPath(); q.rect(0, 0, w, h2); q.rect(...at); q.clip('evenodd'); q.drawImage(night, 0, 0, w, h2); q.restore();
+      q.drawImage(own, ...at);
+    };
+    fade('lighten', h.lamps); fade('source-over', h.dark);
+    q.globalCompositeOperation = 'source-over'; q.globalAlpha = 1;
   });
   if (hut) ctx.drawImage(hut, HATCH.x, HATCH.y, HATCH.w, HATCH.h);
   const x0 = WORLD_W / 2;
+  if (door && (walkNow() || atHatch(cam))) openHatch(ctx, door, h.on);
   if (h.lamps > 0.02) { // the lamps' light, lying on the ground and in the dust
     const sway = 1 + 0.04 * sin(t * 2.3) + 0.03 * sin(t * 7.1);
     for (const s of [-1, 1]) { const [lx, ly] = spot(s * 2.75, 0.8, 3.0); shine(ctx, '#ffb860', lx, ly + 6, 34, 30, 0.34 * h.lamps * sway); shine(ctx, '#ffdc9c', lx, ly, 7, 7, 0.75 * h.lamps); }
@@ -365,21 +408,16 @@ function drawFire(ctx, x, y, size, t) {
   if (t) for (let i = 0; i < 6; i++) { const k = mod(t * 0.55 + i * 0.37, 1); shine(ctx, '#ffb04a', x + (sin(i * 5 + t * 1.6) * 5 + (roll(i) - 0.5) * 8) * size, y - (6 + k * 26) * size, 1.4, 1.4, (1 - k) * 1.2); }
 }
 
-function drawFoe(ctx, kind, x, y, size, t, i, action, flip) {
-  ctx.save(); ctx.translate(x, y);
-  if (CREATURES[kind]) drawCreature(ctx, kind, { size, t, seed: i, action, flip });
-  else drawFigure(ctx, { look: lookOf({ portraitSeed: 7919 * (i + 3), age: 24 + ((i * 13) % 30), gender: i % 3 ? 'm' : 'f' }), role: kind, outfit: kind === 'militia' ? GARRISON : undefined, action, t, seed: i, size, flip });
-  ctx.restore();
-}
-
-/** They are coming this evening, or they are here: the alarms are going. */
-const raidToday = (state) => !!state.raids?.coming && state.clock.day >= state.raids.coming.day;
+/** The dots to a world unit of this glass. With them whoever it is gets kept as a picture. */
+const dotsOf = (cam) => cam.scale * (cam.dpr || 1);
+const foeAt = (ctx, enemy, i, x, y, how) => { ctx.save(); ctx.translate(x, y); drawFoe(ctx, enemy, i, how); ctx.restore(); };
 
 let raidSeen = null;
 /** Raiders on the doorstep from the middle of the afternoon until the fight: half of them round a fire, half watching the door. */
 export function drawRaiders(ctx, state, cam) {
-  const raid = state.raids?.coming;
-  if (!raidToday(state) || (state.clock.day === raid.day && clockPhase(state) < BAL.render.raidersAt)) { raidSeen = null; return; }
+  if (!headless) drawOutside(ctx, state, cam, -GROUND_H - 1);
+  const raid = raidToday(state);
+  if (!raid || (state.clock.day === raid.day && clockPhase(state) < BAL.render.raidersAt)) { raidSeen = null; return; }
   if (cam.camY > 0 || headless) return;
   raidSeen ??= cam.time;
   const n = min(12, raid.count), t = still(state) ? 0 : cam.time * 0.001;
@@ -388,22 +426,22 @@ export function drawRaiders(ctx, state, cam) {
     const side = i % 2 ? 1 : -1, k = i >> 1, back = k % 2;
     const home = side < 0 ? fire + (k % 2 ? 1 : -1) * (15 + (k >> 1) * 15) + (back ? 3 : 0) : WORLD_W / 2 + 48 + k * 17;
     const start = WORLD_W / 2 + side * (230 + k * 22), walked = min(abs(start - home), gone * 21), x = start - side * walked, there = walked >= abs(start - home) - 0.01;
-    list.push({ i, x, y: -GROUND_H - 1 - back * 5.5, kind: threatKind(raid.enemy, i), there, side, k, home });
+    list.push({ i, x, y: -GROUND_H - 1 - back * 5.5, there, side, k, home });
   }
   list.sort((a, b) => a.y - b.y);
-  const lit = list.some((r) => r.side < 0 && r.there);
+  const lit = !foeLook(raid.enemy).beast && list.some((r) => r.side < 0 && r.there); // things from the dust keep no fire
   let lain = false;
   for (const r of list) {
     if (lit && !lain && r.y > -GROUND_H - 4) { drawFire(ctx, fire, -GROUND_H - 3, 1, t || 1); lain = true; }
     const flip = r.there ? (r.side < 0 ? r.home > fire : true) : r.side > 0;
-    drawFoe(ctx, r.kind, r.x, r.y, 24, t + r.i * 1.7, r.i, !r.there ? 'walk' : r.side < 0 ? ['idle', 'talk', 'idle'][r.k % 3] : r.k === 0 ? 'fight' : ['idle', 'talk'][r.k % 2], flip);
+    foeAt(ctx, raid.enemy, r.i, r.x, r.y, { silo: raid.from, size: BAL.render.personHeight, t: t + r.i * 1.7, action: !r.there ? 'walk' : r.side < 0 ? ['idle', 'talk', 'idle'][r.k % 3] : r.k < 2 ? 'guard' : ['idle', 'talk'][r.k % 2], flip, dots: dotsOf(cam) });
   }
   if (lit && !lain) drawFire(ctx, fire, -GROUND_H - 3, 1, t || 1);
 }
 
 const CAMP = 108; // world x of the fire
 /** Are these people, who make a home of the place, and not something worse? */
-export const isCamp = (them) => !CREATURES[threatKind(them.id, 0)];
+export const isCamp = (them) => !foeLook(them.id).beast;
 /** Whoever is living on a level that is not ours yet: people round a fire, or things standing in the dark. */
 export function drawLodgers(ctx, state, range, cam) {
   if (headless) return;
@@ -419,11 +457,11 @@ export function drawLodgers(ctx, state, range, cam) {
       if (human && q === Math.ceil(count / 2)) drawFire(ctx, fire, ground - 1, 0.95, t || 1);
       // Spread along the level, off the stair, each on their own slow beat.
       const beat = sin(t * (0.23 + (i % 3) * 0.07) + i * 2.4), back = i % 2 === 0 ? 3.5 : 0, side = (i >> 1) % 2 ? 1 : -1;
-      let x = human ? fire + side * (17 + (i >> 2) * 19 + (i % 2) * 8) : WORLD_W * (0.07 + 0.86 * ((i + 0.5) / count)) + beat * 15;
+      let x = human ? fire + side * (17 + (i >> 2) * 19 + (i % 2) * 8) : WORLD_W * (0.06 + 0.66 * ((i + 0.5) / count)) + beat * 9; // clear of the sign on the right
       if (abs(x - WORLD_W / 2) < 18) x = WORLD_W / 2 + (x < WORLD_W / 2 ? -20 : 20);
       const drift = cos(t * (0.23 + (i % 3) * 0.07) + i * 2.4); // which way it is wandering
-      const kind = threatKind(them.id, i), size = min(23, (FLOOR_H - 8) / (CREATURES[kind]?.h || 1)); // the big ones have to fit under the ceiling
-      drawFoe(ctx, kind, x, ground - back, size, t + i * 1.3, i, human ? ['idle', 'talk', 'work', 'idle'][i % 4] : t && abs(drift) > 0.35 ? 'walk' : 'idle', human ? side > 0 : drift < 0);
+      const size = min(23, (FLOOR_H - 8) / (CREATURES[foeLook(them.id, i).beast]?.h || 1)); // the big ones have to fit under the ceiling
+      foeAt(ctx, them.id, i, x, ground - back, { size, t: t + i * 1.3, action: human ? ['idle', 'talk', 'work', 'idle'][i % 4] : t && abs(drift) > 0.35 ? 'walk' : 'idle', flip: human ? side > 0 : drift < 0, dots: dotsOf(cam) });
     });
     if (human && count < 2) drawFire(ctx, fire, ground - 1, 0.95, t || 1);
   }

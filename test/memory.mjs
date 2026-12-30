@@ -6,6 +6,7 @@
  *   const phone = new Phone(); phone.use()   from now on the globals are this phone's
  *   phone.drop()    every connection there is has died, as on an iPhone that has been away; a new one works
  *   phone.close()   what a page is told as it closes, and then nothing it asked for is answered any more
+ *   phone.shut      the database will not open; with phone.noDatabase it opens, and refuses whatever is asked of it
  *   phone.thin      the disk is full: what is put in the database is taken, and thrown away as the transaction ends
  *   phone.records() everything in the database, as it was stored; phone.put(record) puts something there
  *
@@ -60,7 +61,7 @@ class Transaction {
 export class Phone {
   constructor() {
     this.tables = {}; this.links = []; this.kept = new Map(); this.busy = Promise.resolve();
-    this.noDatabase = false; this.full = false; this.thin = false; this.closed = false;
+    this.noDatabase = false; this.shut = false; this.full = false; this.thin = false; this.closed = false;
   }
 
   use() {
@@ -74,7 +75,7 @@ export class Phone {
   open() {
     const request = {}, link = { phone: this, dead: false, open: new Set() };
     setImmediate(() => {
-      if (this.closed) { request.error = lost(); request.onerror?.(); return; }
+      if (this.closed || this.shut) { request.error = lost(); request.onerror?.(); return; }
       const names = { contains: (name) => name in this.tables };
       request.result = {
         objectStoreNames: names, createObjectStore: (name) => { this.tables[name] = new Map(); }, close: () => { link.dead = true; },

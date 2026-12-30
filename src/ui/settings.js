@@ -62,7 +62,7 @@ function build(sheet) {
         row('Save a copy as a file', said.file, async () => { if (await give(exportSave(ui.state), ui.state.clock.day)) tell('file', 'Done'); }),
       ] : null,
       row('Open a silo from a file', '', take),
-      before.map(({ version, day, text }) => row('A copy from before the update', said[version] || `Day ${day}`, async () => { if (await give(text, `${day}-before`)) tell(version, 'Done'); }))),
+      before.map(({ version, day, text }) => row(`A copy from before ${version < 26 ? 'the city' : 'the raids'}`, said[version] || `Day ${day}`, async () => { if (await give(text, `${day}-before`)) tell(version, 'Done'); }))),
     begun() ? act('Start again', { kind: 'plain', onclick: startAgain }) : null,
   ];
 }

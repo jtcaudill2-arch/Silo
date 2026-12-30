@@ -9,6 +9,7 @@ import { readdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -74,6 +75,11 @@ const block =
 
 const swPath = join(ROOT, 'sw.js');
 const sw = await readFile(swPath, 'utf8');
+// Joining two branches leaves its marks outside the list, where nothing here writes over them, and a worker with those in it never starts.
+if (/^(<<<<<<<|=======|>>>>>>>)/m.test(sw)) {
+  console.error('gen-precache: sw.js still has the marks of a join in it. Take one side whole, and run this again.');
+  process.exit(1);
+}
 const re = /\/\* ---- PRECACHE:BEGIN[\s\S]*?\/\* ---- PRECACHE:END ---- \*\//;
 if (!re.test(sw)) {
   console.error('gen-precache: markers not found in sw.js');
@@ -84,7 +90,13 @@ if (!vre.test(sw)) {
   console.error('gen-precache: no VERSION line in sw.js');
   process.exit(1);
 }
-await writeFile(swPath, sw.replace(re, block).replace(vre, `const VERSION = '${version}';`), 'utf8');
+const worker = sw.replace(re, block).replace(vre, `const VERSION = '${version}';`);
+// The rest of it is written by hand, or put together from branches. One that does not even parse is thrown away by every phone without a word, and nothing works offline.
+try { new Script(worker); } catch (err) {
+  console.error(`gen-precache: sw.js is no script any more: ${err.message}. Was it joined from two branches?`);
+  process.exit(1);
+}
+await writeFile(swPath, worker, 'utf8');
 console.log(`gen-precache: ${list.length} entries written to sw.js (${version})`);
 
 export { version };

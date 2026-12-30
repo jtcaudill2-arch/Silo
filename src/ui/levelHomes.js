@@ -12,7 +12,7 @@ import { el, emblem, label } from './kit.js';
 import { openLevel } from './level.js';
 import { openBuild, freeLevels } from './build.js';
 import { openPerson } from './people.js';
-import { many, signed } from './words.js';
+import { PICS, many, signed } from './words.js';
 import { plate } from './strip.js';
 import { FACES } from './where.js';
 import { plates } from './families.js';
@@ -23,7 +23,7 @@ const MEANS = { Lovely: 'People move here first, and more babies are born.', Pla
 export function homesPage(s, sheet, room, opts) {
   const r = reckon(s), who = r.living.get(room.id) || [], beds = bedsIn(room), c = comfortAt(s, room.floor, room.rank);
   return [
-    comfort(s, room, c),
+    comfort(s, room, c, who.length),
     el('section.beds', el('h3.label', `${who.length} of ${beds} beds are taken`), berths(who.length, beds)),
     who.length ? families(s, sheet, who, opts) : null,
   ];
@@ -32,11 +32,11 @@ export function homesPage(s, sheet, room, opts) {
 /** A bed for each: somebody in it, or nobody. */
 const berths = (n, of) => el('div.berth-row', { role: 'presentation', style: { gridTemplateColumns: `repeat(${of % 16 ? 12 : 16}, minmax(0, 1fr))` } }, Array.from({ length: of }, (_, i) => el(`i${i < n ? '.on' : ''}`)));
 
-/** Where these Homes stand between Rough and Lovely, and every reason why. */
-function comfort(s, room, c) {
+/** Where these Homes stand between Rough and Lovely, and every reason why. A face only where somebody lives. */
+function comfort(s, room, c, who) {
   const share = Math.max(0.02, Math.min(0.98, c.value / 100));
   return el(`section.comfort.${c.word.toLowerCase()}`,
-    el('div.comfort-top', emblem(FACES[c.word], 40), el('div', el('b', `${c.word} to live in`), el('span', MEANS[c.word]))),
+    el('div.comfort-top', emblem(who ? FACES[c.word] : PICS.homes, 40), el('div', el('b', `${c.word} to live in`), el('span', MEANS[c.word]))),
     el('div.scale', { role: 'img', 'aria-label': `${c.value} of 100` }, el('i.rough', { style: { flex: String(C.rough) } }, 'Rough'), el('i.plain', { style: { flex: String(C.lovely - C.rough) } }, 'Plain'), el('i.lovely', { style: { flex: String(100 - C.lovely) } }, 'Lovely'), el('u', { style: { left: `${share * 100}%` } })),
     c.why.length ? el('div.whys', c.why.map((w) => why(s, w))) : null,
     wishes(s, room));

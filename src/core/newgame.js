@@ -35,27 +35,38 @@ export function blankState({ seed, now = Date.now(), slot = 0, difficulty = 'sta
     },
     met: {}, // kinds of place, and ranks, that have been announced: the day
     people: {}, nextPerson: 1, graves: [], moods: [],
-    research: { done: [], pages: 0 }, // pages of the Origin Record, and what older silos had found out
-    squads: {}, // Barracks -> {name, wins}
-    raids: { coming: null, next: null, count: 0, won: 0, lost: 0, before: 0 }, // before: how many were won by older rules, against weaker raiders
-    trips: [], nextTrip: 1,
-    group: null, // people waiting at the Gate: {id, from, floor, since, until, people}
+    gate: { spots: [null, null, null] }, // what stands beside the door: {what: 'turret' | 'trap' | 'bags' | 'watch', ready: the day it counts from, broken, was: what stands there until then, or null, worn: and that is broken, paid: scrap}. The door itself is the rank of level 1, 1 to 4
+    won: {}, // what has come home from other silos, once and for good (data/treasures.js): the day
+    sets: { rifles: 0, magnetic: 0, autoguns: 0, armor: 0, bag: 0 }, // each for a whole squad. The free ones are those nobody carries: free() in sim/gear.js
+    squads: {}, // Barracks -> {name, wins, gun: null | 'rifles' | 'magnetic' | 'autoguns', wear: null | 'armor' | 'bag'}
+    making: null, // what the Armory is at: {set, ready: day, for: the squad it is for, or null, paid: scrap}
+    study: null, // and the Laboratory: {silo, ready: day}
+    line: null, // where the train goes: {silo, next: day}
+    guests: [], // people of other silos on their way to the Gate, one group after another: {id, from: 'raid' | 'radio' | 'train', silo, count, at: day}
+    pages: 0, // of the Origin Record. Three win it
+    raids: { coming: null, next: null, count: 0, won: 0, row: 0 }, // coming: {from: a silo or null, day, enemy, count, strength}; row: beaten one after another
+    trips: [], nextTrip: 1, // {id, squads, who, silo, take, push, left, fightDay, back, fought, won, strength, enemy, treasure, guests, scrap}
+    group: null, // people waiting at the Gate: {id, from: 'outside' | 'asleep' | 'raid' | 'radio' | 'train', floor, silo, since, until, people}
     door: null, // one of the twelve, waiting to be met: {id, since, until}
     silos: {}, // the others
     fight: null, nextFight: 1,
     questions: { open: null, asked: {}, last: 0, later: [] },
     guide: { done: false }, // the cards of the first minutes
     diary: [], // {day, news}, the newest last
-    stats: { families: 0, raised: 0, healed: 0, happyDays: 0, joined: 0, left: 0, deaths: 0, hurt: 0, built: 0, changed: 0, most: 0, won: 0, lost: 0, trips: 0, thieves: 0, taken: 0 },
+    stats: { families: 0, raised: 0, healed: 0, happyDays: 0, joined: 0, most: 0, won: 0, trips: 0 },
     flags: {},
     settings: { reducedMotion: false, muted: false, volume: 0.6, largeText: false },
-    ui: { selectedRoom: null },
   };
 }
 
-/** What another silo starts as. */
-function freshSilo(def) {
-  return { id: def.id, stance: def.stance || 'wary', liking: def.liking ?? 0, strength: def.strength, met: false, taken: false, robbed: 0, last: 0 };
+/**
+ * What another silo starts as. `met`: the way there is known. Days, or 0:
+ * `gifted` the last present, `robbed` the last raid of ours, `raided` the last
+ * time they were at our Gate, `beaten` the last time they lost there, `asked` the last call by radio. `wins`: times we
+ * beat them at home; `gone`: people who left them for us; `holds`: scrap of ours they have.
+ */
+export function freshSilo(def) {
+  return { id: def.id, stance: def.stance || 'wary', liking: def.liking ?? 0, met: false, taken: false, gifted: 0, robbed: 0, raided: 0, beaten: 0, asked: 0, wins: 0, gone: 0, holds: 0 };
 }
 
 export function createNewGame(opts = {}) {

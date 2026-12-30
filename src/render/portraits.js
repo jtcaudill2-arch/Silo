@@ -2,6 +2,7 @@
 import { drawBust } from './person.js';
 import { lookOf, lookKey, darker, lighter } from './look.js';
 import { citizenRole, condition, isDead } from './roles.js';
+import { gearOf } from '../sim/gear.js';
 
 /** What is behind them. Theirs for life, like their face. */
 const GROUND = ['#3f8f8a', '#c8743a', '#5a78a8', '#8a5a7c', '#6f8f4a', '#b5853a', '#a8534a', '#4f7f94'];
@@ -20,6 +21,9 @@ function rays(ctx, px) {
 /** The clothes they are drawn in: what they wear where they work. */
 const roleOf = (person, state) => (isDead(person) ? 'resident' : citizenRole(person, state?.silo.rooms[person.room]?.type));
 
+/** And what a squad has over that: their plates and helmets, or a doctor's cap. */
+const wornBy = (person, state) => (roleOf(person, state) === 'militia' ? gearOf(state, person.room).shown : null);
+
 /** Paint a face into a square of `px` at the origin. */
 export function drawFace(ctx, person, px, state = null) {
   const dead = isDead(person), c = dead ? '#6b6468' : RAYS[person.legend] || GROUND[(person.portraitSeed >>> 0) % GROUND.length];
@@ -28,7 +32,7 @@ export function drawFace(ctx, person, px, state = null) {
   ctx.save(); ctx.beginPath(); ctx.rect(0, 0, px, px); ctx.clip();
   ctx.fillStyle = g; ctx.fillRect(0, 0, px, px);
   if (person.legend && !dead) rays(ctx, px);
-  drawBust(ctx, { look: lookOf(person), role: roleOf(person, state), extra: condition(person), face: dead ? { blink: 1 } : person.hurt ? { sad: true } : {} }, px);
+  drawBust(ctx, { look: lookOf(person), role: roleOf(person, state), wear: wornBy(person, state), extra: condition(person), face: dead ? { blink: 1 } : person.hurt ? { sad: true } : {} }, px);
   if (dead) { ctx.globalCompositeOperation = 'saturation'; ctx.fillStyle = 'rgba(128,128,128,.8)'; ctx.fillRect(0, 0, px, px); }
   ctx.restore();
 }
@@ -40,7 +44,7 @@ const kept = new Map(), KEEP = 120;
 export function facePortrait(person, px = 48, state = null) {
   const size = Math.round(px * Math.min(3, globalThis.devicePixelRatio || 1));
   const blank = () => { const c = document.createElement('canvas'); c.width = c.height = size; return c; };
-  const key = `${lookKey(person)}|${roleOf(person, state)}|${isDead(person) ? 'dead' : person.hurt ? 'hurt' : ''}|${size}`;
+  const key = `${lookKey(person)}|${roleOf(person, state)}|${wornBy(person, state) || ''}|${isDead(person) ? 'dead' : person.hurt ? 'hurt' : ''}|${size}`;
   let face = kept.get(key);
   kept.delete(key);
   if (!face) { face = blank(); drawFace(face.getContext('2d'), person, size, state); }

@@ -51,6 +51,12 @@
 .next span { position: relative; display: block; height: 21px; border-radius: 8px; overflow: hidden; background: var(--well); color: var(--bone-dim); font: 800 13px/20px var(--font-text); text-align: center; white-space: nowrap; }
 .next span::before { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--k, 0%); background: rgba(240, 165, 58, .28); border-right: 2px solid rgba(240, 165, 58, .7); transition: width 1.1s ease-out; }
 .next.earned span { color: #ffe2a6; }
+/* Raiders on their way: who, and when. It takes no page, and stays until they are here. */
+/* While raiders are seen running down the stair, only the silo is on the screen. */
+.walking :is(#controls, #caller, #card-row, #next) { visibility: hidden; }
+.next.raiders { display: flex; margin-top: 2px; justify-content: center; gap: 9px; height: 38px; margin-bottom: 3px; padding: 0 10px 0 6px; border-radius: 11px; background: linear-gradient(180deg, #8a2f24, #6b211b); box-shadow: inset 0 0 0 2px #e8694a; }
+.next.raiders span::before { content: none; }
+.next.raiders b { font: 400 17px/20px var(--font-display); color: #ffe9c9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .next.raiders .foe { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 8px; background: none; } .raid-flag, .raid-flag canvas { display: block; flex: none; }
 
 /* ---------------------------------------------------------- the one line --- */
 .card-row { position: relative; z-index: 4; min-width: 0; background: linear-gradient(180deg, #42313a, #372830); box-shadow: inset 0 -1px 0 var(--edge), 0 4px 10px rgba(18, 8, 14, .3); }
@@ -58,6 +64,7 @@
 /* After the first minutes it lies over the silo, so that nothing under it moves when it comes and goes. */
 .card-row.over { height: 0; } .card-row.over .card { position: absolute; top: 0; left: 0; background: linear-gradient(180deg, #42313a, #372830); box-shadow: inset 0 -1px 0 var(--edge), 0 5px 12px rgba(18, 8, 14, .45); }
 .card-row.over:has(+ .stage .caller:not([hidden])) .card { padding-right: 80px; } /* clear of the face at the edge */
+.card-row.over:has(.card) + .stage .caller:not([data-id^='far']) .caller-say { display: none; } /* and what the face says waits until the card has gone, or it would lie on its words. Not so when squads are at another silo: that is over in a few seconds, and nothing else says it */
 .card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; width: 100%; min-height: 60px; padding: 8px 10px 8px 14px; text-align: left; }
 .card::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 5px; border-radius: 0 5px 5px 0; background: var(--sodium); }
 .card-need { display: block; font: 400 18px/21px var(--font-display); color: #ffcf7e; }
@@ -105,6 +112,8 @@ button.card.news { grid-template-columns: 56px minmax(0, 1fr) 14px; } button.car
 /* Somebody at the edge of the screen who would like a word. */
 .caller { position: absolute; right: 10px; top: 14px; z-index: 5; width: 60px; height: 60px; border-radius: 50%; background: var(--paper); padding: 4px; box-shadow: 0 0 0 2px var(--edge), 0 5px 12px rgba(18, 8, 14, .5); animation: arrive .6s cubic-bezier(.2, 1.4, .4, 1) both; }
 .caller .face-pic, .caller .face { width: 52px; height: 52px; border-radius: 50%; }
+.caller-say { position: absolute; right: 0; top: 66px; padding: 5px 12px 6px; border-radius: 13px; background: var(--paper); color: var(--paper-ink); font: 400 16px/19px var(--font-display); white-space: nowrap; box-shadow: 0 0 0 2px var(--edge), 0 4px 9px rgba(18, 8, 14, .45); }
+.caller > .icon { margin: 5px; }
 .caller::after { content: attr(data-n); position: absolute; left: -7px; top: -5px; width: 25px; height: 25px; border-radius: 50%; display: grid; place-items: center; background: var(--sodium); color: #2c1a18; font: 400 17px/1 var(--font-display); box-shadow: 0 0 0 2px var(--edge); }
 
 /* ---------------------------------------------------- along the bottom --- */
@@ -116,9 +125,11 @@ button.card.news { grid-template-columns: 56px minmax(0, 1fr) 14px; } button.car
 .nav-btn.new { animation: arrive .7s cubic-bezier(.2, 1.4, .4, 1) both; }
 
 /* ------------------------------------------------------ sizes of phone, and of words --- */
-@media (max-width: 374px) { .strip { gap: 3px; } .mood { flex-basis: 42px; } .gear { flex-basis: 32px; } .scrap { padding: 0 7px 0 5px; gap: 4px; } .count-top b { font-size: 29px; } .need { padding: 0 3px; } .need-name { gap: 2px; } .needs[data-n="6"] .need-name .icon { display: none; } }
+/* On the narrowest phones the word goes when a big number leaves it no room: it wraps, out of sight. */
+@media (max-width: 374px) { .count-top { flex-wrap: wrap; height: 31px; overflow: hidden; } .strip { gap: 3px; } .mood { flex-basis: 42px; } .gear { flex-basis: 32px; } .scrap { padding: 0 7px 0 5px; gap: 4px; } .count-top b { font-size: 29px; } .need { padding: 0 3px; } .need-name { gap: 2px; } .needs[data-n="6"] .need-name .icon { display: none; } }
 /* Six bars side by side: small pictures, so that no name comes near the edge of its box. */
 .needs[data-n="6"] .need-name { gap: 1px; } .needs[data-n="6"] .need-name .icon { width: 13px !important; height: 13px !important; }
+@media (max-width: 340px) { .count-room { font-size: 12.5px; letter-spacing: -.02em; } }
 @media (max-width: 380px) { .needs[data-n="6"] .need { padding: 0 2px; } }
 @media (min-width: 420px) { .need-name { font-size: 13px; } .needs[data-n="6"] .need-name { gap: 2px; } }
 @media (max-height: 700px) { .strip { height: 52px; } .strip > button { height: 46px; } .need { height: 38px; } .card { min-height: 54px; padding-top: 6px; padding-bottom: 6px; } .nav { height: 56px; } .ctl { width: 46px; height: 46px; } }
@@ -126,6 +137,7 @@ html.large-text .count-room { font-size: 15px; line-height: 17px; } html.large-t
 html.large-text .need-name { font-size: 14px; } html.large-text .needs[data-n="6"] .need-name .icon { display: none; } html.large-text .needs:is([data-n="4"], [data-n="5"]) .need-name { gap: 2px; }
 html.large-text .next span { font-size: 15px; height: 23px; line-height: 22px; } html.large-text .next { height: 34px; }
 html.large-text .hello-words > span { font-size: 16px; line-height: 20px; } html.large-text .hello-words q { font-size: 18px; line-height: 23px; }
+html.large-text .caller-say { font-size: 18px; line-height: 21px; }
 html.large-text .card-why { font-size: 17px; line-height: 22px; } html.large-text .card-need { font-size: 20px; line-height: 23px; } html.large-text .nav-btn { font-size: 14px; }
 /* Nothing hangs over the silo while somebody is being carried across it, and one thing at a time asks to be looked at. */
 body.carrying :is(.controls, .caller), .app:has(~ .sheet-root.on) .caller { visibility: hidden; }

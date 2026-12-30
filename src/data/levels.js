@@ -10,7 +10,7 @@ const L = BAL.silo;
 
 /** People asleep behind the door of level `n`: more of them in a bigger silo. */
 export function asleepOn(n, seed, people) {
-  if (n < L.asleep.from || people >= BAL.people.full) return 0;
+  if (n < L.asleep.from || people >= BAL.people.full - BAL.people.young) return 0;
   const rng = streamFor(seed, 'asleep', n), [least, share, most] = L.asleep.count;
   return rng.chance(L.asleep.chance) ? Math.min(most, least + Math.round(people * share * rng.float(0.6, 1.4))) : 0;
 }

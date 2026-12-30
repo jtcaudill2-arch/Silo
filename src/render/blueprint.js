@@ -13,7 +13,7 @@ export function blueprint(type, rank = 1, chalk = false) {
   if (headless) return null;
   const p = art.roomPic(type, rank, false, true) || art.standIn(type, rank, false, true);
   if (!p) return null;
-  const key = `${type}:${art.finish(rank)}:${chalk}`, had = made.get(key);
+  const key = `${type}:${art.finish(rank, type)}:${chalk}`, had = made.get(key);
   if (had?.from === p.bg) return had.c;
   const c = trace(p, chalk);
   made.delete(key); made.set(key, { c, from: p.bg });

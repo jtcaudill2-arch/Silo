@@ -7,7 +7,7 @@ import { reckon, isBusy } from '../sim/reckon.js';
 import { canDo } from '../sim/hands.js';
 import { roomFor } from '../sim/needs.js';
 import { moodOf } from '../sim/comfort.js';
-import { doorStrength } from '../sim/fights.js';
+import { hold } from '../sim/gate.js';
 import { findHomes } from '../sim/homes.js';
 import { settle } from '../sim/spots.js';
 
@@ -16,7 +16,7 @@ export function glance(state) {
   const r = reckon(state), can = canDo(state);
   return {
     beds: r.beds, food: Math.floor(can.food), water: Math.floor(can.water), power: Math.floor(can.power), scrap: r.scrap, jobs: r.jobs,
-    dark: r.dark.size, mood: moodOf(state).value, strength: Math.round(doorStrength(state).strength), room: roomFor(state).room,
+    dark: r.dark.size, mood: moodOf(state).value, safety: Math.round(hold(state).share * 100), room: roomFor(state).room,
   };
 }
 
@@ -28,7 +28,7 @@ function copyOf(state) {
 /** The silo as it would be after these, as they stand: nobody has moved or changed jobs yet. */
 export function tried(state, actions) { const copy = copyOf(state); apply(copy, structuredClone(actions)); return copy; }
 
-/** {before, after}, with the actions run on a copy. `finish` counts building work as done. */
+/** {before, after}, with the actions run on a copy. `finish` counts what they began as done. */
 export function preview(state, actions, { finish = true } = {}) {
   const copy = copyOf(state), find = () => { apply(copy, findHomes(copy, { only: true })?.actions || []); apply(copy, settle(copy)); };
   apply(copy, structuredClone(actions)); // somebody who joins is in the action itself, and must not go to work before they are here

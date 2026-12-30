@@ -9,15 +9,17 @@ import { reckon, inUse, isBusy, isRunning } from '../sim/reckon.js';
 
 /**
  * Work something out once for each change to the silo, however many frames ask.
- * `state.rev` goes up with every change the reducers make.
+ * `state.rev` goes up with every change the reducers make, and `seen` with every
+ * broken level that is shown to be broken only now: see `spare`.
  */
+let seen = 0;
 export function kept(work) {
   const last = new WeakMap();
   return (state) => {
     const had = last.get(state);
-    if (had && had.rev === state.rev) return had.value;
+    if (had && had.rev === state.rev && had.seen === seen) return had.value;
     const value = work(state);
-    last.set(state, { rev: state.rev, value });
+    last.set(state, { rev: state.rev, seen, value });
     return value;
   };
 }
@@ -33,10 +35,16 @@ const lamps = kept((state) => {
   return { on, running };
 });
 
+/** Levels raiders have wrecked and have not been seen to get to yet: until then they are drawn as they were. See walk.js. */
+let spared = new Set();
+export const spare = (floors) => { spared = new Set(floors); seen++; };
+export const isWrecked = (room) => !!room?.wrecked && !spared.has(room.floor);
+const yet = (room) => room.wrecked && spared.has(room.floor);
+
 /** Lit, whole, finished and with power. There may still be nobody in it. */
-export const lampsOn = (state, room) => !!room && lamps(state).on.has(room.id);
+export const lampsOn = (state, room) => !!room && (yet(room) || lamps(state).on.has(room.id));
 /** The same, and doing something. */
-export const isLit = (state, room) => !!room && lamps(state).running.has(room.id);
+export const isLit = (state, room) => !!room && (yet(room) || lamps(state).running.has(room.id));
 
 /** How far through the current part of the day the clock is. */
 export const shiftFraction = (state) => ((state.clock.tick ?? 0) % TIME.ticksPerCycle) / TIME.ticksPerCycle;

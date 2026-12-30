@@ -1,34 +1,36 @@
 /**
- * squads.js: who guards the Gate, how strong they are, and who is coming.
- * Nothing is decided here about a raid: the plan is chosen when they arrive.
+ * squads.js: who guards the Gate, what they carry, and who is coming.
+ *
+ * Whether it would hold is said here the one way it is said anywhere: a bar, a
+ * sentence, and behind Why at most four lines (`tells`). The rules know the
+ * numbers; no screen shows them.
  */
-import { BAL } from '../config/balance.js';
-import { theSilo } from '../data/silos.js';
 import { getRoom, aRoom } from '../data/rooms.js';
-import { squads, squadsHome, doorStrength, guns, upper, squadName as called } from '../sim/fights.js';
-import { nextRaid } from '../sim/raids.js';
-import { tripAt } from '../sim/outside.js';
+import { squads, squadsBy, upper, squadName as called } from '../sim/fights.js';
+import { whoText } from '../sim/raids.js';
+import { asks, asked, hold, quiet } from '../sim/gate.js';
+import { underWay, readyWhen } from '../sim/needs.js';
+import { gearOf } from '../sim/gear.js';
+import { homeAt, tripAt, whichSquads } from '../sim/outside.js';
+import { theSilo } from '../data/silos.js';
 import { placesIn, starsAt } from '../sim/reckon.js';
 import { most } from '../sim/build.js';
 import { hurtPeople, nameOf } from '../sim/people.js';
-import { threatKind } from '../render/battleScene.js';
-import { drawFigure } from '../render/person.js';
-import { CREATURES } from '../render/creatures.js';
-import { lookOf } from '../render/look.js';
-import { el, openSheet, head, act, faceOf, note, sum, emblem, framed } from './kit.js';
-import { canvas, threatPicture } from './pictures.js';
+import { el, openSheet, head, act, faceOf, note, bar, emblem, framed } from './kit.js';
+import { threatPicture } from './pictures.js';
 import { ui } from './ctx.js';
 import { registerPanel } from './nav.js';
-import { many, names } from './words.js';
+import { many, names, people } from './words.js';
 import { soonText } from './today.js';
 import { openPicker, openPerson } from './people.js';
 import { openLevel } from './level.js';
 import { openBuild } from './build.js';
+import { openSilo, bannerOf } from './otherSilo.js';
 import { openNextUp } from './needPages.js';
+import { openDoor } from './defences.js';
+import { troop, tiles, openGear, openGets, waitingSets } from './gearPage.js';
 
-const GUNS = ['gear_pipe_gun', 'gear_service_rifle', 'gear_mag_rifle', 'gear_slag_autogun'];
-
-export { upper };
+export { upper, openGear, openGets };
 export const squadName = (q) => called(q.name);
 
 /**
@@ -42,93 +44,85 @@ export function worker(p, s, type, { small = false } = {}) {
 }
 /** A place with nobody in it. */
 export const emptyPlace = (room) => el('button.worker.empty', { type: 'button', 'aria-label': 'Put somebody here', onclick: () => openPicker(room) }, el('span.gap', '+'));
-/** Everybody who works in a room, and a "+" for each empty place. */
-export const crewRow = (who, s, room, gaps) => el('div.workers', who.map((p) => worker(p, s, room.type)), Array.from({ length: Math.max(0, gaps) }, () => emptyPlace(room.id)));
 
-/** When a trip that is back on day `back` walks in, in words: "tomorrow morning". */
-export const backWhen = (s, back) => soonText(s.clock, (back - 1) * BAL.time.CYCLES_PER_DAY - s.clock.cycle);
+/** "tomorrow morning": when somebody walks in, as homeAt() in outside.js says it; and the same for a trip. */
+export const homeWhen = (s, at) => soonText(s.clock, at - s.clock.cycle);
+export const backWhen = (s, trip) => homeWhen(s, homeAt(s, trip));
 /** "this evening" */
 export const raidWhen = (s) => (s.raids.coming.day <= s.clock.day ? 'this evening' : 'tomorrow evening');
 
-/** "In the Waste, home tomorrow morning" */
+/** How far they are: on the way, there, or how it went. That stands wherever they are spoken of, until they are home. */
+const there = (s, t) => (t.fought ? (!t.won ? `lost ${tripAt(t)}` : t.take ? `took ${theSilo(t.silo)}` : `won ${tripAt(t)}`) : s.fight?.trip === t.id || !t.silo ? tripAt(t) : `on the way to ${theSilo(t.silo)}`);
+/** "On the way to Hollis, home tomorrow morning", "Won at Hollis, home this evening" */
 export function whereIs(s, q) {
   const trip = q.away && s.trips.find((t) => t.id === q.away);
-  if (!trip) return q.who.length ? 'Guarding the Gate' : 'Nobody is in it yet';
-  return `${upper(tripAt(trip))}, home ${backWhen(s, trip.back)}`;
+  if (!trip) return q.who.length ? 'Guarding the Gate' : Object.values(s.people).some((p) => p.hurt && p.last === q.id) ? 'Everybody in it is hurt' : 'Nobody is in it yet';
+  return `${upper(there(s, trip))}, home ${backWhen(s, trip)}`;
+}
+/** The same about a silo, for its own page: "The Bells lost at Hollis. Home tomorrow morning.", or '' while nobody of us is out there. */
+export function outThere(s, silo) {
+  const t = s.trips.find((x) => x.silo === silo);
+  return t ? `${upper(whichSquads(s, t.squads))} ${t.fought ? '' : 'are '}${there(s, t)}. Home ${backWhen(s, t)}.` : '';
 }
 
-/** One of them, for beside a sentence: a creature whole, a person from the belt up. */
-export const foePicture = (enemy, size = 72) => framed(`foe ${enemy} ${size}`, 'foe', () => {
-  const kind = threatKind(enemy);
-  if (CREATURES[kind]) return threatPicture(kind, { size });
-  return canvas(size, size, '', (ctx) => {
-    ctx.translate(size / 2, size * 1.62);
-    drawFigure(ctx, { look: lookOf({ portraitSeed: 7919, age: 34, gender: 'm' }), role: kind, action: 'idle', t: 1, seed: 1, size: size * 1.36 });
-  });
-});
+/** One of them, for beside a sentence. Raiders on their way wear the colour of their silo here too. */
+export function foePicture(enemy, size = 72) {
+  const raid = ui.state.raids.coming, silo = raid?.enemy === enemy ? raid.from ?? null : null;
+  return framed(`foe ${enemy} ${size} ${silo}`, 'foe', () => threatPicture(enemy, { size, silo }));
+}
+
+/** How it would go: `h` is what hold() or odds() answered. The same bar and the same words on every screen. */
+export const tells = (h, open) => el(`button.tells.${h.tone}`, { type: 'button', onclick: open || (() => openWhy(() => h)) }, bar(h.share, h.tone), el('span', el('b', h.words), el('i', 'Why?')));
+/** What speaks for us and what against us, the biggest first. */
+export const because = (h) => el('div.because', h.why.map((x) => el(`p.${x.n > 0 ? 'for' : 'against'}`, emblem(x.n > 0 ? 'up' : 'down', 24), el('span', x.text))));
+/** `ask` answers again whenever the page is drawn. */
+export const openWhy = (ask, name = 'How it would go') => openSheet('sum', () => { const h = ask(); return [head(h.words, name), bar(h.share, h.tone), because(h)]; }, { label: 'Why' });
+/** What the bar for the Gate is about, "Raiders from Hollis, this evening" or "With everybody home" while some are outside, stands over it in gate.js's own words. */
+export const openHold = () => openWhy(() => hold(ui.state), asked(ui.state));
+
+/** A row about another silo, under its banner. It leads there. */
+export const theirs = (silo, text, line, onclick = () => openSilo(silo)) => el('button.theirs', { type: 'button', dataset: { act: 'silo' }, onclick }, bannerOf(silo, 38, 50), el('span', el('b', text), line), emblem('chevron', 22));
 
 registerPanel('squads', () => {
-  const s = ui.state, list = squads(s), us = doorStrength(s);
+  const s = ui.state, list = squads(s);
   return [
     head('Squads', list.length ? 'They guard the Gate, or go outside for you.' : 'Nobody guards the Gate.'),
-    s.raids.coming ? coming(s) : list.length ? quiet(s, us) : null,
+    s.raids.coming ? coming(s) : list.length ? el('div.raid.quiet', toGate(asks(s), quiet(s)), tells(hold(s), openHold)) : null,
+    ...waitingSets(s),
     ...(list.length ? list.map((q) => card(s, q)) : noSquad(s)),
   ];
 }, { label: 'Squads' });
 
-/** Nobody is on the way. How strong you are at the Gate, beside whoever comes next. */
-function quiet(s, us) {
-  const mine = Math.round(us.strength), them = Math.round(nextRaid(s));
-  return el('div.raid.quiet', el('p', el('b', mine >= them ? 'You are ready for the next raid' : 'The next raid is stronger than you'), mine >= them ? 'Nobody is on the way.' : 'Nobody is on the way yet. More Barracks, or better ones, would help.'),
-    versus(mine, them, 'Them, about'), mine >= them ? null : act('Build a Barracks', { id: 'more', kind: 'plain', onclick: () => openBuild({ type: 'barracks' }) }));
-}
-const toneOf = (us, them) => (us >= them ? '.good' : us * 1.5 >= them ? '.close' : '.bad');
-const versus = (us, them, name) => el('div.versus', el('button', { type: 'button', onclick: openDoorSum }, el(`b${toneOf(us, them)}`, String(us)), 'You, at the Gate'), el('span', el('b', String(them)), name));
+/** What is said about the Gate elsewhere leads there. */
+const toGate = (name, line) => el('button.raid-go', { type: 'button', dataset: { act: 'door' }, onclick: () => openDoor() }, el('span', el('b', name), line), emblem('chevron', 20));
 
 /** Who is on the way, and how you would stand if they were here now. */
 export function coming(s) {
-  const raid = s.raids.coming, us = Math.round(doorStrength(s).strength);
+  const raid = s.raids.coming;
   return el('div.raid', { role: 'status' },
-    foePicture(raid.enemy),
-    el('p', el('b', `${raid.count} raiders from ${theSilo(raid.from)}`), `At the Gate ${raidWhen(s)}.`),
-    versus(us, raid.strength, 'Them'),
-    squadsHome(s).length ? null : el('p.raid-none', squads(s).length ? 'No squad is at home to stop them.' : 'You have no squad to stop them.'));
+    foePicture(raid.enemy), toGate(whoText(raid), `At the Gate ${raidWhen(s)}.`),
+    tells(hold(s), openHold),
+    squadsBy(s, raid.day).length ? null : el('p.raid-none', squads(s).length ? 'No squad is at home to stop them.' : 'You have no squad to stop them.'));
 }
 
+/** One squad: everybody in it as they stand there now, what it is called, and what they carry. */
 function card(s, q) {
-  const gaps = q.away ? 0 : placesIn(q.room) - q.who.length, hurt = hurtPeople(s).filter((p) => p.last === q.id);
-  return el('section.squad',
-    el('div.squad-top',
-      el('div', el('h3', upper(squadName(q))), el('p', `${whereIs(s, q)}.`)),
-      q.who.length ? el('button.figure', { type: 'button', onclick: () => openStrength(q.id) }, el('b', `Strength ${Math.round(q.strength)}`), el('span', 'Why?')) : null),
-    q.who.length || gaps ? crewRow(q.who.map((id) => s.people[id]), s, q.room, gaps) : null,
-    hurt.length ? note(`${names(hurt.map((p) => p.firstName))} ${hurt.length === 1 ? 'is' : 'are'} hurt, and will be back in ${many(Math.max(...hurt.map((p) => Math.ceil(p.hurt))), 'day')}.`, 'close') : null,
-    q.who.length ? el('p.squad-guns', emblem(GUNS[guns(q.room).level], 34), el('span', `${guns(q.room).name}.`)) : act('Choose who joins', { id: 'join', onclick: () => openPicker(q.id) }));
+  const gaps = q.away ? 0 : placesIn(q.room) - q.who.length, hurt = hurtPeople(s).filter((p) => p.last === q.id), up = Math.max(...hurt.map((p) => Math.ceil(p.hurt)));
+  return el(`section.squad${q.away ? '.away' : ''}`,
+    el('button.squad-line', { type: 'button', dataset: { act: 'line' }, 'aria-label': `${upper(squadName(q))}, level ${q.room.floor}`, onclick: () => openLevel(q.room.floor) },
+      q.who.length ? troop(s, q.who, { gun: q.gun, wear: gearOf(s, q.id).shown, h: 84 }) : null, el('b', upper(squadName(q))), el('span', q.away || !q.who.length ? `${whereIs(s, q)}.` : people(q.who.length))),
+    gaps ? el('button.squad-gap', { type: 'button', dataset: { act: 'join' }, onclick: () => openPicker(q.id) }, emblem('plus', 20), gaps === 1 ? '1 free place' : `${gaps} free places`) : null,
+    hurt.length ? note(`${names(hurt.map((p) => p.firstName))} ${hurt.length === 1 ? 'is' : 'are'} hurt, and up again ${up === 1 ? 'tomorrow' : `in ${many(up, 'day')}`}.`, 'close') : null,
+    q.who.length ? tiles(s, q) : null);
 }
-
-/** A squad's strength as a sum anybody can check. */
-export function openStrength(id) {
-  return openSheet('sum', () => {
-    const q = squads(ui.state).find((x) => x.id === id);
-    if (!q) return [head('That squad is gone')];
-    return [head(upper(squadName(q)), 'How strong they are together.'), sum(q.parts, q.strength), each()];
-  }, { label: 'Why' });
-}
-/** And that of everybody who would meet raiders. */
-export function openDoorSum() {
-  return openSheet('sum', () => {
-    const s = ui.state, us = doorStrength(s), out = squads(s).filter((q) => q.away);
-    return [head('At the Gate', 'Everybody who would meet raiders now.'), sum(us.parts, us.strength), each(), out.length ? note(`${upper(names(out.map(squadName)))} ${out.length > 1 || /s$/.test(out[0].name) ? 'are' : 'is'} outside, and not counted.`, 'close') : null];
-  }, { label: 'Why' });
-}
-const each = () => note(`Each person counts ${BAL.fight.person}, and ${BAL.fight.star} more for every star in a fight.`);
 
 /** What to say when there is no squad at all. */
 export const noSquad = (s) => pointAt(s, 'barracks');
-/** What is missing is a kind of place: where it is, a way to build it, or when it opens. */
+/** What is missing is a kind of place: where it is, when it will be ready, a way to build it, or when it opens. */
 export function pointAt(s, type) {
-  const at = Object.values(s.silo.rooms).find((r) => r.type === type), def = getRoom(type), what = def.many ? def.name : aRoom(type), have = most(s);
-  if (at) return [note(`The ${def.name} on level ${at.floor} ${at.staff.length ? 'will be ready soon' : 'has nobody in it yet'}.`), act(`Go to level ${at.floor}`, { id: 'show', onclick: () => openLevel(at.floor) })];
+  const at = Object.values(s.silo.rooms).find((r) => r.type === type), def = getRoom(type), what = def.many ? def.name : aRoom(type), have = most(s), show = (n) => act(`Go to level ${n}`, { id: 'show', onclick: () => openLevel(n) }), soon = at?.staff.length ? null : underWay(s, type)[0];
+  if (soon) return [note(`${upper(aRoom(type))} will be ready ${readyWhen(s, soon)}.`), show(soon.floor)];
+  if (at) return [note(`The ${def.name} on level ${at.floor} ${at.staff.length ? 'will be ready soon' : 'has nobody in it yet'}.`), show(at.floor)];
   if (have < def.at) return [note(`You need ${what}. You can build ${def.many ? 'them' : 'one'} at ${def.at} people, and the most you have had is ${have}.`), act('What comes next', { id: 'show', kind: 'plain', onclick: openNextUp })];
   return [note(`You need ${what}.`), act(`Build ${what}`, { id: 'show', onclick: () => openBuild({ type }) })];
 }

@@ -9,6 +9,7 @@
  *   bed home cot       in their own Homes: asleep, up and about, too small to walk
  *   work crew tend     at a job, building, or looking after the Park
  *   errand patrol      out of the room they work in for a while, on business
+ *   guard              from the Barracks, on watch at the Gate. `i`: the how manieth of them
  *   visit friend       out for the pleasure of it, or at somebody else's home
  *   school clinic      learning, or getting better
  *   gate out           waiting at the Gate, or going through it
@@ -19,11 +20,17 @@ import { everybody, canWork, isChild, partnerOf, parentsOf } from '../sim/people
 import { reckon, roomOn, isBusy } from '../sim/reckon.js';
 import { households } from '../sim/homes.js';
 import { goesOut, MEET } from '../sim/lives.js';
+import { squadsHome } from '../sim/fights.js';
+import { raidToday } from '../sim/raids.js';
 import { isLit, lampsOn, kept, shiftFraction, digProgress } from './lit.js';
 
 const { growing: G, crowd: C } = BAL.render, { day: D, crew: CREW } = C;
 export const [MORNING, MIDDAY, EVENING, NIGHT] = [0, 1, 2, 3];
 const GATE = 1;
+/** On watch at the Gate: how many of each squad, and in all, on most days and on one when raiders come; and how many of them stay all night. */
+const WATCH = { each: [2, 5], most: [6, 10], night: 2 };
+/** What a Sheriff's people do all day: so many rounds of the stair in a part of it, that share of them walked, and no further than this from their level. */
+const ROUNDS = { a: 3, share: 0.75, levels: 8 };
 
 /** 0..1 from an id and a salt, so everybody's day is their own and none of it is stored. */
 export function own(id, salt) {
@@ -118,6 +125,8 @@ function bound(state, p) {
 export function planNow(state, p, { shift, k } = { shift: state.clock.shift, k: shiftFraction(state) }) {
   const must = bound(state, p);
   if (must) return must;
+  const watch = guards(state).get(p.id);
+  if (watch && (watch.i < WATCH.night || shift === MIDDAY || (shift === MORNING ? k > between(D.wake, own(p.id, 1)) * 2 : shift === EVENING && (raidToday(state) || k < between(D.offWork, own(p.id, 1)))))) return watch;
   const plot = shift < EVENING && gardeners(state).get(p.id);
   if (plot && (shift || k > D.breakfast * 2)) return plot;
   const { day } = state.clock, home = homeOf(state, p), work = workOf(state, p), at = (r, why, who) => ({ n: r.floor, why, who });
@@ -131,6 +140,7 @@ export function planNow(state, p, { shift, k } = { shift: state.clock.shift, k: 
     const out = k > between(D.atWork, mine) && own(p.id + day, 4) < D.outByDay && niceFor(state, p, home, 5);
     return out ? at(out, 'visit') : at(home, 'home');
   }
+  if (work?.type === 'sheriff' && shift < NIGHT && !(shift === MORNING && k < between(D.atWork, own(p.id, 3)))) { const round = roundOf(state, p, work, shift, k); if (round) return round; }
   if (shift === MIDDAY) {
     if (work) {
       const near = own(p.id + day, 6) < D.lunchers && reckon(state).reaching(work.floor), to = near && (near.cafeteria || near.market), from = between(D.lunch, own(p.id, 7));
@@ -151,10 +161,27 @@ export function planNow(state, p, { shift, k } = { shift: state.clock.shift, k: 
 /** Some have business on another level: a crate for somebody, or, from the Barracks, a look round. */
 function errandOf(state, p, work, k) {
   const { day } = state.clock, from = between(D.errands.from, own(p.id + day, 71)), guard = work.type === 'barracks';
-  if (own(p.id + day, 72) > D.errands[guard ? 'patrols' : 'share'] || k < from || k > from + D.errands.lasts || !(guard || C.crates.includes(work.type))) return null;
+  if (own(p.id + day, 72) > D.errands[guard ? 'patrols' : 'share'] || k < from || k > from + D.errands.lasts || !(guard || C.crates.includes(work.type) || work.type === 'orchard' || work.type === 'armory')) return null;
   const to = runningPlaces(state).filter((r) => r !== work && (guard || r.type !== work.type) && Math.abs(r.floor - work.floor) <= D.errands.levels);
   return to.length ? { n: to[Math.floor(own(p.id + day, 73) * to.length)].floor, why: guard ? 'patrol' : 'errand' } : null;
 }
+/** A deputy is out on the stair more than in the office: to a level nearby, a look round, and on to another. */
+function roundOf(state, p, work, shift, k) {
+  const n = state.clock.day * 97 + shift * 13 + Math.floor(k * ROUNDS.a);
+  if (own(p.id + n, 81) > ROUNDS.share) return null;
+  const near = state.silo.floors.filter((f) => f.open && f.n !== work.floor && Math.abs(f.n - work.floor) <= ROUNDS.levels && litLevel(state, f.n));
+  return near.length ? { n: near[Math.floor(own(p.id + n, 82) * near.length)].n, why: 'patrol' } : null;
+}
+/** Who has the watch at the Gate today: person id -> their plan. Somebody else tomorrow. */
+const guards = kept((state) => {
+  const out = new Map(), all = squadsHome(state), today = raidToday(state) ? 1 : 0;
+  if (!litLevel(state, GATE)) return out;
+  for (let j = 0; j < WATCH.each[today]; j++) for (const s of all) {
+    const fit = s.who.filter((id) => { const p = state.people[id]; return p && !p.hurt && !p.out && canWork(p); }), id = fit[(state.clock.day * WATCH.each[0] + j) % fit.length];
+    if (id != null && !out.has(id) && out.size < WATCH.most[today]) out.set(id, { n: GATE, why: 'guard', i: out.size });
+  }
+  return out;
+});
 const runningPlaces = kept((state) => Object.values(state.silo.rooms).filter((r) => isLit(state, r) && r.type !== 'airlock' && r.type !== 'residences'));
 
 function childsDay(state, p, home) {
@@ -170,8 +197,10 @@ function childsDay(state, p, home) {
 export function planLeg(state, p, leg) {
   const must = bound(state, p);
   if (must) return must;
-  const home = homeOf(state, p), work = workOf(state, p), plot = leg === 1 && gardeners(state).get(p.id);
+  const home = homeOf(state, p), work = workOf(state, p), plot = leg === 1 && gardeners(state).get(p.id), watch = guards(state).get(p.id);
+  if (watch && (leg === 1 || watch.i < WATCH.night)) return watch;
   if (plot) return plot;
+  if (leg === 1 && work?.type === 'sheriff') { const round = roundOf(state, p, work, state.clock.shift, shiftFraction(state)); if (round) return round; }
   if (!home) return work && leg === 1 ? { n: work.floor, why: 'work' } : shelter(state);
   if (leg === 1 && work) return { n: work.floor, why: 'work' };
   if (leg === 1 && isChild(p)) return childsDay(state, p, home);

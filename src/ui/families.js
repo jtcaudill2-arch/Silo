@@ -3,12 +3,11 @@
  * stands on one plate; those on their own share the rest of the row. The Homes
  * and the Gate both show people this way.
  */
+import { theFamily } from '../data/names.js';
 import { isChild, partnerOf } from '../sim/people.js';
 import { el, faceOf } from './kit.js';
 import { names } from './words.js';
 
-/** "The Okafors" */
-const surname = (who) => `The ${who[0].lastName}${/s$/.test(who[0].lastName) ? '' : 's'}`;
 /** Families first, the biggest of them at the front, and then everybody who came alone. */
 export const inOrder = (list) => [...list].sort((a, b) => (b.length > 1) - (a.length > 1) || b.length - a.length || a[0].id - b[0].id);
 
@@ -19,7 +18,7 @@ export function plates(state, list, { few = Infinity, open = null } = {}) {
   for (const who of inOrder(list)) {
     if (left <= 0) break;
     left -= who.length;
-    out.push(el(`span.plate${who.length > 1 ? '.kin-plate' : ''}`, who.length > 1 ? el('small', surname(who)) : null,
+    out.push(el(`span.plate${who.length > 1 ? '.kin-plate' : ''}`, who.length > 1 ? el('small', theFamily(who[0].lastName)) : null,
       el('span.plate-row', who.map((p) => el(open ? 'button.one' : 'span.one', { type: open ? 'button' : undefined, class: isChild(p) ? 'child' : undefined, dataset: { person: String(p.id ?? '') }, 'aria-label': open ? `${p.firstName} ${p.lastName}` : undefined, onclick: open ? () => open(p) : undefined }, faceOf(p, state, { small: true }), el('b', p.firstName))))));
   }
   return el('div.plates', out);

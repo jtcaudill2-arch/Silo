@@ -11,10 +11,11 @@ import { registerCoreReducers } from './core/reducers.js';
 import { createNewGame } from './core/newgame.js';
 import { Game } from './core/game.js';
 import { on, emit } from './core/events.js';
-import { loadGame, loadSince, keptSave, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
-import { takeSilo } from './core/onePage.js';
+import { loadGame, loadSince, saveLast, keptSave, hasBeen, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
+import { takeSilo, haveSilo } from './core/onePage.js';
 
 import { nextThings } from './sim/lives.js';
+import { fightNow } from './sim/outside.js';
 import { SiloRenderer, syncFonts } from './render/canvas.js';
 import { DepthGauge } from './render/depthgauge.js';
 import { loadArt } from './render/art.js';
@@ -62,6 +63,7 @@ async function main() {
   // ---- the last silo, or a new one ----------------------------------------
   let loaded = null;
   let kept = null; // one that could not be opened, set aside by loadGame
+  let unreached = false; // or the phone would not say what there is
   // "A new silo" on the ending sets this and starts the page again: a silo
   // that is finished must not be opened in the middle of its last day.
   let startFresh = false;
@@ -74,6 +76,7 @@ async function main() {
     kept = await keptSave(0);
   } catch (err) {
     console.error('[boot] could not load the save:', err);
+    unreached = !loaded && hasBeen();
   }
   let fresh = !loaded;
   const state = loaded ? loaded.state : createNewGame({});
@@ -91,8 +94,10 @@ async function main() {
   on('action:SETTING_SET', (a) => { keepSettings(a.settings); dress(); });
 
   title?.setReducedMotion(state.settings.reducedMotion);
-  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : [...new Set(nextThings(store.state).map((x) => x.text))].slice(0, BAL.screen.titleSoon));
-  if (kept) title?.setKept(() => saveKept(kept), !!loaded);
+  const now = fresh ? null : fightNow(store.state); // nothing that comes later matters then
+  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : now ? [now] : [...new Set(nextThings(store.state).map((x) => x.text))].slice(0, BAL.screen.titleSoon), !!now);
+  if (unreached) title?.setUnreached(() => location.reload());
+  else if (kept) title?.setKept(() => saveKept(kept), !!loaded);
 
   // ---- the picture ----------------------------------------------------------
   const game = new Game(store);
@@ -140,6 +145,10 @@ async function main() {
   ui.leaving = () => autosave.stop();
   ui.saveNow = () => autosave.saveNow('asked');
 
+  // Another tab is at its title and about to open this silo: it gets it as it is
+  // now, to the second. Once that one has it, nothing more may be written here.
+  window.addEventListener('storage', (e) => { if (e.key === ASKS && playing && haveSilo()) saveLast(store.state); });
+
   /** The silo has been entered in another tab since. */
   function stopHere() {
     autosave.stop();
@@ -177,6 +186,7 @@ async function main() {
   if (title) {
     title.ready({ onSettings: () => openSettings() });
     fresh = (await title.choice()) === 'new';
+    if (!fresh) await askForLast();
     // Every new silo is made here, over whatever was behind the title, so there
     // is one way to start and the difficulty is always the one picked.
     const next = fresh ? createNewGame({ difficulty: title.difficulty() }) : loaded && (await loadSince(loaded.savedAt))?.state;
@@ -205,6 +215,13 @@ async function main() {
   }
   play(true);
   greet();
+}
+
+const ASKS = 'deepwater:asks', ANSWER_MS = 150;
+/** Whichever other tab is playing this silo leaves it as it is now, before this one looks for the last of it. */
+async function askForLast() {
+  try { localStorage.setItem(ASKS, String(Date.now())); } catch { return; }
+  await new Promise((ok) => setTimeout(ok, ANSWER_MS));
 }
 
 /** Every button answers, the room hums, and the big moments have a sound of their own. */

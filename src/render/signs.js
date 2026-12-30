@@ -7,9 +7,10 @@
  * tappable and what is tappable cannot come apart.
  *
  *   plus    an empty level             put something here
- *   door    the next sealed levels     for how much: which ones is on the page behind it
+ *   door    the next sealed levels     for how much: which ones is on the page behind it. Grey when they cannot be paid for, or nobody would work there
  *   clear   a level with strangers     who, and how many
  *   mend    a wrecked place            the price of mending it
+ *   spot    an empty ring at the Gate  `spot`: which. Something could stand there, and it can be paid for
  *
  * What is only there to be read is in tags.js. Also here: somebody held under a
  * finger.
@@ -17,6 +18,7 @@
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { mend, open, nextLevels, levelCost } from '../sim/build.js';
+import { enoughLevels } from '../sim/guide.js';
 import { shareOf, placesIn, inUse, roomOn } from '../sim/reckon.js';
 import { canWork, freePeople, nameOf } from '../sim/people.js';
 import { FONTS, FLOOR_H, WORLD_W } from './canvas.js';
@@ -30,6 +32,8 @@ import { lampsOn, kept } from './lit.js';
 import { drawTags, drawName, drawBanners, rightEdge, PLUS } from './tags.js';
 import { stamp, put, wordsWide } from './stamps.js';
 import { said } from './said.js';
+import { wishes } from './gateHall.js';
+import { RINGS } from './spots.js';
 
 const F = BAL.feel;
 const INK = '#1d1218';
@@ -43,14 +47,15 @@ const GREY = '#7a6a68';
 export const isClose = (cam) => cam.scale >= F.signScale;
 
 /** What can be done, asked once for each change to the silo and not once a frame. */
-const asked = kept((state) => ({ door: open(state), next: nextLevels(state), free: freePeople(state).length, mend: new Map() }));
+const asked = kept((state) => ({ door: open(state).ok && !enoughLevels(state), next: nextLevels(state), free: freePeople(state).length, mend: new Map(), rings: wishes(state) }));
 const canMend = (state, n) => { const { mend: had } = asked(state); if (!had.has(n)) had.set(n, mend(state, n).ok); return had.get(n); };
 
 /** Every button on the glass. State and a camera in, a list out. */
 export function signsInView(state, cam) {
   const out = [];
   if (cam.blackout) return out;
-  const { from, to } = cam.visibleFloorRange(), { next, door } = asked(state), all = said(state), dig = state.silo.digging;
+  const { from, to } = cam.visibleFloorRange(), { next, door, rings } = asked(state), all = said(state), dig = state.silo.digging;
+  if (from <= 1) for (const n of rings) out.push({ kind: 'spot', floor: 1, spot: n, x: cam.screenX(RINGS[n]), y: cam.screenY(33) });
   for (let n = from; n <= to; n++) {
     const one = all[n - 1];
     if (!one) continue;
@@ -59,7 +64,7 @@ export function signsInView(state, cam) {
     else if (one.note?.kind === 'clear') out.push({ kind: 'clear', floor: n, right, y: middle, label: one.note.text });
     else if (one.note?.kind === 'mend') out.push({ kind: 'mend', floor: n, roomId: String(n), right, y: middle, label: 'Mend', icon: 'wrench', price: one.note.price, ok: canMend(state, n) });
     else if (n === next[0] && !dig && state.guide.done) { // not before the opening is over
-      out.push({ kind: 'door', floor: n, right, y: middle, ok: door.ok, label: 'Open', price: levelCost(n, state) });
+      out.push({ kind: 'door', floor: n, right, y: middle, ok: door, label: 'Open', price: levelCost(n, state) });
     }
   }
   return out;
@@ -73,7 +78,8 @@ export function drawSigns(ctx, state, cam, signs) {
   if (isClose(cam) && asked(state).free > 0) drawPlaces(ctx, state, cam);
   drawTags(ctx, state, cam, quiet);
   for (const s of signs) {
-    if (s.kind === 'plus') drawPlus(ctx, s, cam, beat, cam._plan?.want.floor === s.floor ? 1 - quiet : 1 - 0.6 * quiet);
+    if (s.kind === 'spot') drawPlus(ctx, s, cam, beat, 1 - quiet, 9.5);
+    else if (s.kind === 'plus') drawPlus(ctx, s, cam, beat, cam._plan?.want.floor === s.floor ? 1 - quiet : 1 - 0.6 * quiet);
     else if (quiet < 1) drawButton(ctx, s, state, cam, beat, 1 - quiet); // one thing at a time
   }
   drawBanners(ctx, state, cam);
@@ -111,8 +117,8 @@ export function signAt(signs, x, y) {
 }
 
 /** Something could go here. It breathes a little, so that the eye finds it. */
-function drawPlus(ctx, s, cam, beat, alpha) {
-  const r = isClose(cam) ? PLUS + 5 : PLUS, side = r * 2 + 4;
+function drawPlus(ctx, s, cam, beat, alpha, small = 0) {
+  const r = (small || PLUS) + (isClose(cam) ? 5 : 0), side = r * 2 + 4;
   const plus = stamp(`plus ${r}`, cam.dpr, () => [side, side, (g) => {
     const c = side / 2, face = g.createLinearGradient(0, 2, 0, side - 2), bar = r * 0.56, thick = r * 0.17;
     face.addColorStop(0, '#ffd98a'); face.addColorStop(0.48, '#f7b64c'); face.addColorStop(0.52, '#ee9f34'); face.addColorStop(1, '#d9822a');
@@ -120,7 +126,7 @@ function drawPlus(ctx, s, cam, beat, alpha) {
     g.fillStyle = face; g.beginPath(); g.arc(c, c, r, 0, 7); g.fill();
     box(g, '#3a211a', c - bar, c - thick, bar * 2, thick * 2, thick); box(g, '#3a211a', c - thick, c - bar, thick * 2, bar * 2, thick);
   }]);
-  const x = s.x + PLUS - r, y = s.y;
+  const x = small ? s.x : s.x + PLUS - r, y = s.y;
   ctx.globalAlpha = (0.16 + 0.2 * beat) * alpha; ctx.fillStyle = '#ffc45e'; ctx.beginPath(); ctx.arc(x, y, r + 4 + 2.5 * beat, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
   put(ctx, plus, x - side / 2, y - side / 2, alpha);
   touchable(s, x - r, y - r, r * 2, r * 2);
@@ -130,17 +136,20 @@ const COLOURS = { door: AMBER, clear: BAD, mend: AMBER };
 /** Words on a button, with a price. It ends at `right`, so the doors in the middle stay in sight. */
 function drawButton(ctx, s, state, cam, beat, alpha) {
   const far = !isClose(cam), px = far ? (s.kind === 'door' ? 12.5 : 11.5) : 13.5, big = state.settings.largeText ? 1.15 : 1, ok = s.ok !== false, h = Math.round((far ? (s.kind === 'door' ? 28 : 24) : 31) * big), r = 9;
-  const face = stamp(`button ${s.kind} ${s.label} ${s.price} ${ok} ${px * big}`, cam.dpr, () => {
-    const font = display(px * big), figure = figures((px + 2) * big), pic = (px + 5) * big, lead = s.icon ? pic + 5 : 0, lw = wordsWide(font, s.label), pw = s.price ? wordsWide(figure, String(s.price)) + pic + 9 : 0;
+  const made = (label) => stamp(`button ${s.kind} ${label} ${s.price} ${ok} ${px * big}`, cam.dpr, () => {
+    const font = display(px * big), figure = figures((px + 2) * big), pic = (px + 5) * big, lead = s.icon ? pic + 5 : 0, lw = label ? wordsWide(font, label) : -8, pw = s.price ? wordsWide(figure, String(s.price)) + pic + 9 : 0;
     const w = Math.ceil(lead + lw + 20 + pw), ink = ok ? '#2c1a18' : withAlpha(CREAM, 0.85);
     return [w + 4, h + 6, (g, icon) => {
       box(g, INK, 0, 0, w + 4, h + 6, r + 2); g.translate(2, 2);
       box(g, withAlpha(INK, 0.25), 0, 0, w, h + 2, r); box(g, ok ? COLOURS[s.kind] : GREY, 0, 0, w, h, r); sheen(g, 0, 0, w, h, r);
       if (s.icon) icon(s.icon, 6, h / 2 - pic / 2, pic);
-      write(g, s.label, 10 + lead, h / 2, font, ink);
+      if (label) write(g, label, 10 + lead, h / 2, font, ink);
       if (pw) { icon('scrap', w - pw - 3, h / 2 - pic / 2, pic); write(g, String(s.price), w - 9, h / 2, figure, ink, 'right'); }
     }];
   });
+  let face = made(s.label);
+  // Partly under what the page has at the bottom left: the price says enough.
+  if (face && s.price && (cam.over || []).some((b) => b.x < cam.w / 2 && s.right - face.w < b.x + b.w + 4 && s.y + face.h / 2 > b.y && s.y - face.h / 2 < b.y + b.h)) face = made('');
   if (!face) return;
   const x = s.right - face.w, y = s.y - face.h / 2;
   if (s.kind === 'door' && ok) { ctx.globalAlpha = (0.14 + 0.26 * beat) * alpha; box(ctx, AMBER, x - 4, y - 4, face.w + 8, face.h + 6, r + 6); ctx.globalAlpha = 1; }

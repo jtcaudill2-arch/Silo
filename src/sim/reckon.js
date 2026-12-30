@@ -35,7 +35,7 @@ export const powerFor = (room) => powerAt(room.type);
 /** Stars that count in this kind of room: none for somebody out of their trade. */
 export const starsAt = (p, type) => (getRoom(type)?.talent && p.talent === getRoom(type).talent ? p.stars : 0);
 /** What one person adds in a day on a level that makes something. `more`: from the Reader, for everybody. */
-const share = (type, rank, stars, more) => { const d = getRoom(type); return d.each ? d.each + d.star * stars + d.rank * (rank - 1) + (d.makes === 'power' ? 0 : more) : 0; };
+const share = (type, rank, stars, more) => { const d = getRoom(type); return d.each ? (d.each + d.star * stars + d.rank * (rank - 1) + (d.makes === 'power' ? 0 : more)) * (d.share || 1) : 0; };
 const reader = (state) => (legendHere(state, 'reader') ? BAL.legends.study : 0);
 export const shareOf = (state, room, p) => share(room.type, room.rank, starsAt(p, room.type), reader(state));
 /** What a level makes in a day once every job on it is taken by somebody with one star. */
@@ -48,7 +48,8 @@ export const enough = (room, n) => n >= toOpen(room.type);
 
 // ------------------------------------------------------- what is near what ---
 
-export const reachOf = (room) => (room?.grand ? BAL.grand.reach : BAL.reach.near);
+/** Levels up and down. A Grand one reaches twice as far as a plain one of its kind. */
+export const reachOf = (room) => (getRoom(room?.type)?.far || BAL.reach.near) * (room?.grand ? BAL.grand.reach / BAL.reach.near : 1);
 export const isNear = (type) => !!getRoom(type).nice;
 /** How much nicer it makes the Homes it reaches. */
 export const niceOf = (type, rank = 1, grand = false) => (getRoom(type).nice?.[rank - 1] || 0) + (grand ? BAL.grand.nice : 0);
@@ -56,7 +57,7 @@ export const niceOf = (type, rank = 1, grand = false) => (getRoom(type).nice?.[r
 // -------------------------------------------------------------- the silo ---
 
 /** Which levels go without first, when there is not enough power: whatever people can do without. */
-const LAST = { hydroponics: 3, water_reclaimer: 3, residences: 2, recycling: 1 };
+const LAST = { hydroponics: 3, orchard: 3, water_reclaimer: 3, residences: 2, recycling: 1 };
 
 /** Every number in the silo. Worked out once for each change. */
 export function reckon(state) {
@@ -133,7 +134,8 @@ export function reckon(state) {
   }
   for (const r of up) if (r.type === 'generator_hall') could.power += (placesIn(r) - crews.get(r.id).length) * share(r.type, r.rank, 1, more);
 
-  const workers = people.filter(canWork), jobs = up.reduce((n, r) => n + placesIn(r), 0), busy = workers.filter((p) => p.room != null).length;
+  // The seats of whoever is outside are kept for them, and are nobody else's job.
+  const workers = people.filter(canWork), jobs = up.reduce((n, r) => n + placesIn(r), 0) - people.filter((p) => p.out != null && p.room != null).length, busy = workers.filter((p) => p.room != null).length;
   const out = {
     rev: state.rev,
     people: people.length, children: people.filter(isChild).length, workers: workers.length,
@@ -155,12 +157,31 @@ export function isRunning(state, room) {
 }
 export const anyRunning = (state, type) => Object.values(state.silo.rooms).some((r) => r.type === type && isRunning(state, r));
 
+/** What the one place of this kind does at its rank: of the price of a set, how much the Armory asks; the days of the Laboratory; [least, most] who get off at the Station. */
+export const byRank = (state, type) => BAL.places[type].share[(Object.values(state.silo.rooms).find((r) => r.type === type)?.rank || 1) - 1];
+
 /** How many it feeds, or gives water to, or how much power it has to spare: is there enough for the people here? */
 export const isShort = (state, key) => { const x = reckon(state)[key]; return x.made < x.used - 1e-6; };
 /** Why nobody can come when no bed is free. There may be some in Rough homes, and nobody new wants those. */
 export const noBed = (state) => (reckon(state).wasted ? 'No quiet bed is free.' : 'Every bed is taken.');
+/** How many more the silo would take from outside, whatever beds there are: the last places are kept for children who are born here. */
+export const roomLeft = (state) => Math.max(0, BAL.people.full - BAL.people.young - reckon(state).people);
+/** Nobody comes from outside any more. */
+export const isFull = (state) => !roomLeft(state);
 /** How many more could come to live here: a bed for each, and never more than one silo can look after. */
-export const canCome = (state) => { const r = reckon(state); return Math.max(0, Math.min(r.freeBeds, BAL.people.full - r.people)); };
+export const canCome = (state) => Math.max(0, Math.min(reckon(state).freeBeds, roomLeft(state)));
+/** And how many babies there is a bed for: they may have every place there is, but not that of somebody who stands at the door already. */
+export const canBeBorn = (state) => { const r = reckon(state); return Math.max(0, Math.min(r.freeBeds, BAL.people.full - r.people - (state.door ? 1 : 0))); };
+/**
+ * Homes that are being built, or will be as soon as their level is open: {beds, parts: until the last of them is ready, floors}.
+ * Those that would be too noisy for anybody to move in do not count.
+ */
+export function bedsComing(state) {
+  const r = reckon(state), { cycle } = state.clock, dig = state.silo.digging, S = BAL.silo;
+  const all = [...Object.values(state.silo.rooms).filter((x) => x.type === 'residences' && isBusy(state, x)).map((x) => ({ n: x.floor, rank: x.rank, at: x.busyUntil })), ...Object.entries(dig?.plans || {}).filter(([, p]) => p.to === 'residences').map(([n]) => ({ n: Number(n), rank: 1, at: dig.until + S.buildParts }))];
+  const good = all.filter((x) => r.around(x.n, x.rank).reduce((k, y) => k + y.n, BAL.comfort.start) >= BAL.comfort.rough);
+  return { beds: good.reduce((k, x) => k + bedsAt('residences', x.rank), 0), parts: Math.max(0, ...good.map((x) => x.at - cycle)), floors: good.map((x) => x.n) };
+}
 /** Days in bed for somebody hurt today: a day less with a Clinic, and for each rank above the first, and with the Surgeon. */
 export function bedDays(state) {
   const clinic = Object.values(state.silo.rooms).reduce((n, r) => (r.type === 'clinic' && r.rank > n && isRunning(state, r) ? r.rank : n), 0);
@@ -168,6 +189,6 @@ export function bedDays(state) {
 }
 /** How many of them go without. */
 export const goShort = (state, key) => { const x = reckon(state)[key]; return isShort(state, key) ? Math.ceil(x.used - x.made - 1e-6) : 0; };
-/** What raiders might wreck: a finished level, but never the Gate, a home, or the last Generator, Farm, Water Plant or Scrapyard: without scrap nothing could be mended. */
+/** What raiders might wreck: a finished level, but never the Gate, a home, or the last there is that makes power, food, water or scrap: without scrap nothing could be mended. */
 export const mendable = (state, room) => inUse(state, room) && room.type !== 'airlock' && room.type !== 'residences'
-  && !(['generator_hall', 'hydroponics', 'water_reclaimer', 'recycling'].includes(room.type) && Object.values(state.silo.rooms).filter((r) => r.type === room.type && inUse(state, r)).length < 2);
+  && !(getRoom(room.type).each && Object.values(state.silo.rooms).filter((r) => getRoom(r.type).each && getRoom(r.type).makes === getRoom(room.type).makes && inUse(state, r)).length < 2);

@@ -117,6 +117,9 @@ def scope_small(x, y, z, s=1.15):
     box(x, y, z, .34 * s, .4 * s, .07 * s, 'ink', .03); box(x + .1 * s, y, z + .05 * s, .09 * s, .14 * s, .42 * s, 'chrome', .03); box(x - .02 * s, y, z + .2 * s, .3 * s, .26 * s, .04 * s, 'ink', .01); cyl(x - .06 * s, y, z + .3 * s, .06 * s, .4 * s, 'brass'); cyl(x - .06 * s, y, z + .7 * s, .075 * s, .06 * s, 'ink')
 
 
+TABLE = dict(x=8.65, y=2.05, z=1.12, w=2.9)      # the middle of its top
+
+
 def great_ring(x, tier, y=3.0, z=2.42, r=1.36):
     """Nobody has written down what it is for. The orb in the middle is not touching anything."""
     m, b, g = white(tier), blue(tier), mat('brass' if tier > 1 else '#7d7466', .3, .6, wear=.3); lit = {1: 1.6, 2: 6, 3: 9}[tier]
@@ -132,6 +135,9 @@ def great_ring(x, tier, y=3.0, z=2.42, r=1.36):
         for t in ((25, -35) if tier == 2 else (25, -35, 85)): o = ring(x, y, z, .84, .022, glow('#ffffff', 4), axis='z'); o.rotation_euler = (math.radians(70), math.radians(t), 0)
     else: slab([(x - 1.62, z + .1), (x - 1.05, z - .1), (x - .98, z + .34), (x - 1.5, z + .5)], y - .3, .03, mat('#c9a86a', .9), .01)
     mark('spark', x, y - .3, z, .7, CYAN); mark('lamp', x, y - .3, z, .7, CYAN); mark('blink', x - .5, y - 1.3, .36, .08, CYAN)
+    # and a table that runs in under it, always clear: whatever is being worked out lies on TABLE, with the light behind it
+    t = TABLE; top = mat('#a9906e', .6, wear=.9) if tier == 1 else mat('#f4f8f8', .25, coat=.5); [box(t['x'] + q * .82, t['y'], .5, .16, .5, t['z'] - .58, metal(tier) if tier > 1 else 'steel_dark', .03) for q in (-1, 1)]
+    box(t['x'], t['y'], t['z'] - .1, t['w'], .8, .1, top, .03); box(t['x'], t['y'] - .4, t['z'] - .09, t['w'] - .1, .03, .06, g, .01); [cyl(t['x'] + q * (t['w'] / 2 - .14), t['y'] - .2, t['z'], .06, .1, mat('red', .4, coat=.5), bevel=.02) for q in (-1, 1)]
     # its control stand
     cx = x + 2.35; box(cx, y + .2, 0, .95, .7, 1.15, m, .05); slab([(cx - .5, 1.15), (cx + .5, 1.15), (cx + .5, 1.72), (cx - .5, 1.72)], y - .12, .5, b, .06); gauge(cx - .24, y - .14, 1.44, .17, 40); gauge(cx + .22, y - .14, 1.44, .17, -30 if tier > 1 else -80)
     for k in range(4): cyl(cx - .3 + k * .2, y - .17, .98, .055, .05, glow(['red', 'amber', 'mint', CYAN][k], 3 if tier > 1 or k == 0 else .3), axis='y')
@@ -217,6 +223,6 @@ def build(bays, tier):
         box(W / 2, DEPTH - .1, 1.5, W, .08, .07, 'brass', .01); potplant(11.6, 3.3, 0, 1.7, 'amber', seed=4); potplant(37.5, 3.2, 0, 1.5, 'amber', seed=6); potplant(25.35, 3.4, 1.0, .9, 'amber', seed=2); runner(33.0, 1.5, 4.4, 1.0, '#1c86a2', 'cream'); runner(8.4, 1.4, 4.4, 1.0, '#1c86a2', 'cream')
     front(potplant, .95, .3, 0, .9, 'amber', seed=2) if tier > 1 else front(crate, 1.0, .3, 0, .62)
     front(crate, 37.4, .3, 0, .62) if tier < 3 else front(potplant, 37.6, .3, 0, .85, 'amber', seed=5)
-    post(6.2, 'tend'); post(11.6, 'work', flip=True); post(13.4, 'read'); post(16.4, 'work', flip=True); post(22.0, 'work'); post(26.6, 'tend'); post(30.2, 'read'); post(35.3, 'idle', flip=True)
+    post(5.9, 'tend'); post(10.95, 'work', flip=True); post(13.4, 'read'); post(16.4, 'work', flip=True); post(22.0, 'work'); post(26.6, 'tend'); post(30.2, 'read'); post(35.3, 'idle', flip=True)
     if tier > 1: post(1.8, 'tend'); post(14.9, 'tend'); post(24.0, 'work', flip=True); post(33.4, 'work')
-    if tier > 2: post(4.0, 'read', flip=True); post(8.0, 'read'); post(28.2, 'read', flip=True); post(37.0, 'carry', flip=True)
+    if tier > 2: post(4.0, 'read', flip=True); post(12.1, 'idle'); post(28.2, 'read', flip=True); post(37.0, 'carry', flip=True)

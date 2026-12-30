@@ -1,4 +1,4 @@
-"""sheriffs_office: a great brass star, a board of faces joined up with red string, and one cell with nobody in it."""
+"""sheriff: a great brass star, a board of faces joined up with red string, and one cell with nobody in it."""
 from rooms.things import *
 
 THEME = {1: dict(THEMES['security'], wall='#5d6880', dado='#6f5644', trim='#3c2e2a', floor='#6f5a4a', plan='boards', ceil='#4d4c55'),

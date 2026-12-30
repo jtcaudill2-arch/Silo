@@ -5,22 +5,24 @@
  * A new silo is laid out and everybody moves in, with their name, their face,
  * their family and their stars. core/levels26.js says what is on each level now;
  * here is all the rest. It uses no luck but the dice a new baby has always had,
- * so the same save always gives the same silo.
+ * so the same save always gives the same silo. What is new since then, a door
+ * and weapons and what was won, it gives them as core/to27.js would.
  */
 import { BAL } from '../config/balance.js';
 import { CHOICES } from '../data/rooms.js';
+import { kindOf } from '../data/enemies.js';
 import { asleepOn } from '../data/levels.js';
-import { getSilo } from '../data/silos.js';
-import { blankState } from './newgame.js';
+import { SILOS, getSilo } from '../data/silos.js';
+import { blankState, freshSilo } from './newgame.js';
 import { apply } from './reducers.js';
 import { streamFor } from './rng.js';
 import { Levels, nowOf } from './levels26.js';
-import { placesIn, starsAt, anyRunning } from '../sim/reckon.js';
+import { arm, earned, smaller, trip, fight as fightNow } from './to27.js';
+import { placesIn, starsAt } from '../sim/reckon.js';
 import { makePerson, firstNames, everybody, isChild } from '../sim/people.js';
 import { findHomes } from '../sim/homes.js';
 import { isOpenTo, nextLevels as doors } from '../sim/build.js';
-import { squads, squadsHome, strengthOf, doorStrength, ourSide, headcount } from '../sim/fights.js';
-import { raidStrength } from '../sim/raids.js';
+import { squads, strengthOf, doorStrength, ourSide, headcount } from '../sim/fights.js';
 
 const C = BAL.carried;
 const pick = (from, keys) => Object.fromEntries(keys.filter((k) => from?.[k] !== undefined).map((k) => [k, from[k]]));
@@ -34,11 +36,12 @@ export function to26(given) {
   over(s.meta, old.meta).schemaVersion = 26;
   over(s.clock, old.clock);
   over(s.settings, old.settings);
-  for (const k of ['nextPerson', 'graves', 'nextTrip', 'door', 'silos', 'nextFight']) s[k] = old[k];
+  for (const k of ['nextPerson', 'graves', 'nextTrip', 'door', 'nextFight']) s[k] = old[k];
+  for (const def of SILOS) s.silos[def.id] = over(freshSilo(def), old.silos[def.id]);
   over(s.questions, old.questions);
   over(s.raids, old.raids);
   over(s.stats, old.stats);
-  s.research = { done: [...old.research.done], pages: old.research.pages };
+  s.pages = old.research.pages;
   s.moods = old.moods.map((m) => (/^\S+ died$/.test(m.text) ? { ...m, n: BAL.mood.death, death: true } : m));
   s.diary = old.diary.slice(-BAL.meta.diaryDays).map((d) => ({ day: d.day, news: d.news.slice(-BAL.meta.newsADay).map(({ kind, tone, text, who }) => ({ kind, tone, text, who })) }));
   s.flags = Object.fromEntries(Object.entries(old.flags).filter(([k]) => /^legend(At$|_)/.test(k)));
@@ -47,9 +50,10 @@ export function to26(given) {
   for (const [id, p] of Object.entries(old.people)) s.people[id] = { ...makePerson(streamFor(s.meta.seed, 'gap', id), p.id), ...p }; // whatever a damaged save has lost is made up
   bringBabies(s, old);
   s.stats.most = Math.max(s.stats.most, everybody(s).length);
-  const stats = { ...s.stats, changed: old.stats.refits || 0 }; // putting the levels in order is not the player's doing
+  const stats = { ...s.stats }; // putting the levels in order is not the player's doing
 
   for (const f of old.silo.floors) Object.assign(s.silo.floors[f.n - 1], pick(f, ['open', 'asleep', 'lodgers', 'opened']));
+  for (const f of s.silo.floors) if (f.lodgers) f.lodgers = { ...f.lodgers, strength: smaller(f.lodgers.strength) };
   const last = Math.max(1, ...s.silo.floors.filter((f) => f.open).map((f) => f.n));
   for (const f of s.silo.floors.slice(0, last)) f.open = true; // no door is shut above an open one
   const n = everybody(s).length;
@@ -59,7 +63,7 @@ export function to26(given) {
   apply(s, [{ type: 'BUILD', floor: 1, to: 'airlock', until: 0 }, { type: 'BUILT', id: '1' }]);
   levels.lay();
   const raid = s.raids.coming;
-  Object.assign(s.raids, { coming: null, before: s.raids.won }); // as weak as they can be, until it is known who will be there to meet them
+  s.raids.coming = null; // until it is known who will be there to meet them
   moveIn(s, old, levels);
   levels.standUp();
   const behind = old.silo.digging ? doors(s).reduce((k, f) => k + asleepOn(f, s.meta.seed, n), 0) : 0;
@@ -69,22 +73,17 @@ export function to26(given) {
   s.stats = stats;
   for (const f of s.silo.floors) Object.assign(f, { thief: null, thiefSince: 0, opened: f.open ? (s.silo.rooms[f.n] && f.opened) || day : 0 }); // an empty level has only just become one
   if (old.silo.digging && doors(s).length) s.silo.digging = { floor: doors(s)[0], to: doors(s).at(-1), since: old.silo.digging.since, until: old.silo.digging.until, plans: {} }; // it was one level, and now it is three
-  const { every, early, radio } = BAL.people.group, to = day + C.group;
-  s.flags.groupAt = to - (anyRunning(s, 'radio_room') ? radio : every[to < early ? 0 : 1]);
+  arm(s);
+  earned(s);
+  const { every, early } = BAL.people.group, to = day + C.group;
+  s.flags.groupAt = to - every[to < early ? 0 : 1];
   bringRaids(s, raid);
   bringTrips(s, old, levels.squads);
   bringFight(s, old.fight);
   news(s, old, levels.back());
   if (!n && !s.meta.gameOver) s.meta.gameOver = { day, reason: 'empty', text: `Nobody is left in ${s.meta.siloName}. The lights are still on.` };
   s.rev++;
-  whole(s);
   return s;
-}
-
-/** A save that was damaged is better refused, and set aside whole, than opened with holes in it. */
-function whole(x, at = 'the silo') {
-  if (typeof x === 'number' && !Number.isFinite(x)) throw new Error(`This is not a whole silo: ${at} is ${x}`);
-  if (x && typeof x === 'object') for (const [k, v] of Object.entries(x)) whole(v, `${at}, ${k}`);
 }
 
 // ------------------------------------------------------------- the people ---
@@ -149,39 +148,34 @@ function moveIn(s, old, levels) {
 function meet(enemy, most) {
   if (enemy.strength <= most) return;
   const strength = Math.max(1, Math.floor(most));
-  Object.assign(enemy, { strength, count: Math.min(enemy.count, headcount(enemy.id ?? enemy.enemy, strength)) });
+  Object.assign(enemy, { strength, count: Math.min(enemy.count, headcount(enemy.id, strength)) });
 }
 
 /** A fight that was on is still to be fought, by whoever is in the squads now if it is at the Gate. */
 function bringFight(s, fight) {
   if (!fight) return;
-  const { enemy, from, where } = fight, door = where === 'door';
-  s.fight = fight;
-  if (door) fight.who = squadsHome(s).flatMap((q) => q.who.filter((id) => !s.people[id].hurt));
-  if (door && !fight.who.length) { s.fight = null; return; } // with nobody to meet them they think better of it
-  meet(enemy, ourSide(s).strength * C.fight);
-  if (door && from) fight.story = `${enemy.count} raiders from ${getSilo(from).name} are at the Gate.`;
-  s.wait = 'fight';
+  const { from, where } = fight, door = where === 'door';
+  if (door) fight.who = doorStrength(s).who;
+  if (door && !fight.who.length) return; // with nobody to meet them they think better of it
+  s.fight = fightNow(s, fight);
+  meet(s.fight.enemy, ourSide(s).strength * C.fight);
+  if (door && from) s.fight.story = `${s.fight.enemy.count} raiders from ${getSilo(from).name} are at the Gate.`;
+  if (!s.fight.quiet) s.wait = 'fight';
 }
 
-/** The next raids are what the squads can meet: as many of the ones beaten count as that allows. */
+/** Nobody comes before the player has had a look round. Whoever is on the way turns back (core/to27.js). */
 function bringRaids(s, coming) {
-  const { raids } = s, us = doorStrength(s).strength, n = everybody(s).length * (1 + C.room[0]), dial = BAL.difficulty[s.meta.difficulty].raid;
-  let k = 0;
-  while (k < raids.won && raidStrength(n, k + 1) * dial * C.squad <= us) k++;
-  raids.before = raids.won - k;
-  if (coming && us) { raids.coming = coming; meet(coming, us / C.squad); }
-  else raids.next = Math.max(raids.next ?? BAL.raids.firstWarning, s.clock.day + BAL.raids.every * (us ? 1 : 2)); // and not before the player has had a look round
+  Object.assign(s.raids, { coming, next: Math.max(s.raids.next ?? BAL.raids.firstWarning, s.clock.day + BAL.raids.every * (doorStrength(s).strength ? 1 : 2)) });
 }
 
 /** Whoever is outside goes on, and brings home scrap. */
 function bringTrips(s, old, now) {
   const all = squads(s);
   s.trips = old.trips.map((t) => {
-    const trip = { ...t, squads: t.squads.map((id) => now.get(id)?.id).filter(Boolean), haul: t.haul && Object.keys(t.haul).length ? { scrap: Math.round(inScrap(t.haul)) } : {} };
-    const us = strengthOf(s, all.filter((q) => trip.squads.includes(q.id))).strength;
-    if (!t.fought && us) trip.strength = Math.min(trip.strength, Math.floor(us * C.fight));
-    return trip;
+    const out = trip(s, { ...t, squads: t.squads.map((id) => now.get(id)?.id).filter(Boolean), haul: t.haul && Object.keys(t.haul).length ? { scrap: Math.round(inScrap(t.haul)) } : {} });
+    const us = strengthOf(s, all.filter((q) => out.squads.includes(q.id)), out.enemy ? kindOf(out.enemy) : null).strength;
+    if (!t.fought && us) out.strength = Math.min(out.strength, Math.max(1, Math.floor(us * C.fight)));
+    return out;
   });
 }
 

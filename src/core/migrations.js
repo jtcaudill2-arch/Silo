@@ -15,6 +15,7 @@ import { SCHEMA_VERSION } from './schema.js';
 import { convert } from '../old25/core/convert.js';
 import { to25 } from '../old25/core/to25.js';
 import { to26 } from './to26.js';
+import { to27 } from './to27.js';
 
 /** The old rules, as they were when the last of these steps was written. */
 const WAS = {
@@ -326,6 +327,9 @@ export const MIGRATIONS = {
 
   // 25 -> 26: every level is one place, and nothing is stored but scrap.
   25: to26,
+
+  // 26 -> 27: raids. A door with things beside it, what squads carry, and what other silos have.
+  26: to27,
 };
 
 /** Every step goes to the next version, but this one: it builds the whole silo again, by the rules of 25. */

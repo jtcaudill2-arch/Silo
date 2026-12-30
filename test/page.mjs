@@ -183,7 +183,7 @@ export const FAULTS = () => {
   const words = document.body.innerText;
   for (const bad of ['undefined', 'NaN', '[object', 'Infinity', 'null']) if (words.includes(bad)) out.push(`the screen says ${bad}`);
   if (document.documentElement.scrollWidth > W + 1) out.push(`the page is ${document.documentElement.scrollWidth} wide on a ${W} phone`);
-  const seen = (n) => { const r = n.getBoundingClientRect(); if (!r.width || !r.height) return null; const top = document.elementFromPoint(Math.min(W - 2, Math.max(1, r.x + r.width / 2)), Math.min(H - 2, Math.max(1, r.y + r.height / 2))); return top && (n === top || n.contains(top)) ? r : null; };
+  const seen = (n) => { const r = n.getBoundingClientRect(); if (!r.width || !r.height) return null; const top = document.elementFromPoint(Math.min(W - 2, Math.max(1, r.x + r.width / 2)), Math.min(H - 2, Math.max(1, r.y + r.height / 2))); return top && (n === top || n.contains(top) || (top.tagName === 'BUTTON' && top.contains(n))) ? r : null; }; // a button that is wider to a thumb than to the eye lies over its own words
   const sideways = (n) => n.closest('.kin, .lvl-row, .pills, .workers'); // rows that are pulled along with a finger
   for (const b of document.querySelectorAll('button')) {
     const r = seen(b);

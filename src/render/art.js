@@ -33,8 +33,8 @@ export const onArt = (fn) => { waiting.add(fn); return () => waiting.delete(fn);
 const arrived = () => { for (const fn of waiting) fn(); };
 
 export const isLoaded = () => !!index;
-/** Pictures that are only fetched when something wants them. */
-const later = (name) => name.startsWith('battle_') || name === 'title';
+/** Pictures that are only fetched when something wants them: the big ones, and what most silos do not have yet. */
+const later = (name) => /^(battle_|hatch_door_|station_front_|rack_|turret|title$|train$|trap$|watch$|bags$)/.test(name);
 
 /** Read the index and every loose picture. Resolves either way. */
 export function loadArt(from = base) {
@@ -88,8 +88,31 @@ export function pic(name) {
   return pics.get(name) || null;
 }
 
-/** Which of the three finishes a room of this rank wears. */
-export const finish = (rank) => Math.max(1, Math.min(3, rank || 1));
+const fits = new Map(); // key -> canvas: loose pictures at the size they are drawn at, the last used last
+/**
+ * A loose picture made to fit `w` by `h` world units at `k` dots to a unit, which
+ * is sharper and quicker than drawing the big one small every frame. `wash`, if
+ * there is one, is a colour laid over whatever is painted on it. Null until it is there.
+ */
+export function fitted(name, w, h, k, wash = '') {
+  const p = pic(name), key = `${name}|${Math.round(w * k)}|${Math.round(h * k)}|${wash}`, had = fits.get(key);
+  if (!p || headless) return null;
+  if (had?.from === p) { fits.delete(key); fits.set(key, had); return had.c; }
+  let from = p, sw = p.width, sh = p.height;
+  const c = document.createElement('canvas'), wide = Math.max(1, Math.round(w * k)), high = Math.max(1, Math.round(h * k));
+  while (sw > wide * 2) { const half = document.createElement('canvas'); half.width = Math.ceil(sw / 2); half.height = Math.ceil(sh / 2); const q = half.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(from, 0, 0, sw, sh, 0, 0, half.width, half.height); if (from !== p) letGo(from); from = half; sw = half.width; sh = half.height; }
+  c.width = Math.min(wide, p.width); c.height = Math.min(high, p.height); // never more dots than were painted
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(from, 0, 0, sw, sh, 0, 0, c.width, c.height);
+  if (from !== p) letGo(from);
+  if (wash) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = wash; g.fillRect(0, 0, c.width, c.height); }
+  fits.set(key, { c, from: p });
+  for (const [old, v] of fits) { if (fits.size <= FITS) break; fits.delete(old); letGo(v.c); }
+  return c;
+}
+const FITS = 48;
+
+/** Which finish a room of this rank wears. There are three, and a fourth where one was painted: the Gate. */
+export const finish = (rank, type) => Math.max(1, Math.min(index?.rooms[type]?.pics[4] ? 4 : 3, rank || 1));
 
 /**
  * How wide the small pictures are, in dots: as wide as a level is on the glass
@@ -100,7 +123,7 @@ let farWide = 0;
 export const far = (wide) => { farWide = wide; };
 const drop = (key, v) => { held -= v.bytes; letGo(v.bg); letGo(v.fg); letGo(v.shade); rooms.delete(key); };
 /** Its memory back at once. Safari gives all canvases together only so much, and is slow to notice that one is no longer used. */
-const letGo = (p) => { if (p?.close) p.close(); else if (p?.getContext) p.width = p.height = 0; };
+function letGo(p) {  if (p?.close) p.close(); else if (p?.getContext) p.width = p.height = 0; }
 
 /**
  * A room's picture: {bg, fg, shade, at, marks}. `bg` goes behind the people, `fg`
@@ -109,9 +132,9 @@ const letGo = (p) => { if (p?.close) p.close(); else if (p?.getContext) p.width 
  * world units from the picture's top left corner. `small` asks for one the size
  * of the glass, with the glow of its lamps already on it. Null until it has loaded.
  */
-export const roomPic = (type, rank = 1, dark = false, small = false) => picture(type, dark ? 'd' : String(finish(rank)), small);
+export const roomPic = (type, rank = 1, dark = false, small = false) => picture(type, dark ? 'd' : String(finish(rank, type)), small);
 /** The same place by night, for one that has a sky, to be laid over it. Its marks are the lamps that are lit then. */
-export const nightPic = (type, rank = 1, small = false) => picture(type, `${finish(rank)}n`, small);
+export const nightPic = (type, rank = 1, small = false) => picture(type, `${finish(rank, type)}n`, small);
 
 function picture(type, which, small) {
   const t = index?.rooms[type];
@@ -134,14 +157,14 @@ function picture(type, which, small) {
 
 /** Something to show until roomPic has the right one: the same place at another size or finish. */
 export function standIn(type, rank, dark, small) {
-  const t = index?.rooms[type], f = dark ? 'd' : finish(rank);
-  if (t) for (const k of [f, ...[3, 2, 1, 'd'].filter((q) => q !== f)]) for (const s of small ? [':s', ''] : ['', ':s']) { const hit = rooms.get(`${type}:${k}${s}`); if (hit) return hit; }
+  const t = index?.rooms[type], f = dark ? 'd' : finish(rank, type);
+  if (t) for (const k of [f, ...[4, 3, 2, 1, 'd'].filter((q) => q !== f)]) for (const s of small ? [':s', ''] : ['', ':s']) { const hit = rooms.get(`${type}:${k}${s}`); if (hit) return hit; }
   return null;
 }
 
 /** Where people stand, lie and sit in a room, whether or not its picture has loaded. */
 export function roomMarks(type, rank = 1) {
-  return index?.rooms[type]?.pics[finish(rank)]?.marks || [];
+  return index?.rooms[type]?.pics[finish(rank, type)]?.marks || [];
 }
 
 async function loadRoom(type, key, entry, small) {

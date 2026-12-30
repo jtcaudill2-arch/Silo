@@ -21,7 +21,7 @@ export function el(spec, props, ...children) {
       if (k === 'class' || k === 'className') node.className = [node.className, v].filter(Boolean).join(' ');
       else if (k === 'style' && typeof v === 'object') Object.assign(node.style, v);
       else if (k === 'dataset') Object.assign(node.dataset, v);
-      else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2), v);
+      else if (k.startsWith('on') && typeof v === 'function') hears(node, k.slice(2), v);
       else if (k === 'html') node.innerHTML = v;
       else if (k === 'text') node.textContent = v;
       else if (k in node && k !== 'list') node[k] = v;
@@ -41,6 +41,27 @@ function append(node, children) {
     node.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return node;
+}
+
+const does = new WeakMap(); // node -> {click: what it does}
+const heard = (e) => does.get(e.currentTarget)?.[e.type]?.(e);
+
+/** From now on `node` does this when that happens to it, and no longer what it did before. */
+export function hears(node, type, go) {
+  const had = does.get(node) || {};
+  if (!(type in had)) node.addEventListener(type, heard);
+  does.set(node, { ...had, [type]: go });
+}
+
+/**
+ * `shown` stays on the page, because `next` looks the same: but what it does
+ * may be about something else by now, so it takes that over from `next`.
+ * Both are the same all the way down: ask `same` first.
+ */
+export function takeOver(shown, next) {
+  for (const type of Object.keys({ ...does.get(shown), ...does.get(next) })) hears(shown, type, does.get(next)?.[type]);
+  if (shown.dataset?.shows !== undefined) return; // a picture: only one of them may be hung yet
+  for (let x = shown.firstChild, y = next.firstChild; x && y; x = x.nextSibling, y = y.nextSibling) takeOver(x, y);
 }
 
 export function clear(node) {
@@ -81,16 +102,24 @@ const drawn = new Map(); // key -> pictures already painted, to be hung again; m
 let sweeping = false;
 const canvases = (a) => (a.width ? [a] : [...a.querySelectorAll('canvas')]);
 const bytes = (a) => canvases(a).reduce((n, c) => n + c.width * c.height * 4, 0);
+/** It moves, or is not finished: once it is off the page it has stopped, and is never hung again. */
+const once = (a) => canvases(a).some((c) => c.dataset.part);
+const wipe = (a) => { for (const c of canvases(a)) c.width = c.height = 0; };
 
-/** Let go of the oldest pictures nobody is looking at, once there are more than a phone wants to hold. */
+/** Let go of what will never be hung again, which would keep the whole page it was on, and of the oldest pictures nobody is looking at, once there are more than a phone wants to hold. */
 function sweep() {
   sweeping = false;
   let held = 0;
-  for (const had of drawn.values()) for (const a of had) held += bytes(a);
+  for (const [key, all] of drawn) {
+    const had = all.filter((a) => a.isConnected || !once(a));
+    for (const a of all) if (!had.includes(a)) wipe(a);
+    if (had.length) drawn.set(key, had); else drawn.delete(key);
+    for (const a of had) held += bytes(a);
+  }
   for (const [key, had] of drawn) {
     if (held <= BAL.render.menuPictureBytes) return;
     if (had.some((a) => a.isConnected)) continue;
-    for (const a of had) { held -= bytes(a); for (const c of canvases(a)) c.width = c.height = 0; }
+    for (const a of had) { held -= bytes(a); wipe(a); }
     drawn.delete(key);
   }
 }
@@ -107,7 +136,7 @@ export function framed(key, cls, make) {
   queueMicrotask(() => {
     if (!node.isConnected) return;
     const had = drawn.get(key) || [];
-    let art = had.find((a) => !a.isConnected && !canvases(a).some((c) => c.dataset.part));
+    let art = had.find((a) => !a.isConnected && !once(a));
     if (!art) {
       art = make();
       if (!art) return;

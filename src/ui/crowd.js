@@ -2,22 +2,43 @@
  * crowd.js: a group of people, all of them, standing outside the Gate in the
  * evening light with what they own at their feet. Families stand close
  * together. They shift about and talk for as long as the picture is on the
- * page, and a tap on one of them says who they are.
+ * page, and a tap on one of them says who they are. People from another silo
+ * brought its banner, and whoever came by train has just got off it.
+ *
+ *   crowd(id, groups, {h, from, silo, picked, onPick})
+ *   whoWaits(group, n)   "14 people from Hollis"
+ *   fromLine(group)      how they came, and what they left behind; '' for people from nowhere in particular
  */
+import { theSilo } from '../data/silos.js';
 import * as art from '../render/art.js';
+import { drawBanner, bannerColour } from '../render/banners.js';
 import { drawFigure } from '../render/person.js';
 import { lookOf, lookKey, darker, lighter } from '../render/look.js';
 import { isChild } from '../sim/people.js';
 import { framed } from './kit.js';
 import { ui } from './ctx.js';
 import { inOrder } from './families.js';
+import { people } from './words.js';
 
 const W = 390, WALK = 1.7; // seconds it takes them to come up to the door, the first time they are seen
 const BAGS = ['#8a5a3c', '#4f7f94', '#a8534a', '#6f7a45', '#7a4a5c'];
 const seen = new Set(); // groups that have walked up already
 
-/** Which part of which painting they stand in: outside, or in the hall for those who were asleep below. */
-const PLACE = { outside: { img: 'battle_approach', x: 0.02, y: 0.1, w: 0.7, ground: [0.735, 0.955] }, asleep: { img: 'battle_airlock', x: 0, y: 0.18, w: 0.62, ground: [0.76, 0.96] } };
+/** Which part of which painting they stand in: outside, in the hall for those who were asleep below, or on the platform for those off the train. */
+const PLACE = { outside: { img: 'battle_approach', x: 0.02, y: 0.1, w: 0.7, ground: [0.735, 0.955] }, asleep: { img: 'battle_airlock', x: 0, y: 0.03, w: 0.75, ground: [0.76, 0.96] }, train: { station: true, ground: [0.83, 0.965] } };
+
+/** What people of each silo left behind them. */
+const LEFT = {
+  6: 'They left the best food anybody ever ate.', 17: 'They left two mayors who would not speak to each other.', 4: 'They left because of the water. It was up to their knees.',
+  18: 'They left a wall of questions nobody had answered.', 19: 'They left the forges, and still talk a little too loudly.', 8: 'They left without telling anybody, and then told everybody.',
+  2: 'They left a promise for every day of the year.', 11: 'They left while the vote on it was still going on.', 10: 'They left so that nobody could send them up to the surface again.',
+  3: 'They left, and nobody there had noticed by evening.', 14: 'They left a house without a roof, and do not miss it.', 15: 'They left in step, and stopped in step.',
+  16: 'They left a place where nobody asked them to stay.', 9: 'They left a form behind, filled in three times.', 5: 'They left a list with their own names on it.',
+};
+const CAME = { raid: 'They walked here behind your squads.', radio: 'You asked them, and they came.', train: 'They got off the train, and it went on without them.' };
+/** Who is waiting, in a few words. */
+export const whoWaits = (g, n) => (g.silo ? `${people(n)} from ${theSilo(g.silo)}` : g.from === 'asleep' ? `${people(n)} from level ${g.floor}` : `${people(n)} at the Gate`);
+export const fromLine = (g) => (g.silo ? [CAME[g.from], LEFT[g.silo]].filter(Boolean).join(' ') : '');
 
 /** How tall somebody is in the front row, by how many there are, and how many rows. */
 const plan = (n) => (n <= 3 ? [126, 1] : n <= 6 ? [112, 1] : n <= 12 ? [98, 2] : n <= 20 ? [86, 3] : [78, 3]);
@@ -55,20 +76,42 @@ function bag(ctx, x, y, size, i) {
 }
 
 /** The painting behind them, and the last of the sun on their backs. */
-function behind(ctx, h, { img: name, x, y, w }) {
-  const img = art.pic(name);
+function behind(ctx, h, place) {
+  if (place.station) return platform(ctx, h);
+  const { img: name, x, y, w } = place, img = art.pic(name);
   ctx.fillStyle = '#7a4a44'; ctx.fillRect(0, 0, W, h);
   if (!img) return false;
   const cut = img.width * w; ctx.drawImage(img, img.width * x, img.height * y, cut, cut * (h / W), 0, 0, W, h);
   return true;
+}
+/** The platform with the train in, and more floor in front of it than a level has. The numbers are world units, as in render/. */
+function platform(ctx, h) {
+  const rank = Math.max(1, ...Object.values(ui.state.silo.rooms).filter((r) => r.type === 'station').map((r) => r.rank)), room = art.roomPic('station', rank), train = art.pic('train'), front = art.pic(`station_front_${Math.min(3, rank)}`);
+  ctx.fillStyle = '#26305e'; ctx.fillRect(0, 0, W, h);
+  if (!room) return false;
+  const HIGH = 44, FLOOR = 41.4, x = 203, tall = h * 0.8, k = tall / FLOOR, wide = W / k, dots = room.bg.width / 384;
+  ctx.drawImage(room.bg, x * dots, 0, wide * dots, FLOOR * dots, 0, 0, W, tall);
+  ctx.drawImage(room.bg, x * dots, FLOOR * dots, wide * dots, (HIGH - FLOOR) * dots, 0, tall - 0.5, W, h - tall + 0.5);
+  if (train) ctx.drawImage(train, (209 - x) * k, 10.3 * k, 150 * k, 30 * k);
+  if (front) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, tall); ctx.clip(); ctx.drawImage(front, (14 - x) * k, 0, 356 * k, 43 * k); ctx.restore(); }
+  const g = ctx.createLinearGradient(0, tall, 0, h); g.addColorStop(0, 'rgba(24, 12, 30, .1)'); g.addColorStop(1, 'rgba(24, 12, 30, .5)'); ctx.fillStyle = g; ctx.fillRect(0, tall, W, h - tall);
+  return !!train;
+}
+
+/** The banner of the silo they come from, on a pole behind them. */
+function flag(ctx, silo, h, y, off, t) {
+  const x = 40 + off, top = h * 0.07, w = h * 0.2;
+  ctx.fillStyle = 'rgba(24, 8, 26, .3)'; ctx.beginPath(); ctx.ellipse(x, y, 9, 2.4, 0, 0, 7); ctx.fill();
+  for (const [c, wide] of [['#2b1a24', 6], ['#a96b3b', 3.4]]) { ctx.strokeStyle = c; ctx.lineWidth = wide; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, top); ctx.moveTo(x - w * 0.12, top + 5); ctx.lineTo(x + w * 1.14, top + 5); ctx.stroke(); }
+  drawBanner(ctx, silo, x + w * 0.08, top + 7, w, w * 1.34, t);
 }
 
 /** What somebody does while they wait. Now and then one of them waves. */
 const doing = (x, t) => (isChild(x.p) && x.p.age > 3 ? (Math.floor(t / 5 + x.i) % 4 === 1 ? 'cheer' : 'idle') : (Math.floor(t / 6) * 7 + 3) % 11 === x.i % 11 ? 'wave' : x.i % 5 === 1 ? 'talk' : 'idle');
 
 /** `groups`: who belongs with whom (ui/families.js). `onPick(person)`: one of them has been tapped. `picked` is lifted a little out of the rest. */
-export function crowd(id, groups, { h = 236, from = 'outside', picked = null, onPick = null } = {}) {
-  const place = PLACE[from] || PLACE.outside, key = `crowd ${id} ${h} ${picked ?? ''} ${groups.flat().map(lookKey).join()}`;
+export function crowd(id, groups, { h = 236, from = 'outside', silo = ui.state.group?.silo ?? null, picked = null, onPick = null } = {}) {
+  const place = PLACE[from] || PLACE.outside, band = silo ? bannerColour(silo) : null, key = `crowd ${id} ${h} ${from} ${silo} ${picked ?? ''} ${groups.flat().map(lookKey).join()}`;
   const node = framed(key, 'crowd', () => {
     const c = document.createElement('canvas'), k = Math.min(3, globalThis.devicePixelRatio || 1), still = !!ui.state.settings.reducedMotion, at = places(groups, h, place.ground), looks = new Map(at.map((x) => [x, lookOf(x.p)]));
     const comes = !still && !seen.has(id), began = performance.now();
@@ -78,13 +121,14 @@ export function crowd(id, groups, { h = 236, from = 'outside', picked = null, on
     const paint = (now) => {
       const t = still ? 1 : (now - began) / 1000;
       ctx.setTransform(k, 0, 0, k, 0, 0); ctx.imageSmoothingQuality = 'high';
-      const whole = behind(ctx, h, place);
+      const whole = behind(ctx, h, place), far = comes ? 1 - Math.max(0, Math.min(1, t / WALK)) : 0;
+      if (silo) flag(ctx, silo, h, h * place.ground[0] - 2, far * far * 190, t);
       for (const x of at) {
         const late = x.i * 0.04, along = comes ? Math.max(0, Math.min(1, (t - late) / WALK)) : 1, off = (1 - along) * (1 - along) * 190, walks = along < 1;
         if (x.p.id === picked) { const g = ctx.createRadialGradient(x.x, x.y - x.size * 0.4, 4, x.x, x.y - x.size * 0.4, x.size * 0.62); g.addColorStop(0, 'rgba(255, 232, 170, .85)'); g.addColorStop(1, 'rgba(255, 232, 170, 0)'); ctx.fillStyle = g; ctx.fillRect(x.x - x.size, x.y - x.size * 1.2, x.size * 2, x.size * 1.5); }
         if (x.lead && !walks) bag(ctx, x.x - x.size * 0.24, x.y + 1.5, x.size, x.i);
         ctx.save(); ctx.translate(x.x + off, x.y);
-        drawFigure(ctx, { look: looks.get(x), role: null, action: walks ? 'walk' : x.p.id === picked ? 'wave' : doing(x, t), phase: walks ? off / (x.size * 0.55) : undefined, flip: walks || x.flip, t: t + x.i * 1.3, seed: x.i, size: x.size });
+        drawFigure(ctx, { look: looks.get(x), role: null, action: walks ? 'walk' : x.p.id === picked ? 'wave' : doing(x, t), phase: walks ? off / (x.size * 0.55) : undefined, flip: walks || x.flip, t: t + x.i * 1.3, seed: x.i, size: x.size, band });
         ctx.restore();
       }
       return whole;

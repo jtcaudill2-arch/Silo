@@ -13,7 +13,7 @@
  *     called with the level that is tapped (ui/hands.js).
  */
 import { BAL } from '../config/balance.js';
-import { el, clear, emblem, framed, same } from './dom.js';
+import { el, clear, emblem, framed, hears, same, takeOver } from './dom.js';
 import { face } from './face.js';
 import { roomPicture } from './pictures.js';
 import { emit } from '../core/events.js';
@@ -56,14 +56,25 @@ export function openSheet(name, build, { full = false, still = false, through = 
 
   const sheet = {
     name, node, body, full, still, through,
-    /** Draw it again, keeping the scroll and leaving alone whatever has not changed. */
+    /**
+     * Draw it again, keeping the scroll and leaving alone whatever looks the same.
+     * What is left alone does what a new one would do. So nothing that is pressed
+     * may count on being the node it was made for: that is `e.currentTarget`.
+     * One that cannot be drawn is shut: an empty page would hold the clock, with
+     * nothing on it to press. Only one that has to be answered stays as it was.
+     */
     refresh() {
       if (!node.isConnected) return;
-      const next = el('div.sheet-body', build(sheet));
-      if (same(next, body)) return;
+      let next;
+      try { next = el('div.sheet-body', build(sheet)); } catch (err) {
+        console.error(`[page] ${name} could not be drawn:`, err);
+        if (!still || !body.firstChild) sheet.close();
+        return;
+      }
+      if (same(next, body)) { takeOver(body, next); return; }
       const y = body.scrollTop;
       const a = [...body.childNodes], b = [...next.childNodes];
-      if (a.length === b.length) b.forEach((n, i) => { if (!same(n, a[i])) a[i].replaceWith(n); });
+      if (a.length === b.length) b.forEach((n, i) => { if (same(n, a[i])) takeOver(a[i], n); else a[i].replaceWith(n); });
       else body.replaceChildren(...b);
       body.scrollTop = y;
     },
@@ -89,11 +100,11 @@ export function openSheet(name, build, { full = false, still = false, through = 
   return sheet;
 }
 
-/** Everything shut, back to the silo. A `still` sheet (a fight, what is new) has to be answered. */
+/** Everything shut, back to the silo. A `still` sheet (a fight, what is new) has to be answered: what lies on it is shut, and it stays. */
 export function closeSheets(force = false) {
-  if (!force && stack.at(-1)?.still) return false;
-  if (!stack.length) return false;
-  stack[0].close();
+  const first = force ? 0 : stack.findLastIndex((s) => s.still) + 1;
+  if (first >= stack.length) return false;
+  stack[first].close();
   return true;
 }
 
@@ -122,7 +133,7 @@ export const price = (n) => (n ? el('span.price', el('span', emblem('scrap', 20)
 export function turns(changes, first = null, n = 2) {
   return worthSaying(changes, first, n).map((c) => {
     const m = move(c);
-    return el(`span.turn${m.up ? '.up' : m.bad ? '.down' : ''}`, `${m.name} `, el('i', m.from), ' → ', el('b', m.to), m.unit);
+    return m.word ? el(`span.turn${m.up ? '.up' : '.down'}`, m.word) : el(`span.turn${m.up ? '.up' : m.bad ? '.down' : ''}`, `${m.name} `, el('i', m.from), ' → ', el('b', m.to), m.unit);
   });
 }
 
@@ -135,8 +146,8 @@ export function act(text, { sub = null, off = '', cost = null, kind = 'main', on
   const b = el(`button.act.${kind}${off ? '.off' : ''}`, { type: 'button', dataset: id ? { act: id } : undefined, 'aria-disabled': off ? 'true' : undefined },
     el('span.act-top', el('span.act-label', text), cost ? price(cost) : null),
     off ? el('span.act-sub', off) : sub ? el('span.act-sub', sub) : null);
-  b.addEventListener('click', (e) => {
-    if (off) { b.classList.remove('nod'); void b.offsetWidth; b.classList.add('nod'); audio.play('cancel'); return; }
+  hears(b, 'click', (e) => {
+    if (off) { const at = e.currentTarget; at.classList.remove('nod'); void at.offsetWidth; at.classList.add('nod'); audio.play('cancel'); return; }
     onclick?.(e);
   });
   return b;
@@ -170,4 +181,4 @@ export const bar = (share, cls = '') => el(`div.bar${cls ? `.${cls}` : ''}`, { r
 /** How good somebody is at their one thing: five stars, some of them lit. `big` on a page of their own. */
 export const stars = (n, { big = false } = {}) => el(`span.stars${big ? '.big' : ''}`, { role: 'img', 'aria-label': `${n} ${n === 1 ? 'star' : 'stars'}` }, Array.from({ length: 5 }, (_, i) => el(`i${i < n ? '.on' : ''}`)));
 
-export { el, clear, emblem, framed, same };
+export { el, clear, emblem, framed, same, takeOver };

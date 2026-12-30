@@ -8,7 +8,8 @@
  * than anybody is, so there is always at least as much as it says.
  */
 import { BAL } from '../config/balance.js';
-import { reckon, roomOn, isBusy, jobsAt } from './reckon.js';
+import { getRoom } from '../data/rooms.js';
+import { reckon, roomOn, isBusy, isNear, jobsAt, toOpen } from './reckon.js';
 import { everybody, canWork } from './people.js';
 import { Board, NEEDED, jobFor, changeJobs } from './spots.js';
 
@@ -69,10 +70,12 @@ export const canFeed = (state) => once(state, 'feed', () => {
   return n;
 });
 
-/** How many would go to work in one more place of this kind on level `n`, by themselves, once everything that is being built is ready. Null when nobody has to. */
+/** How many would go to work in one more place of this kind on level `n`, by themselves, once everything that is being built is ready. 0: no level is empty, so it is the next to be opened. Null when nobody has to. */
 export function wouldWork(state, type, n) {
-  return jobsAt(type) ? once(state, `${type} ${roomOn(state, n) ? n : ''}`, () => workersIn(state, type, n)) : null; // on any empty level it is the same
+  return jobsAt(type) ? once(state, `${type} ${roomOn(state, n) ? n : ''}`, () => workersIn(state, type, n || (state.silo.floors.find((f) => !f.open)?.n ?? 0))) : null; // on any empty level it is the same
 }
+/** Would they be enough for it to open? */
+export const findsHands = (state, type, n) => { const k = wouldWork(state, type, n); return k == null || k >= (getRoom(type).jobs === 'few' ? toOpen(type) : 1); };
 function workersIn(state, type, n) {
   const rooms = {}, put = (floor, kind, x = {}) => { rooms[floor] = { staff: [], rank: 1, ...x, id: String(floor), floor, type: kind, busyUntil: 0 }; };
   for (const x of Object.values(state.silo.rooms)) if (isBusy(state, x)) put(x.floor, x.type, x); else rooms[x.id] = x;
@@ -81,7 +84,7 @@ function workersIn(state, type, n) {
   const then = { ...state, silo: { ...state.silo, rooms } }, b = new Board(then), x = b.rooms.find((y) => y.floor === n), here = () => b.crew.get(x.id).length;
   for (const p of everybody(then)) if (canWork(p) && !b.at.has(p.id)) { const y = jobFor(b, p); if (y) b.go(p, y); }
   changeJobs(then, b, Infinity);
-  // There may be enough of what it makes for now. Then it is whoever would go when there is not, and the open jobs there are already come first.
-  if (NEEDED[type] && !here()) { const who = others(b); for (const y of [...b.rooms.filter((z) => z.type === type && z !== x), x]) while (b.gap(y) > 0 && send(b, y, who)); }
+  // There may be enough of what it makes for now. Then it is whoever would go when there is not, and the open jobs there are already come first. An Orchard is for the Homes near it as well, and does nothing for them while it is shut.
+  if (NEEDED[type] && !isNear(type) && !here()) { const who = others(b); for (const y of [...b.rooms.filter((z) => z.type === type && z !== x), x]) while (b.gap(y) > 0 && send(b, y, who)); }
   return here();
 }

@@ -10,6 +10,12 @@ FRAME = {1: '#5d5a56', 2: '#3d4854', 3: '#3a4653'}
 WEAR = {1: .85, 2: .45, 3: .2}
 
 
+# Where a set hangs once somebody has it. The room is drawn with its racks empty; extras.py draws the things.
+RACK = dict(x=(5.5, 7.47, 9.44), z=dict(rifles=2.87, magnetic=2.27, autoguns=1.67), s=.74)
+STANDS = dict(x=(13.65, 15.05), y=3.45, z=.98)
+SHELF = dict(x=(1.12, 1.95, 2.78), y=3.4, z=1.83)
+
+
 def spin(objs, x, y, deg):
     """Turn a finished thing about its own upright axis."""
     a = math.radians(deg); c, n = math.cos(a), math.sin(a); R = Matrix.Rotation(a, 3, 'Z')
@@ -44,16 +50,13 @@ def cage(x, w, tier, y0=3.0, h=3.55, cols=2, sign=None):
     """The hero: rifles on a lit board, behind steel mesh with its gate slid open."""
     f = mat(FRAME[tier], .4, .2, wear=WEAR[tier]); yb = DEPTH - .1
     box(x, yb, .3, w, .1, h - .35, mat('#ecd3a0', .6, wear=WEAR[tier] * .5), .02)
-    rows = 4; n = 0; s = min(.92, w / cols / 2.55)
-    for r in range(rows):
-        for c in range(cols):
-            z = h - .55 - r * .6; cx = x + (c - (cols - 1) / 2) * (w / cols) - .1 * (1 if r % 2 == 0 else -1); n += 1
-            if tier == 1 and (r, c) in ((1, cols - 1),):       # an empty pair of pegs: somebody has it
-                for dx in (-.3, .35): cyl(cx + dx, yb - .12, z, .035, .16, 'steel_dark', axis='y')
-                continue
-            rifle(cx, yb - .16, z, s, 4 if tier == 3 and r == 0 and c == cols - 1 else [0, 1, 3, 2][(r + c * 2) % 4], flip=(r % 2 == 1))
+    # three rows of pegs for what has been won, each with its board to write on, and the old pipe guns at the bottom
+    for cx in RACK['x']:
+        for z in RACK['z'].values(): [cyl(cx + dx, yb - .14, z - .04, .04, .2, 'brass' if tier == 3 else 'steel_dark', axis='y', bevel=.01) for dx in (-.32, .36)]; [ball(cx + dx, yb - .25, z - .04, .06, mat('#a3322c', .4, coat=.4)) for dx in (-.32, .36)]
+        rifle(cx, yb - .16, h - 2.35, RACK['s'], 3)
+    for z in RACK['z'].values(): box(x + .35, yb - .07, z - .3, w - 1.2, .06, .05, mat('wood', .5, wear=.5), .015)
     for px in (x - w / 2 - .06, x + w / 2 + .06): box(px, (y0 + yb) / 2, 0, .12, yb - y0 + .1, h, f, .03)
-    g = x - w / 2 + w * .22
+    g = x - w / 2 + w * (.12 if cols == 3 else .22)
     for px in (x - w / 2, x + w / 2, g): box(px, y0, 0, .14, .14, h, f, .03)
     box(x, y0, h - .02, w + .36, .22, .3, f, .05); box(x, (y0 + yb) / 2, h + .02, w + .2, yb - y0, .1, f, .02)
     box(x, y0 - .16, h + .02, 3.3, .1, .52, mat({1: '#8a7a66', 2: '#a3322c', 3: '#b5342c'}[tier], .5, wear=WEAR[tier]), .04); text(sign, x, y0 - .24, h + .12, .36, mat('#f4e6c8' if tier > 1 else '#2c2622', .5), .012)
@@ -134,17 +137,17 @@ def bench(x, w, tier):
     rifle(x + .05, 3.22, 1.22, .55, 1)
 
 
-def boxes(x, w, tier, rows=3, seed=1):
-    """Heavy racking for ammunition."""
+def boxes(x, w, tier, rows=3, seed=1, free=None):
+    """Heavy racking for ammunition. Nothing on the shelf called free."""
     f = mat(FRAME[tier], .4, wear=WEAR[tier]); h = .2 + rows * .78; y = 3.6; rnd = random.Random(seed)
     for s in (-1, 1): box(x + s * w / 2, y, 0, .1, .8, h + .25, f, .02)
     for r in range(rows):
         z = .18 + r * .78; box(x, y, z, w, .8, .08, f, .02); n = int((w - .1) / .56)
         for i in range(n):
-            if rnd.random() < (.18 if tier == 1 else .04): continue
+            if r == free or rnd.random() < (.18 if tier == 1 else .04): continue
             c = rnd.choice(['olive', 'olive', '#4f6a55', '#8a5a34']); px = x + (i - (n - 1) / 2) * .56; b = rnd.choice(['yellow', 'red', 'orange', 'cream'])
             ammo_box(px, y - .1, z + .08, c, 1, b)
-            if rnd.random() < .3: ammo_box(px, y - .1, z + .43, c, .75, b)
+            if rnd.random() < .3 and r + 1 != free: ammo_box(px, y - .1, z + .43, c, .75, b)
 
 
 SETS = [('#7a2f2a', '#b5483a', 'cream'), ('#46525f', '#8c9caa', 'yellow'), ('olive', '#8d9a5a', 'orange'), ('#8a6a3a', '#d0a24a', 'red')]
@@ -157,13 +160,13 @@ def banner(x, y, i, z=1.75, w=.95, h=2.0):
 
 
 def display(x, n, tier, first=0, y=3.45):
-    """Armour stood on a chest of drawers, a little lamp over each."""
+    """Stands for armour on a chest of drawers, a little lamp over each."""
     w = n * 1.4 + .15; h = 1.4; f = mat(FRAME[tier], .4, wear=WEAR[tier]); g = mat({1: '#7a7268', 2: '#94403a', 3: '#a83c34'}[tier], .4, wear=WEAR[tier] * .7)
     box(x, y, 0, w, 1.0, h, f, .05); box(x, y, h - .04, w + .1, 1.1, .1, mat('wood', .45, wear=.4, coat=.3), .03)
     for i in range(n):
         cx = x + (i - (n - 1) / 2) * 1.4
         for r in range(3): box(cx, y - .5, .14 + r * .41, 1.2, .05, .33, g, .03); box(cx, y - .55, .28 + r * .41, .34, .05, .06, 'brass', .02)
-        armour(cx, y, h - .42, *SETS[(first + i) % 4]); cyl(cx, y, h + .05, .34, .06, 'steel_dark')
+        cyl(cx, y, h + .05, .34, .06, 'steel_dark'); cyl(cx, y, h + .05, .055, 1.3, 'steel'); pipe([(cx - .42, y, h + 1.02), (cx, y, h + 1.14), (cx + .42, y, h + 1.02)], .06, mat('wood', .5, wear=.4), .2); ball(cx, y, h + 1.4, .13, mat('wood', .5, wear=.4), sz=1.2)
         cyl(cx, y - .05, 3.72, .17, .22, mat('brass', .3, .6), r2=.08); cyl(cx, y - .05, 3.93, .02, H - 3.93, 'rubber'); cyl(cx, y - .05, 3.7, .12, .03, glow('#ffd694', 10))
         if tier > 1: banner(cx, DEPTH - .05, i + first)
         light(cx, y - .7, 3.6, 15, '#ffd8a0', .25, aim=(cx, y, 1.9)); mark('lamp', cx, y - .05, 3.7, .2, '#ffd694')
@@ -218,7 +221,7 @@ def build(bays, tier):
     W, t = shell(bays, THEME[tier], tier, beams=False); ribs((0, 11.75, 17.4, 20.8, 29.45, W), mat(t['trim'], .6, wear=WEAR[tier])); wash({1: 48, 2: 64, 3: 78}[tier], '#fff0dc')
     pipe([(0, DEPTH - .22, 4.2), (W, DEPTH - .22, 4.2)], .08, mat('#a3322c' if tier > 1 else '#6a5a50', .4, wear=.4))
     # the stores: ammunition, the gate, the armour
-    boxes(1.95, 2.7, tier, 3 if tier == 1 else 4, 3); cage(7.6, 6.9, tier, h=3.42, cols=3, sign='SIGN IT OUT'); counter(9.0, 3.4, tier, y=2.1, grind=False)
+    boxes(1.95, 2.7, tier, 3 if tier == 1 else 4, 3, free=2); cage(7.6, 6.9, tier, h=3.42, cols=3, sign='SIGN IT OUT'); counter(9.0, 3.4, tier, y=2.1, grind=False)
     open_book(9.75, 1.95, 1.0, 1.0); mug(10.35, 1.9, 1.0, 'cream', 1.2); display(14.35, 2, tier)
     # the workshop: the wheel, the bench, the target
     wheel_stone(22.9, tier); bench(27.1, 3.7, tier); helmets(27.1, 3.3, 3.2 if tier > 1 else 2.0); target(32.0, tier); top = chests(35.6, tier, tall=2 if tier == 1 else 3)

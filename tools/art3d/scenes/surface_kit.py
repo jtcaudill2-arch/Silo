@@ -33,8 +33,8 @@ def world(color, strength):
     b = w.node_tree.nodes['Background']; b.inputs['Color'].default_value = rgb(color); b.inputs['Strength'].default_value = strength
 
 
-def shoot(path, x0, x1, s0, s1, px=60, samples=16, tilt=TILT, exposure=0.1, clear=True):
-    """Picture of x0..x1 by s0..s1 at px pixels to the unit."""
+def shoot(path, x0, x1, s0, s1, px=60, samples=16, tilt=TILT, exposure=0.1, clear=True, cut=None):
+    """Picture of x0..x1 by s0..s1 at px pixels to the unit, or only the part of it inside cut=(left, top, right, bottom), in shares of the whole."""
     sc = bpy.context.scene
     cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam
     w, h = x1 - x0, s1 - s0
@@ -48,6 +48,7 @@ def shoot(path, x0, x1, s0, s1, px=60, samples=16, tilt=TILT, exposure=0.1, clea
     cy = sc.cycles; cy.samples = samples; cy.use_denoising = True; cy.max_bounces = 4; cy.adaptive_threshold = 0.04; cy.sample_clamp_indirect = 4
     cy.caustics_reflective = cy.caustics_refractive = False; cy.transparent_max_bounces = 12
     sc.view_settings.view_transform = 'Khronos PBR Neutral'; sc.view_settings.exposure = exposure
+    if cut: r.use_border = r.use_crop_to_border = True; r.border_min_x, r.border_max_y, r.border_max_x, r.border_min_y = cut[0] + 1e-5, 1 - cut[1] + 1e-5, cut[2] + 1e-5, 1 - cut[3] + 1e-5      # a hair over, or a dot is lost to rounding
     r.filepath = path; bpy.ops.render.render(write_still=True)
 
 

@@ -8,7 +8,9 @@
  *   node test/mobile.mjs --only=tiny --day=22    one phone, one day
  *   node test/mobile.mjs --shots                 and a picture of each, in .shots
  */
-import { MET } from '../src/data/enemies.js';
+import { LODGERS } from '../src/data/enemies.js';
+import { SILOS } from '../src/data/silos.js';
+import { getTreasure } from '../src/data/treasures.js';
 import { ok, none, finish } from './harness.mjs';
 import { start, phone, show, silos, moments, shut, watcher, FAULTS, STILL, PHONES } from './page.mjs';
 
@@ -16,7 +18,9 @@ const flag = (name) => process.argv.find((a) => a.startsWith(`--${name}=`))?.sli
 const DAYS = [1, 5, 22, 45].filter((d) => !flag('day') || d === Number(flag('day')));
 const AGES = silos(DAYS);
 /** Somebody at the Gate, somebody famous, a question and a raid, to put into a silo of any age: they are the same page on every day. */
-const VISITS = moments({ group: (s) => s.group?.people.length >= 8, few: (s) => s.group, door: (s) => s.door, question: (s) => s.questions.open?.a != null, raid: (s) => s.raids.coming });
+const VISITS = moments({ group: (s) => s.group?.people.length >= 8, few: (s) => s.group, door: (s) => s.door, question: (s) => s.questions.open?.a != null, raid: (s) => s.raids.coming, far: (s) => s.fight?.quiet });
+/** One thing of each kind that a squad can bring home. */
+const PRIZES = ['magnetic', 'orchard', 'heavy', 'plate', 'dogs', 'page_1'];
 
 /** What stands in the silo that is looked at, so that every sort of level is there to be opened. */
 function furnish(state, day) {
@@ -25,9 +29,21 @@ function furnish(state, day) {
   if (day === 1) { s.flags.lit = true; return s; }
   for (let n = shut; n < shut + 6; n++) Object.assign(F[n - 1], { open: true, opened: day });
   F[shut - 1].asleep = 12; F[shut].thief = 41;
-  for (const [i, [id, story]] of MET.level.entries()) F[shut + 1 + i].lodgers = { id, story, count: 14, strength: 60 };
+  for (const [i, [id, story]] of LODGERS.entries()) F[shut + 1 + i].lodgers = { id, story, count: 14, strength: 60 };
   s.silo.digging = { floor: shut + 6, to: shut + 8, since: s.clock.cycle, until: s.clock.cycle + 1, plans: { [shut + 6]: { to: 'park', paid: 50 } } };
   s.silo.rooms[2].name = 'The Long Rest by the St'; // as long as a name can be
+  if (day >= 22) {
+    // Everything of the raids that can be looked at: a silo of each sort, one of everything to carry, three things beside a Heavy door, and the new places.
+    const last = shut + 8, NEW = ['armory', 'sheriff', 'pool', 'orchard', 'laboratory', 'station'].filter((t) => !Object.values(s.silo.rooms).some((r) => r.type === t));
+    for (const [i, type] of NEW.entries()) { const n = last + 1 + i; F[n - 1] = { ...F[n - 1], open: true, opened: day }; s.silo.rooms[n] = { ...s.silo.rooms[2], id: String(n), floor: n, type, rank: 1, staff: [], name: null }; }
+    Object.assign(s.won, { rifles: 1, pool: 1, orchard: 1, laboratory: 1, station: 1, heavy: 1, plate: 1, bags: 1 }); for (const k of Object.keys(s.sets)) s.sets[k] ||= 1;
+    s.silo.rooms[1].rank = 3; s.gate.spots = [{ what: 'turret', ready: 1, broken: true }, { what: 'trap', ready: day + 1, broken: false }, null];
+    for (const [i, x] of SILOS.entries()) Object.assign(s.silos[x.id], { met: true, ...(i === 0 ? { liking: 60, stance: 'friend' } : i === 1 ? { liking: -80, stance: 'enemy', robbed: day - 1, holds: 120, wins: 1 } : i === 2 ? { taken: true, stance: 'taken' } : i === 3 ? { taken: false, stance: 'wary', liking: 0, robbed: 0 } : {}) });
+    s.flags.knew = SILOS.slice(0, -2).map((x) => x.id); // the last two have only just been heard of
+    // As many squads as there can be: the way on has to stay in sight with all of them on the page.
+    for (const r of Object.values(s.silo.rooms).filter((r) => r.staff.length > 3 && r.type === 'recycling').slice(0, day === 45 ? 3 : 0)) { r.type = 'barracks'; r.name = null; s.squads[r.id] = { name: 'Owl', gun: null, wear: null }; }
+    for (const p of Object.values(s.people)) p.out = null; s.trips = [];
+  }
   return s;
 }
 
@@ -39,7 +55,7 @@ async function everything(size, calm) {
   await p.page.addScriptTag({ content: `window.faults = ${FAULTS}; window.still = ${STILL}` });
   // Nobody is playing here, so nothing has to wait: not for a finger, and not for a sheet to come up.
   await p.page.addStyleTag({ content: '*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; }' });
-  await p.do(() => { DEEPWATER.BAL.feel.twiceMs = 0; DEEPWATER.BAL.feel.strayMs = 0; });
+  await p.do(() => { DEEPWATER.BAL.feel.twiceMs = 0; DEEPWATER.BAL.feel.strayMs = 0; DEEPWATER.BAL.time.awayMs = 1e9; });
   /** Look at it as it is, and again in bigger text. */
   const look = async (where) => {
     n++;
@@ -103,27 +119,44 @@ async function everything(size, calm) {
 
     // The help button, the squads and the world.
     if (await p.page.locator('#help').count()) { await press('#help'); await look(`${d}, help`); await shut(p); }
-    await page(`${d}, squads`, 'ui/nav', 'openPanel', 'squads'); if (await tap('.figure')) await look(`${d}, a strength`); await shut(p);
-    await page(`${d}, outside`, 'ui/nav', 'openPanel', 'world'); await tap('.place'); await look(`${d}, sending a squad`); await shut(p);
-    await page(`${d}, other silos`, 'ui/nav', 'openPanel', 'world', { tab: 'silos' });
-    if (await tap('.s-world .choice, .choices .choice')) { await look(`${d}, another silo`); if (await tap('[data-act=take]:not([aria-disabled]), [data-act=rob]')) await look(`${d}, by force`); }
-    await shut(p);
-
+    await page(`${d}, squads`, 'ui/nav', 'openPanel', 'squads'); if (await tap('.tells')) await look(`${d}, why the Gate would hold`); await shut(p);
+    if (day > 1) { await page(`${d}, squads`, 'ui/nav', 'openPanel', 'squads'); if (await tap('[data-act=gear]')) await look(`${d}, what they carry`); await shut(p); await page(`${d}, beside the door`, 'ui/level', 'openSpot', 0); await shut(p); }
+    await page(`${d}, the world`, 'ui/nav', 'openPanel', 'world'); await shut(p);
+    // A friend, an enemy, one that is ours, and one nobody has touched. And sending somebody there.
+    if (day >= 22) for (const [i, what] of ['a friend', 'an enemy', 'one of ours', 'another silo'].entries()) {
+      await page(`${d}, ${what}`, 'ui/world', 'openSilo', SILOS[i].id);
+      if (i === 3) { await tap('[data-act=rob], [data-act=take]'); await look(`${d}, who goes there`); if (!await tap('.w-goer:not([aria-disabled])')) bad.push(`${d}: no squad could be picked for another silo`); await look(`${d}, who goes there, picked`); }
+      await shut(p);
+    }
     // Whoever comes up, by themselves or at a tap.
     await put({ group: (day === 5 ? VISITS.few : VISITS.group).group }); await look(`${d}, a face at the edge`); await press('#caller'); await look(`${d}, a group`);
+    // From another silo: behind a squad, and off the train.
+    if (day >= 22) { await put({ group: { ...VISITS.group.group, id: 990 + day, from: day === 22 ? 'raid' : 'train', silo: 17 } }); await press('#caller'); await look(`${d}, a group from Hollis`); await shut(p); }
+    // What came home: on one day one half of the kinds there are, and the other half on the other.
+    if (day >= 22) for (const [i, treasure] of PRIZES.entries()) if (i % 2 === (day === 22 ? 0 : 1)) {
+      const t = getTreasure(treasure); await put({ flags: { ...silo.flags, brought: { treasure, silo: t.silo, who: Object.keys(silo.people).slice(0, 5).map(Number), scrap: 340, guests: 12, day, studied: false } } });
+      if (i < 2) await look(`${d}, something came home`); await press('#caller'); await look(`${d}, what came home, ${treasure}`); await shut(p);
+    }
     await put({ door: VISITS.door.door }); await press('#caller'); await look(`${d}, somebody famous`);
     await put({ questions: { ...silo.questions, open: { ...VISITS.question.questions.open, ...(await p.do(() => { const [a, b] = Object.keys(DEEPWATER.store.state.people); return { a: +a, b: +b }; })) } } });
     await press('#caller'); await look(`${d}, a question`); await tap('[data-act^=answer]:not([aria-disabled])'); await look(`${d}, an answer`);
-    await put({ raids: { ...silo.raids, coming: { ...VISITS.raid.raids.coming, day: silo.clock.day } } }); await page(`${d}, a raid on its way`, 'ui/needPages', 'openNeed', 'safety'); await page(`${d}, squads with a raid coming`, 'ui/nav', 'openPanel', 'squads'); await shut(p);
-    await p.do(async () => { const s = DEEPWATER.store.state, { part } = await import('/src/sim/raids.js'); s.clock.shift = 2; DEEPWATER.store.dispatchAll(part(s).actions); DEEPWATER.game.checkFight(); });
-    await p.page.waitForSelector('.s-fight'); await look(`${d}, a fight`);
-    if (await tap('.plan')) { await look(`${d}, a fight, picked`); await tap('[data-act=fight]'); await look(`${d}, a fight, on`); await tap('[data-act=ask]'); await look(`${d}, a fight, pulling back`); await tap('[data-act=pull]'); } else await tap('[data-act=let]');
-    await p.page.waitForSelector('.s-fight [data-act=back]', { timeout: 30000 }); await look(`${d}, a fight, over`); await tap('[data-act=back]');
+    await put({ raids: { ...silo.raids, coming: { ...VISITS.raid.raids.coming, from: day >= 22 ? 5 : null, day: silo.clock.day } } }); await look(`${d}, raiders on their way`); await page(`${d}, a raid on its way`, 'ui/needPages', 'openNeed', 'safety'); await page(`${d}, squads with a raid coming`, 'ui/nav', 'openPanel', 'squads'); await shut(p);
+    if (day !== 5) { // the same page as on the first day
+      await p.do(async () => { const s = DEEPWATER.store.state, { part } = await import('/src/sim/raids.js'); s.clock.shift = 2; DEEPWATER.store.dispatchAll(part(s).actions); DEEPWATER.game.checkFight(); });
+      await p.page.waitForSelector('.s-fight'); await look(`${d}, a fight`);
+      if (await tap('.plan')) { await look(`${d}, a fight, picked`); await tap('[data-act=fight]'); await look(`${d}, a fight, on`); if (day === 45 && await tap('[data-act=ask]')) await look(`${d}, a fight, pulling back`); await tap('[data-act=pull], [data-act=skip]'); } else await tap('[data-act=let]');
+      await p.page.waitForSelector('.s-fight :is([data-act=back], [data-act=walk])', { timeout: 30000 }); await look(`${d}, a fight, over`);
+      if (!await tap('[data-act=back]')) { // they got in: down the stair, which is not drawn here, and then what they did
+        await tap('[data-act=walk]'); await p.do(async () => (await import('/src/render/walk.js')).stopWalk());
+        await p.page.waitForSelector('.s-after', { timeout: 30000 }); await look(`${d}, what they did`); await tap('[data-act=later]');
+      }
+    }
+    if (day === 45) { await show(p, VISITS.far); await p.do(() => DEEPWATER.setSpeed(0)); await look('a squad is there'); await press('#caller'); await p.page.waitForSelector('.s-fight'); await look('a squad is there, watched'); await shut(p); }
     if (day === 22 || day === 45) for (const id of ['friends', 'taken', 'record']) {
       await put(); await p.do((id) => { DEEPWATER.store.dispatch({ type: 'GAME_OVER', reason: 'won', ending: id, text: '' }); DEEPWATER.game.over(); }, id); await p.page.waitForSelector('.ending'); await look(`${d}, the ending ${id}`); await press('.end-foot .act.plain'); await look(`${d}, the ending, asked`); await press('.end-foot .act.main');
     }
     // What one from before the change is told, and whoever put the phone down.
-    if (day === 45) { await put({ flags: { ...silo.flags, news26: true } }); await look('what is new'); await shut(p); await page('nobody there', 'ui/today', 'openAway'); await shut(p); }
+    if (day === 45) { for (const [what, flags] of Object.entries({ 'after the city': { news27: true }, 'and before it': { news26: 412, news27: true } })) { await put({ flags: { ...silo.flags, ...flags } }); await look(`what is new, ${what}`); await shut(p); } await page('nobody there', 'ui/today', 'openAway'); await shut(p); }
   }
   ok(n > DAYS.length * 40, `${size} phone${calm ? ', with less movement' : ''}: every screen was looked at`, `${n} of them`);
   none([...new Set(bad)], `${size} phone${calm ? ', with less movement' : ''}: everything fits, reads and can be pressed`, 40);

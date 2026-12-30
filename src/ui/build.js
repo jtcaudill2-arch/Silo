@@ -9,16 +9,21 @@
 import { BAL } from '../config/balance.js';
 import { catalogue, build, open as openMore, nextLevels, undo, bestLevels } from '../sim/build.js';
 import { emptyLevels, roomOn } from '../sim/reckon.js';
-import { firstCard } from '../sim/guide.js';
+import { firstCard, enoughLevels } from '../sim/guide.js';
+import { needs, mostWanted } from '../sim/needs.js';
 import { getRoom, aRoom } from '../data/rooms.js';
+import { getTreasure } from '../data/treasures.js';
+import { theSilo } from '../data/silos.js';
 import { registerPanel, openPanel } from './nav.js';
 import { el, closeSheets, topSheet, act, turns, price, emblem, note } from './kit.js';
 import { ui, choose, would } from './ctx.js';
 import { PICS, mainNumber } from './words.js';
 import { soonText } from './today.js';
 import { strip, above } from './strip.js';
-import { gives, where, noWorkers } from './where.js';
+import { gives, where, noWorkers, NOBODY_FREE } from './where.js';
+import { bannerOf } from './otherSilo.js';
 
+const NEW_DAYS = 3; // days in which a place that was won stands near the top
 const FEW = 5; // levels to choose from, before "All 12"
 const cap = (t) => t[0].toUpperCase() + t.slice(1);
 /** What each kind of place helps with: the bar it belongs to. */
@@ -42,9 +47,9 @@ registerPanel('build', (sheet, opts) => {
   if (!room && !free.includes(opts.floor)) { const at = opts.floor || lookingAt(); opts.floor = (opts.type ? bestLevels(s, opts.type) : [...free].sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || a - b))[0] ?? null; }
   if (room && opts.type === room.type) opts.type = null;
   show(sheet, opts);
-  const helps = opts.helps || firstCard(s)?.build || [], list = catalogue(s).filter((c) => !room || c.type !== room.type);
-  // What would help comes first, then whatever can be built, then what is still to come.
-  const order = (c) => (!c.open ? 2 : helps.includes(c.type) ? 0 : 1);
+  const helps = opts.helps || firstCard(s)?.build || lacking(s), list = catalogue(s).filter((c) => !room || c.type !== room.type);
+  // What they came for and what would help comes first, then something just won, then whatever can be built, then what is still to come.
+  const order = (c) => (!c.open ? 4 : c.type === opts.first ? 0 : helps.includes(c.type) ? 1 : justWon(s, c) ? 2 : 3);
   return [
     top(s, sheet, opts, free, room),
     room ? note(`${room.name || `The ${getRoom(room.type).name}`} would go, and everything you put into ${getRoom(room.type).many ? 'them' : 'it'}.`, 'close') : null,
@@ -57,6 +62,9 @@ registerPanel('build', (sheet, opts) => {
   through: (n, opts) => { const s = ui.state, r = roomOn(s, n); if (freeLevels(s).includes(n) || (r && !getRoom(r.type).fixed)) pick(topSheet(), opts, { floor: n, x: null }); else closeSheets(); },
   onClose: () => { ui.renderer.plan = null; },
 });
+
+/** What would help the bar that is red, whatever the player came for: not when it is on its way, or when nobody could work in one more. */
+const lacking = (s) => mostWanted(s, needs(s).filter((n) => ['food', 'water', 'power', 'homes'].includes(n.id) && n.level === 'short' && !n.soon && !n.hands))?.build || [];
 
 /** Something else is picked, or the same thing somewhere else. */
 function pick(sheet, opts, what, say = '') { Object.assign(opts, what, { say }); sheet.refresh(); }
@@ -80,7 +88,7 @@ function top(s, sheet, opts, free, room) {
   const at = opts.floor ?? 0, near = [...free].sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || a - b), all = opts.all || free.length <= FEW + 1;
   const some = (all ? free : near.slice(0, FEW)).sort((a, b) => a - b);
   const one = (n) => el(`button.lvl-btn${isCut(s, n) ? '.cut' : ''}${opts.floor === n ? '.on' : ''}`, { type: 'button', dataset: { floor: String(n) }, 'aria-label': `Level ${n}${isCut(s, n) ? ', being opened' : ''}`, 'aria-pressed': opts.floor === n ? 'true' : 'false', onclick: () => pick(sheet, opts, { floor: n }) }, isCut(s, n) ? emblem('dig', 18) : null, el('span', String(n)));
-  const row = el('div.lvl-row', { role: 'group', 'aria-label': 'Which level', onscroll: () => { opts.x = row.scrollLeft; } },
+  const row = el('div.lvl-row', { role: 'group', 'aria-label': 'Which level', onscroll: (e) => { opts.x = e.currentTarget.scrollLeft; } },
     room ? one(opts.floor) : null, some.map(one),
     all ? null : el('button.lvl-btn.more', { type: 'button', dataset: { act: 'all-levels' }, onclick: () => pick(sheet, opts, { all: true }) }, el('span', `All ${free.length}`)),
     opts.floor && !room ? moreButton(s, sheet, opts) : null);
@@ -97,7 +105,7 @@ function top(s, sheet, opts, free, room) {
 function moreButton(s, sheet, opts) {
   const a = openMore(s);
   if (!nextLevels(s).length) return null;
-  return el(`button.lvl-btn.open${a.ok ? '' : '.off'}`, { type: 'button', dataset: { act: 'open-levels' }, 'aria-label': `Open ${nextLevels(s).length} more levels, for ${a.cost} scrap`, onclick: () => (a.ok ? more(sheet, opts) : pick(sheet, opts, {}, a.why)) },
+  return el(`button.lvl-btn${a.ok ? enoughLevels(s) ? '' : '.open' : '.open.off'}`, { type: 'button', dataset: { act: 'open-levels' }, 'aria-label': `Open ${nextLevels(s).length} more levels, for ${a.cost} scrap`, onclick: () => (a.ok ? more(sheet, opts) : pick(sheet, opts, {}, a.why)) },
     el('span', `${nextLevels(s).length} more`), price(a.cost));
 }
 
@@ -109,13 +117,22 @@ function more(sheet, opts) {
 
 // --------------------------------------------------------------- which place ---
 
+/** Won a few days ago, and not built yet. */
+const justWon = (s, { type, have }) => !have && s.clock.day - s.won[getRoom(type).opens] <= NEW_DAYS;
+/** Whose drawings a place that was won is built from, beside their banner. */
+function wonFrom(type, from) {
+  const t = getTreasure(getRoom(type).opens);
+  return t ? el('span.kind-from', bannerOf(t.silo, 20, 26), el('span', from || `From ${theSilo(t.silo)}.`)) : null;
+}
+
 /** One kind of place: the whole of it as it would look, what it does, and what this level means for it. */
-function card(s, sheet, opts, { type, open, at, price: cost, have }, helps) {
+function card(s, sheet, opts, { type, open, at, price: cost, have, from }, helps) {
   const def = getRoom(type), w = open && opts.floor ? where(s, opts.floor, type) : null, on = open && opts.type === type, need = NEED[type] || opts.need, idle = open ? noWorkers(s, opts.floor || 0, type) : '';
   const inside = [
     strip(type),
     el('span.kind-name', el('b', def.name), have ? el('small', `You have ${have}`) : null, open ? cost ? price(cost) : el('span.price', 'Free') : el('span.kind-at', emblem('lock', 18), `At ${at} people`)),
     el('span.kind-line', gives(s, type)),
+    open ? wonFrom(type, from) : null,
     w ? el(`span.kind-where${w.tone ? `.${w.tone}` : ''}`, emblem(w.icon, 20), el('span', w.text)) : null,
     idle ? el('span.kind-where', emblem('no_crew', 20), el('span', idle)) : null,
     helps && need ? el('span.kind-helps', { 'aria-label': 'This helps' }, emblem(PICS[need], 24)) : null,
@@ -147,7 +164,7 @@ export const takeBack = (n) => { const a = undo(ui.state, n); return choose(a, {
 
 /** Every level is in use, so the thing to do is to open some more. */
 function nowhere(s, sheet, opts) {
-  const list = nextLevels(s), a = openMore(s);
+  const list = nextLevels(s), a = openMore(s), came = opts.type || opts.helps?.[0], idle = enoughLevels(s) && (!came || getRoom(came).jobs); // a Pool needs nobody
   if (!list.length) return note('Every level of the silo has something on it. You can still turn one into something else.');
-  return el('div.sheet-foot', act(`Open levels ${list[0]} to ${list.at(-1)}`, { id: 'open-levels', cost: a.cost, off: a.ok ? '' : a.why, sub: 'Then choose what goes on them.', onclick: () => more(sheet, opts) }));
+  return el('div.sheet-foot', act(`Open levels ${list[0]} to ${list.at(-1)}`, { id: 'open-levels', kind: enoughLevels(s) ? 'plain' : 'main', sub: idle ? NOBODY_FREE : 'Then choose what goes on them.', cost: a.cost, off: a.ok ? '' : a.why, onclick: () => more(sheet, opts) }));
 }

@@ -13,11 +13,13 @@ import { BAL } from '../config/balance.js';
 import { getRoom, CHOICES } from '../data/rooms.js';
 import { BAL as WAS } from '../old25/config/balance.js';
 import { reckon, bedsIn, bedsAt, jobsAt, placesIn, shareOf, starsAt, crewOf, enough, isShort, isNear, niceOf } from '../sim/reckon.js';
-import { doorStrength } from '../sim/fights.js';
+import { doorStrength, addsTo } from '../sim/fights.js';
 import { nextRaid } from '../sim/raids.js';
 import { settle, changeJobs } from '../sim/spots.js';
 import { everybody, canWork, isChild } from '../sim/people.js';
+import { isOpenTo } from '../sim/build.js';
 import { apply } from './reducers.js';
+import { arm } from './to27.js';
 
 const C = BAL.carried, LAST = BAL.silo.totalFloors;
 const MAKES = { generator_hall: 'power', water_reclaimer: 'water', hydroponics: 'food' };
@@ -84,6 +86,7 @@ export class Levels {
     apply(this.s, [{ type: 'BUILD', floor: n, to: type, paid: 0, until: 0 }, { type: 'BUILT', id: String(n) }]);
     const room = this.s.silo.rooms[n], bays = this.was.get(n).lit[type] || 0, best = topRank(this.s);
     while (room.rank < best && (this.spent[n - 1] >= worth(type, room.rank + 1) * C.near || bays >= Math.floor(holds(type, room.rank + 1)))) room.rank++;
+    if (type === 'barracks') arm(this.s);
     again(this.s);
     return room;
   }
@@ -116,7 +119,7 @@ export class Levels {
   spare(r) {
     const { s, aim } = this, x = reckon(s);
     if (r.type === 'residences') return this.beds() - bedsIn(r) >= aim;
-    if (r.type === 'barracks') return ![...this.squads.values()].includes(r) && !this.weak(5 * r.staff.length + r.staff.reduce((n, id) => n + (s.people[id].talent === 'fighting' ? 5 * s.people[id].stars : 0), 0));
+    if (r.type === 'barracks') return ![...this.squads.values()].includes(r) && !this.weak(r.staff.reduce((n, id) => n + addsTo(s, r.id, s.people[id]), 0));
     const key = MAKES[r.type];
     if (key) return this.all(r.type) - this.could(r) >= (key === 'power' ? this.lights() : aim);
     return this.rooms(r.type).length > Math.ceil(x.people / (C.oneFor[r.type] || Infinity));
@@ -124,7 +127,7 @@ export class Levels {
   /** Would raiders get in, with this much less at the Gate? Only a silo that is big enough for a Barracks has to ask. */
   weak(less = 0) {
     const { s } = this;
-    if (s.stats.most < getRoom('barracks').at && !s.raids.count && !this.rooms('barracks').length) return false;
+    if (!isOpenTo(s, 'barracks') && !s.raids.count && !this.rooms('barracks').length) return false;
     return doorStrength(s).strength - less < nextRaid(s) * (this.aim / Math.max(1, reckon(s).people));
   }
 
@@ -150,7 +153,7 @@ export class Levels {
     const kinds = type === 'work' ? Object.keys(this.bays).filter((t) => t !== 'residences') : [type];
     return kinds.reduce((n, t) => n + (this.bays[t] || 0) - this.rooms(t).reduce((k, r) => k + holds(t, r.rank), 0), 0) > 0;
   }
-  raise(r) { r.rank++; again(this.s); return r; }
+  raise(r) { r.rank++; if (r.type === 'barracks') arm(this.s); again(this.s); return r; }
   /** What was spread over many levels goes together on the ones that are left of its kind, and they get better. */
   together() {
     const at = (r) => this.was.get(r.floor).lit[r.type] || 0;
@@ -188,7 +191,7 @@ export class Levels {
 
   /** What there only ever was in one small room is easily lost among the others: one level of each kind there was. How many it put back. */
   keep() {
-    const { s } = this, gone = Object.keys(this.bays).filter((t) => !this.rooms(t).length && s.stats.most >= getRoom(t).at);
+    const { s } = this, gone = Object.keys(this.bays).filter((t) => !this.rooms(t).length && isOpenTo(s, t));
     return gone.filter((t) => { const n = this.pick(t); return n && this.turn(n, t); }).length;
   }
 
@@ -268,7 +271,7 @@ export class Levels {
       let n = spare.sort((a, b) => near(b) - near(a) || a - b)[0];
       if (!n || !near(n)) n = bare.length > homes.length / 2 ? this.open() : null; // that is worth a door
       if (!n) return;
-      this.turn(n, s.stats.most >= getRoom('cafeteria').at && !this.rooms('cafeteria').length ? 'cafeteria' : 'park');
+      this.turn(n, isOpenTo(s, 'cafeteria') && !this.rooms('cafeteria').length ? 'cafeteria' : 'park');
       this.arrange();
     }
   }

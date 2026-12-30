@@ -3,12 +3,17 @@ battle_places.py - the seven places a fight can happen, and what lies in front.
 
   python battle_places.py near[,mid,...] [out=DIR] [samples=12] [scale=.5]
   python battle_places.py all pics=../../../assets/pics     full size, finished, as webp
+
+For the Gate there is more: airlock is the hall with the way out open, door_1 to door_4 the shut door
+of each step to lay over the hole, door_shade the light that is missing while it is shut (measured
+against airlock, so draw that first), front_hall what lies in front when there are no sandbags.
 """
 import time
 
 from battle_stage import *
 from props import potplant
 import battle_stage as B
+from rooms import airlock as gate
 
 
 def near():
@@ -325,50 +330,56 @@ def big_lamp(x, y, z, color='#ffd79a', power=700, r=1.0, shade='#3f7f7a', drop=2
     pipe([(x, y, z + drop), (x, y, z + .5)], .05, 'rubber'); cyl(x, y, z, r, .7, mat(shade, .35, coat=.5, wear=.3), r2=.28); ball(x, y, z + .04, .4, glow(color, 15)); light(x, y, z - .15, power, color, r * 1.3)
 
 
+# The Gate: the hall of level 1 (rooms/airlock.py) the other way round, built from the same things a little over twice as large.
+K, WALL, DOOR_X = 2.05, 42, 4.4             # how much larger, where the back wall is, where the middle of the door is: a phone held upright only shows the middle of this
+LEAF_Y = WALL - (kit.DEPTH - 3.4) * K       # how far away the door hangs
+
+
+def from_hall(fn, X, *a, **kw):
+    """Something from the hall on level 1, against the back wall here."""
+    objs = group(fn, 0, *a, **kw)
+    for o in objs:
+        if o.type == 'LIGHT': o.data.energy *= K * K
+    return place(objs, X, WALL - kit.DEPTH * K, 0, 0, K)
+
+
 def airlock():
-    """Just inside our own door, with the alarm going and the door open."""
-    B.SKY = dict(ramp=[(0, '#d9885a'), (.42, '#ffd79a')])
-    hall('#a39c94', '#56707c', '#3a4454', '#857c7a', '#5f5862', gap=[(10.4, 9.4, 7.3)])
-    st = mat('#66727c', .45, .25, wear=.9); st2 = mat('#48525e', .5, .25, wear=.8); br = 'brass'; frame = mat('#c9933a', .6, wear=1.0)
-    # the way out: a square mouth with round corners, and the slab that shuts it run back on its rail
-    slab([(5.1, 0), (5.1, 7.0), (5.7, 7.7), (15.1, 7.7), (15.7, 7.0), (15.7, 0), (14.9, 0), (14.9, 6.5), (14.3, 7.0), (6.5, 7.0), (5.9, 6.5), (5.9, 0)], 41.2, 1.6, frame, .14)
-    hazard(10.4, 41.1, 8.6, .55, 7.06, 11, True)
-    box(12, 80, -.5, 90, 76, .5, earth('#c08a5c', '#dba872', scale=.2), 0); ball(6, 100, -3, 13, mat('#b9805c', .95), sz=.42); ball(38, 108, -3, 18, mat('#a87258', .95), sz=.4); [tower(x, 116, w, 5, h, '#a8765c', seed=x, win='#8a5a4c', broken=.5) for x, w, h in ((16, 6, 20), (24, 7, 27), (33, 6, 16))]; tree(19.8, 62, 7, mat('#5f4038', .95), 5, lean=-.1); sun(50, 60, 4, '#ffd9a0', .1)
-    for x, z in ((5.4, 8.4), (24, 8.4)): cyl(x, 40.5, z, .3, .5, st, axis='y')
-    pipe([(4.6, 40.5, 8.35), (27, 40.5, 8.35)], .17, st)
-    box(18.6, 40.4, .15, 7.2, 1.0, 7.5, st, .3); box(18.6, 39.85, .9, 5.8, .2, 6.0, st2, .18)
-    for z in (1.6, 3.8, 6.0):
-        cyl(16.1, 39.7, z, .45, .3, br, axis='y'); box(15.3, 39.9, z - .28, 1.2, .5, .56, 'steel', .1)
-    ring(18.6, 39.5, 3.9, 1.15, .15, mat('#c8402f', .45, wear=.4)); cyl(18.6, 39.6, 3.9, .3, .5, st, axis='y')
-    for k in range(3): a = k * math.pi / 3 + .3; pipe([(18.6 - math.cos(a) * 1.15, 39.5, 3.9 - math.sin(a) * 1.15), (18.6 + math.cos(a) * 1.15, 39.5, 3.9 + math.sin(a) * 1.15)], .09, mat('#c8402f', .45, wear=.4))
-    light(10.4, 47, 6.5, 5200, '#ffcf8f', 7, aim=(6, 30, 0), size_y=5); hazard(10.4, 38.2, 9.6, .7, n=12)
-    # the way in: a smaller hatch with somebody's light behind it
-    box(-13.2, 41.5, 0, 5.0, .9, 6.4, mat('#4f7f7a', .55, wear=.9), .2); box(-13.2, 41.0, .2, 3.7, .5, 5.5, st, .3); box(-13.2, 40.72, .8, 2.9, .2, 4.3, st2, .2)
-    cyl(-13.2, 40.6, 4.2, .72, .14, br, axis='y'); cyl(-13.2, 40.5, 4.2, .54, .08, glow('#ffd79a', 4), axis='y'); ring(-13.2, 40.45, 2.4, .62, .09, mat('#c8402f', .45)); cyl(-13.2, 40.6, 2.4, .16, .3, st, axis='y')
-    for z in (1.2, 3.1, 5.0): box(-15.3, 40.7, z, .5, .4, .7, br, .08)
-    # lockers, with the helmets on top
-    for i, c in enumerate(('#d9a441', '#d9a441', '#4f8f8a', '#d9702f')):
-        x = -8.3 + i * 1.62; box(x, 41.3, .1, 1.54, 1.1, 4.7, mat(c, .5, wear=.9), .1); box(x, 40.72, .3, 1.28, .1, 4.3, mat(mixc(c, '#ffffff', .12), .45, wear=.8), .06)
-        for k in range(4): box(x, 40.65, 3.9 - k * .2, .7, .06, .08, 'ink', .02)
-        box(x + .42, 40.62, 2.2, .1, .12, .5, 'chrome', .03)
-        if i != 2: ball(x, 41.1, 5.42, .62, mat('#e9e2d0', .3, coat=.5)); ball(x, 40.78, 5.44, .47, mat('#5fb0b4', .1, coat=.8), sy=.7); cyl(x, 41.1, 4.78, .5, .22, mat('#4a4e55', .5))
-        else: box(x, 41.2, 4.8, 1.2, .8, .7, mat('#efe2c4', .7, wear=.6), .08); box(x, 40.78, 4.95, .5, .05, .14, mat('#c8402f', .6), .01); box(x, 40.78, 4.77 + .08, .14, .05, .5, mat('#c8402f', .6), .01)
-    # a desk that has gone red
-    box(1.3, 40.6, 0, 4.0, 1.5, 1.9, mat('#4f6470', .5, wear=.8), .15); o = box(1.3, 40.1, 1.8, 4.1, 1.5, .25, mat('#6f8590', .45, wear=.6), .08); o.rotation_euler.x = .3
-    for i, x in enumerate((0, 1.35, 2.7)): box(x, 41.0, 2.7, 1.2, .7, 1.1, mat('#3a3f4a', .5), .12); box(x, 40.6, 2.85, .95, .1, .8, glow('#ff6a3e' if i != 1 else '#ffc067', 3.2), .1)
-    for i in range(9): cyl(-.3 + i * .4, 39.75, 1.92 + .02, .1, .1, glow(('#ff6a3e', '#ffc067', '#efe2c4')[i % 3], 2))
-    light(17, 35, 7.6, 900, '#ffcf9a', 2, aim=(18.6, 40, 3))
-    # overhead: lamps out, beacons on, pipes everywhere
-    for i, (c, z, r) in enumerate((('#b5602f', 8.4, .28), ('#6f8f8a', 7.75, .2), ('#8f9aa3', 7.3, .13))): pipe([(-34, 41.3, z), (3.4, 41.3, z), (3.4, 41.3, z - .8 + i * .2), (4.2, 41.3, z - .8 + i * .2)] if i == 2 else [(-34, 41.3, z), (4.2, 41.3, z)], r, mat(c, .4, .3, wear=.7))
-    for x in (-18.6, -9.6, 3.6): beacon(x, 40.2, 6.1 if x != 3.6 else 5.6)
-    for x in (-13, 0, 13): box(x, 30, 8.7, 6, .9, .3, st2, .08); cyl(x, 30, 8.65, .14, 5.4, glow('#ffd0a0', 2.2), axis='x'); light(x, 30, 8.4, 900, '#ffd2a6', 5, size_y=.6)
-    # what a store room by a door fills up with
-    for x, y, s, r in ((-19.4, 38.6, 1.7, 8), (-17.6, 39.6, 1.4, -6), (-19.2, 38.8, 1.2, 20)): 
-        z = 1.7 if s == 1.2 else 0; box(x, y, z, s, s, s, mat('#8f7a4a', .8, wear=1), .06, r); box(x, y, z + s * .42, s + .06, s + .06, .16, mat('#5a4a34', .8), .03, r)
-    drum(-16.4, 37.8, 0, '#c8402f'); drum(17.4, 37.2, 0, '#d9a441'); drum(18.6, 37.8, 0, '#4f8f8a'); drum(16.2, 36.0, 0, '#d9a441', lying=1, rot=30)
-    sandbags(-13.4, -9.6, 38.6, 2, seed=5, m='#a8946c'); sandbags(12.6, 15.6, 38.9, 2, seed=6, m='#a8946c')
-    for x in (-9.2, 1.4, 7.8): cyl(x, 34.5, 0, .5, .03, mat('#3a343e', .7)); [box(x, 34.2 + k * .2, .03, .8, .06, .02, 'steel', 0) for k in range(4)]
+    """Just inside our own door, with the alarm going and the way out wide open."""
+    B.SKY = dict(ramp=[(0, '#d9885a'), (.42, '#ffd79a')]); HH = kit.H * K
+    hall('#a7a9a8', '#56707c', '#33424f', '#857c7a', '#5f5f68', h=HH, dado=1.35 * K, gap=[(DOOR_X, 9.3, 8.95)], skip=(-2, -3))
+    st2 = mat('#48525e', .5, .25, wear=.8); box(-15, WALL - .3, 1.36 * K, 31.5, .06, .18, mat('yellow', .5, wear=.7), .02); box(18, WALL - .3, 1.36 * K, 8, .06, .18, mat('yellow', .5, wear=.7), .02)
+    # the way out, and what is out there
+    from_hall(gate.bulkhead, DOOR_X, 2, 'open'); hazard(DOOR_X, 38.9, 7.6, .7, n=10)
+    box(12, 80, -.5, 90, 76, .5, earth('#c08a5c', '#dba872', scale=.2), 0); ball(-1, 100, -3, 13, mat('#b9805c', .95), sz=.42); ball(24, 108, -3, 18, mat('#a87258', .95), sz=.4)
+    for x, w, h in ((2.4, 4, 8), (6.6, 3.4, 11.5), (12.6, 4.6, 9), (17.6, 3.2, 13), (22.4, 4.4, 8.5)): tower(x, 116, w, 5, h, '#96604e', seed=round(x), win='#7d4d44', broken=.4)
+    tree(9.6, 62, 6.4, mat('#5f4038', .95), 5, lean=-.1); sun(50, 60, 4, '#ffd9a0', .1)
+    light(DOOR_X, 47, 6.4, 5200, '#ffcf8f', 7, aim=(DOOR_X - 3, 30, 0), size_y=5)
+    # to the left of it the buttons, the guard's hut and the desk with the big book; to the right the air
+    from_hall(gate.control, -4.6, 2); from_hall(gate.booth, -8.7, 2); from_hall(gate.welcome, -15.7, 2); from_hall(gate.reception, -15.7, 2); from_hall(gate.pump, 14.6, 2)
+    for x, z in ((DOOR_X - 2.35 * K, 3.86), (DOOR_X + 2.35 * K, 3.86), (-4.6, 3.86)): from_hall(gate.beacon, x, z)
+    light(DOOR_X, 31, 8.4, 1500, '#ffe0b8', 3, aim=(DOOR_X, 41, 4)); light(15, 35, 7.6, 700, '#ffcf9a', 2, aim=(15, 40, 3)); light(-12, 35, 8, 420, '#ff6a48', 3, aim=(-10, 41, 3))
+    for x in (-13, 0, 13): box(x, 30, HH - .45, 6, .9, .3, st2, .08); cyl(x, 30, HH - .5, .14, 5.4, glow('#ffd0a0', 2.2), axis='x').visible_glossy = False; light(x, 30, HH - .75, 900, '#ffd2a6', 5, size_y=.6).visible_glossy = False      # or the sign has a white dash in it
+    for x in (-9.2, 1.4): cyl(x, 34.5, 0, .5, .03, mat('#3a343e', .7)); [box(x, 34.2 + k * .2, .03, .8, .06, .02, 'steel', 0) for k in range(4)]
     return dict(ambient=('#a59ab0', .6), air=(48, 170, .8, .7), exposure=.3)
+
+
+def gate_door(rank):
+    """The door, shut, and nothing else: the hall is there to light it and to hide what it hides. It lies over the hole in battle_airlock, at DOOR_CUT."""
+    opts = airlock(); was = set(bpy.context.scene.collection.objects); from_hall(gate.leaves, DOOR_X, rank)
+    if rank == 1: from_hall(cyl, DOOR_X - .62 * K, 3.42, gate.DOOR_Z + 1.42, .145, .05, glow('#ffd79a', 1.6), axis='y')       # through its little window one sees the same evening
+    for o in was: o.is_holdout = o.type not in ('LIGHT', 'EMPTY')
+    return dict(opts, alpha=True, cut=DOOR_CUT)
+
+
+def _door_cut():
+    """The square round the hole, in shares of the picture, on whole dots."""
+    u, v, r = .5 + DOOR_X / LEAF_Y, HORIZON + FOCAL * (EYE - gate.DOOR_Z * K) / LEAF_Y, FOCAL / 2 * (gate.DOOR_R + .06) * K / LEAF_Y
+    x, y, q = round(u * 1600), round(v * 800), math.ceil(r * 1600 / 2) * 2; return (x - q) / 1600, (y - q) / 800, (x + q) / 1600, (y + q) / 800
+
+
+def gate_shut():
+    """The hall with the door shut, only to see how much darker it is: shade() keeps the difference."""
+    opts = airlock(); from_hall(gate.leaves, DOOR_X, 2); return opts
 
 
 def silo():
@@ -442,6 +453,28 @@ def front_bags():
     return dict(ambient=('#c3a9b4', .55), air=None, alpha=True)
 
 
+def front_hall():
+    """What stands about in our own hall: a crash rail, a bucket, a reel of cable, a box of tools. For the Gate while the player has put no sandbags there."""
+    _front(0, 0); dk = mat('#3b4a56', .45, .3, wear=.6); yl = mat('yellow', .45, wear=.6); br = mat('brass', .3, .5)
+
+    def rail(s):
+        a, b = sorted((s * 6.35, s * 12)); m = (a + b) / 2
+        for x in (6.9, 9.0): box(s * x, 18.2, 0, .3, .3, 1.1, dk, .06)
+        box(m, 18.0, .62, b - a, .16, .42, yl, .07); n = 9; w = (b - a) / n
+        for i in range(n): slab([(a + i * w, .64), (a + (i + .5) * w, .64), (a + (i + 1) * w, 1.02), (a + (i + .5) * w, 1.02)], 17.905, .03, 'ink', 0)
+
+    def sand():
+        cyl(-7.75, 17.2, 0, .36, .62, mat('#c8402f', .45, wear=.6), r2=.46, bevel=.03); ball(-7.75, 17.2, .6, .42, mat('#c9a870', .95), sz=.35); pipe([(-8.18, 17.1, .58), (-7.95, 16.95, .2), (-7.55, 16.95, .2), (-7.32, 17.1, .58)], .03, 'steel', .2)
+
+    def reel_and_tools():
+        for x in (7.3, 8.05): cyl(x, 17.3, .56, .56, .12, mat('#a8703f', .7, wear=.8), axis='x', bevel=.03)
+        for k in range(5): ring(7.42 + k * .125, 17.3, .56, .33, .075, mat('#2f7f78', .5), axis='x')
+        box(8.95, 17.2, 0, 1.2, .6, .5, mat('#b5502b', .5, wear=.7), .06); box(8.95, 17.2, .48, 1.24, .64, .12, mat('#8f3d22', .5, wear=.6), .04); pipe([(8.65, 17.2, .6), (8.65, 17.2, .82), (9.25, 17.2, .82), (9.25, 17.2, .6)], .04, 'steel', .08); box(8.95, 16.88, .38, .16, .05, .2, br, .02)
+    # half as large again, out of the corner far enough to be seen on a phone
+    for s in (-1, 1): place(group(rail, s) + group(sand if s < 0 else reel_and_tools), -s * 4.5, -8.8, 0, 0, 1.5)
+    return dict(ambient=('#c3a9b4', .55), air=None, alpha=True)
+
+
 def front_roots():
     _front(0, 0); bark = mat('#5a4350', .95, wear=.9); rnd = random.Random(4)
     for s in (-1, 1):
@@ -452,7 +485,8 @@ def front_roots():
     return dict(ambient=('#a9a4c4', .7), air=None, alpha=True)
 
 
-PLACES = dict(front_rubble=front_rubble, front_bags=front_bags, front_roots=front_roots, near=near, mid=mid, deep=deep, approach=approach, scar=scar, airlock=airlock, silo=silo)
+DOOR_CUT = _door_cut()
+PLACES = dict(front_rubble=front_rubble, front_hall=front_hall, **{f'door_{n}': (lambda n=n: gate_door(n)) for n in (1, 2, 3, 4)}, front_bags=front_bags, front_roots=front_roots, near=near, mid=mid, deep=deep, approach=approach, scar=scar, airlock=airlock, silo=silo, door_shade=gate_shut)
 
 
 def finish(src, dst, quality=80, bloom=.35, vig=.16):
@@ -462,6 +496,9 @@ def finish(src, dst, quality=80, bloom=.35, vig=.16):
     if 'front_' in os.path.basename(src): # a strip: cut to what is there, a little soft and a little dark
         im = Image.open(src).convert('RGBA'); top = im.getchannel('A').point(lambda v: 255 if v > 8 else 0).getbbox()[1]; im = im.crop((0, top, im.width, im.height)).filter(ImageFilter.GaussianBlur(im.width / 1600)); a = np.asarray(im).astype('f4')
         a[..., :3] = a[..., :3] * .78 + np.array([42, 20, 38]) * .22; Image.fromarray(a.astype('u1')).save(dst, quality=quality, method=6); return os.path.getsize(dst)
+    if 'door_' in os.path.basename(src) and 'shade' not in src: # laid over the hall: the hall's own light, and cut round where the frame begins
+        im = Image.open(src).convert('RGBA').filter(ImageFilter.UnsharpMask(1.2, 45, 2)); a = np.asarray(im).astype('f4'); h, w = a.shape[:2]; yy, xx = np.mgrid[0:h, 0:w]; d = np.hypot(xx + .5 - w / 2, yy + .5 - h / 2)
+        a[..., 3] *= np.clip(w / 2 - d, 0, 1); Image.fromarray(a.astype('u1')).save(dst, quality=quality, method=6, alpha_quality=90); return os.path.getsize(dst)
     im = Image.open(src).convert('RGB'); a = np.asarray(im).astype('f4') / 255; h, w = a.shape[:2]
     lum = a.max(axis=2, keepdims=True); hot = Image.fromarray((np.clip((lum - .72) / .28, 0, 1) * a * 255).astype('u1'))
     soft = sum(np.asarray(hot.filter(ImageFilter.GaussianBlur(w * r))).astype('f4') / 255 for r in (.006, .02, .05)) / 3
@@ -472,6 +509,17 @@ def finish(src, dst, quality=80, bloom=.35, vig=.16):
     return os.path.getsize(dst)
 
 
+def shade(shut, wide, dst):
+    """What the hall loses in light while the door is shut, as a dark veil to lay over the open hall and take away as the door goes."""
+    from PIL import Image, ImageFilter
+    import numpy as np
+    A, B_ = (np.asarray(Image.open(f).convert('RGB').resize((400, 200), Image.LANCZOS)).astype('f4') for f in (wide, shut)); c = np.array([38, 22, 28], 'f4')
+    a = np.clip(((A - B_) / np.maximum(20, A - c)).mean(axis=2), 0, .8); u0, v0, u1, v1 = DOOR_CUT; yy, xx = np.mgrid[0:200, 0:400]; q = (u1 - u0) * 200
+    hole = np.hypot(xx + .5 - (u0 + u1) * 200, yy + .5 - (v0 + v1) * 100) < q; a[hole] = 0; m = np.asarray(Image.fromarray(((~hole) * 255).astype('u1')).filter(ImageFilter.GaussianBlur(5))).astype('f4') / 255
+    a = np.asarray(Image.fromarray((a * 255).astype('u1')).filter(ImageFilter.GaussianBlur(5))).astype('f4') / np.maximum(.3, m); out = np.zeros((200, 400, 4), 'u1'); out[..., :3] = c; edge = np.asarray(Image.fromarray(((~hole) * 255).astype('u1')).filter(ImageFilter.GaussianBlur(1))).astype('f4') / 255; out[..., 3] = np.clip(a, 0, 255) * edge
+    Image.fromarray(out).save(dst, quality=60, method=6, alpha_quality=100); return os.path.getsize(dst)       # with any less for the alpha the floor has steps in it
+
+
 if __name__ == '__main__':
     a = [x for x in sys.argv[1:] if '=' not in x]; kw = dict(x.split('=', 1) for x in sys.argv[1:] if '=' in x)
     from one import slot
@@ -479,5 +527,6 @@ if __name__ == '__main__':
     for name in PLACES if a[0] == 'all' else a[0].split(','):
         lock = slot(); t = time.time(); kit.reset(); opts = PLACES[name]() or {}; built = time.time() - t
         shoot(name, out, samples=int(kw.get('samples', 12)), scale=float(kw.get('scale', .5)), **opts); lock.close()
-        n = finish(f'{out}/{name}.png', f'{kw["pics"]}/battle_{name}.webp' if 'pics' in kw else f'{out}/{name}_f.png')
+        n = finish(f'{out}/{name}.png', f'{kw["pics"]}/battle_{name}.webp' if 'pics' in kw and name != 'door_shade' else f'{out}/{name}_f.png')
+        if name == 'door_shade': n = shade(f'{out}/{name}_f.png', f'{kw["pics"]}/battle_airlock.webp' if 'pics' in kw else f'{out}/airlock_f.png', f'{kw["pics"]}/battle_door_shade.webp' if 'pics' in kw else f'{out}/door_shade_v.png')     # airlock first
         print(name, f'built {built:.1f}s, all {time.time() - t:.1f}s', len(bpy.data.objects), 'objects', n, 'bytes', flush=True)

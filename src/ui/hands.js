@@ -7,27 +7,23 @@ import { BAL } from '../config/balance.js';
 import { getRoom, theRoom } from '../data/rooms.js';
 import { place } from '../sim/spots.js';
 import { ui, choose, say } from './ctx.js';
-import { openLevel } from './level.js';
+import { raidToday } from '../sim/raids.js';
+import { openLevel, openSpot } from './level.js';
 import { openGate } from './gate.js';
 import { openPerson } from './people.js';
 import { sayHello, sayBye, talkingTo, mountHello } from './hello.js';
 import { openSheet, sheetOpen, topSheet, act, closeSheets, el, faceOf } from './kit.js';
 import { graveAt, personAt } from '../render/citizens.js';
+import { dogAt } from '../render/pets.js';
 import * as signs from '../render/signs.js';
+import { swallowClick } from '../render/fingers.js';
 import { tooSoon } from './twice.js';
 import * as audio from '../audio/audio.js';
 
-/**
- * The browser's own click follows a tap on the picture by a moment, and would
- * land on whatever the tap has just opened.
- */
-function swallowClick() {
-  if (performance.now() - ui.renderer.upAt > 100) return; // a tap that waited to see whether it was the first of two: its click has gone by
-  const stop = (e) => { e.stopPropagation(); e.preventDefault(); };
-  document.addEventListener('click', stop, { capture: true, once: true });
-  setTimeout(() => document.removeEventListener('click', stop, { capture: true }), 350);
-}
+/** The click of a tap on the picture would land on whatever the tap has just opened. A tap that waited to see whether it was the first of two: its click has gone by. */
+const quietTap = () => { if (performance.now() - ui.renderer.upAt <= 100) swallowClick(); };
 
+const ABOVE = -90; // how far over the ground a finger still means whoever stands there, in world units
 /** A finger on somebody and not only near them: still theirs when it is a margin off to either side. */
 const M = BAL.render.citizenTapMargin;
 const rightOn = (s, who, hit) => [-M, M].every((d) => personAt(s, hit.worldX + d, hit.worldY, ui.renderer)?.id === who.id);
@@ -44,15 +40,23 @@ export function mountHands() {
     if (through()) return false; // the level it hangs on
     if (busy()) return true;
     if (!sign.floor) return false;
-    swallowClick(); audio.play('tap'); sayBye(); openLevel(sign.floor);
+    quietTap(); audio.play('tap'); sayBye();
+    if (sign.kind === 'spot') openSpot(sign.spot); else openLevel(sign.floor);
     return true;
+  };
+  /** Outside, over level 1: raiders at the door, or people who wait there. */
+  renderer.onAbove = ({ y }) => {
+    const s = ui.state;
+    if (through() || busy() || y < ABOVE || !(raidToday(s) || s.group || s.door)) return;
+    quietTap(); sayBye();
+    if (raidToday(s)) openLevel(1); else openGate();
   };
 
   renderer.onTap = (hit) => {
-    if (through()) { swallowClick(); if (!tooSoon()) through()(hit.floor); return; }
+    if (through()) { quietTap(); if (!tooSoon()) through()(hit.floor); return; }
     if (busy()) return;
     const s = ui.state, there = personAt(s, hit.worldX, hit.worldY, renderer), grave = graveAt(s, hit.worldX, hit.worldY, renderer);
-    swallowClick();
+    quietTap();
     // Whoever waits at the Gate comes before the Gate itself.
     if ((s.door || s.group) && (hit.door || there?.door)) { sayBye(); openGate(); return; }
     if (grave) { sayBye(); openGrave(grave); return; }
@@ -60,6 +64,8 @@ export function mountHands() {
     // and it is for the level, unless they are on the stair.
     if (there && !there.door && (hit.onStair || !hit.roomId || (signs.isClose(renderer) && rightOn(s, there, hit)))) { audio.play('tap'); if (talkingTo() === there.id) { sayBye(); openPerson(there.id); } else sayHello(there.id); return; }
     if (talkingTo() != null) { sayBye(); return; }
+    const dog = signs.isClose(renderer) ? dogAt(s, hit.worldX, hit.worldY, renderer) : null;
+    if (dog) { audio.play('tap'); say({ title: `${dog.name}.`, line: dog.line }); return; }
     if (s.silo.floors[hit.floor - 1]) openLevel(hit.floor);
   };
 
@@ -67,7 +73,7 @@ export function mountHands() {
   renderer.onDrop = (id, hit, moved) => {
     const p = ui.state.people[id];
     if (!p) return;
-    if (moved) { if (hit) dropped(p, hit); } else if (!tooSoon()) { swallowClick(); sayHello(id); }
+    if (moved) { if (hit) dropped(p, hit); } else if (!tooSoon()) { quietTap(); sayHello(id); }
   };
 }
 

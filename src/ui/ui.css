@@ -107,7 +107,6 @@ button.figure { min-height: 44px; }
 .sum-row b { font: 400 19px/22px var(--font-num); white-space: nowrap; } .sum-row b.down { color: var(--danger); } .sum-row b.up { color: var(--good); }
 .sum-total { border: 0; min-height: 46px; } .sum-total span { font: 400 19px/22px var(--font-display); } .sum-total b { font-size: 23px; }
 .bar { height: 12px; border-radius: 6px; background: var(--well); box-shadow: var(--sunk); overflow: hidden; } .bar i { display: block; height: 100%; border-radius: 6px; background: var(--amber-face); }
-.versus { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; text-align: center; } .versus span { padding: 8px 0 10px; border-radius: 14px; background: var(--well); font: 800 14px/18px var(--font-text); color: var(--bone-dim); } .versus b { display: block; font: 400 30px/34px var(--font-num); color: var(--bone); }
 
 /* ------------------------------------------------------ what is new, and Today --- */
 .sheet:is(.s-whatsnew, .s-away) { max-height: 96vh; max-height: 96dvh; }
@@ -127,7 +126,7 @@ button.figure { min-height: 44px; }
 .who { display: flex; gap: 14px; align-items: center; padding-right: 40px; } .who .face-pic { width: 92px; height: 92px; border-radius: 22px; } .who .face-pic .face { border-radius: 22px; }
 .sheet-back ~ .sheet-body > .who:first-child { padding-left: 40px; }
 .who h2 { font: 400 24px/27px var(--font-display); } .who p { margin: 2px 0 0; font: 600 15px/20px var(--font-text); color: var(--bone-dim); }
-.history { display: grid; gap: 6px; } .history div { display: grid; grid-template-columns: 58px 1fr; font: 600 15px/20px var(--font-text); } .history i { font-style: normal; color: var(--bone-faint); }
+.history { display: grid; gap: 6px; } .history div { display: grid; grid-template-columns: 66px 1fr; font: 600 15px/20px var(--font-text); } .history i { font-style: normal; color: var(--bone-faint); }
 
 /* ------------------------------------------------- a line from the game --- */
 .toast-root { position: fixed; left: 0; right: 0; bottom: calc(84px + env(safe-area-inset-bottom)); z-index: 60; display: grid; justify-items: center; pointer-events: none; padding: 0 14px; }
@@ -140,8 +139,8 @@ button.figure { min-height: 44px; }
 }
 html.large-text { font-size: 17px; }
 html.large-text :is(.note, .sum-row, .morn-line, .sheet-title p) { font-size: 18px; line-height: 24px; }
-html.large-text :is(.choice-words span, .person-words span, .act-sub, .plan span span, .place-words span, .squad-guns, .squad-guns span, .squad-top p, .trip > span, .who p, .history div, .label, .road span, .feel) { font-size: 16px; line-height: 21px; }
-html.large-text :is(.fight-say, .tug-odds, .raid p, .fact, .fight-lines .note) { font-size: 18px; line-height: 24px; }
+html.large-text :is(.choice-words span, .person-words span, .act-sub, .plan span span, .trip > span, .who p, .history div, .label, .road span, .feel) { font-size: 16px; line-height: 21px; }
+html.large-text :is(.fight-say, .raid p, .fact, .fight-lines .note) { font-size: 18px; line-height: 24px; }
 html.large-text .ask p { font-size: 20px; line-height: 27px; }
 body.reduced-motion *, body.reduced-motion *::before, body.reduced-motion *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 

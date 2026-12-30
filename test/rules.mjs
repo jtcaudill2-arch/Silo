@@ -12,20 +12,23 @@ import { BAL, TIME } from '../src/config/balance.js';
 import { getRoom, CHOICES } from '../src/data/rooms.js';
 import { LEGENDS, getLegend, isMet } from '../src/data/legends.js';
 import { SILOS } from '../src/data/silos.js';
-import { TACTICS, ENEMIES } from '../src/data/enemies.js';
+import { PUSHES, PUSH, ENEMIES } from '../src/data/enemies.js';
+import { TREASURES, DOORS, SPOTS, SETS, GEAR, getTreasure } from '../src/data/treasures.js';
 import { getQuestion } from '../src/data/questions.js';
+import { theFamily, SURNAMES } from '../src/data/names.js';
 import { Rng, streamFor } from '../src/core/rng.js';
 import { preview, glance, changes, tried } from '../src/core/preview.js';
 import { Loop } from '../src/core/loop.js';
 import { apply, addRoom } from '../src/core/reducers.js';
 import { SCHEMA_VERSION } from '../src/core/schema.js';
-import { reckon, roomOn, placesIn, bedsIn, isBusy, inUse, isEmpty, emptyLevels, goShort } from '../src/sim/reckon.js';
+import { reckon, roomOn, placesIn, bedsIn, isBusy, inUse, isEmpty, isNear, emptyLevels, goShort } from '../src/sim/reckon.js';
+import { where } from '../src/ui/where.js';
 import { isChild, everybody, freePeople, makeGroup } from '../src/sim/people.js';
-import { biggerWish, comforts, moodOf, wantMore, wants } from '../src/sim/comfort.js';
+import { biggerWish, comforts, comfortAt, moodOf, wantMore, wants } from '../src/sim/comfort.js';
 import { needs, roomFor, comesNext, mostWanted } from '../src/sim/needs.js';
-import { canDo, wouldWork } from '../src/sim/hands.js';
+import { canDo, wouldWork, findsHands } from '../src/sim/hands.js';
 import { waiting as atGate, welcome, turnAway } from '../src/sim/groups.js';
-import { suggest } from '../src/sim/guide.js';
+import { suggest, opened, firstCard } from '../src/sim/guide.js';
 import * as build from '../src/sim/build.js';
 import * as fights from '../src/sim/fights.js';
 import * as rivals from '../src/sim/rivals.js';
@@ -33,8 +36,12 @@ import * as lives from '../src/sim/lives.js';
 import { Board, place, unpin, settle, changeJobs } from '../src/sim/spots.js';
 import { findHomes } from '../src/sim/homes.js';
 import { send } from '../src/sim/outside.js';
+import * as gate from '../src/sim/gate.js';
+import * as gear from '../src/sim/gear.js';
+import { study, has } from '../src/sim/treasure.js';
+import { invite as ask, lineTo } from '../src/sim/guests.js';
 import { clear, invite, catchThief, lodgersOn } from '../src/sim/thieves.js';
-import { waiting as asked, answer } from '../src/sim/questions.js';
+import { answer } from '../src/sim/questions.js';
 import { newSilo, begin, again, ages, play } from './sensible.mjs';
 import { ok, none, finish, isMain } from './harness.mjs';
 
@@ -63,7 +70,7 @@ export function checkState(s) {
   const c = s.clock;
   if (c.day < 1 || c.cycle !== (c.day - 1) * TIME.cyclesPerDay + c.shift) say(`the clock says day ${c.day}, part ${c.shift}, cycle ${c.cycle}`);
   if (![null, 'start', 'fight'].includes(s.wait) || (s.wait === 'start' && c.day > 1)) say(`waiting for ${s.wait}`);
-  if (s.wait === 'fight' && !s.fight) say('waiting for a fight that is not there');
+  if (s.wait === 'fight' && (!s.fight || s.fight.quiet)) say(`waiting for a fight that is ${s.fight ? 'far away' : 'not there'}`);
 
   // ---- the levels
   const depth = floors.filter((f) => f.open).length;
@@ -88,11 +95,13 @@ export function checkState(s) {
     const at = `${x.type} on level ${x.floor}`;
     if (x.id !== id || Number(id) !== x.floor || !floors[x.floor - 1]?.open) { say(`${at} is numbered ${x.id}, and kept as ${id}`); continue; }
     if (!getRoom(x.type)) { say(`${at} is no kind of place`); continue; }
-    if (![1, 2, 3].includes(x.rank)) say(`${at} is rank ${x.rank}`);
+    if (x.floor === 1 ? !DOORS[x.rank] : ![1, 2, 3].includes(x.rank)) say(`${at} is rank ${x.rank}`);
     if (!s.met[x.type] && !getRoom(x.type).fixed) say(`${at} has never been met`);
     if (x.grand && (x.rank < 3 || !getRoom(x.type).nice)) say(`${at} is Grand at rank ${x.rank}`);
     if ((x.was || x.fresh || x.paid) && !isBusy(s, x)) say(`${at} is finished, and could still be put back`);
-    if (x.wrecked && ['airlock', 'residences'].includes(x.type)) say(`${at} is wrecked`);
+    if (x.wrecked && ['airlock', 'residences', 'barracks'].includes(x.type)) say(`${at} is wrecked`);
+    if (getRoom(x.type).opens && !s.won[getRoom(x.type).opens]) say(`${at} stands there, and nobody ever won it`);
+    if (getRoom(x.type).one && all.some((y) => y !== x && y.type === x.type)) say(`${at} is one of two`);
     if (x.staff.length > placesIn(x)) say(`${at} has ${x.staff.length} in ${placesIn(x)} jobs`);
     if (x.staff.length && !inUse(s, x)) say(`${at} has people at work in it and is ${x.wrecked ? 'wrecked' : 'being built'}`);
     for (const who of x.staff) {
@@ -105,7 +114,7 @@ export function checkState(s) {
   }
   const gates = all.filter((x) => x.type === 'airlock');
   if (gates.length !== 1 || gates[0].floor !== 1) say(`${gates.length} Gates, on ${gates.map((x) => x.floor)}`);
-  if (all.filter((x) => x.grand).length > BAL.grand.at.filter((n) => s.stats.most >= n).length) say(`${all.filter((x) => x.grand).length} Grand places with ${s.stats.most} people`);
+  if (s.stats.most < BAL.grand.at.at(-1) && all.filter((x) => x.grand).length > BAL.grand.at.filter((n) => s.stats.most >= n).length) say(`${all.filter((x) => x.grand).length} Grand places with ${s.stats.most} people`);
 
   // ---- people
   const ids = new Set(), outside = new Map((s.group?.people || []).map((p) => [String(p.id), p])); // friends may be let in one after the other
@@ -136,7 +145,7 @@ export function checkState(s) {
   if (s.door && (!getLegend(s.door.id) || getLegend(s.door.id).own || isMet(s, getLegend(s.door.id)))) say(`${s.door.id} is at the Gate`);
   for (const g of s.graves) { own(g); if (!g.name || !g.cause || !(g.day >= 1 && g.day <= c.day)) say(`the grave of ${g.name}: ${g.cause}, day ${g.day}`); }
   if (s.group) {
-    if (!s.group.people.length || !['outside', 'asleep'].includes(s.group.from)) say(`a group of ${s.group.people.length} from ${s.group.from}`);
+    if (!s.group.people.length || !['outside', 'asleep', 'raid', 'radio', 'train'].includes(s.group.from) || (s.group.silo != null && !s.silos[s.group.silo])) say(`a group of ${s.group.people.length} from ${s.group.from}`);
     for (const p of s.group.people) own(p);
   }
 
@@ -145,6 +154,23 @@ export function checkState(s) {
   if (Object.keys(s.squads).sort().join() !== all.filter((x) => x.type === 'barracks').map((x) => x.id).sort().join()) say(`squads ${Object.keys(s.squads)}, and Barracks on ${all.filter((x) => x.type === 'barracks').map((x) => x.id)}`);
   const names = Object.values(s.squads).map((q) => q.name);
   if (names.some((n) => !n) || new Set(names).size !== names.length) say(`squads called ${names}`);
+  if (s.gate.spots.length !== 3 || s.gate.spots.some((x, n) => x && (!SPOTS[x.what] || !(x.ready <= c.day + BAL.gate.ready) || typeof x.broken !== 'boolean' || n >= gate.spotsOpen(s)))) say(`beside the door: ${JSON.stringify(s.gate.spots)}`);
+  for (const [id, day] of Object.entries(s.won)) if (!getTreasure(id) || !(day >= 1 && day <= c.day)) say(`${id} was won on day ${day}`);
+  const pages = TREASURES.filter((t) => t.kind === 'page' && s.won[t.id]).length;
+  if (!(s.pages >= pages && s.pages <= BAL.silos.toWin.pages)) say(`${s.pages} pages of the Record, and ${pages} were won`);
+  for (const set of SETS) {
+    const n = Object.values(s.squads).filter((q) => q.gun === set || q.wear === set).length;
+    if (n > s.sets[set]) say(`${n} squads carry ${set}, and there are ${s.sets[set]}`);
+    if (s.sets[set] && getTreasure(set) && !s.won[set]) say(`there are ${set}, and nobody ever won them`);
+  }
+  for (const [id, q] of Object.entries(s.squads)) if ((q.gun && GEAR[q.gun]?.slot !== 'gun') || (q.wear && !['armor', 'bag'].includes(q.wear))) say(`squad ${id} carries ${q.gun} and ${q.wear}`);
+  if (s.making && (!SETS.includes(s.making.set) || !(s.making.ready > 0))) say(`the Armory makes ${JSON.stringify(s.making)}`);
+  if (s.study && !s.silos[s.study.silo]) say(`the Laboratory studies ${JSON.stringify(s.study)}`);
+  if (s.line && !s.silos[s.line.silo]) say(`the train goes to ${JSON.stringify(s.line)}`);
+  if (new Set(s.guests.map((g) => g.id)).size !== s.guests.length || s.guests.some((g) => !['raid', 'radio', 'train'].includes(g.from) || !s.silos[g.silo] || !(g.count > 0) || !(g.at >= 1))) say(`on the way here: ${JSON.stringify(s.guests)}`);
+  if (s.trips.length > 1) say(`${s.trips.length} trips at once`);
+  for (const t of s.trips) if (!s.silos[t.silo] || (t.treasure && !getTreasure(t.treasure))) say(`trip ${t.id} goes to ${t.silo}, for ${t.treasure}`);
+  if (s.raids.won > s.raids.count || s.raids.row > s.raids.won) say(`${s.raids.won} raids won of ${s.raids.count}, ${s.raids.row} in a row`);
   for (const t of s.trips) for (const id of t.who) if (!s.people[id] || (s.people[id].out !== t.id && !t.fought)) say(`trip ${t.id} has ${s.people[id]?.firstName ?? id}, who is not on it`);
   if (s.fight && (!ENEMIES[s.fight.enemy.id] || !(s.fight.enemy.strength > 0) || s.fight.who.some((id) => !s.people[id]))) say('a strange fight');
   for (const def of SILOS) {
@@ -187,10 +213,13 @@ export function checkTold(s) {
   text(h.title, 'help'); text(h.line, 'help');
   if (h.afford !== s.stores.scrap >= h.cost) say(`help: ${h.title} for ${h.cost}, with ${s.stores.scrap}`);
   const { to, type, floor } = h.goes || {};
-  const can = !to || (to === 'gate' ? !!(s.door || s.group) : to === 'open' ? floor === build.nextLevel(s) && !s.silo.digging
+  const can = !to || (to === 'gate' ? !!(s.door || s.group) : to === 'gear' ? gear.free(s, h.goes.set) > 0 : to === 'world' ? s.silos[h.goes.silo].met && send(s, fights.squadsHome(s).map((q) => q.id), { silo: h.goes.silo }).ok && !!has(s, h.goes.silo) : to === 'open' ? floor === build.nextLevel(s) && !s.silo.digging
     : to === 'build' ? !!type || isEmpty(s, floor) || !!s.silo.digging && floor >= s.silo.digging.floor && floor <= s.silo.digging.to : !!roomOn(s, floor));
   // More beds bring nobody while there are beds enough, for whoever is here and whoever waits.
   if (type === 'residences' && needs(s).find((x) => x.id === 'homes').level === 'good' && !(s.group && atGate(s).now < atGate(s).people.length)) say(`help: ${h.title} ${h.line} But there are ${r.freeBeds} free beds.`);
+  // With no level empty the price is for the levels and for what is wanted on them, and that is said once, whoever says it first.
+  if (to === 'open' && type) { const both = build.levelCost(floor, s) + build.priceOf(s, type); if (h.cost !== both || h.line.split('so some must be opened first').length !== 2) say(`help: ${h.title} ${h.line} For ${h.cost}, and it comes to ${both}.`); }
+  if (type && isNear(type) && to !== 'swap' && !findsHands(s, type, to === 'build' ? floor : 0)) say(`help: ${h.title} ${h.line} And nobody would work there.`);
   if (!can) say(`help leads nowhere: ${h.title} ${h.line} ${JSON.stringify(h.goes)}`);
   if (to === 'swap' && h.goes.with && roomOn(s, h.goes.with)) { const now = comforts(s).happy, then = comforts(tried(s, build.swap(s, floor, h.goes.with).actions)).happy; if (then < now) say(`help: ${h.title} ${h.line} But ${then} would be happy, not ${now}.`); }
   if (type && to === 'build') { const a = build.build(s, floor, type); if (!a.ok && !a.short) say(`help: ${h.title} ${h.line} But: ${a.why}`); if (a.cost !== h.cost) say(`help: ${h.title} for ${h.cost}, and it costs ${a.cost}`); }
@@ -232,20 +261,37 @@ function buttons(s, rng) {
   for (const f of s.silo.floors) { if (f.lodgers) { add('clear', () => clear(s, f.n)); add('invite', () => invite(s, f.n)); } if (f.thief) add('catch', () => catchThief(s, f.n)); }
   if (s.group) { add('welcome', () => welcome(s)); add('turn away', () => turnAway(s)); }
   if (s.door) add('let in', () => lives.letIn(s));
-  const squads = Object.keys(s.squads), silo = rng.pick(SILOS).id;
-  if (squads.length) { const who = rng.sample(squads, rng.int(1, 2)); add('send', () => send(s, who, { place: rng.pick(['near', 'waste', 'scar']) })); add('rob', () => send(s, who, { silo, take: rng.chance(0.5) })); }
+  const squads = Object.keys(s.squads), silo = rng.chance(0.5) ? rng.pick([6, 17]) : rng.pick(SILOS).id;
+  if (squads.length) { const who = rng.sample(squads, rng.int(1, 2)); add('send', () => send(s, who, { silo, take: rng.chance(0.3), push: rng.pick(PUSHES).id })); add('give', () => gear.give(s, rng.pick(squads), rng.pick([...SETS, 'pipe', null]))); }
+  add('door', () => gate.better(s));
+  add('spot', () => gate.put(s, rng.int(0, 2), rng.pick([...Object.keys(SPOTS), null])));
+  add('mend all', () => gate.mendAll(s));
+  add('make', () => gear.make(s, rng.pick(SETS)));
+  add('study', () => study(s, silo)); add('ask', () => ask(s, silo)); add('line', () => lineTo(s, rng.pick([silo, null])));
   add('gift', () => rivals.gift(s, silo));
   if (s.questions.open) for (const n of [0, 1, 2]) add('answer', () => answer(s, n));
   return out;
 }
 let raised = null; // what 'raise all' did last
-const PAID = ['build', 'plan', 'change', 'raise', 'raise all', 'mend', 'open', 'swap', 'grand'];
+const PAID = ['build', 'plan', 'change', 'raise', 'raise all', 'mend', 'open', 'swap', 'grand', 'door', 'spot', 'mend all', 'make'];
 /** A copy with whatever this choice began finished, as the button shows it. */
 function done(s, busy) {
   const now = structuredClone(s), find = () => { apply(now, findHomes(now, { only: true })?.actions || []); apply(now, settle(now)); };
+  touch(now);
   for (const x of rooms(now)) if (isBusy(now, x) && !busy.has(`${x.id} ${x.busyUntil} ${x.type}`)) apply(now, [{ type: 'BUILT', id: x.id }]);
   find();
   return now;
+}
+
+/** Everything the others have is here, with somewhere to use it, and two of them are friends. */
+function everythingWon(s) {
+  apply(s, TREASURES.flatMap((t) => [{ type: 'WON', id: t.id }, ...(t.kind === 'set' ? [{ type: 'SETS', set: t.id }] : [])]));
+  const free = [...emptyLevels(s), ...rooms(s).filter((x) => ['recycling', 'barracks', 'market'].includes(x.type) && !isBusy(s, x)).sort((a, b) => ['recycling', 'market', 'barracks'].indexOf(a.type) - ['recycling', 'market', 'barracks'].indexOf(b.type)).map((x) => x.floor)];
+  for (const type of ['armory', 'laboratory', 'station', 'radio_room']) if (!rooms(s).some((x) => x.type === type)) { const floor = free.shift(); apply(s, [{ type: 'BUILD', floor, to: type, until: 0 }, { type: 'BUILT', id: String(floor) }]); s.met[type] ??= s.clock.day; }
+  for (const id of [6, 17]) Object.assign(s.silos[id], { met: true, liking: 90, stance: 'friend' });
+  delete s.won.orchard; delete s.won.rifles; // so there is something left to study
+  s.sets.rifles = 0; for (const q of Object.values(s.squads)) if (q.gun === 'rifles') q.gun = null;
+  touch(s); apply(s, settle(s)); touch(s);
 }
 
 function clumsily(olds) {
@@ -253,29 +299,30 @@ function clumsily(olds) {
   for (const [i, { state }] of [{ state: begin(newSilo({ seed: 4 })).state }, ...olds].entries()) {
     const g = again(state), rng = new Rng(7919 + i);
     raised = null;
-    if (i === olds.length) { g.state.stats.most = 500; for (const x of rooms(g.state)) if (getRoom(x.type).nice && !isBusy(g.state, x)) x.rank = 3; touch(g.state); } // as many Grand places as there can be
+    if (i === olds.length) { g.state.stats.most = 500; for (const x of rooms(g.state)) if (getRoom(x.type).nice && !isBusy(g.state, x)) x.rank = 3; everythingWon(g.state); touch(g.state); } // as many Grand places as there can be, and every treasure
+
     for (let part = 0; part < 6 * TIME.cyclesPerDay && bad.length < 40; part++) {
       const s = g.state;
       if (rng.chance(0.3)) apply(s, [{ type: 'STORES', add: { scrap: reckon(s).scrap + 100 } }]); // or there is little to press
-      for (let n = 0; n < 7; n++) {
-        const all = buttons(s, rng), names = [...new Set(all.map(([k]) => k))], kind = rng.chance(0.4) ? names.sort((a, b) => (pressed[a] || 0) - (pressed[b] || 0))[0] : rng.pick(names), [what, make] = rng.pick(all.filter(([k]) => k === kind)), a = make();
+      for (let n = 0; n < 9; n++) {
+        const all = buttons(s, rng), names = [...new Set(all.map(([k]) => k))], kind = names.includes('undo a plan') && !pressed['undo a plan'] ? 'undo a plan' : rng.chance(0.4) ? names.sort((a, b) => (pressed[a] || 0) - (pressed[b] || 0))[0] : rng.pick(names), [what, make] = rng.pick(all.filter(([k]) => k === kind)), a = make();
         if (!a.ok) { if (!a.why && what !== 'unpin') wrong.push(`${what} is refused without a reason`); for (const x of badWords(a.why || '')) wrong.push(`${what}: ${x}`); if (a.short && s.stores.scrap >= a.cost) money.push(`${what} is too dear at ${a.cost}, with ${s.stores.scrap}`); continue; }
-        const before = JSON.stringify(s), busy = new Set(rooms(s).filter((x) => isBusy(s, x)).map((x) => `${x.id} ${x.busyUntil} ${x.type}`)), had = s.stores.scrap;
+        const before = JSON.stringify(s), busy = new Set([...rooms(s).filter((x) => isBusy(s, x)).map((x) => `${x.id} ${x.busyUntil} ${x.type}`), ...s.gate.spots.map((x, i) => x && `spot ${i} ${x.ready}`)]), had = s.stores.scrap;
         let said;
         try { said = preview(s, a.actions).after; } catch (e) { wrong.push(`${what} cannot be shown first: ${e.message}`); }
         if (JSON.stringify(s) !== before) wrong.push(`showing ${what} changed the silo`);
         g.choose(a);
         if (a.raised || what === 'lower') raised = a.raised;
         pressed[what] = (pressed[what] || 0) + 1;
-        if (PAID.includes(what) && Math.abs(had - s.stores.scrap - a.cost) > 1e-6) money.push(`${what} said ${a.cost}, and took ${had - s.stores.scrap}`);
+        if (PAID.includes(what) && !a.back && Math.abs(had - s.stores.scrap - a.cost) > 1e-6) money.push(`${what} said ${a.cost}, and took ${had - s.stores.scrap}`);
         if (a.back && Math.abs(s.stores.scrap - had - a.back) > 1e-6) money.push(`${what} said ${a.back} back, and gave ${s.stores.scrap - had}`);
         for (const t of [...checkState(s), ...checkTold(s)]) bad.push(`day ${s.clock.day}, ${what}: ${t}`);
         const is = glance(done(s, busy)), off = said ? Object.keys(is).filter((k) => Math.abs(is[k] - said[k]) > 1e-6) : [];
         if (off.length) wrong.push(`${what}: said ${off.map((k) => `${k} ${said[k]}`)}, and it was ${off.map((k) => `${k} ${is[k]}`)}`);
-        while (s.fight) { const f = s.fight, p = rng.pick(TACTICS).id; g.choose({ ok: true, actions: fights.settle(s, f, fights.resolve(s, f, p)).actions }); }
+        while (s.fight) { const f = s.fight, p = rng.pick(PUSHES).id; g.choose({ ok: true, actions: fights.settle(s, f, fights.resolve(s, f, p)).actions }); }
       }
       g.runParts(1);
-      while (g.state.fight) { const f = g.state.fight; g.choose({ ok: true, actions: fights.settle(g.state, f, fights.resolve(g.state, f, rng.pick(TACTICS).id)).actions }); }
+      while (g.state.fight) { const f = g.state.fight; g.choose({ ok: true, actions: fights.settle(g.state, f, fights.resolve(g.state, f, rng.pick(PUSHES).id)).actions }); }
       for (const t of [...checkState(g.state), ...checkTold(g.state)]) bad.push(`day ${g.state.clock.day}.${g.state.clock.shift}: ${t}`);
       if (g.state.meta.gameOver) g.store.dispatch({ type: 'KEEP_PLAYING' });
     }
@@ -284,7 +331,7 @@ function clumsily(olds) {
   none(bad, `pressing anything at all, ${n} times, breaks no rule`);
   none([...new Set(wrong)], 'each choice did just what it was shown to do, or said why not');
   none([...new Set(money)], 'and cost what it said, to the last scrap');
-  none(['build', 'plan', 'change', 'raise', 'raise all', 'lower', 'grand', 'undo', 'undo a plan', 'mend', 'open', 'swap', 'place', 'unpin', 'welcome', 'turn away', 'send', 'rob', 'gift', 'answer'].filter((k) => !pressed[k]), 'every kind of button was pressed');
+  none(['build', 'plan', 'change', 'raise', 'raise all', 'lower', 'grand', 'undo', 'undo a plan', 'mend', 'open', 'swap', 'place', 'unpin', 'welcome', 'turn away', 'send', 'give', 'door', 'spot', 'mend all', 'make', 'study', 'ask', 'line', 'gift', 'answer'].filter((k) => !pressed[k]), 'every kind of button was pressed');
   return pressed;
 }
 
@@ -373,6 +420,7 @@ function biggerWishes(olds) {
     }
     const s = touch(structuredClone(state)), n = reckon(s).people, due = steps.filter(([from]) => n >= from);
     for (const [from] of steps) delete s.met[`wish_${from}`];
+    s.flags.newAt = 0; // nothing else was told today
     const out = wantMore(s);
     must(!!out === due.length > 0 && (out?.news.length ?? 1) === 1, `${at}: ${n} people, and ${out?.news.length} lines of news`);
     if (out) { apply(s, out.actions); told++; must(!wantMore(touch(s)), `${at}: it is said twice`); }
@@ -417,7 +465,7 @@ function byHand(olds) {
     settled(touch(s));
     const r = reckon(s);
     if (r.dark.size) wrong.push(`seed ${seed} day ${day}: light for ${light} more levels, and then ${r.dark.size} are dark`);
-    for (const key of ['food', 'water']) if (goShort(s, key)) wrong.push(`seed ${seed} day ${day}: and ${goShort(s, key)} without ${key}`);
+    for (const key of ['food', 'water']) if (goShort(s, key) > goShort(state, key)) wrong.push(`seed ${seed} day ${day}: and ${goShort(s, key)} without ${key}, and it was ${goShort(state, key)}`);
   }
   ok(tries >= 3 && more, 'there are silos with light to spare, and some where people would have to go and make it', `${tries} and ${more}`);
   none(wrong, `there is light for as many levels as it says, ${tries} times`);
@@ -426,8 +474,8 @@ function byHand(olds) {
 /** "Nobody is free to work there yet." */
 function nobodyFree(olds) {
   const wrong = [], said = { some: 0, none: 0 };
-  for (const { state, seed, day } of olds) for (const type of CHOICES.filter((t) => getRoom(t).jobs && (getRoom(t).makes === 'scrap' || !getRoom(t).each))) {
-    const s = structuredClone(state), at = emptyLevels(s)[0] ?? s.silo.floors.find((f) => !f.open).n, n = wouldWork(s, type, at);
+  for (const { state, seed, day } of olds) for (const type of CHOICES.filter((t) => getRoom(t).jobs && (getRoom(t).makes === 'scrap' || !getRoom(t).each || isNear(t)))) {
+    const s = structuredClone(state), empty = emptyLevels(s)[0], at = empty ?? s.silo.floors.find((f) => !f.open).n, n = wouldWork(s, type, empty ?? 0);
     for (const x of rooms(s)) Object.assign(x, { busyUntil: 0, was: null, fresh: false, paid: 0 });
     s.silo.floors[at - 1].open = true;
     const x = addRoom(s, at, type);
@@ -466,30 +514,34 @@ function prices(olds) {
   for (const { state, day } of [{ state: newSilo({ seed: 5 }).state, day: 1 }, ...olds]) {
     const s = structuredClone(state), had = (t) => rooms(s).filter((x) => x.type === t).length + Object.values(s.silo.digging?.plans || {}).filter((p) => p.to === t).length;
     for (const type of CHOICES) {
-      const { price, at } = getRoom(type);
+      const { price, at, opens, one } = getRoom(type);
+      if (opens) apply(s, [{ type: 'WON', id: opens }]);
       touch(s).stores.scrap = 1e6;
       const cost = build.priceOf(s, type), n = emptyLevels(s)[0], a = n && build.build(s, n, type);
       must(cost % 5 === 0 && Math.abs(cost - price * (1 + had(type) / 4)) <= 2.5, `day ${day}: the ${had(type) + 1}. ${type} costs ${cost}, of ${price}`);
-      if (a) must(s.stats.most >= at ? a.ok && a.cost === cost : a.why === `At ${at} people.`, `day ${day}: ${type} at ${at}, with ${s.stats.most}: ${a.ok ? 'on offer' : a.why}`);
+      if (a && one && had(type)) must(!a.ok && a.why === 'One is enough.', `day ${day}: a second ${type}: ${a.why}`);
+      else if (a) must(opens || s.stats.most >= at ? a.ok && a.cost === cost : a.why === `At ${at} people.`, `day ${day}: ${type} at ${at}, with ${s.stats.most}: ${a.ok ? 'on offer' : a.why}`);
       if (a?.ok) { s.stores.scrap = cost - 1; const b = build.build(touch(s), n, type), free = !had(type) && ['residences', 'hydroponics', 'water_reclaimer', 'generator_hall', 'recycling'].includes(type); must(free ? b.ok && b.cost === 0 : !b.ok && b.short && b.cost === cost && /^You have /.test(b.why), `day ${day}: ${type} for ${cost} with one less costs ${b.cost}: ${b.why}`); }
     }
     s.stores.scrap = 0; touch(s); // only the first of what nobody can live without is ever for nothing
     for (const type of CHOICES) if (had(type)) must(build.priceOf(s, type) > getRoom(type).price, `day ${day}: with no scrap at all, the ${had(type) + 1}. ${type} costs ${build.priceOf(s, type)}`);
     s.stores.scrap = 1e6; touch(s);
-    for (const x of rooms(s)) {
+    const next = gate.door(s), a = build.raise(s, 1), wants = BAL.gate.opens[next.step];
+    must(next.step === 4 || (wants && !s.won[wants]) ? !a.ok && !next.next : a.ok && a.cost === BAL.gate.price[next.step], `day ${day}: after the ${next.name} comes ${next.next?.name}, for ${a.cost}: ${a.why}`);
+    for (const x of rooms(s).filter((y) => y.floor > 1)) {
       const a = build.raise(s, x.floor), from = BAL.ranksFrom[x.rank];
       if (x.rank === 3) must(!a.ok && /as good as/.test(a.why), 'a fourth rank');
       else if (!isBusy(s, x) && !x.wrecked) must(s.stats.most >= from ? a.ok && Math.abs(a.cost - getRoom(x.type).price * BAL.cost.rank[x.rank]) <= 2.5 : a.why === `At ${from} people.`, `day ${day}: ${x.type} to rank ${x.rank + 1} costs ${a.cost}: ${a.why}`);
     }
     // What has opened stays open, however few are left.
     for (const p of everybody(s).slice(5)) apply(s, [{ type: 'LEAVE', who: p.id }]);
-    if (emptyLevels(s)[0]) for (const type of CHOICES) if (s.stats.most >= getRoom(type).at) must(build.build(s, emptyLevels(s)[0], type).ok, `day ${day}: ${type} has closed again`);
+    if (emptyLevels(s)[0]) for (const type of CHOICES) if ((s.stats.most >= getRoom(type).at || s.won[getRoom(type).opens]) && !(getRoom(type).one && rooms(s).some((x) => x.type === type))) must(build.build(s, emptyLevels(s)[0], type).ok, `day ${day}: ${type} has closed again`);
   }
   // With none of what nobody can live without, and nothing to pay with, it costs nothing; anything else does.
   for (const type of CHOICES) for (const scrap of [0, 1e4]) {
     const s = newSilo({ seed: 5 }).state;
     for (const x of rooms(s)) if (x.type === type) { for (const p of everybody(s)) { if (p.room === x.id) p.room = null; if (p.home === x.id) p.home = null; } delete s.silo.rooms[x.id]; }
-    s.stats.most = 500; s.stores.scrap = scrap; touch(s);
+    s.stats.most = 500; s.stores.scrap = scrap; if (getRoom(type).opens) s.won[getRoom(type).opens] = 1; touch(s);
     const vital = ['residences', 'hydroponics', 'water_reclaimer', 'generator_hall', 'recycling'].includes(type), a = build.build(s, 4, type);
     must(a.cost === (vital && !scrap ? 0 : getRoom(type).price) && a.ok === (vital || scrap > 0), `the only ${type}, with ${scrap} scrap, costs ${a.cost}: ${a.why}`);
   }
@@ -589,7 +641,7 @@ function firstDoors() {
 /** A whole kind made better at once: what each would cost, and all of it taken back as it was. */
 function allAtOnce(olds) {
   const wrong = []; let tries = 0;
-  for (const { state, seed, day } of olds) for (const type of [...new Set(rooms(state).map((x) => x.type))]) for (const rank of [1, 2, 3]) {
+  for (const { state, seed, day } of olds) for (const type of [...new Set(rooms(state).map((x) => x.type))].filter((t) => !getRoom(t).fixed)) for (const rank of [1, 2, 3]) {
     const g = again(state), s = g.state, name = `seed ${seed} day ${day}, ${type} of rank ${rank}`, must = (is, what) => { if (!is) wrong.push(`${name}: ${what}`); };
     g.settle();
     s.stores.scrap = 1e6; touch(s);
@@ -615,7 +667,7 @@ function allAtOnce(olds) {
     // Later on nobody loses the bed they have, and after two parts of the day it stays.
     g.choose(build.raiseAll(s, type, rank));
     g.runParts(1);
-    while (s.fight) g.choose({ ok: true, actions: fights.settle(s, s.fight, fights.resolve(s, s.fight, TACTICS[0].id)).actions });
+    while (s.fight) g.choose({ ok: true, actions: fights.settle(s, s.fight, fights.resolve(s, s.fight, PUSH)).actions });
     const out = reckon(s).homeless.length, late = structuredClone(s), b = build.lower(late, a.raised);
     if (b.ok) { apply(late, b.actions); apply(late, findHomes(late, { only: true })?.actions || []); apply(late, settle(late)); touch(late); must(reckon(late).homeless.length <= Math.max(out, a.raised.homeless), 'somebody lost their bed'); for (const t of checkState(late)) must(false, `a part later: ${t}`); }
     g.runParts(1);
@@ -660,7 +712,7 @@ function swapping(olds) {
       if (JSON.stringify(says) !== JSON.stringify(is)) wrong.push(`levels ${a} and ${b}: ${says} became ${is}`);
       for (const t of checkState(s)) wrong.push(`levels ${a} and ${b}: ${t}`);
       apply(s, build.swap(s, b, a).actions); touch(s);
-      s.stores.scrap = was.stores.scrap; s.stats.changed -= 2;
+      s.stores.scrap = was.stores.scrap;
       const off = firstDifference(was, strip(s));
       if (off) { wrong.push(`levels ${a} and ${b}, and back: ${off}`); break; }
     }
@@ -686,7 +738,7 @@ function grand(old) {
   must(build.grandsLeft(s) === 2 && build.nextGrand(s) === null, `${build.grandsLeft(s)} left at 500`);
   Object.assign(nicest[2], { rank: 2 }); touch(s);
   must(!build.makeGrand(s, nicest[2].floor).ok, 'a Grand place that is only Better');
-  none(wrong, 'one Grand place at 150, 250, 350 and 500 people, the best of its kind, and never the same twice');
+  none(wrong, 'one Grand place at 150, 250, 350 and 450 people, the best of its kind, and never the same twice');
 }
 
 // --------------------------------------------------------------- the words ---
@@ -768,7 +820,8 @@ function honestOdds() {
   apply(s, [...everybody(s).filter((p) => !isChild(p)).slice(0, 6).map((p) => ({ type: 'PLACE', who: p.id, room: '4' }))]);
   const who = [...s.silo.rooms[4].staff];
   ok(who.length === placesIn(s.silo.rooms[4]), 'there is a squad to try it with');
-  for (const strength of [30, 45, 55, 70, 90]) for (const { id } of TACTICS) {
+  const us = fights.strengthOf(s, fights.squads(s), 'many').strength;
+  for (const strength of [0.6, 0.85, 1, 1.2, 1.6].map((x) => Math.max(1, Math.round(us * x)))) for (const { id } of PUSHES) {
     const fight = (n) => ({ id: n, where: 'door', who, enemy: { id: 'scrappers', count: 8, strength } }), f = fights.forecast(s, fight(1), id), tries = 1500;
     let won = 0, low = Infinity, high = 0;
     for (let n = 1; n <= tries; n++) {
@@ -788,6 +841,195 @@ function onlyWhatMoves(old) {
   s.stores.scrap = 1e5; touch(s);
   const list = x ? changes(preview(s, build.raise(s, x.floor).actions)).map((c) => c.key) : [];
   ok(!x || (list.includes('food') && !list.includes('water') && !list.includes('beds')), 'a better Farm changes food, and not water or beds', list);
+}
+
+/** A silo of twenty with a squad of four, and enough of everything they need. `radio`: and somebody at the radio. */
+function withSquad(radio = false) {
+  const s = newSilo({ seed: 5 }).state, put = (floor, to) => [{ type: 'BUILD', floor, to, until: 0 }];
+  apply(s, [{ type: 'GUIDE_DONE' }, ...put(4, 'barracks'), ...put(5, 'recycling'), ...put(6, 'hydroponics'), ...put(7, 'water_reclaimer'), ...put(8, 'generator_hall'), ...(radio ? put(9, 'radio_room') : [])]);
+  apply(s, everybody(s).filter((p) => !isChild(p)).slice(0, radio ? 7 : 4).map((p, i) => ({ type: 'PLACE', who: p.id, room: i < 4 ? '4' : '9' })));
+  apply(s, settle(touch(s)));
+  Object.assign(s.stores, { scrap: 500 }); s.clock.day = 9;
+  return touch(s);
+}
+
+/**
+ * Do what "?" says, again and again, with all of it ready at once and paid for, and people gone where they are needed: `see(h, before, after)` hears of each step.
+ * It stops when there is nothing more to be said, or it says to go and see somebody. How many steps it was.
+ */
+function follow(s, see) {
+  s.stats.most = Math.max(s.stats.most, everybody(s).length); s.stores.scrap = 1e6; s.door = s.raids.coming = s.fight = null; s.trips = [];
+  for (let n = 0; n < 400; n++) {
+    s.group = null; touch(s);
+    const h = suggest(s), { to, type, floor, with: other } = h.goes || {}, was = structuredClone(s);
+    const a = !to || to === 'world' || to === 'gate' ? null : to === 'gear' ? gear.give(s, fights.squadsHome(s).find((q) => (GEAR[h.goes.set].slot === 'gun' ? q.gun !== h.goes.set : !q.wear)).id, h.goes.set) : to === 'open' ? build.open(s) : to === 'swap' ? build.swap(s, floor, other) : to === 'build' ? build.build(s, floor, type || 'recycling') : h.id === 'mend' ? (floor === 1 ? gate.mendAll(s) : build.mend(s, floor)) : h.id === 'door' ? (gate.better(s).ok ? gate.better(s) : gate.put(s, gate.spotsOf(s).find((x) => x.open && !x.what)?.n ?? 0, 'bags')) : h.id === 'grand' ? build.makeGrand(s, floor) : build.raise(s, floor);
+    if (a?.ok) apply(s, a.actions);
+    s.stores.scrap = 1e6;
+    if (s.silo.digging) { const { floor: from, to: end } = s.silo.digging; for (let k = from; k <= end; k++) s.silo.floors[k - 1].open = true; s.silo.digging = null; }
+    for (const x of rooms(s)) { x.busyUntil = 0; x.was = null; x.fresh = false; x.paid = 0; }
+    for (let i = 0; i < 12; i++) { const a = changeJobs(touch(s))?.actions; if (!a?.length) break; apply(s, a); }
+    if (see(h, was, touch(s)) === false || !a?.ok) return n;
+  }
+  return 400;
+}
+/** How nice everybody has it at home, all of them together. */
+const allAtHome = (s) => [...reckon(s).living].reduce((n, [id, who]) => n + who.length * comforts(s).homes.get(id).value, 0);
+
+/** "?" is where somebody goes who does not understand: raiders first, then what costs nothing, and never what would do no good. */
+function whenAsked(olds) {
+  const wrong = [], must = (is, what) => { if (!is) wrong.push(what); return !!is; }, says = (s) => { const h = suggest(touch(s)); return `${h.title} ${h.line} ${JSON.stringify(h.goes)}`; };
+  const coming = (s, strength, day = s.clock.day) => { s.raids.coming = { enemy: 'scrappers', kind: 'many', from: 17, strength, day, told: true }; return s; };
+
+  // Raiders tomorrow, nobody at the Gate, and people with nothing to do.
+  const bare = withSquad(); delete bare.silo.rooms[4]; for (const p of everybody(bare)) if (p.room === '4') p.room = null; bare.squads = {}; bare.stats.most = 60;
+  must(!/raid/i.test(says(bare)), `nobody is on the way: ${says(bare)}`);
+  coming(bare, 8, bare.clock.day + 1);
+  must(/^Raiders come tomorrow evening\. They would most likely get in\. A Barracks would help most\./.test(says(bare)) && suggest(bare).goes?.type === 'barracks', `the evening before, with no squad: ${says(bare)}`);
+  { const s = coming(structuredClone(bare), 60, bare.clock.day + 1); must(suggest(touch(s)).goes?.type === 'barracks', `so many that one squad would not stop them: ${says(s)}`); }
+  // It is being built: that need not be said again.
+  const built = structuredClone(bare); apply(built, build.build(touch(built), suggest(bare).goes.floor, 'barracks').actions);
+  must(!/A Barracks would help/.test(says(built)) && /Raiders come tomorrow evening, and what would help most is on its way\.$/.test(suggest(built).line), `a Barracks is on its way: ${says(built)}`);
+
+  // They come tonight, and nothing is ready that soon.
+  const late = coming(withSquad(), 200); late.stores.scrap = 0;
+  must(/^Raiders come this evening\. They would most likely get in\./.test(says(late)) && /Nothing you do now would be ready in time|There is nothing more you can do/.test(says(late)), `too late: ${says(late)}`);
+  // They come, and all is well: that is said as well, behind whatever else there is to do.
+  const calm = coming(withSquad(), 1);
+  must(/Raiders come this evening, and you would hold\.$/.test(suggest(touch(calm)).line), `all is well: ${says(calm)}`);
+
+  // They got in, and would again. Guests, wrecked places and people with nothing to do can wait.
+  const lost = withSquad(); lost.met.spot = 1; Object.assign(lost.raids, { count: 1, won: 0, row: 0, next: lost.clock.day + 6 }); lost.stats.most = 200; lost.silo.rooms[5].wrecked = true;
+  if (gate.hold(touch(lost)).tone !== 'good') must(/^If raiders came, /.test(suggest(lost).title), `the day after: ${says(lost)}`); else must(false, 'a silo that lost holds, so it tells nothing');
+
+  // What would help at the Gate needs a level, and there is none: that is part of the price, and "Show me" leads to Build with it picked.
+  const packed = structuredClone(bare); addRoom(packed, 4, 'recycling');
+  { const h = suggest(touch(packed)); must(!emptyLevels(packed).length && h.goes?.to === 'open' && h.goes.type === 'barracks' && h.cost === build.levelCost(9, packed) + build.priceOf(packed, 'barracks'), `a place for the Gate, and no level for it: ${says(packed)}`); for (const t of checkTold(packed)) must(false, t); }
+
+  // What costs nothing comes before anything that does.
+  const free = withSquad();
+  must(suggest(free).title === 'The first thing beside the door is free.' && suggest(free).goes.floor === 1 && !suggest(free).cost, `the first thing beside the door: ${says(free)}`);
+  apply(free, gate.put(free, 0, 'turret').actions); must(!/is free/.test(says(free)), `it stands there: ${says(free)}`);
+  free.sets.rifles = 1;
+  must(suggest(touch(free)).title === 'One set of rifles is waiting.' && suggest(free).goes.to === 'gear', `rifles nobody has: ${says(free)}`);
+  apply(free, gear.give(free, '4', 'rifles').actions); must(!/is waiting/.test(says(free)), `they have them: ${says(free)}`);
+  free.sets.armor = 1; free.won.plate = 1; must(suggest(touch(free)).title === 'One set of plate armor is waiting.', says(free)); free.sets.armor = 0;
+
+  // More than one thing is broken: all of it with one button.
+  const broken = withSquad(); broken.met.spot = 1; broken.silo.rooms[5].wrecked = broken.silo.rooms[4].wrecked = true; broken.stores.scrap = 1e4;
+  must(/^2 places are broken\./.test(says(broken)) && suggest(broken).cost === gate.mendAll(broken).cost && suggest(broken).goes.floor === 1, `two are broken: ${says(broken)}`);
+
+  // A full silo: nobody would come to work on another level, so none is asked for.
+  const filled = ({ state }) => { const s = structuredClone(state); apply(s, [{ type: 'JOIN', people: makeGroup(s, new Rng(1), BAL.people.full - everybody(s).length), how: '' }]); return s; };
+  const n = follow(filled(olds.at(-1)), (h, was) => { const { jobs, openJobs } = reckon(was); return must(!(/Open some more levels|happy silo/.test(`${h.title} ${h.line}`) && openJobs > jobs * 0.15), `a full silo with ${openJobs} open jobs: ${h.title} ${h.line}`); });
+  must(n > 0, 'the full silo has nothing to be told');
+  // Two places change places for a reason: somebody has it nicer at home for it. And it is not the only thing there is to say.
+  // The place to make Grand is one that many live near, and not just the best of its kind.
+  // And what could be better is something that somebody uses.
+  let swaps = 0, grands = 0, betters = 0; const reach = (s, x) => build.wouldReach(s, x.floor, x.type, { rank: 3, grand: true }).near;
+  for (const s of [...olds.map(({ state }) => structuredClone(state)), ...olds.map(filled)]) {
+    let row = 0;
+    follow(s, (h, was, now) => {
+      if (['grand', 'best'].includes(h.id)) { const n = reach(was, roomOn(was, h.goes.floor)), most = Math.max(...rooms(was).filter((x) => !x.grand && isNear(x.type) && inUse(was, x)).map((x) => reach(was, x))); grands++; must(n * 2 >= most, `day ${s.clock.day}: ${h.title} ${h.line} ${n} people would live near it, and ${most} near another`); }
+      if (h.id === 'better') { const x = roomOn(was, h.goes.floor), r = reckon(was); betters++; must(x.floor === 1 ? was.raids.count : r.open.has(x.id) && (!isNear(x.type) || build.wouldReach(was, x.floor, x.type, x).near > 0), `day ${s.clock.day}, ${everybody(s).length} people: ${h.title} ${h.line} And nobody has anything of it.`); }
+      if (h.goes?.to !== 'swap') { row = 0; if (/^near-/.test(h.id)) must(findsHands(was, h.goes.type, h.goes.to === 'build' ? h.goes.floor : 0), `day ${s.clock.day}, ${everybody(s).length} people: ${h.title} ${h.line} And nobody would work there.`); return true; }
+      const both = was.silo.rooms[h.goes.floor] && was.silo.rooms[h.goes.with], by = allAtHome(now) - allAtHome(was), works = reckon(was).open.has(String(h.goes.floor)); swaps++; row++; // of one that nobody works in yet nothing is felt
+      must(!both || by > 0 || !works, `day ${s.clock.day}, ${everybody(s).length} people: ${h.title} ${h.line} And nobody has it any nicer (${by}).`);
+      return must(row <= 3, `day ${s.clock.day}, ${everybody(s).length} people: ${row} swaps, one after another`);
+    });
+  }
+  // A Canteen that is far from everybody is worth moving, but not when it is as nice at home as it can be already.
+  const far = newSilo({ seed: 5 }).state; apply(far, [{ type: 'GUIDE_DONE' }, ...[9, 10, 14].map((floor) => ({ type: 'LEVEL', floor }))]); far.stats.most = 40; far.met.cafeteria = 1;
+  for (const [n, type, rank] of [[2, 'residences', 2], [3, 'residences', 2], [4, 'hydroponics'], [5, 'park'], [6, 'water_reclaimer'], [8, 'generator_hall', 2], [9, 'recycling'], [10, 'hydroponics', 2], [14, 'cafeteria']]) addRoom(far, n, type, rank);
+  apply(touch(far), [{ type: 'JOIN', people: makeGroup(far, new Rng(2), 16).map((p, i) => ({ ...p, age: 30, talent: i % 2 ? 'machines' : 'growing', stars: 4 })), how: '' }]);
+  apply(far, findHomes(touch(far), { only: true })?.actions); apply(far, everybody(far).filter((p) => !isChild(p)).slice(0, 4).map((p) => ({ type: 'PLACE', who: p.id, room: '14' }))); apply(far, settle(touch(far)));
+  for (let i = 0; i < 9; i++) apply(far, changeJobs(touch(far))?.actions);
+  must(/Swap it with the Farm on level 4/.test(says(far)), `a Canteen far from everybody: ${says(far)}`);
+  far.moods = [{ n: 60, text: 'A feast', until: 1e6 }]; must(!/Swap/.test(says(far)), `it could not be any nicer at home: ${says(far)}`);
+  must(swaps > 1 && grands > 1 && betters > 1, `it never says to swap anything, to make something better or to make it Grand (${swaps}, ${betters}, ${grands})`);
+  // Nobody has been at the Gate yet, and there is nothing else to be made better: then it is not the Gate either.
+  { const s = newSilo({ seed: 3 }).state; apply(s, [{ type: 'GUIDE_DONE' }]); s.stores.scrap = 100; must(suggest(touch(s)).goes?.floor !== 1, `on the first day: ${says(s)}`); }
+  none(wrong, `the help button speaks of raiders first, then of what costs nothing, and never asks a full silo for more levels (${n} times)`);
+}
+
+/** Who a question is about was there, and what it says of another silo is so. */
+function whoItIsAbout() {
+  const wrong = [], must = (is, what) => { if (!is) wrong.push(what); }, s = withSquad(true), rng = new Rng(3), banner = getQuestion('banner'), [a, b, c] = everybody(s).filter((p) => !isChild(p));
+  s.silos[17].robbed = s.clock.day - 1; s.silos[17].wins = 1; s.silos[6].robbed = 2; s.silos[6].wins = 1;
+  const home = (tone, who) => { s.diary = [{ day: s.clock.day, news: [{ kind: 'home', tone, text: '', who }] }]; touch(s); };
+  home('good', [a.id, b.id]);
+  must(banner.silo(s, rng) === 17 && [a, b].includes(banner.who(s, rng)), 'the banner is not theirs who won it');
+  a.hurt = 2; must(Array.from({ length: 20 }, () => banner.who(s, rng)).every((p) => p === b), 'somebody in bed has come with a banner'); a.hurt = 0;
+  home('close', [a.id]); must(banner.silo(s, rng) == null, 'a banner from a silo they lost at');
+  home('good', [c.id]); s.trips = [{ id: 1, silo: 4, who: [], squads: [] }]; must(banner.silo(s, rng) == null, 'a banner while they are out there again'); s.trips = [];
+  s.silos[17].taken = true; must(banner.silo(s, rng) == null, 'a banner of a silo that is ours'); s.diary = []; must(banner.silo(s, rng) == null, 'a banner out of nowhere');
+  // Selby has had apples for longer than anybody.
+  const from = SILOS.find((x) => x.treasure === 'orchard').id, q = getQuestion('first_apples');
+  s.silo.rooms[9].rank = 3;
+  for (const x of SILOS) Object.assign(s.silos[x.id], { met: true, taken: false, stance: 'friend' });
+  touch(s);
+  const asked = new Set(Array.from({ length: 200 }, () => q.silo(s, rng)));
+  must(asked.size > 2 && !asked.has(from) && !asked.has(null), `the first apples go to ${[...asked]}`);
+  none(wrong, 'whoever brings a banner was there, and nobody is sent apples who grew the trees');
+  ok(theFamily('Hatch') === 'The Hatches' && theFamily('Goss') === 'The Gosses' && theFamily('Lund') === 'The Lunds' && theFamily('Ashby') === 'The Ashbys' && SURNAMES.every((x) => !/[sxz]s$|[cs]hs$/.test(theFamily(x))), 'a family is called the way one says it');
+  none(LEGENDS.filter((l) => l.place && getRoom(l.place)?.talent !== l.talent).map((l) => `${l.name}: ${l.place}`), 'each legend belongs in a place of their own trade');
+}
+
+/** The last card of the first minutes goes by itself once what it speaks of is standing. */
+function lastCard() {
+  const game = newSilo({ seed: 5 }), s = () => game.state, there = [];
+  for (const [floor, type] of [[4, 'hydroponics'], [5, 'water_reclaimer']]) game.choose(build.build(s(), floor, type));
+  there.push(firstCard(s())?.id);
+  for (let i = 0; i < 8 && Object.values(s().silo.rooms).some((r) => isBusy(s(), r)); i++) { there.push(!s().guide.done); game.runParts(1); }
+  there.push(firstCard(s())?.id, s().guide.done);
+  ok(/^yours(,true)+,,true$/.test(there.join()), 'the last card of the first minutes stays while both are being built, and then goes by itself', there.join());
+}
+
+/** What is new is told once, one thing a day, to an old silo like to any other; and nobody is sent back to the door they have just come home from. */
+function oneThingADay() {
+  const wrong = [], must = (is, what) => { if (!is) wrong.push(what); };
+  const hears = (s, days) => { const out = []; for (let i = 0; i < days; i++) { s.clock.day++; s.clock.shift = 0; const a = opened(touch(s)); if (a) { apply(s, a.actions); out.push(...a.news.map((x) => x.text)); must(a.news.length <= 1, 'two things at once'); } } return out; };
+  const said = (flag) => { const s = withSquad(true); s.stats.most = 200; s.silos[17].met = true; s.silos[17].raided = 8; if (flag !== undefined) s.flags.news27 = flag; for (const t of CHOICES) s.met[t] = 1; return hears(s, 60).join('\n'); };
+  const [fresh, old] = [said(), said(false)];
+  must(fresh === old, `an old silo is told something else:\n${old}\nand a new one:\n${fresh}`);
+  for (const text of ['Now you know where Hollis is', 'The Radio Room can talk to other silos', 'Somebody at the Gate knew the way to']) must(old.includes(text), `an old silo never hears: ${text}`);
+
+  // Nobody is told that a squad could go there when one is on its way, or has been there: but it counts as told.
+  { const s = withSquad(true), lines = () => { const u = structuredClone(s); return { said: hears(u, 20).join(), met: u.met.world }; }; for (const t of CHOICES) s.met[t] = 1; s.silos[17].met = true; s.silos[17].raided = 8;
+    must(/Now you know where Hollis is/.test(lines().said), 'nobody says that a squad could go to Hollis');
+    apply(s, send(touch(s), ['4'], { silo: 17 }).actions); must(s.trips.length === 1 && !/A squad could go there/.test(lines().said) && lines().met, `a squad is on its way to Hollis, and the news says: ${lines().said}`);
+    s.trips = []; must(!/A squad could go there/.test(lines().said) && lines().met, `a squad has been to Hollis, and the news says: ${lines().said}`); }
+
+  // The way to take a silo: not one that is watched, not a friend, and not one they would lose against.
+  const s = withSquad(), take = () => { const u = structuredClone(s); return hears(u, 30).find((t) => /take a whole silo/.test(t)) || ''; };
+  s.stats.most = 500; for (const t of CHOICES) s.met[t] = 1; s.silos[17].met = true; s.won.rifles = 1; s.gate.spots[0] = null;
+  must(!take(), `four people with pipe guns are told to take a silo: ${take()}`);
+  const more = everybody(s)[0], crew = makeGroup(s, new Rng(2), 20).map((p) => ({ ...p, talent: 'fighting', stars: 5, age: 30 })); apply(s, [{ type: 'JOIN', people: crew, how: '' }]);
+  s.silo.rooms[4].rank = 3; for (const p of everybody(s).filter((x) => x.stars === 5 && x !== more).slice(0, 20)) { s.silo.rooms[4].staff.push(p.id); p.room = '4'; } s.sets.magnetic = 1; s.squads[4].gun = 'magnetic';
+  must(/Hollis has nothing else you would want/.test(take()), `strong enough, and nobody says so: ${take()}`);
+  s.silos[17].robbed = s.clock.day; { const u = structuredClone(s), at = hears(u, BAL.outside.wary - 1).join(); must(!/take a whole silo/.test(at), `on the morning after they were there: ${at}`); } s.silos[17].robbed = 0;
+  Object.assign(s.silos[17], { stance: 'friend', liking: 90 }); must(!take(), `a friend is to be taken: ${take()}`);
+  none(wrong, 'what is new is told once to every silo, and nobody is sent back to the door they came home from');
+}
+
+/** Homes are called Rough when nobody new would move in, and only then: whatever is cooked, and whoever has died. And so is a level that will be, before anything is built on it. */
+function roughIsSaid(olds) {
+  const wrong = [], must = (is, what) => { if (!is) wrong.push(what); }, { start, rough, noise } = BAL.comfort; let loud = 0, said = 0;
+  for (const { state, seed, day } of olds) for (const [what, patch] of [['as it is', {}], ['with four dogs and a feast', { won: { ...state.won, dogs: 1 }, moods: [{ n: 20, text: 'A feast', until: 1e6 }] }]]) {
+    const s = touch(Object.assign(structuredClone(state), structuredClone(patch))), r = reckon(s), { homes, all } = comforts(s);
+    for (const h of r.homes) {
+      const c = homes.get(h.id), at = `seed ${seed} day ${day}, ${what}, level ${h.floor}`, low = !r.dark.has(h.id) && all.reduce((k, x) => k + Math.min(0, x.n), 0) === 0; // nothing else is wrong
+      if (r.rough.has(h.id)) { loud++; must(c.word === 'Rough' && c.value < rough && !c.why.some((x) => /^It is a big silo now\./.test(x.text)), `${at}: nobody new moves in, and it is called ${c.word} (${c.value})`); } else if (low) must(c.word !== 'Rough', `${at}: it is called Rough, and people move in`);
+    }
+  }
+  // Before anything is built there: a Park that is on its way counts, and so does a Scrapyard.
+  const s = newSilo({ seed: 8 }).state; apply(s, [{ type: 'GUIDE_DONE' }]); for (let n = 9; n <= 16; n++) apply(s, [{ type: 'LEVEL', floor: n }]);
+  const put = (n, type) => { const x = addRoom(s, n, type); return touch(s) && x; }, says = () => where(touch(s), 13, 'residences').text; s.moods = [{ n: 20, text: 'A feast', until: 1e6 }];
+  put(12, 'recycling'); must(start + noise < rough && /^Rough to live in, with noise from the Scrapyard/.test(says()), `beside a Scrapyard: ${says()}`);
+  const park = put(15, 'park'); park.busyUntil = s.clock.cycle + 1; must(/^(Plain|Lovely) to live in once the Park near it is ready\.$/.test(says()), `and a Park on its way: ${says()}`); said++;
+  park.busyUntil = 0; const then = comfortAt(touch(s), 13).word; park.busyUntil = s.clock.cycle + 1; must(says().startsWith(then), `it says ${says()} And then it is ${then}`);
+  delete s.silo.rooms[15]; delete s.silo.rooms[12]; const yard = put(12, 'recycling'); yard.busyUntil = s.clock.cycle + 1; must(/^Rough to live in once the Scrapyard near it is ready\.$/.test(says()), `a Scrapyard on its way: ${says()}`);
+  ok(loud > 8 && said, 'there are Homes that are too loud', `${loud}`);
+  none(wrong, 'Homes that nobody new moves into are called Rough, whatever else is well, and no others are; and what is on its way counts before one builds');
 }
 
 /** A slow phone keeps time, and a page that was asleep has not been played. */
@@ -811,6 +1053,7 @@ if (isMain(import.meta.url)) {
   grand(last);
   reaching(olds);
   biggerWishes(olds);
+  roughIsSaid(olds);
   roomFull(olds);
   byHand(olds);
   nobodyFree(olds);
@@ -821,6 +1064,10 @@ if (isMain(import.meta.url)) {
   noFreeFarm();
   swapping(olds);
   onlyWhatMoves(olds[1]);
+  whenAsked(olds);
+  whoItIsAbout();
+  lastCard();
+  oneThingADay();
   sameSeed();
   theClock();
   const pressed = clumsily(olds);
