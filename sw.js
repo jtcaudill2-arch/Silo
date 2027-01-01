@@ -9,7 +9,7 @@
    it will be overwritten.
    ========================================================================= */
 
-const VERSION = 'deepwater-82bada435a64';
+const VERSION = 'deepwater-58aa1ba0e40a';
 const CACHE = `whole-${VERSION}`;
 
 /* ---- PRECACHE:BEGIN (generated — do not edit by hand) ---- */
@@ -189,7 +189,7 @@ const PRECACHE = {
   './src/sim/gear.js': 'sha256-7I/p9+BMeIpVAau7166A4KE053MJPeM+MVrJxe3JHf0=',
   './src/sim/groups.js': 'sha256-VsFQS7rX5OV+GqydStiRIjyOG0COFPItPJHLzbhddH4=',
   './src/sim/guests.js': 'sha256-yx8k6idHmUPEZvm9mN+GE3AqtIlgyLa/GXtgsOV+et0=',
-  './src/sim/guide.js': 'sha256-9/cWOO4F4lElCmaFL19AXO83OiGdMJ18R8ojIcEEn6E=',
+  './src/sim/guide.js': 'sha256-hVP1Hp6f+U577f5dWDfs4jZz8tX8Ckast7tWy4JjNHo=',
   './src/sim/hands.js': 'sha256-WuLjy9fIuH1kUpNN2Uzr6Ncnytleaf+NNzRQRrEAR9w=',
   './src/sim/helps.js': 'sha256-moUrh8mZYUEJOLAq0xhca0kQcIHOA0q8FNSG8EQguzA=',
   './src/sim/helpsThere.js': 'sha256-Kk4EPel6RwXr7tSt/CfteHM0Rcczem568DnZq0CfsQQ=',

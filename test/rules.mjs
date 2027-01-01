@@ -1126,9 +1126,9 @@ function whenAsked(olds) {
     const no = ['laboratory', 'park'].filter((t) => helps(s, rooms(s).find((x) => x.type === t))), yes = helps(s, s.silo.rooms[8]); must(!no.length && yes > 0, `better for somebody now: ${no}, and a Scrapyard for ${yes}`);
     s.stores.scrap = 1e5; must(!helps(touch(s), s.silo.rooms[8]), 'a better Scrapyard, with more scrap than anybody can use');
     // What needs people who went to School is no help while the only ones there are lie in bed.
-    const w = powered([[4, 'workshop', { rank: 2 }], [14, 'residences'], [15, 'residences']], 40); apply(w, settle(w)); touch(w); for (const p of everybody(w)) p.educated = false;
-    const two = everybody(w).filter((p) => !isChild(p) && p.room !== '4').slice(0, BAL.work.educated[2]); for (const p of two) p.educated = true;
-    const well = helps(touch(w), w.silo.rooms[4]); for (const p of two) p.hurt = w.clock.day + 9; must(well > 0 && !helps(touch(w), w.silo.rooms[4]), `a better Workshop is for ${well}, and with both in bed for ${helps(w, w.silo.rooms[4])}`);
+    for (const type of ['workshop', 'recycling']) { const w = powered([[4, type, { rank: 2 }], [14, 'residences'], [15, 'residences']], 40); apply(w, settle(w)); touch(w); for (const p of everybody(w)) p.educated = false;
+      const two = everybody(w).filter((p) => !isChild(p) && p.room !== '4').slice(0, BAL.work.educated[2]); for (const p of two) p.educated = true;
+      const well = helps(touch(w), w.silo.rooms[4]); for (const p of two) p.hurt = w.clock.day + 9; must(well > 0 && !helps(touch(w), w.silo.rooms[4]), `a better ${type} is for ${well}, and with both in bed for ${helps(w, w.silo.rooms[4])}`); }
     // Nor is a bigger squad, once as many are in them as can stand at the door.
     const g24 = powered([[4, 'barracks', { rank: 3 }], [5, 'barracks', { rank: 3 }], [14, 'residences'], [15, 'residences'], [16, 'residences']], 60), fill = (x, n) => everybody(g24).filter((p) => !isChild(p) && !p.room).slice(0, n).forEach((p) => apply(g24, [{ type: 'PLACE', who: p.id, room: x }])); for (const p of everybody(g24)) p.educated = true; g24.silo.rooms[1].rank = 4;
     fill('4', 12); const few = helps(touch(g24), g24.silo.rooms[4]); fill('5', BAL.fight.most - 12); must(few > 0 && !helps(touch(g24), g24.silo.rooms[4]), `a better Barracks is for ${few}, and with ${BAL.fight.most} in the squads for ${helps(g24, g24.silo.rooms[4])}`);

@@ -119,13 +119,13 @@ export function helps(state, x) {
   const more = each ? wouldMake(state, x, x.rank + 1) - Math.floor(r.makes.get(x.id) || 0) : 0;
   if (bar(state, x)) return each && more < 1 ? 0 : r.people;
   if (fixed || (places && !r.crews.get(x.id).length)) return 0; // who would it be better for, with nobody in it
-  const as = (rank) => worksAs(state, x, rank, rank > x.rank ? staffed(state, x, rank).crew : null), better = () => !places || as(x.rank + 1) > as(x.rank); // not while those it takes for that are in bed or away
+  const as = (rank) => worksAs(state, x, rank, rank > x.rank ? staffed(state, x, rank).crew : null), better = () => !places || as(x.rank + 1) > as(x.rank); // not while those it takes for that are in bed or away: the new half would stay dark
   if (isNear(x.type)) { // whom it reaches already it does nothing more for, and out of everybody's way it does nothing at all
     const lives = (rank) => wouldReach(state, x.floor, x.type, { rank }).near, then = lives(x.rank + 1);
     if (!then || (then > lives(x.rank) && better())) return then && then - lives(x.rank);
   }
-  if (x.type === 'recycling') return hasPlenty(state) ? 0 : Math.min(r.people, Math.round(more / BAL.work.market));
-  if (each) return more > 0 && r.crews.get(x.id).length >= places && r[makes].made < r[makes].used * BAL.needs.full ? Math.min(r.people, Math.round((more * r.people) / r[makes].used)) : 0; // not while there are jobs in it, nor for more than fills the bar
+  if (x.type === 'recycling') return hasPlenty(state) || !better() ? 0 : Math.min(r.people, Math.round(more / BAL.work.market));
+  if (each) return more > 0 && better() && r.crews.get(x.id).length >= places && r[makes].made < r[makes].used * BAL.needs.full ? Math.min(r.people, Math.round((more * r.people) / r[makes].used)) : 0; // not while there are jobs in it, nor for more than fills the bar
   if (makes || (x.type === 'laboratory' && !known(state).some((s) => treasureAt(state, s.id))) || (x.type === 'station' && !peopleBy(state))) return 0;
   if (x.type === 'barracks' && squads(state).reduce((n, q) => n + q.who.length, 0) >= BAL.fight.most) return 0; // no more than so many can stand at the door
   return x.type === 'workshop' ? (better() ? Math.round(r.people / 4) : 0) : Math.min(toSpare(state), jobsAt(x.type, x.rank + 1) - places);
