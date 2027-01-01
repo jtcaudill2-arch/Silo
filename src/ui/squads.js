@@ -8,7 +8,7 @@
 import { getRoom, aRoom } from '../data/rooms.js';
 import { squads, squadsBy, upper, squadName as called } from '../sim/fights.js';
 import { whoText } from '../sim/raids.js';
-import { asks, asked, hold, quiet } from '../sim/gate.js';
+import { asks, asked, hold, quiet, whatHelps } from '../sim/gate.js';
 import { underWay, readyWhen } from '../sim/needs.js';
 import { gearOf } from '../sim/gear.js';
 import { homeAt, tripAt, whichSquads } from '../sim/outside.js';
@@ -109,7 +109,7 @@ export function coming(s) {
 function card(s, q) {
   const gaps = q.away ? 0 : placesIn(q.room) - q.who.length, hurt = hurtPeople(s).filter((p) => p.last === q.id), up = Math.max(...hurt.map((p) => Math.ceil(p.hurt)));
   return el(`section.squad${q.away ? '.away' : ''}`,
-    el('button.squad-line', { type: 'button', dataset: { act: 'line' }, 'aria-label': `${upper(squadName(q))}, level ${q.room.floor}`, onclick: () => openLevel(q.room.floor) },
+    el('button.squad-line', { type: 'button', dataset: { act: 'line' }, 'aria-label': `${upper(squadName(q))}, floor ${q.room.floor}`, onclick: () => openLevel(q.room.floor) },
       q.who.length ? troop(s, q.who, { gun: q.gun, wear: gearOf(s, q.id).shown, h: 84 }) : null, el('b', upper(squadName(q))), el('span', q.away || !q.who.length ? `${whereIs(s, q)}.` : people(q.who.length))),
     gaps ? el('button.squad-gap', { type: 'button', dataset: { act: 'join' }, onclick: () => openPicker(q.id) }, emblem('plus', 20), gaps === 1 ? '1 free place' : `${gaps} free places`) : null,
     hurt.length ? note(`${names(hurt.map((p) => p.firstName))} ${hurt.length === 1 ? 'is' : 'are'} hurt, and up again ${up === 1 ? 'tomorrow' : `in ${many(up, 'day')}`}.`, 'close') : null,
@@ -118,11 +118,14 @@ function card(s, q) {
 
 /** What to say when there is no squad at all. */
 export const noSquad = (s) => pointAt(s, 'barracks');
+export const NOT_TODAY = 'Not in time for these, but for the ones after.';
+/** They come today, and a Barracks built now would not stop them. */
+const tooLate = (s) => s.raids.coming?.day === s.clock.day && !whatHelps(s).some((x) => x.act.kind === 'barracks' && !x.late);
 /** What is missing is a kind of place: where it is, when it will be ready, a way to build it, or when it opens. */
 export function pointAt(s, type) {
-  const at = Object.values(s.silo.rooms).find((r) => r.type === type), def = getRoom(type), what = def.many ? def.name : aRoom(type), have = most(s), show = (n) => act(`Go to level ${n}`, { id: 'show', onclick: () => openLevel(n) }), soon = at?.staff.length ? null : underWay(s, type)[0];
+  const at = Object.values(s.silo.rooms).find((r) => r.type === type), def = getRoom(type), what = def.many ? def.name : aRoom(type), have = most(s), show = (n) => act(`Go to floor ${n}`, { id: 'show', onclick: () => openLevel(n) }), soon = at?.staff.length ? null : underWay(s, type)[0];
   if (soon) return [note(`${upper(aRoom(type))} will be ready ${readyWhen(s, soon)}.`), show(soon.floor)];
-  if (at) return [note(`The ${def.name} on level ${at.floor} ${at.staff.length ? 'will be ready soon' : 'has nobody in it yet'}.`), show(at.floor)];
+  if (at) return [note(`The ${def.name} on floor ${at.floor} ${at.staff.length ? 'will be ready soon' : 'has nobody in it yet'}.`), show(at.floor)];
   if (have < def.at) return [note(`You need ${what}. You can build ${def.many ? 'them' : 'one'} at ${def.at} people, and the most you have had is ${have}.`), act('What comes next', { id: 'show', kind: 'plain', onclick: openNextUp })];
-  return [note(`You need ${what}.`), act(`Build ${what}`, { id: 'show', onclick: () => openBuild({ type }) })];
+  return [note(`You need ${what}.`), act(`Build ${what}`, { id: 'show', onclick: () => openBuild({ type }) }), type === 'barracks' && tooLate(s) ? note(NOT_TODAY, 'close') : null];
 }

@@ -12,31 +12,39 @@ import { getRoom, betterTo, aRoom, theRoom, isOrAre, CHOICES } from '../data/roo
 import { SILOS, theSilo } from '../data/silos.js';
 import { getTreasure, GEAR, SETS } from '../data/treasures.js';
 import { has as treasureAt } from './treasure.js';
-import { reckon, isFull, inUse, isBusy, isEmpty, isNear, niceOf, reachOf, fullMakes, emptyLevels, anyRunning } from './reckon.js';
-import { needs, mostWanted } from './needs.js';
-import { canDo, findsHands } from './hands.js';
-import { NEEDED } from './spots.js';
-import { wants, comforts, comfortAt, moodOf } from './comfort.js';
+import { reckon, inUse, isBusy, isNear, fullMakes, emptyFloors, anyRunning, jobsAt, bedsAt, bedsIn, roomLeft, hasPlenty, lacksEducated, educatedLine, worksAs } from './reckon.js';
+import { needs, mostWanted, bedsLeft } from './needs.js';
+import { findsHands } from './hands.js';
+import { NEEDED, toSpare, staffed } from './spots.js';
+import { wants, moodOf } from './comfort.js';
 import { upper, low, doorStrength, squads, squadsHome, squadName, gunFor } from './fights.js';
 import * as gate from './gate.js';
 import { warning } from './raids.js';
 import { free, gearOf } from './gear.js';
 import { known, hear } from './rivals.js';
 import { takes, watching, send, odds } from './outside.js';
-import { waiting } from './groups.js';
+import { peopleBy } from './guests.js';
+import { waiting, withMore } from './groups.js';
+import { night } from './workshop.js';
 import { placing } from './placing.js';
-import { grandCost, isOpenTo, priceOf, bestLevels, spareLevel, forNothing, nextLevels, levelCost, raise, raiseCost, mendCost, rankFrom, most, wouldReach, grandsLeft, has, firstLeft, swap, build } from './build.js';
+import { isOpenTo, most, floorFor, spareFloor, nextFloor, raise, mendCost, wouldReach, has, firstLeft, build, bestSwap } from './build.js';
+import { wouldMake, wouldGrow, COIL } from './places.js';
+import { willGrow } from './homes.js';
+import { named } from './people.js';
 
 // -------------------------------------------------------- the first minutes ---
 
-/** The card of the first minutes, or null: {id, title, line, build: [types], ok}. `ok`: a button that only says it has been read. */
+/** The card of the first minutes, or null: {id, title, line, build: [types], ok, next: [types]}. `ok`: pressing it is the end of the cards. `next`: what it opens the list of places with then, if anything. */
 export function firstCard(state) {
   if (state.guide.done) return null;
   const left = firstLeft(state);
-  if (left.length === 2) return { id: 'both', build: left, title: 'People need food and water.', line: 'Put a Farm and a Water Plant on any two of the empty levels.' };
-  if (left.length) return { id: left[0], build: left, title: left[0] === 'hydroponics' ? 'Now a Farm.' : 'Now a Water Plant.', line: 'Any empty level will do.' };
-  return { id: 'yours', ok: true, title: 'Both are on their way.', line: 'The bars at the top show what people need. What you build next, and where, is up to you.' };
+  if (left.length === 2) return { id: 'both', build: left, title: 'People need food and water.', line: 'Put a Farm and a Water Plant on any two of the empty floors.' };
+  if (left.length) return { id: left[0], build: left, title: left[0] === 'hydroponics' ? 'Now a Farm.' : 'Now a Water Plant.', line: 'Any empty floor will do.' };
+  const title = 'Both are on their way.', floor = floorFor(state, FIRST);
+  if (floor && wouldGrow(state, floor, FIRST).length) return { id: 'yours', ok: true, next: [FIRST], title, line: `What comes next is up to you. ${upper(aRoom(FIRST))} near the Homes would make them grow, with more beds.` };
+  return { id: 'yours', ok: true, title, line: 'The bars at the top show what people need. What you build next, and where, is up to you.' };
 }
+const FIRST = 'park'; // it costs no work, and there is an empty floor beside the Homes for it
 /** The clock starts once there will be something to eat and drink. */
 export const started = (state) => !firstLeft(state).length;
 /** Both are standing: the last card goes by itself, for whoever has not pressed it. */
@@ -49,16 +57,15 @@ const read = (state) => !state.guide.done && started(state) && !Object.values(st
  * `key`: state.met has the day. `to`: where a tap on the line leads, 'gate' or 'world'.
  */
 function fresh(state) {
-  const n = most(state), morning = state.clock.shift === 0, d = gate.door(state), out = [], add = (key, now, text, more = {}) => { if (now && !state.met[key]) out.push({ key, text, ...more }); };
+  const morning = state.clock.shift === 0, d = gate.door(state), out = [], add = (key, now, text, more = {}) => { if (now && !state.met[key]) out.push({ key, text, ...more }); };
   const met = known(state), came = met.filter((s) => s.raided).sort((a, b) => b.raided - a.raided)[0];
   // What the Gate and the world have to offer is said on the morning after whatever led to it.
   add('spots', !state.met.spot && morning && Object.values(state.silo.rooms).some((r) => r.type === 'barracks' && inUse(state, r)), 'There is a spot beside the door for something to help hold it. The first one is free.', { to: 'gate' });
-  add('world', morning && met.length > 0 && !beenOut(state), came ? `Now you know where ${theSilo(came.id)} is. A squad could go there.` : 'You know the way to another silo now. A squad could go there.', { to: 'world' });
+  add('world', morning && met.length > 0 && squads(state).length > 0 && !beenOut(state), came ? `Now you know where ${theSilo(came.id)} is. A squad could go there.` : 'You know the way to another silo now. A squad could go there.', { to: 'world' });
   add('door_2', morning && state.raids.count > 1 && d.step === 1 && !!d.next, `The Gate could have a ${d.next?.name}, with room for a second thing beside it.`, { to: 'gate' });
   add('radio', morning && anyRunning(state, 'radio_room'), 'The Radio Room can talk to other silos now. Send one a gift, or ask who would like to live here.', { to: 'world' });
-  for (const type of CHOICES) add(type, !getRoom(type).opens && isOpenTo(state, type), `There are enough of you for ${aRoom(type)} now.`, { build: type });
-  for (const rank of [2, 3]) add(`rank_${rank}`, n >= rankFrom(rank), `There are enough of you now to make a level ${rank === 2 ? 'better' : 'the best of its kind'}. Tap one.`);
-  for (const at of BAL.grand.at) add(`grand_${at}`, n >= at && grandsLeft(state) > 0, `There are enough of you now to make one ${at === BAL.grand.at[0] ? '' : 'more '}place Grand, once it is the best of its kind.`);
+  add('coil', state.stores.coils > 0, 'You have a coil. Old machines ran on them, and nothing big runs without one.');
+  for (const type of CHOICES) add(type, !getRoom(type).opens && isOpenTo(state, type), most(state) < getRoom(type).at ? getRoom(type).sooner : `There are enough of you for ${aRoom(type)} now.`, { build: type });
   // Only one they could win against, no friend, and never the one they have just come home from: that door is watched for days.
   const all = morning && !state.met.take ? squads(state).map((q) => q.id) : [], one = all.length > 0 && met.filter((s) => !s.taken && s.stance !== 'friend' && !takes(state, s.id) && !watching(state, s.id) && odds(state, all, s.id, true).tone !== 'bad').sort((a, b) => a.liking - b.liking || a.guard - b.guard)[0];
   add('take', !!one, `There are enough of you now to take a whole silo. ${one && upper(theSilo(one.id))} has nothing else you would want.`, { to: 'world' });
@@ -81,8 +88,6 @@ export function opened(state) {
   // What a squad brought home, or the Laboratory worked out, has been said by whoever brought it.
   for (const type of CHOICES) if (getRoom(type).opens && !state.met[type] && isOpenTo(state, type)) actions.push({ type: 'MET', key: type });
   if (!state.met.world && beenOut(state)) actions.push({ type: 'MET', key: 'world' });
-  // The first who live behind a door are new enough for one day.
-  if (!state.met.lodgers && state.silo.floors.some((f) => f.lodgers)) return { actions: [...actions, { type: 'MET', key: 'lodgers' }, { type: 'FLAG', flags: { newAt: day } }] };
   const x = state.flags.newAt === day ? null : fresh(state)[0];
   if (x) {
     actions.push({ type: 'MET', key: x.key }, { type: 'FLAG', flags: { newAt: day } }, ...(x.also || []));
@@ -91,73 +96,64 @@ export function opened(state) {
   return actions.length ? { actions, news } : null;
 }
 
-// ------------------------------------------------------- where it would reach ---
+// --------------------------------------------------------------- the arrows ---
 
-/** Once all that come with people are standing there is one more to be had, for so much scrap. 0: none, or it costs nothing yet. */
-export const oneMore = (state) => (grandsLeft(state) > 0 ? 0 : grandCost(state));
-
-/** What could be made Grand next: the place the most people would live near, and first of all one that is the best of its kind already. Null when there is none, or none to be had. `paid`: one that costs scrap will do, too. */
-export function grandSpot(state, paid = false) {
-  if (grandsLeft(state) <= 0 && !(paid && oneMore(state))) return null;
-  const near = (x) => wouldReach(state, x.floor, x.type, { rank: 3, grand: true }).near;
-  return Object.values(state.silo.rooms).filter((x) => !x.grand && isNear(x.type) && inUse(state, x)).map((x) => ({ x, n: near(x) })).map((a, _, all) => ({ ...a, now: a.x.rank > 2 && a.n * 2 >= Math.max(...all.map((b) => b.n)) })).sort((a, b) => b.now - a.now || b.n - a.n)[0]?.x || null; // the best of its kind first, but never one that hardly anybody lives near
+/** Places that could be a level better now, with what there is in the stores: never more arrows than this. */
+const ARROWS = 3;
+/** What it costs, all in scrap. */
+const inScrap = (a) => a.cost + (a.coils || 0) * COIL;
+/** The bar a better one would do something for, while that is not green and nothing that is on its way will see to it, or null. */
+function bar(state, x) {
+  const id = NEEDED[x.type] || (x.type === 'barracks' || x.type === 'airlock' ? 'safety' : null), n = id && needs(state).find((y) => y.id === id && y.level !== 'good' && !y.soon && !(id === 'power' && y.level === 'tight' && y.hands)); // power that is only tight for want of hands needs no better Generator
+  return n && (id !== 'safety' || n.help.some(({ act }) => (x.type === 'airlock' ? act.kind === 'door' : act.kind === 'barracks' && act.floor === x.floor))) ? id : null;
 }
-
-/** Could the silo do without it? Only a plain one, of a kind there is another of, and nobody would go short or lose it near home. */
-function spared(state, x) {
-  const r = reckon(state), def = getRoom(x.type), all = Object.values(state.silo.rooms).filter((y) => y.type === x.type && inUse(state, y));
-  if (x.rank > 1 || ['residences', 'barracks', 'recycling'].includes(x.type) || all.length < 2) return false; // a Scrapyard pays for all the rest
-  if (NEEDED[x.type]) return canDo(state)[def.makes] - fullMakes(state, x.type) >= r[def.makes].used * BAL.needs.spare;
-  return !isNear(x.type) || r.homes.every((h) => r.reaching(h.floor)[x.type] !== x || !r.living.get(h.id).length || all.some((y) => y !== x && Math.abs(y.floor - h.floor) <= reachOf(y)));
-}
-
-/** Would as many people be happy as now with `x` on level `to`? Some may be happy only because it is near. */
-function asHappy(state, x, to) {
-  const r = reckon(state), { homes, all } = comforts(state), same = Object.values(state.silo.rooms).filter((y) => y.type === x.type && r.open.has(y.id)), happy = (n) => n >= BAL.comfort.happy;
-  /** How much nicer the best of its kind makes level `n`, with each of them on the level `on` says. */
-  const best = (n, on) => Math.max(0, ...same.filter((y) => Math.abs(on(y) - n) <= reachOf(y)).map((y) => niceOf(y.type, y.rank, y.grand)));
-  let more = 0, nicer = 0;
-  for (const h of r.homes) {
-    const now = homes.get(h.id).value, by = best(h.floor, (y) => (y === x ? to : y.floor)) - best(h.floor, (y) => y.floor), then = by ? comfortAt(state, h.floor, h.rank, [...all, { type: x.type, n: by }]).value : now; // where it is as nice as can be already, one more thing near it does nothing
-    more += r.living.get(h.id).length * (happy(then) - happy(now)); nicer += r.living.get(h.id).length * (then - now);
-  }
-  return more >= 0 && (nicer > 0 || (!r.open.has(x.id) && !isFull(state)));
-}
-
 /**
- * Where a place could go that people want near home, when it would be near twice
- * as many as on `floor`, the best of the empty levels, or on the next to be
- * opened. {floor, with}: what stands there would change places with level
- * `with`, which is empty, or has one of them that hardly anybody lives near.
- * {floor}: what stands there could be this instead. Null when there is nothing
- * better, and `far` when the empty levels are no good to anybody.
+ * For how many people the next level of a place would do something now, by the
+ * hands that are here, and 0 for nobody: for everybody where it fills a bar that
+ * is not green, and else for those who would eat or drink, have work, or live near
+ * one more nice place; and where it is scrap, for as many as would bring so much of it to a Market.
  */
-function nearer(state, type, floor) {
-  const r = reckon(state), near = (n) => wouldReach(state, n, type).near, here = Math.max(0, ...(floor ? [floor] : nextLevels(state)).map(near)), least = Math.max(2 * here, r.people * 0.1);
-  // One that nobody works in yet reaches nobody: it counts by where it stands, or it would be sent back the moment after it was moved.
-  const uses = (y) => (r.open.has(y.id) ? r.homes.reduce((n, h) => n + (r.reaching(h.floor)[type] === y ? r.living.get(h.id).length : 0), 0) : wouldReach(state, y.floor, type, y).near);
-  const lost = Object.values(state.silo.rooms).filter((y) => y.type === type && !y.grand && inUse(state, y)).map((y) => ({ y, n: uses(y) })).sort((a, b) => a.n - b.n)[0];
-  const homesBy = (n) => Object.values(state.silo.rooms).some((h) => h.type === 'residences' && Math.abs(h.floor - n) <= BAL.reach.noise);
-  const fits = (a) => a.ok || a.short, anywhere = (x, to) => !isNear(x.type) && x.type !== 'residences' && !(getRoom(x.type).noisy && homesBy(to)) && fits(swap(state, x.floor, to));
-  const list = Object.values(state.silo.rooms).filter((x) => x.type !== type && inUse(state, x)).map((x) => ({ x, n: near(x.floor) })).filter((a) => a.n > least).sort((a, b) => b.n - a.n || a.x.floor - b.x.floor).map((a) => a.x);
-  for (const to of [lost && near(list[0]?.floor || 1) > 2 * lost.n && lost.y.floor, floor && isEmpty(state, floor) && floor]) {
-    const x = to && list.find((y) => anywhere(y, to) && (to !== lost?.y.floor || (near(y.floor) > 2 * lost.n && asHappy(state, lost.y, y.floor))));
-    if (x) return { floor: x.floor, with: to };
+export function helps(state, x) {
+  const { makes, each, fixed } = getRoom(x.type), r = reckon(state), places = jobsAt(x.type, x.rank);
+  if (x.type === 'residences' || !inUse(state, x) || r.dark.has(x.id) || (!fixed && x.rank >= BAL.silo.ranks)) return 0;
+  const more = each ? wouldMake(state, x, x.rank + 1) - Math.floor(r.makes.get(x.id) || 0) : 0;
+  if (bar(state, x)) return each && more < 1 ? 0 : r.people;
+  if (fixed || (places && !r.crews.get(x.id).length)) return 0; // who would it be better for, with nobody in it
+  const as = (rank) => worksAs(state, x, rank, rank > x.rank ? staffed(state, x, rank).crew : null), better = () => !places || as(x.rank + 1) > as(x.rank); // not while those it takes for that are in bed or away
+  if (isNear(x.type)) { // whom it reaches already it does nothing more for, and out of everybody's way it does nothing at all
+    const lives = (rank) => wouldReach(state, x.floor, x.type, { rank }).near, then = lives(x.rank + 1);
+    if (!then || (then > lives(x.rank) && better())) return then && then - lives(x.rank);
   }
-  const old = list.find((x) => spared(state, x) && fits(build(state, x.floor, type)));
-  return old ? { floor: old.floor } : here ? null : { far: true };
+  if (x.type === 'recycling') return hasPlenty(state) ? 0 : Math.min(r.people, Math.round(more / BAL.work.market));
+  if (each) return more > 0 && r.crews.get(x.id).length >= places && r[makes].made < r[makes].used * BAL.needs.full ? Math.min(r.people, Math.round((more * r.people) / r[makes].used)) : 0; // not while there are jobs in it, nor for more than fills the bar
+  if (makes || (x.type === 'laboratory' && !known(state).some((s) => treasureAt(state, s.id))) || (x.type === 'station' && !peopleBy(state))) return 0;
+  if (x.type === 'barracks' && squads(state).reduce((n, q) => n + q.who.length, 0) >= BAL.fight.most) return 0; // no more than so many can stand at the door
+  return x.type === 'workshop' ? (better() ? Math.round(r.people / 4) : 0) : Math.min(toSpare(state), jobsAt(x.type, x.rank + 1) - places);
+}
+/**
+ * The little arrows on the silo: [{floor, type, to, cost, coils, need}], three at
+ * the most, and only what can be paid now. First whatever would help a bar that
+ * is not green, `need`, and then what does something for the most people. Where there
+ * is none of those, one that would only make more: the one that gives the most for
+ * its price, and leaves a little of the day's scrap. `had`: the floors that have one on the glass
+ * keep it for as long as it is worth having, so that none goes from under a thumb
+ * because another is a little better.
+ */
+export function arrows(state, had = []) {
+  const all = Object.values(state.silo.rooms).map((x) => ({ x, a: raise(state, x.floor) })).filter(({ a }) => a.ok).map((y) => ({ ...y, n: helps(state, y.x), need: bar(state, y.x), kept: had.includes(y.x.floor) })).filter((y) => y.n > 0);
+  const makes = (y) => !y.need && !!getRoom(y.x.type).each && !isNear(y.x.type), due = all.filter((y) => !makes(y)), left = state.stores.scrap - reckon(state).scrap * BAL.needs.leave;
+  const list = due.length ? due.sort((p, q) => !!q.need - !!p.need || (p.need ? p.a.cost - q.a.cost : q.kept - p.kept || q.n - p.n) || p.a.cost - q.a.cost || p.x.floor - q.x.floor).slice(0, ARROWS)
+    : all.filter((y) => y.kept || y.a.cost <= left).sort((p, q) => q.kept - p.kept || q.n / inScrap(q.a) - p.n / inScrap(p.a) || p.x.floor - q.x.floor).slice(0, 1);
+  return list.map(({ x, a, need }) => ({ floor: x.floor, type: x.type, to: x.rank + 1, cost: a.cost, coils: a.coils, need }));
 }
 
 // ------------------------------------------------------------- when asked ---
-
-/** Nobody new comes to a full silo, so with many jobs open already one more level would only stay dark. */
-export const enoughLevels = (state) => isFull(state) && reckon(state).openJobs > reckon(state).jobs * 0.15;
 
 /** What the bar of the Gate says, for somebody who does not have it before their eyes: [title, first words of the line]. "Raiders come this evening." and "They would most likely get in.", or "If raiders came, it could go either way." */
 function ifTheyCame(state, words) {
   if (state.raids.coming) return [`${theyCome(state)}.`, `${words} `];
   const as = gate.asks(state); // it is only true with everybody at home, and nobody in bed
-  return [`${/^With everybody/.test(as) ? as : 'If raiders came'}, ${low(words)}`, ''];
+  return [`If raiders came${/^With everybody/.test(as) ? ` ${low(as)}` : ''}, ${low(words)}`, ''];
 }
 /** "Raiders come this evening", "Rippers come tomorrow evening" */
 const theyCome = (state) => { const { who, when } = warning(state); return `${state.raids.coming.from ? 'Raiders' : who} come ${when}`; };
@@ -175,16 +171,17 @@ function unused(state) {
 /** "rifles", "plate armor", "bandages": a set of them, as it is now. */
 const setOf = (state, set) => { const { shown, gun } = gearOf({ ...state, squads: { x: { gun: set, wear: set } } }, 'x'); return GEAR[set].slot === 'gun' ? low(GEAR[gun].name) : { bag: 'bandages', bags: 'doctor’s bags' }[shown] || low(GEAR[shown].name); };
 
-/** Another silo with something new here, where everybody who is at home would win: the one that likes this one least. Never while raiders are on their way, or before anybody has been told that squads can go outside. */
+/** Another silo with something new here, where everybody who is at home would win: the one that likes this one least. Never while raiders are on their way or due before they are back and rested, or before anybody has been told that squads can go outside. */
 function worthGoing(state) {
   const home = squadsHome(state).map((q) => q.id);
-  if (!home.length || state.trips.length || state.raids.coming || !state.met.world) return null;
+  if (!home.length || state.trips.length || state.raids.coming || (state.raids.next ?? Infinity) - state.clock.day <= BAL.outside.days || !state.met.world) return null;
   return known(state).filter((x) => !x.taken && x.stance !== 'friend' && treasureAt(state, x.id) && send(state, home, { silo: x.id }).ok).map((x) => ({ id: x.id, x, h: odds(state, home, x.id) })).filter(({ h }) => h.tone === 'good').sort((a, b) => a.x.liking - b.x.liking || b.h.share - a.h.share)[0] || null;
 }
 
 /**
- * One thing worth doing now: {id, title, line, goes, cost, afford}. `about`: 'gate' when it is about raiders already.
- * `goes` is where "Show me" leads, or null: {to: 'gate' | 'build' | 'level' | 'open' | 'swap' | 'world' | 'gear', type, floor, with, silo, set}. 'gear' is a set that waits for somebody to have it. 'open' with a type is for that, and `cost` is for both.
+ * One thing worth doing now: {id, title, line, goes, cost, coils, afford}. `about`: 'gate' when it is about raiders already.
+ * `goes` is where "Show me" leads, or null: {to: 'gate' | 'build' | 'level' | 'swap' | 'world' | 'gear', type, floor, with, silo, set}. 'build' is on `floor`, which may
+ * be the next sealed one: `cost` is for both then. 'level' is the page of a place. 'gear' is a set that waits for somebody to have it.
  *
  * Whoever presses "?" does not know what to do, or whether it will be all
  * right. So raiders come first as long as they might get in, then whatever
@@ -198,31 +195,23 @@ export function suggest(state) {
 }
 
 function oneThing(state) {
-  const r = reckon(state), scrap = state.stores.scrap, empty = emptyLevels(state), next = nextLevels(state), dig = state.silo.digging, all = Object.values(state.silo.rooms);
-  const say = (id, title, line, goes = null, cost = 0) => ({ id, title, line, goes, cost, afford: scrap >= cost });
-  const better = (list) => list.map((x) => ({ x, a: raise(state, x.floor) })).filter(({ a }) => a.ok || a.short).sort((p, q) => p.a.cost - q.a.cost)[0]?.x;
-  /** Somewhere to put one: an empty level, or better ones of the same, or more levels, whichever is cheapest. */
-  const put = (id, type, title, line, keep = `${line} `) => { // `keep`: what of the line is still worth saying when there is more to say
-    const floor = bestLevels(state, type)[0], price = priceOf(state, type), same = !isNear(type) && better(all.filter((x) => x.type === type)); // a better Park is no nearer to anybody
-    const other = isNear(type) && nearer(state, type, floor), shut = isNear(type) && !findsHands(state, type, floor ?? 0); // one more that nobody would work in is of no use to anybody near it
-    if (other?.far) return null;
-    if (other) {
-      const { name } = getRoom(state.silo.rooms[other.floor].type), one = getRoom(type).name;
-      if (state.silo.rooms[other.with]) return say(id, title, `${keep}Few people live near the ${one} on level ${other.with}. Swap it with the ${name} on level ${other.floor}.`, { to: 'swap', floor: other.with, with: other.floor }, BAL.cost.swap);
-      if (shut) return null;
-      const why = `${keep}${floor ? 'Few people live near the empty levels.' : 'No level is empty.'}`;
-      return other.with ? say(id, title, `${why} Swap the ${name} on level ${other.floor} with empty level ${other.with}, and ${aRoom(type)} can go on level ${other.floor}.`, { to: 'swap', floor: other.floor, with: other.with }, BAL.cost.swap)
-        : say(id, title, `${why} The ${name} on level ${other.floor} could be ${aRoom(type)} instead. You have another ${name}.`, { to: 'build', type, floor: other.floor }, price);
-    }
-    if (shut) return null;
-    if (floor) return say(id, title, line, { to: 'build', type, floor }, price);
-    const old = forNothing(state, type) && spareLevel(state, type);
-    if (old) return say(id, title, `${line} No level is empty, so it has to go in place of something else.`, { to: 'build', type, floor: old });
-    if (same && (!next.length || raiseCost(same) < levelCost(next[0], state) + price)) return say(id, title, `${line} No level is empty, but one you have can be made better.`, { to: 'level', floor: same.floor }, raiseCost(same));
-    const first = 'No level is empty, so some must be opened first.'; // what helps at the Gate may have said so already
-    return next.length && !dig ? say(id, title, line.includes(first) ? line : `${line} ${first}`, { to: 'open', type, floor: next[0] }, levelCost(next[0], state) + price) : null;
+  const r = reckon(state), { scrap, coils: have } = state.stores, dig = state.silo.digging, all = Object.values(state.silo.rooms);
+  const say = (id, title, line, goes = null, cost = 0, coils = 0) => ({ id, title, line, goes, cost, coils, afford: scrap >= cost && have >= coils });
+  /** It can be had, or only some scrap is missing: coils come when they come, and nobody is told to wait for them. */
+  const soonish = (a) => a.ok || (a.short && (a.coils || 0) <= have);
+  /** Of these the one that is the cheapest to make better, or that gives the most for its price by what `n` says it does: {x, a} or nothing. */
+  const better = (list, n = () => 1) => list.map((x) => ({ x, n: n(x), a: raise(state, x.floor) })).filter((y) => y.n > 0 && soonish(y.a)).sort((p, q) => inScrap(p.a) / p.n - inScrap(q.a) / q.n)[0];
+  /** One more of a kind, or a better one of those there are, whichever does more for what it costs: a nice place for those who would live near it, and any other for what it makes, or the jobs in it. */
+  const put = (id, type, title, line) => {
+    const floor = floorFor(state, type), a = floor && build(state, floor, type), can = a && (a.ok || a.short) && findsHands(state, type, a.opens ? 0 : floor), near = isNear(type), gives = (rank) => fullMakes(state, type, rank) || jobsAt(type, rank);
+    const does = (x, rank) => (near ? wouldReach(state, x.floor, type, { rank }).near : gives(rank) - (rank > 1 ? gives(rank - 1) : 0)), each = (a, n) => inScrap(a) / n;
+    const up = all.filter((x) => x.type === type).map((x) => ({ x, a: raise(state, x.floor), n: does(x, x.rank + 1) })).filter((y) => soonish(y.a) && y.n > 0).sort((p, q) => each(p.a, p.n) - each(q.a, q.n))[0];
+    if (up && (!can || each(up.a, up.n) < each(a, does({ floor }, 1)))) return say(id, title, `${line} A better ${getRoom(type).name} ${near ? 'reaches further' : 'would do'}.`, { to: 'level', floor: up.x.floor }, up.a.cost, up.a.coils);
+    if (can) return say(id, title, line, { to: 'build', type, floor }, a.cost);
+    const old = id !== 'work' && !dig && !nextFloor(state) && spareFloor(state, type); // whatever it took the place of had work for people too
+    return old ? say(id, title, `${line} There is no more room, so it has to go in place of something else.`, { to: 'build', type, floor: old }, build(state, old, type).cost) : null;
   };
-  const soon = (type) => all.some((x) => x.type === type && isBusy(state, x)) || Object.values(dig?.plans || {}).some((p) => p.to === type);
+  const soon = (type) => all.some((x) => x.type === type && isBusy(state, x)) || dig?.to === type;
 
   const list = needs(state), safety = list.find((x) => x.id === 'safety'), raid = state.raids.coming, lost = state.raids.count > state.raids.won && !state.raids.row; // the last ones got in
   /** What another silo has, and they would win. */
@@ -230,7 +219,8 @@ function oneThing(state) {
   /** What would help most at the Gate, which knows that best: sim/helps.js. What is on its way already need not be asked for again. */
   const atTheGate = () => {
     const [title, lead] = ifTheyCame(state, safety.line), here = doorStrength(state).who.length, next = gate.better(state), missing = ({ kind, floor }) => (kind === 'armory' || (kind === 'barracks' && floor == null) ? kind : null);
-    const helps = gate.whatHelps(state).filter((x) => x.act.kind !== 'home' && !(missing(x.act) === 'barracks' && has(state, 'barracks') && !soon('barracks') && r.openJobs > 6)); // a second squad only when there are hands for it
+    const can = gate.whatHelps(state).filter((x) => x.act.kind !== 'home'), wise = can.filter((x) => !(missing(x.act) === 'barracks' && has(state, 'barracks') && !soon('barracks') && r.openJobs > BAL.needs.jobs)); // a second squad only when there are hands for it
+    const helps = wise.length || !raid ? wise : can.filter((x) => !x.late); // but with raiders on their way rather that than nothing
     const best = helps.find((x) => !missing(x.act) || !soon(missing(x.act)));
     if (best) {
       const { kind, floor, squad, make } = best.act, what = missing(best.act), late = 'Nothing you do now would be ready in time.';
@@ -238,9 +228,8 @@ function oneThing(state) {
       const line = lead + (best.late ? [late, `Against the next ones ${low(best.line)}`, free].filter(Boolean).join(' ')
         : raid?.day === state.clock.day && best.tone === 'bad' ? `${best.line.slice(0, -1)}, and even then ${low(best.words)} ${gate.atWorst(state)}` : [best.line, best.text, free].filter(Boolean).join(' '));
       if (kind === 'gear' && !make) return say('gear', title, line, { to: 'gear', set: best.act.set });
-      if (!what) return say('door', title, line, { to: 'level', floor: kind === 'gear' ? all.find((x) => x.type === 'armory').floor : floor ?? Number(squad ?? 1) }, best.cost);
-      const later = dig && Array.from({ length: dig.to - dig.floor + 1 }, (_, i) => dig.floor + i).find((k) => !dig.plans[k]); // no level is empty, but some soon are
-      return put('safety', what, title, line) || (later ? say('safety', title, line, { to: 'build', type: what, floor: later }, priceOf(state, what)) : say('safety', title, line));
+      if (!what) return say('door', title, line, { to: 'level', floor: kind === 'gear' ? all.find((x) => x.type === 'armory').floor : floor ?? Number(squad ?? 1) }, best.cost, best.coils);
+      return put('safety', what, title, line) || say('safety', title, line);
     }
     if (helps.length) return raid || lost ? null : say('wait', `${upper(aRoom(missing(helps[0].act)))} will be ready soon.`, missing(helps[0].act) === 'barracks' ? 'Whoever works in it guards the Gate.' : getRoom('armory').line);
     if (!squads(state).length && isOpenTo(state, 'barracks') && !soon('barracks')) { const out = put('safety', 'barracks', title, `${lead}There is no squad to guard the Gate. A Barracks is where one starts.`); if (out) return out; } // against so many six people make no difference yet
@@ -249,8 +238,9 @@ function oneThing(state) {
     if (here && (here >= BAL.fight.most || (next.ok && here >= BAL.work.many[1]))) return next.next ? say('door', title, `${lead}A ${next.next.name} would help most.`, { to: 'level', floor: 1 }, next.cost) : toFetch();
     return null; // nothing that can be had would help: then it says what else is worth doing
   };
+  const yards = all.filter((x) => x.type === 'recycling'), nothing = dig?.to !== 'recycling' && yards.every((x) => x.wrecked && mendCost(x) > scrap) && put('scrap', 'recycling', 'Nobody is making any scrap.', 'You need it for everything you build.'); // not even a door can be had without
+  if (nothing) return nothing;
   if (safety && safety.level !== 'good' && (raid || lost)) { const out = atTheGate(); if (out) return { ...out, about: 'gate' }; }
-  if (state.door) return say('gate', 'Somebody is at the Gate.', 'Everybody has heard of them.', { to: 'gate' });
   const n = mostWanted(state, list.filter((x) => !x.soon)), seenTo = list.find((x) => x.soon); // what is on its way need not be asked for again
   /** For the bar that is the worst off. */
   const needed = () => {
@@ -260,49 +250,79 @@ function oneThing(state) {
     const { name, many } = getRoom(type), [title, lead] = n.id === 'safety' ? ifTheyCame(state, n.line) : [n.line, ''];
     if (soon(type)) return say('wait', `${many ? `More ${name}` : upper(aRoom(type))} will be ready soon.`, title + (lead && ` ${lead.trim()}`));
     if (n.hands) { // one more would stand empty too
-      const x = better(all.filter((y) => y.type === type));
-      return x ? say(n.id, title, `${lead}${n.more} In a better one everybody makes more.`, { to: 'level', floor: x.floor }, raiseCost(x)) : null;
+      const y = better(all.filter((x) => x.type === type));
+      return y ? say(n.id, title, `${lead}${n.more} In a better one everybody makes more.`, { to: 'level', floor: y.x.floor }, y.a.cost, y.a.coils) : null;
     }
     return put(n.id, type, title, lead + n.more);
   };
-  const w = waiting(state), many = w?.people.length, who = many === 1 ? 'Somebody is at the Gate.' : `${many} people are at the Gate.`;
-  if (w && w.now >= many) return say('gate', who, `You have ${many === 1 ? 'a bed for them' : 'beds for all of them'}, and they come in by themselves. Go and see who they are.`, { to: 'gate' });
-  const first = (!has(state, 'recycling') && put('scrap', 'recycling', 'Nobody is making any scrap.', 'You need it for everything you build.')) || (n?.level === 'short' && ['food', 'water', 'power'].includes(n.id) && needed());
+  const first = n?.level === 'short' && n.id !== 'safety' && needed();
   if (first) return first;
   // What costs nothing comes before anything that does.
+  const w = waiting(state), many = w?.people.length, who = many === 1 ? 'Somebody is at the Gate.' : `${many} people are at the Gate.`;
+  if (w?.now) {
+    const would = withMore(state, w.now), little = ['food', 'water'].filter((key) => would[key] < would.people);
+    const fed = little.length && ['food', 'water'].includes(n?.id) && needed(); // with little to spare for those who are here, more of that first
+    if (fed) return fed;
+    return say('gate', who, `${w.now >= many ? `You have ${many === 1 ? 'a bed for them' : 'beds for all of them'}` : `You have beds for ${w.now} of them`}${little.length ? `, but not enough ${little.join(' and ')}` : ''}. They come in when you open the doors.`, { to: 'gate' });
+  }
+  if (state.door) return say('gate', 'Somebody is at the Gate.', 'Everybody has heard of them. They wait until you let them in.', { to: 'gate' }); // they wait, and a group does not
   const spot = squads(state).some((q) => q.who.length) && !gate.spotPrice(state) && gate.spotsOf(state).find((x) => x.open && !x.what), spare = unused(state);
   if (spot) return say('door', 'The first thing beside the door is free.', 'It helps your squad hold the Gate. You choose what stands there.', { to: 'level', floor: 1 });
   if (spare) return say('gear', `One set of ${setOf(state, spare.set)} is waiting.`, `Nobody carries it. ${upper(squadName(spare.squad.name))} would be stronger with it.`, { to: 'gear', set: spare.set });
-  if (w && !soon('residences')) { const beds = w.beds ? `You have ${w.beds} free ${w.beds === 1 ? 'bed' : 'beds'}.` : 'You have no free beds.'; return put('beds', 'residences', who, `${beds} More Homes would take in ${w.beds ? 'the rest' : 'all of them'}.`) || say('gate', who, beds, { to: 'gate' }); }
   const broken = all.find((x) => x.wrecked), hurt = all.filter((x) => x.wrecked).length + gate.spotsOf(state).filter((x) => x.broken).length, mended = gate.mendAll(state);
   if (hurt > 1 && mended.ok) return say('mend', `${hurt} places are broken.`, 'You can mend everything at once.', { to: 'level', floor: 1 }, mended.cost);
-  if (broken) return say('mend', `${upper(theRoom(broken))} on level ${broken.floor} ${isOrAre(broken)} wrecked.`, 'Mend it and people can use it again.', { to: 'level', floor: broken.floor }, mendCost(broken));
+  if (broken) return say('mend', `${upper(theRoom(broken))} on floor ${broken.floor} ${isOrAre(broken)} wrecked.`, 'Mend it and people can use it again.', { to: 'level', floor: broken.floor }, mendCost(broken));
   if (n?.id === 'safety' && n.level === 'short') { const out = atTheGate(); if (out) return out; }
-  // More beds only bring more people with nothing to do.
-  if (r.idle > Math.max(BAL.work.many[0], r.workers * 0.1) && !soon('recycling')) { const out = put('work', 'recycling', `${r.idle} people have nothing to do.`, 'In a Scrapyard they would make scrap.'); if (out) return out; }
+  /** Nice places that would light one more lamp for many, the one most of them miss first. */
+  const nice = () => wants(state).filter((x) => x.kind === 'near' && x.n > r.people * BAL.needs.near && !soon(x.type)).map(({ type, text }) => ({ type, out: put(`near-${type}`, type, text, moodOf(state).word === 'Happy' ? 'The Homes it reaches grow by themselves, and have more beds then.' : 'The Homes it reaches grow by themselves. And word gets round: more people come to a happy silo.') }))
+    .filter(({ type, out }) => out?.goes.floor && (out.goes.to === 'level' || wouldReach(state, out.goes.floor, type).near));
+  const moreYards = scrap < BAL.needs.lean * r.scrap || yards.length < BAL.needs.yards; // scrap is short, or there are few of them
+  if (r.idle > Math.max(BAL.work.many[0], r.workers * BAL.needs.idle) && !list.some((x) => x.id === 'power' && x.level !== 'good' && !x.soon)) { // and nothing that would stay dark
+    const title = `${r.idle} people have nothing to do.`, place = (type, line) => isOpenTo(state, type) && !soon(type) && put('work', type, title, line);
+    if (n?.id === 'safety') { const out = place('barracks', 'A Barracks would have work for them, and the Gate would be safer.'); if (out) return out; }
+    const more = (x) => jobsAt(x.type, x.rank + 1) - jobsAt(x.type, x.rank), up = better(all, (x) => (more(x) >= r.idle * BAL.needs.worth && helps(state, x) > 0 ? more(x) : 0)), near = nice().find(({ type }) => jobsAt(type));
+    const ways = [up && say('work', title, `A better ${getRoom(up.x.type).name} has work for ${more(up.x)} more.`, { to: 'level', floor: up.x.floor }, up.a.cost, up.a.coils), near?.out, moreYards && place('recycling', 'In a Scrapyard they would make scrap.')].filter(Boolean);
+    const out = ways.find((x) => x.afford) || ways[0];
+    if (out) return out;
+  }
   const now = needed();
   if (now) return now;
-  const want = wants(state).find((x) => x.kind === 'near' && !soon(x.type));
-  if (want && want.n > r.people * 0.4) { const out = put(`near-${want.type}`, want.type, want.text, getRoom(want.type).line, ''); if (out) return out; }
-  const none = CHOICES.find((t) => isOpenTo(state, t) && !has(state, t) && !(t === 'laboratory' && placing(state, 0, t)?.tone === 'close')); // with no friend to learn from it can wait
-  if (none) { const out = put(`new-${none}`, none, `You have no ${getRoom(none).name} yet.`, getRoom(none).line); if (out) return out; }
-  const grand = grandSpot(state, true), extra = oneMore(state);
-  const makeOne = () => (grand.rank > 2 ? say('grand', extra ? 'One more place can be Grand.' : 'You may make a place Grand.', 'It reaches twice as far. Choose well.', { to: 'level', floor: grand.floor }, extra)
-    : say('best', extra ? 'One more place can be Grand.' : 'You may make a place Grand.', `It has to be the best of its kind first. The most people would live near ${theRoom(grand)} on level ${grand.floor}.`, { to: 'level', floor: grand.floor }, raiseCost(grand)));
-  if (grand && scrap >= extra) return makeOne();
+  // For a few scrap some Homes could grow: two floors only have to change places.
+  const two = scrap >= BAL.cost.swap && bestSwap(state), at = two && { a: state.silo.rooms[two.floor], b: state.silo.rooms[two.with] };
+  if (two) return say('swap', `The Homes on ${two.homes.length > 1 ? 'floors' : 'floor'} ${named(two.homes, 3)} could grow.`, `Swap ${theRoom(at.a)} on floor ${two.floor} with ${at.b ? `${theRoom(at.b)} on floor ${two.with}` : `floor ${two.with}, which is empty`}.`, { to: 'swap', floor: two.floor, with: two.with }, BAL.cost.swap);
+  // A place has too few people who went to School, or scrap and coils are there for a better one and they are not. The children who will have are more than whoever is asked for a School is thinking of.
+  const less = r.educated.have < r.educated.need && all.find((x) => inUse(state, x) && x.type !== 'barracks' && lacksEducated(state, x)), waits = !less && all.map((x) => ({ x, a: raise(state, x.floor) })).filter(({ a }) => a.lacks && a.cost <= scrap && a.coils <= have).sort((p, q) => p.a.lacks - q.a.lacks)[0];
+  if ((less || waits) && !soon('schoolhouse') && isOpenTo(state, 'schoolhouse')) {
+    const title = less ? educatedLine(state, less) : `${upper(theRoom(waits.x))} on floor ${waits.x.floor} needs ${waits.a.lacks} more educated ${waits.a.lacks === 1 ? 'person' : 'people'} for level ${waits.a.to}.`, out = put('school', 'schoolhouse', title, `${less ? `Until then it is only as good as level ${r.as.get(less.id)}. ` : ''}Children who live near a School grow up educated.`);
+    if (out?.goes.floor && wouldReach(state, out.goes.floor, 'schoolhouse', { rank: out.goes.to === 'level' ? state.silo.rooms[out.goes.floor].rank + 1 : 1 }).near) return out;
+  }
+  // Beds: without one nobody new can come. Homes that one more nice place would make bigger are better than more Homes.
+  const few = Math.min(Math.max(BAL.needs.bedsLow, r.people * BAL.needs.bedsShare), roomLeft(state)), nicer = () => nice()[0]?.out;
+  if (r.freeBeds < few && !all.some((x) => x.growing || willGrow(state, x)) && !soon('residences')) {
+    const [title, line] = r.freeBeds < 0 ? [bedsLeft(state).line, 'More Homes would have beds for them.'] : w ? [who, 'More Homes would take them in.'] : r.freeBeds ? [`Only ${r.freeBeds === 1 ? 'one bed is' : `${r.freeBeds} beds are`} free.`, 'Once they are taken nobody new can come, and no baby is born.'] : ['You have no free beds.', 'Nobody new can come without one, and no baby is born.'];
+    const homes = put('beds', 'residences', title, line), near = nicer(), more = (x) => bedsAt(x.type, Math.min(BAL.silo.ranks, x.rank + 1)) - bedsIn(x);
+    const beds = near ? wouldReach(state, near.goes.floor, near.id.slice(5), { rank: near.goes.to === 'level' ? state.silo.rooms[near.goes.floor].rank + 1 : 1 }).homes.reduce((k, f) => k + more(state.silo.rooms[f]), 0) : 0;
+    const out = near && (!homes || (near.cost + near.coils * COIL) / beds <= homes.cost / bedsAt('residences')) ? near : homes; // whichever gives more beds for the scrap
+    if (out) return out;
+  }
+  { const out = nicer(); if (out) return out; }
+  // First one that would do something where it goes. A nice place too far from every home is moved nearer afterwards: two floors only change places.
+  const far = (out, type) => isNear(type) && out.goes.to === 'build' && !wouldReach(state, out.goes.floor, type).near;
+  const none = CHOICES.filter((t) => isOpenTo(state, t) && !has(state, t) && !(t === 'laboratory' && placing(state, 0, t)?.tone === 'close')) // with no friend to learn from it can wait
+    .map((type) => ({ type, out: put(`new-${type}`, type, `You have no ${getRoom(type).name} yet.`, getRoom(type).line) })).filter((x) => x.out).sort((a, b) => far(a.out, a.type) - far(b.out, b.type))[0];
+  if (none) return far(none.out, none.type) ? { ...none.out, line: `${none.out.line} Build it, then swap it with a floor beside the Homes.` } : none.out;
   const out = toFetch();
   if (out) return out;
-  const full = isFull(state); // from here on nobody new comes, but for children
-  // With beds enough, only a happier silo brings more hands.
-  if (want && !full && r.openJobs > r.workers * 0.15 && moodOf(state).word !== 'Happy') { const out = put(`near-${want.type}`, want.type, r.openJobs === 1 ? 'One job has nobody to do it.' : `${r.openJobs} jobs have nobody to do them.`, `More people come to a happy silo, and ${want.text}`); if (out) return out; }
-  if (empty.length) return say('empty', `Level ${empty[0]} is empty.`, 'Put something on it. Thieves like levels that stay empty.', { to: 'build', type: null, floor: empty[0] });
-  // Not a place that stands dark, nor one that nobody lives near. And the Gate can wait until somebody has been at it.
-  const used = (x) => (x.floor === 1 ? state.raids.count > 0 : r.open.has(x.id) && (!isNear(x.type) || r.homes.some((h) => r.living.get(h.id).length && Math.abs(h.floor - x.floor) <= reachOf(x))));
-  const up = better(all.filter((x) => inUse(state, x) && x.rank < 3 && used(x)));
-  if (up) return say('better', `${upper(theRoom(up))} on level ${up.floor} could be better.`, betterTo(up.type, up.rank + 1), { to: 'level', floor: up.floor }, raiseCost(up));
-  if (grand) return makeOne(); // something to save up for
-  if (enoughLevels(state)) return say('fine', 'Everybody has what they need.', 'The silo is as full as it can be, and nobody is waiting for anything. Let it run for a while.');
-  if (next.length && !dig) return say('open', 'Open some more levels.', 'There is always room for one more place.', { to: 'open', floor: next[0] }, levelCost(next[0], state));
+  const [empty] = emptyFloors(state);
+  if (empty) return say('empty', `Floor ${empty} is empty.`, 'Put something on it.', { to: 'build', type: null, floor: empty });
+  // Only one that would do something for somebody, as with the arrows. And the Gate can wait until somebody has been at it.
+  const up = better(all.filter((x) => x.floor !== 1), (x) => helps(state, x)) || (state.raids.count > 0 && better(all.filter((x) => x.floor === 1)));
+  if (up) return say('better', `${upper(theRoom(up.x))} on floor ${up.x.floor} could be better.`, betterTo(up.x.type, up.x.rank + 1), { to: 'level', floor: up.x.floor }, up.a.cost, up.a.coils);
+  const room = roomLeft(state) > r.freeBeds;
+  if (nextFloor(state) && !dig && (r.idle || (room && r.freeBeds < BAL.needs.bedsLow))) { const more = (room || moreYards) && put('open', room && r.homes.length * 4 < all.length ? 'residences' : 'recycling', `Floor ${nextFloor(state)} is next.`, 'There is always room for one more place.'); if (more) return more; }
+  // Only coils are missing, and there is scrap for more than one night lying about.
+  const tonight = night(state);
+  if (tonight.ok && scrap > 2 * tonight.cost && all.some((x) => { const a = raise(state, x.floor); return a.short && a.coils > have && a.cost <= scrap; })) return say('night', 'Better places need coils.', 'The Workshop can work through the night and make one, for scrap.', { to: 'level', floor: all.find((x) => x.type === 'workshop').floor }, tonight.cost);
   if (seenTo) return say('wait', 'What people need is on its way.', seenTo.line);
-  return say('fine', 'Everybody has what they need.', 'Let it run for a while.');
+  return say('fine', 'Everybody has what they need.', less || waits ? 'Better places need more people who went to School, and children are growing up near one.' : r.freeBeds > 0 && roomLeft(state) ? 'Let it run for a while. There are beds for more people, and they come to the Gate by themselves.' : 'Let it run for a while.');
 }

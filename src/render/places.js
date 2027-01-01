@@ -5,26 +5,29 @@
  * in it. Petals in the Orchard. In the Armory what you own, on its racks. On
  * the table of the Laboratory what is being worked out. And the train.
  *
- * Drawn with the level: 'back' after its picture and before the people, 'front'
+ * Drawn with the place: 'back' after its picture and before the people, 'front'
  * after whatever stands before them. The pictures are laid out in units of the
- * level's own picture, as tools/art3d/extras.py made them.
+ * place's own picture, as tools/art3d/extras.py made them. Upstairs each lies on
+ * the other side of the stair, as everything does there, and no train goes by.
  */
+import { BAL } from '../config/balance.js';
 import { SILOS } from '../data/silos.js';
 import { getTreasure } from '../data/treasures.js';
 import { drawIcon } from '../ui/icons.js';
 import { shine } from './life.js';
 import { emit, rnd } from './fx.js';
-import { WATER } from './spots.js';
+import { topOf, isUp, across } from './decks.js';
+import { waterOn } from './spots.js';
 import { trainAt, TUNNELS } from './train.js';
 import * as art from './art.js';
 
 const headless = typeof document === 'undefined';
 const PARTS = { pool: { back: poolLight, front: poolWater }, orchard: { front: petals }, armory: { back: racks }, laboratory: { back: table }, station: { back: station } };
-/** `y`: the top of the level's picture. `far`: device pixels to a unit, when all of it is on the glass, or 0. */
-export function drawInUse(ctx, state, cam, room, y, part, far) {
+/** `q`: the storey. `far`: device pixels to a unit, when all of it is on the glass, or 0. */
+export function drawInUse(ctx, state, cam, room, q, part, far) {
   const make = !headless && PARTS[room.type]?.[part];
-  if (!make) return;
-  ctx.save(); make(ctx, state, cam, room, y, state.settings.reducedMotion ? 0 : (cam.worldTime ?? cam.time) * 0.001, far); ctx.restore();
+  if (!make || (room.type === 'station' && isUp(q))) return;
+  ctx.save(); make(ctx, state, cam, room, topOf(q) + BAL.render.roomTop, state.settings.reducedMotion ? 0 : (cam.worldTime ?? cam.time) * 0.001, far, q); ctx.restore();
 }
 const loose = (name, w, h, far, wash) => art.fitted(name, w, h, far || 12, wash);
 
@@ -55,15 +58,15 @@ function dapple(ctx, x, y, w, h, t, alpha, big = 1) {
   }
   ctx.restore();
 }
-function poolLight(ctx, state, cam, room, y, t) {
-  const breath = 0.8 + 0.2 * Math.sin(t * 0.7);
-  dapple(ctx, 212, y, 171, 13, t, 0.42 * breath, 1); // the ceiling and the top of the wall
-  dapple(ctx, 212, y + 13, 171, WATER.top - 13, t + 9, 0.24 * breath, 1.2);
-  shine(ctx, 293, y + 20, 90, '#7fe6e0', 0.1 * breath, 26);
+function poolLight(ctx, state, cam, room, y, t, far, q) {
+  const breath = 0.8 + 0.2 * Math.sin(t * 0.7), { from, to, top } = waterOn(q);
+  dapple(ctx, from - 11, y, 171, 13, t, 0.42 * breath, 1); // the ceiling and the top of the wall
+  dapple(ctx, from - 11, y + 13, 171, top - 13, t + 9, 0.24 * breath, 1.2);
+  shine(ctx, (from + to) / 2, y + 20, 90, '#7fe6e0', 0.1 * breath, 26);
 }
 /** Over whoever is in it: more of the light, a line of foam where it meets them, and what a slide throws up. */
-function poolWater(ctx, state, cam, room, y, t) {
-  const top = y + WATER.top, { from, to } = WATER;
+function poolWater(ctx, state, cam, room, y, t, far, q) {
+  const { from, to } = waterOn(q), top = y + waterOn(q).top;
   dapple(ctx, from, top, to - from, 11.4, t * 1.3, 0.34, 0.8);
   ctx.globalCompositeOperation = 'source-over';
   const wave = (x) => top + Math.sin(x * 0.32 + t * 2.3) * 0.34 + Math.sin(x * 0.13 - t * 1.4) * 0.34;
@@ -71,7 +74,7 @@ function poolWater(ctx, state, cam, room, y, t) {
   for (let x = from; x <= to; x += 2.5) ctx.lineTo(x, wave(x));
   ctx.stroke();
   for (const p of cam.people || []) {
-    if (p.w?.n !== room.floor || p.w.steps != null || p.x < from - 4 || p.x > to + 4) continue;
+    if (p.w?.n !== q || p.w.steps != null || p.x < from - 4 || p.x > to + 4) continue;
     if (p.w.splash) { p.w.splash = false; if (t) spray(p.x, top, 26); }
     if (p.y < y + 38 && !p.under) continue; // on the edge, the ladder or the slide
     const beat = t ? (t * 1.2 + p.c.id * 0.37) % 1 : 0.4, x = p.x;
@@ -80,7 +83,7 @@ function poolWater(ctx, state, cam, room, y, t) {
     if (t && p.pose === 'splash' && rnd() < 0.14) spray(x + (p.flip ? -6 : 6), top, 3, p.flip ? -1 : 1);
     if (t && p.pose === 'swim' && rnd() < 0.05) spray(x + (p.flip ? -5 : 5), top, 1);
   }
-  if (t && room.rank > 1 && rnd() < 0.5) emit(156, y + 27.6, rnd() * 14 - 7, -15 - rnd() * 6, 620, '#d9f7ff', 0.5, 62); // the whale
+  if (t && room.rank > 1 && rnd() < 0.5) emit(isUp(q) ? across(156) : 156, y + 27.6, rnd() * 14 - 7, -15 - rnd() * 6, 620, '#d9f7ff', 0.5, 62); // the whale
 }
 function spray(x, y, n, way = 0) { for (let i = 0; i < n; i++) emit(x + rnd() * 6 - 3, y, (rnd() - 0.5) * 34 + way * 16, -14 - rnd() * (n > 9 ? 34 : 14), 420 + rnd() * 320, i % 3 ? '#e4fbff' : '#a9e6f2', 0.6 + rnd() * 0.5, 92); }
 
@@ -94,9 +97,10 @@ function petals(ctx, state, cam, room, y, t) {
 // ---------------------------------------------------------------- the Armory ---
 
 const GUN = [17, 6], RACKS = [['rifles', 12], ['magnetic', 17], ['autoguns', 23]], RACK_X = [67.2, 84, 100.8];
-/** Everything you own, whoever carries it just now: a place on the rack for each set, up to three. */
-function racks(ctx, state, cam, room, y, t, far) {
-  const put = (name, x, top, w, h) => { const p = loose(name, w, h, far); if (p) ctx.drawImage(p, x - w / 2, y + top, w, h); }, own = (set) => state.sets[set] || 0;
+/** Everything you own, whoever carries it just now: a place on the rack for each set, up to three. Upstairs hang what there are more of. */
+function racks(ctx, state, cam, room, y, t, far, q) {
+  if (isUp(q)) ctx.translate(across(0), 0);
+  const put = (name, x, top, w, h) => { const p = loose(name, w, h, far); if (p) ctx.drawImage(p, x - w / 2, y + top, w, h); }, own = (set) => Math.max(0, (state.sets[set] || 0) - (isUp(q) ? 3 : 0));
   for (const [set, top] of RACKS) RACK_X.slice(0, own(set)).forEach((x) => put(`rack_${set}`, x, top, ...GUN));
   [137, 149.2].slice(0, own('armor')).forEach((x) => put(state.won.plate ? 'rack_plate' : 'rack_armor', x, 11, 13, 15));
   [29.8, 37, 44.2].slice(0, own('bag')).forEach((x) => put(state.won.bags ? 'rack_bags' : 'rack_bag', x, 17, state.won.bags ? 10 : 9, 8));
@@ -107,7 +111,8 @@ function racks(ctx, state, cam, room, y, t, far) {
 
 const TABLE = [95.1, 31.3];
 /** What a friend has, in pieces on the table. Nearly done it is nearly whole, and lies still. */
-function table(ctx, state, cam, room, y, t, far) {
+function table(ctx, state, cam, room, y, t, far, q) {
+  if (isUp(q)) return; // there is one of it
   const s = state.study, what = s && getTreasure(SILOS.find((q) => q.id === s.silo)?.treasure);
   if (!what) return;
   const [x, base] = [TABLE[0], y + TABLE[1]], beat = 0.5 + 0.5 * Math.sin(t * 1.7), up = t ? Math.sin(t * 1.3) * 0.7 : 0;
@@ -152,6 +157,6 @@ function station(ctx, state, cam, room, y, t, far) {
     if (at.stands && rnd() < 0.22) emit(at.x + [30, 72, 114, 144][Math.floor(rnd() * 4)], y + 38, rnd() * 12 - 6, -5 - rnd() * 4, 1300, '#f2ece0', 2.2, -1, 'puff');
     if (at.v > 0.3 && rnd() < 0.3) emit(at.x + rnd() * 60, y + 40, -10 * at.v, -4, 700, '#8c7a6c', 1.6, 0, 'puff');
   }
-  const front = loose(`station_front_${Math.min(3, room.rank)}`, FRONT[2], FRONT[3], far);
+  const front = loose(`station_front_${art.finish(room.rank)}`, FRONT[2], FRONT[3], far);
   if (front) ctx.drawImage(front, FRONT[0], y + FRONT[1], FRONT[2], FRONT[3]);
 }

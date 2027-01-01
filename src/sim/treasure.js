@@ -3,7 +3,7 @@
  *
  *   treasureOf(silo)            what they had to begin with, as in data/treasures.js
  *   has(state, silo)            the id of what they still have that you have not, or null
- *   brings(state, silo)         what a raid that is won there brings home: {treasure: id or null, scrap, guests, words}.
+ *   brings(state, silo)         what a raid that is won there brings home: {treasure: id or null, scrap, coils, guests, words}.
  *                               There is no luck in it: their page says it, and send() writes it down. And beside that
  *                               beds, noBeds, kept: as bedsFor() in guests.js; kin, cousin: whose cousin would come along, and how to say it
  *   gain(state, id)             the actions that make a treasure yours
@@ -18,7 +18,7 @@ import { getTreasure } from '../data/treasures.js';
 import { anyRunning, byRank } from './reckon.js';
 import { answer } from './build.js';
 import { count, legendHere, named } from './people.js';
-import { upper, low } from './fights.js';
+import { upper, low, aCoil } from './fights.js';
 import { whichSquads } from './outside.js';
 import { wouldCome, setOut, bedsFor, livesIn } from './guests.js';
 
@@ -32,8 +32,8 @@ export function brings(state, id) {
   const m = state.silos[id], treasure = has(state, id), scrap = five(O.haul * count(state)) + m.holds + (legendHere(state, 'mapmaker') ? BAL.legends.map : 0), guests = wouldCome(state, id, 'raid');
   const of = guests && lookedFor(state, id);
   return {
-    treasure, scrap, guests, ...bedsFor(state, guests), kin: of ? of.id : null, cousin: of ? `${of.firstName}’s cousin is one of them.` : '',
-    words: [treasure && low(getTreasure(treasure).name), `${scrap} scrap`, guests && (guests === 1 ? '1 person' : `${guests} people`)].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1'),
+    treasure, scrap, coils: O.coils, guests, ...bedsFor(state, guests), kin: of ? of.id : null, cousin: of ? `${of.firstName}’s cousin is one of them.` : '',
+    words: [treasure && low(getTreasure(treasure).name), `${scrap} scrap`, aCoil(O.coils), guests && (guests === 1 ? '1 person' : `${guests} people`)].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' and $1'),
   };
 }
 /** Whoever has asked for a cousin to be brought from there, or null: see `cousin` in data/questions.js. */
@@ -47,20 +47,18 @@ function shows(state, id) {
 }
 
 export function bringHome(state, trip) {
-  const them = whichSquads(state, trip.squads), m = trip.silo && state.silos[trip.silo], prize = trip.treasure && !state.won[trip.treasure] ? trip.treasure : null;
-  const scrap = Math.max(trip.scrap || 0, trip.take && m ? m.holds : 0); // of a silo that is ours now nothing stays there, not even what they took while the squads were on their way
+  const them = whichSquads(state, trip.squads), m = state.silos[trip.silo], prize = trip.treasure && !state.won[trip.treasure] ? trip.treasure : null;
+  const scrap = Math.max(trip.scrap || 0, trip.take ? m.holds : 0); // of a silo that is ours now nothing stays there, not even what they took while the squads were on their way
   // Of one that was only robbed they bring what was to be had when they set out. What it took from us since then stays there, for the next time.
-  const actions = [], news = [];
-  if (scrap) actions.push({ type: 'STORES', add: { scrap } });
+  const actions = [], news = [], coils = trip.coils || 0;
+  if (scrap || coils) actions.push({ type: 'STORES', add: { scrap, coils } });
   if (prize) actions.push(...gain(state, prize));
-  if (m) {
-    actions.push({ type: 'SILO', id: trip.silo, patch: { met: true, wins: m.wins + 1, holds: trip.take ? 0 : Math.max(0, m.holds - (trip.held ?? m.holds)) } }, ...shows(state, trip.silo).map((id) => ({ type: 'SILO', id, patch: { met: true } })));
-    if (trip.guests) { const go = setOut(state, 'raid', trip.silo, trip.guests, 0, trip.kin ?? null); actions.push(trip.squads.length > 1 ? { ...go, add: { ...go.add, many: true } } : go); }
-    if (trip.guests && trip.kin) actions.push({ type: 'FLAG', flags: { cousin: null } });
-  }
+  actions.push({ type: 'SILO', id: trip.silo, patch: { met: true, wins: m.wins + 1, holds: trip.take ? 0 : Math.max(0, m.holds - (trip.held || 0)) } }, ...shows(state, trip.silo).map((id) => ({ type: 'SILO', id, patch: { met: true } })));
+  if (trip.guests) { const go = setOut(state, 'raid', trip.silo, trip.guests, 0, trip.kin ?? null); actions.push(trip.squads.length > 1 ? { ...go, add: { ...go.add, many: true } } : go); }
+  if (trip.guests && trip.kin) actions.push({ type: 'FLAG', flags: { cousin: null } });
   if (prize) actions.push({ type: 'MOOD', n: BAL.mood.home, text: 'What the squad brought home', days: BAL.mood.homeDays }, { type: 'FLAG', flags: { newAt: state.clock.day } }); // enough that is new for one day: guide.js
-  const what = [prize && low(getTreasure(prize).name), scrap && `${scrap} scrap`, trip.pages && 'a page of the Record'].filter(Boolean);
-  news.push({ kind: 'home', tone: 'good', who: trip.who.filter((id) => state.people[id]).slice(0, 2), treasure: prize, silo: trip.silo, won: true, guests: trip.guests || 0, scrap, squads: trip.squads, text: `${upper(them)} came home with ${named(what, 3) || 'nothing'}.` });
+  const what = [prize && low(getTreasure(prize).name), scrap && `${scrap} scrap`, coils && aCoil(coils)].filter(Boolean);
+  news.push({ kind: 'home', tone: 'good', who: trip.who.filter((id) => state.people[id]).slice(0, 2), treasure: prize, silo: trip.silo, won: true, guests: trip.guests || 0, scrap, coils, squads: trip.squads, text: `${upper(them)} came home with ${named(what, 3) || 'nothing'}.` });
   return { actions, news };
 }
 

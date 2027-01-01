@@ -266,9 +266,10 @@ def walls(W, tier):
 def build(bays, tier):
     look = dict(wall={1: '#a9aaa2', 2: '#8fd4ee', 3: '#6ccbf5'}[tier], dado={1: '#c4a45e', 2: '#f2bf3e', 3: '#ffc62e'}[tier], trim={1: '#8a7a66', 2: '#f4ead2', 3: '#fff4dc'}[tier], floor={1: '#a08058', 2: '#cfa36c', 3: '#dcae70'}[tier], plan='boards', ceil={1: '#a8a698', 2: '#dfe6e0', 3: '#eef6f4'}[tier], fill='#fff0d4')
     W, _ = shell(bays, look, tier, panels=False, beams=False); walls(W, tier)
+    if tier == 3: best(W, ('#fff2d6', '#f0b23a'))
     # left: the lesson
     x = 7.45; board(x, 9.7, tier, ['abc', 'sun', 'house', 'tree', 'rocket', 'sum']); teacher(8.9, tier); coats(.35, 2.2, tier); giraffe(13.45, tier); globe(15.75, tier)
-    if tier > 1: alphabet(x - 4.85, x + 4.85)
+    if tier == 2: alphabet(x - 4.85, x + 4.85)      # the cornice is there at the last
     for i, (px, f) in enumerate(((4.5, 0), (6.3, 0), (11.9, 1), (13.7, 1))): desk(px, ('#d8432f', '#2f7fc0', '#3f9a5a', '#e8862e')[i], f, i % 3, tier); spot(px, 'sit', 1.2, flip=bool(f))
     # right: space, then books
     space(tier); low_shelf(24.55, tier, 3.4, 1); low_shelf(28.85, tier, 3.4, 2); fishbowl(28.0, 3.75, 1.14); abacus(24.0, 3.75, 1.14)

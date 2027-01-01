@@ -50,11 +50,11 @@ export function showEnding() {
           el('h1', title),
           text(state).map((t) => el('p', t)),
           el('div.end-sums',
-            tile('levels', `${state.silo.floors.filter((f) => f.open).length} of ${BAL.silo.totalFloors}`, 'levels opened'),
+            tile('levels', `${state.silo.floors.filter((f) => f.open).length} of ${BAL.silo.totalFloors}`, 'floors opened'),
             tile('population', state.stats.most, 'people at most'),
             tile('squad', state.stats.won, state.stats.won === 1 ? 'fight won' : 'fights won'),
             tile('door', state.stats.joined, state.stats.joined === 1 ? 'person joined' : 'people joined')),
-          remembered(state.graves))),
+          remembered(state))),
       foot);
     document.body.append(root);
     root.focus({ preventScroll: true });
@@ -64,9 +64,9 @@ export function showEnding() {
 
 const tile = (icon, n, words) => el('div.end-sum', emblem(icon, 30), el('b', String(n)), el('span', words));
 
-function remembered(graves) {
+function remembered({ graves, stats }) {
   if (!graves.length) return el('p.end-none', 'Nobody died here. Not one.');
-  const last = graves.slice(-NAMED), more = graves.length - last.length;
+  const last = graves.slice(-NAMED), more = stats.died - last.length;
   return [
     el('h2', 'We remember'),
     el('div.end-names', last.map((g) => el('figure', face(g, null, 'portrait-sm'), el('figcaption', g.firstName, el('span', `Day ${g.day}`))))),
@@ -138,7 +138,7 @@ function picture(id, state) {
 /** Nobody left: our own door at night, with the lamps on over it, and the graves beside it. */
 function outside(ctx, state, w, h) {
   const night = { ...state, clock: { ...state.clock, shift: 3, tickOfCycle: 20, tick: state.clock.tick - (state.clock.tick % 240) + 200, cycle: state.clock.cycle - (state.clock.cycle % 4) + 3 }, settings: { ...state.settings, reducedMotion: true }, people: {}, raids: { ...state.raids, coming: null } };
-  const scale = w / 300, cam = { camX: WORLD_W / 2, camY: 6 - h / scale, scale, w, h, dpr: 1, time: 0, worldTime: 0, state: night, viewWorldH: () => h / scale, visibleFloorRange: () => ({ from: 1, to: 1 }) };
+  const scale = w / 300, cam = { camX: WORLD_W / 2, camY: 6 - h / scale, scale, w, h, dpr: 1, time: 0, worldTime: 0, state: night, viewWorldH: () => h / scale, visibleFloorRange: () => ({ from: 1, to: 1, first: 1, last: 1 }) };
   cam.xL = cam.camX - w / scale / 2;
   ctx.save();
   ctx.scale(scale, scale);

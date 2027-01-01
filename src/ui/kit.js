@@ -10,14 +10,14 @@
  *     the silo changes. It must not keep anything in the page: put what the
  *     player has picked in a variable outside it and call sheet.refresh().
  *     `through`: the silo above the sheet can still be moved about, and this is
- *     called with the level that is tapped (ui/hands.js).
+ *     called with the floor that is tapped (ui/hands.js).
  */
 import { BAL } from '../config/balance.js';
 import { el, clear, emblem, framed, hears, same, takeOver } from './dom.js';
 import { face } from './face.js';
 import { roomPicture } from './pictures.js';
 import { emit } from '../core/events.js';
-import { move, worthSaying, signed } from './words.js';
+import { move, worthSaying } from './words.js';
 import { lookKey } from '../render/look.js';
 import { citizenRole, isDead } from '../render/roles.js';
 import * as audio from '../audio/audio.js';
@@ -126,8 +126,8 @@ export function head(title, line = '', { pic = null, right = null, where = '' } 
 /** A small picture of a place: {type, rank, wrecked}. */
 export const roomThumb = (room, cls = 'thumb', w = 72, h = 54) => framed(`thumb ${room.type} ${room.rank || 1} ${!!room.wrecked} ${w}`, cls, () => roomPicture(room.type, { w, h, level: room.rank || 1, dark: !!room.wrecked }));
 
-/** What it costs, in scrap. */
-export const price = (n) => (n ? el('span.price', el('span', emblem('scrap', 20), el('b', String(n)))) : null);
+/** What it costs: scrap, and coils where it takes any. */
+export const price = (n, coils = 0, educated = 0) => (n || coils ? el('span.price', [['scrap', n], ['coil', coils], ['book', educated]].map(([icon, k]) => (k ? el('span', emblem(icon, 20), el('b', String(k))) : null))) : null);
 
 /** "Food 36 → 66 people", in green or red. `changes` is from core/preview.js. */
 export function turns(changes, first = null, n = 2) {
@@ -140,11 +140,12 @@ export function turns(changes, first = null, n = 2) {
 /**
  * The button that does something. One main one to a sheet.
  *   sub    a line under the label: what it will change, or what it costs
+ *   cost, coils, educated   its price, and how many people who went to School it takes, each with its picture
  *   off    why it cannot be pressed. It is said on the button, and a tap only nods.
  */
-export function act(text, { sub = null, off = '', cost = null, kind = 'main', onclick, id } = {}) {
+export function act(text, { sub = null, off = '', cost = null, coils = 0, educated = 0, kind = 'main', onclick, id } = {}) {
   const b = el(`button.act.${kind}${off ? '.off' : ''}`, { type: 'button', dataset: id ? { act: id } : undefined, 'aria-disabled': off ? 'true' : undefined },
-    el('span.act-top', el('span.act-label', text), cost ? price(cost) : null),
+    el('span.act-top', el('span.act-label', text), price(cost, coils, educated)),
     off ? el('span.act-sub', off) : sub ? el('span.act-sub', sub) : null);
   hears(b, 'click', (e) => {
     if (off) { const at = e.currentTarget; at.classList.remove('nod'); void at.offsetWidth; at.classList.add('nod'); audio.play('cancel'); return; }
@@ -164,15 +165,15 @@ export function faceOf(p, state, { cls = '', onclick, title, small = false } = {
 export function personRow(p, state, { line = '', value = null, good = false, onclick, picked = false } = {}) {
   const lit = p.age >= BAL.people.worksFrom && p.stars;
   return el(`button.person-row${picked ? '.picked' : ''}${p.legend ? '.famous' : ''}`, { type: 'button', onclick, 'aria-pressed': picked ? 'true' : undefined },
-    faceOf(p, state, { small: true }), el('span.person-words', el('b', `${p.firstName} ${p.lastName}`), line ? el('span', line) : null),
+    faceOf(p, state, { small: true }), el('span.person-words', el('b', `${p.firstName} ${p.lastName}`, p.educated ? emblem('book', 17) : null), line ? el('span', line) : null),
     lit || value ? el('span.person-side', lit ? stars(p.stars) : null, value ? el(`span.person-value${good ? '.good' : ''}`, value) : null) : null);
 }
 
-/** A sum anybody can check: [{n, text}] and what it comes to. */
-export function sum(parts, total, unit = '') {
-  return el('div.sum', parts.map((p) => el('div.sum-row', { onclick: p.onclick, class: p.onclick ? 'tap' : undefined }, el('span', p.text), el(`b${p.n < 0 ? '.down' : ''}`, signed(p.n)))),
-    el('div.sum-row.sum-total', el('span', 'Together'), el(`b${total < 0 ? '.down' : '.up'}`, `${signed(total)}${unit}`)));
-}
+
+/** Something more about it, and a tap on it leads there. */
+export const way = (icon, text, go, id = icon) => el('button.way', { type: 'button', dataset: { act: id }, onclick: go }, emblem(icon, 28), el('span', text), emblem('chevron', 18));
+/** The small things of a page, out of the way until somebody asks for them. `opts.more` is kept by the page. */
+export const more = (sheet, opts, inside) => [el(`button.more-of${opts.more ? '.open' : ''}`, { type: 'button', dataset: { act: 'more' }, 'aria-expanded': opts.more ? 'true' : 'false', onclick: () => { opts.more = !opts.more; sheet.refresh(); if (opts.more) queueMicrotask(() => sheet.node.querySelector('.more-in')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })); } }, opts.more ? 'Less' : 'More', emblem('chevron', 16)), opts.more ? el('div.more-in', inside()) : null];
 
 export const note = (text, tone = '') => el(`p.note${tone ? `.${tone}` : ''}`, text);
 export const label = (text) => el('h3.label', text);

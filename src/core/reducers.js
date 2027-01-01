@@ -10,14 +10,14 @@ import { getRoom } from '../data/rooms.js';
 import { getTreasure } from '../data/treasures.js';
 import { SQUAD_NAMES } from '../data/names.js';
 import { registerReducers } from './store.js';
-import { placesIn, starsAt, inUse } from '../sim/reckon.js';
+import { placesIn, starsAt, inUse, coilsIn } from '../sim/reckon.js';
 import { nameOf } from '../sim/people.js';
 
 const note = (state, id, text) => {
   const p = state.people[id];
   if (!p) return;
   p.history.push({ day: state.clock.day, text });
-  if (p.history.length > BAL.meta.historyLines) p.history.splice(0, p.history.length - BAL.meta.historyLines);
+  if (p.history.length > BAL.meta.historyLines) p.history.splice(1, p.history.length - BAL.meta.historyLines); // how they came stays
 };
 
 /** Take somebody out of wherever they work. */
@@ -30,7 +30,7 @@ function release(state, id) {
 function empty(state, room) {
   for (const id of [...room.staff]) { release(state, id); if (state.people[id]) state.people[id].pin = false; }
 }
-/** A level nobody can work on until it is mended. Its people keep it as `last`, whatever they do in the meantime, and go back to it. */
+/** A floor nobody can work on until it is mended. Its people keep it as `last`, whatever they do in the meantime, and go back to it. */
 const wreckedAt = (state, id) => !!state.silo.rooms[id]?.wrecked;
 /** Back to the work they had, if there is still a place for them. */
 function back(state, p) {
@@ -85,11 +85,12 @@ const REDUCERS = {
   },
 
   // ------------------------------------------------------------ the stores ---
-  STORES: (s, a) => { const n = a.add.scrap; if (Number.isFinite(n)) s.stores.scrap = Math.max(0, s.stores.scrap + n); },
+  /** Scrap or coils, more or fewer: {add: {scrap, coils}}. */
+  STORES: (s, a) => { for (const [k, n] of Object.entries(a.add)) if (k in s.stores && Number.isFinite(n)) s.stores[k] = Math.max(0, s.stores[k] + n); },
   /** The day food or water began to be too little, or 0 for enough. */
   SHORT: (s, a) => { s.short[a.key] = a.since; },
 
-  // ------------------------------------------------------------ the levels ---
+  // ------------------------------------------------------------ the floors ---
   ROOM: (s, a) => {
     const room = s.silo.rooms[a.id];
     if (!room) return;
@@ -97,7 +98,7 @@ const REDUCERS = {
     if (a.patch.wrecked) empty(s, room);
     muster(s);
   },
-  /** Something new on a level, in place of whatever was there: {floor, to, paid, until}. */
+  /** Something new on a floor, in place of whatever was there: {floor, to, paid, until}. */
   BUILD: (s, a) => {
     const had = s.silo.rooms[a.floor], floor = s.silo.floors[a.floor - 1];
     const all = Object.values(s.people), who = (is) => all.filter(is).map((p) => p.id);
@@ -135,8 +136,9 @@ const REDUCERS = {
     }
     muster(s);
   },
-  BUILT: (s, a) => { const room = s.silo.rooms[a.id]; if (room) { room.was = null; room.paid = 0; room.busyUntil = 0; room.busySince = 0; room.fresh = false; } },
-  /** Two levels change places, and everything that knows a level by its number with them. */
+  /** It is finished. Whatever coils were in the place that stood there before come back. */
+  BUILT: (s, a) => { const room = s.silo.rooms[a.id]; if (room) { s.stores.coils += room.was ? coilsIn(room.was) : 0; room.was = null; room.paid = 0; room.busyUntil = 0; room.busySince = 0; room.fresh = false; } },
+  /** Two floors change places, and everything that knows a floor by its number with them. */
   SWAP: (s, a) => {
     const { rooms } = s.silo, x = rooms[a.a], y = rooms[a.b], other = { [a.a]: String(a.b), [a.b]: String(a.a) };
     delete rooms[a.a]; delete rooms[a.b];
@@ -147,26 +149,29 @@ const REDUCERS = {
     if (teams[0]) s.squads[a.b] = teams[0];
     if (teams[1]) s.squads[a.a] = teams[1];
     if (s.making && other[s.making.for]) s.making.for = other[s.making.for]; // what the Armory makes for one of them
-    for (const n of [a.a, a.b]) Object.assign(s.silo.floors[n - 1], { thief: null, opened: s.clock.day }); // whichever is empty now has only just become so
+    for (const n of [a.a, a.b]) s.silo.floors[n - 1].thief = null;
   },
-  DIG: (s, a) => { s.silo.digging = { floor: a.floor, to: a.to, since: a.since, until: a.until, plans: {} }; },
-  /** What goes on a level that is being cut open. It is paid for already. `to` null: nothing after all. */
-  PLAN: (s, a) => { const plans = s.silo.digging?.plans; if (plans && a.to) plans[a.floor] = { to: a.to, paid: a.paid || 0 }; else if (plans) delete plans[a.floor]; },
-  DUG: (s) => { s.silo.digging = null; },
-  LEVEL: (s, a) => {
-    Object.assign(s.silo.floors[a.floor - 1], { open: true, asleep: a.asleep || 0, lodgers: a.lodgers || null, opened: s.clock.day });
+  /** The next floor is opened and built on at once, and paid for already: {floor, to, paid, until}. `to` null: nothing after all. */
+  DIG: (s, a) => { s.silo.digging = a.to ? { floor: a.floor, to: a.to, paid: a.paid || 0, since: s.clock.cycle, until: a.until } : null; },
+  /** And it is done: it stands there, ready to be used. */
+  DUG: (s) => {
+    const { floor, to } = s.silo.digging;
+    s.silo.digging = null;
+    s.silo.floors[floor - 1].open = true;
+    addRoom(s, floor, to);
+    s.met[to] ??= s.clock.day;
+    muster(s);
   },
   FLOOR: (s, a) => { Object.assign(s.silo.floors[a.floor - 1], a.patch); },
-  /** A kind of place, or a rank, has been announced. */
+  /** A kind of place has been announced. */
   MET: (s, a) => { s.met[a.key] = s.clock.day; },
   GUIDE_DONE: (s) => { s.guide.done = true; },
-  /** A group at the Gate: {id, from, floor, silo, since, until, people}, or nobody. Their numbers are theirs from now on. */
+  /** A group at the Gate: {id, from, silo, since, until, people}, or nobody. Their numbers are theirs from now on. */
   GROUP: (s, a) => {
     const left = new Set((s.group?.people || []).filter((p) => !s.people[p.id] && !a.group?.people.includes(p)).map((p) => String(p.id)));
     if (left.size) for (const p of Object.values(s.people)) for (const id of Object.keys(p.bonds)) if (left.has(id)) delete p.bonds[id]; // a friend who went on
     s.group = a.group;
     for (const p of a.group?.people || []) s.nextPerson = Math.max(s.nextPerson, p.id + 1);
-    if (a.group?.from === 'asleep') s.silo.floors[a.group.floor - 1].asleep = 0;
   },
 
   // ------------------------------------------------------------ the people ---
@@ -212,16 +217,22 @@ const REDUCERS = {
     back(s, p);
     note(s, p.id, 'Up and about again.');
   },
+  /** Somebody died, and of what: {who, cause, old}. `old`: it was their time, at home. Nobody is unhappy about that, and a couple hopes for a child. */
   DIE: (s, a) => {
     const p = s.people[a.who];
     if (!p) return;
-    const floor = s.silo.rooms[p.room]?.floor ?? s.silo.rooms[p.last]?.floor ?? s.silo.rooms[p.home]?.floor ?? 1;
+    const home = s.silo.rooms[p.home]?.floor, floor = (a.old ? home : s.silo.rooms[p.room]?.floor ?? s.silo.rooms[p.last]?.floor ?? home) ?? 1;
     for (const id of Object.keys(p.bonds)) note(s, id, `Lost ${nameOf(p)}. ${a.cause}.`);
-    s.graves.push({ id: p.id, name: nameOf(p), firstName: p.firstName, age: Math.floor(p.age), gender: p.gender, portraitSeed: p.portraitSeed, day: s.clock.day, cause: a.cause, floor, seen: false });
-    s.moods.push({ n: BAL.mood.death, death: true, text: `${p.firstName} died`, until: s.clock.day + BAL.mood.deathDays });
+    s.graves.push({ id: p.id, name: nameOf(p), firstName: p.firstName, age: Math.floor(p.age), gender: p.gender, portraitSeed: p.portraitSeed, day: s.clock.day, cause: a.cause, floor, seen: !!a.old, ...(a.old ? { old: true } : {}) });
+    if (a.old) { s.hopes.push({ after: nameOf(p) }); s.stats.aged++; } else s.moods.push({ n: BAL.mood.death, death: true, text: `${p.firstName} died`, until: s.clock.day + BAL.mood.deathDays });
+    s.stats.died++;
+    const old = s.graves.length - BAL.meta.graves; // the last ones, those nobody has looked at, and those a child may be named after
+    if (old > 0) s.graves = s.graves.filter((g, i) => i >= old || !g.seen || s.hopes.some((h) => h.after === g.name));
     gone(s, p.id);
   },
-  /** One of the few is at the door: {id, since, until}, or nobody is. */
+  /** That hope has come true: {after}, the first of that name. */
+  HOPED: (s, a) => { const n = s.hopes.findIndex((h) => h.after === a.after); if (n >= 0) s.hopes.splice(n, 1); },
+  /** One of the few is at the door: {id, since}, or nobody is. */
   DOOR: (s, a) => { s.door = a.door; },
   LEAVE: (s, a) => { if (s.people[a.who]) gone(s, a.who); },
   GRAVE_SEEN: (s, a) => { const g = s.graves.find((x) => x.id === a.id); if (g) g.seen = true; },
@@ -252,13 +263,10 @@ const REDUCERS = {
     if (a.add) { s.guests.push(a.add); if (s.silos[a.add.silo]) s.silos[a.add.silo].gone += a.add.count; }
     if (a.drop != null) s.guests = s.guests.filter((g) => g.id !== a.drop);
   },
-  /** One page of the Origin Record more, or several: for a squad that was already on its way to the Scar. */
-  PAGES: (s, a) => { s.pages = Math.min(BAL.silos.toWin.pages, s.pages + a.n); },
-
   /**
-   * Everything raiders do inside, at once: {from, enemy, count, floors: [levels
+   * Everything raiders do inside, at once: {from, enemy, count, floors: [those
    * they wreck, in the order they get there], spot: what they break at the Gate,
-   * or null, scrap: what they take}. Whoever worked on those levels goes back
+   * or null, scrap: what they take}. Whoever worked on those floors goes back
    * when they are mended.
    */
   RAIDED: (s, a) => {
@@ -272,7 +280,7 @@ const REDUCERS = {
     s.stores.scrap = Math.max(0, s.stores.scrap - a.scrap);
     if (s.silos[a.from]) s.silos[a.from].holds += a.scrap;
   },
-  /** Levels and spots mended, and everybody is back at work there. */
+  /** Floors and spots mended, and everybody is back at work there. */
   MENDED: (s, a) => {
     for (const n of a.spots || []) if (s.gate.spots[n]) s.gate.spots[n].broken = false;
     const rooms = (a.floors || []).map((n) => s.silo.rooms[n]).filter((r) => r?.wrecked);
@@ -282,8 +290,7 @@ const REDUCERS = {
 
   // ------------------------------------------ squads, raids, trips, silos ---
   SQUAD: (s, a) => { if (s.squads[a.id]) Object.assign(s.squads[a.id], a.patch); },
-  /** One more of them is over: the soft one after the update as well (core/to27.js). */
-  RAIDS: (s, a) => { if (a.patch.count > s.raids.count) delete s.flags.soft27; Object.assign(s.raids, a.patch); },
+  RAIDS: (s, a) => { Object.assign(s.raids, a.patch); },
   TRIP: (s, a) => { s.trips.push(a.trip); s.nextTrip = a.trip.id + 1; for (const id of a.trip.who) if (s.people[id]) s.people[id].out = a.trip.id; },
   TRIP_SET: (s, a) => { const t = s.trips.find((x) => x.id === a.id); if (t) Object.assign(t, a.patch); },
   TRIP_HOME: (s, a) => {
@@ -314,11 +321,20 @@ const REDUCERS = {
   KEEP_PLAYING: (s) => { if (s.meta.ending) { s.meta.endings.push(s.meta.ending); s.flags[`ended_${s.meta.ending}`] = s.meta.gameOver?.day ?? s.clock.day; } s.meta.gameOver = null; s.meta.ending = null; },
 };
 
-/** Put a place on an open level. It is known by the number of its level. */
+/**
+ * Put a place on an open floor. It is known by the number of its floor. Homes
+ * count the mornings for which they have been good enough to grow, or not good
+ * enough to stay as they are, and `growing` is the part of the day in which they
+ * are done. A Workshop has so much of its next coil `wound`, from 0 to 1, and
+ * knows the day of the last one it made in a `night`.
+ */
 export function addRoom(state, floor, type, rank = 1) {
   if (!getRoom(type)) throw new Error(`No such place: ${type}`);
-  const id = String(floor);
-  return (state.silo.rooms[id] = { id, type, floor, rank, staff: [], name: '', grand: false, wrecked: false, busyUntil: 0, busySince: 0, fresh: false, was: null, paid: 0 });
+  return (state.silo.rooms[floor] = newRoom(floor, type, rank));
+}
+export function newRoom(floor, type, rank = 1) {
+  const own = type === 'residences' ? { good: 0, bad: 0, growing: 0 } : type === 'workshop' ? { wound: 0, night: 0, nights: 0 } : {};
+  return { id: String(floor), type, floor, rank, staff: [], name: '', wrecked: false, busyUntil: 0, busySince: 0, fresh: false, was: null, paid: 0, ...own };
 }
 
 /** Run actions on a state that is not in a store: a copy, or one being made. */

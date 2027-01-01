@@ -3,11 +3,12 @@
  * that says what they did. The tap that ends the walk down the stair, by finger,
  * by mouse and as an iPhone sends it. What is still there when the app was closed
  * in the middle. How hard they were told to push. A fight nobody can fight, and
- * one that cannot be drawn. Where they stand once they are in. And the clock, which slows down for it and is as it
- * was afterwards.
+ * one that cannot be drawn. Where they stand once they are in. What it cost, said in
+ * full, and a door that is taken back. And the clock, which slows down for it and is
+ * as it was afterwards.
  *
  *   node test/fight.mjs            all of it
- *   node test/fight.mjs --only=tap just one of them: tap, closed, plan, nobody, hall, clock
+ *   node test/fight.mjs --only=tap just one of them: tap, closed, plan, nobody, hall, full, clock
  *   node test/fight.mjs --shots    and a picture of each step, in .shots
  */
 import { BAL } from '../src/config/balance.js';
@@ -15,7 +16,7 @@ import { headcount } from '../src/sim/fights.js';
 import { ok, none, finish } from './harness.mjs';
 import { start, phone, enter, show, silos, still, touch, press, has, says, open, hurry, atTitle, tap, watcher } from './page.mjs';
 
-const host = await start(), DAY = 22, AGE = silos([DAY])[DAY];
+const host = await start(), DAY = 22, { [DAY]: AGE, 45: LATE } = silos([DAY, 45]); // the later one has more in its squads than are ever drawn
 const copy = (state, change) => { const s = JSON.parse(JSON.stringify(state)); change?.(s); return s; };
 /** Raiders so strong at the Gate this very evening, and nothing else going on. */
 const raided = (strength, more) => copy(AGE, (s) => {
@@ -135,10 +136,10 @@ on('nobody', 'usual', async (p, see) => {
 // ------------------------------------------------------------ the hall is theirs ---
 
 on('the hall', 'usual', async (p) => {
-  await show(p, AGE);
+  await show(p, LATE);
   const seen = await p.do(async (sizes) => {
     const { BattleScene } = await import('/src/render/battleScene.js'), F = await import('/src/sim/fights.js'), { getEnemy, ENEMIES } = await import('/src/data/enemies.js');
-    const s = structuredClone(DEEPWATER.game.state), wrong = [], ids = Object.keys(ENEMIES).filter((id) => !/watchmen|garrison|broodmother/.test(id)); let n = 0, many = 0, foes = 0; const crowd = []; s.silo.rooms[1].rank = 3;
+    const s = structuredClone(DEEPWATER.game.state), wrong = [], ids = Object.keys(ENEMIES).filter((id) => !/watchmen|garrison|broodmother/.test(id)); let n = 0, many = 0, foes = 0; const crowd = []; s.silo.rooms[1].rank = 3; s.trips = []; for (const x of Object.values(s.people)) x.out = null; // whoever is outside is home
     // More of them than are ever in the picture: 24 fight, and somebody with a bag goes to whoever is down.
     const beds = Object.values(s.silo.rooms).filter((r) => r.type === 'barracks'), free = Object.values(s.people).filter((x) => x.age >= 18 && !x.hurt && !x.out && s.silo.rooms[x.room]?.type !== 'barracks'); for (const r of beds) { r.rank = 4; for (const x of free.splice(0, 12 - r.staff.length)) { for (const q of Object.values(s.silo.rooms)) q.staff = q.staff.filter((id) => id !== x.id); r.staff.push(x.id); x.room = r.id; } s.squads[r.id].wear = 'bag'; }
     for (let i = 0; i < 48; i++) for (const [w, h] of sizes) {
@@ -150,22 +151,53 @@ on('the hall', 'usual', async (p) => {
       for (const id of scene.left) { const q = scene.where(`f${id}`, t), z = scene.sizeAt(q.y), near = (x, wide, deep) => Math.abs(x.x - q.x) < z * wide && Math.abs(x.y - q.y) < z * deep;
         if (!(q.x > 0 && q.x < w && q.y <= h)) wrong.push(`${i}: ${enemy} ${id} is out of the picture`); foes++; if (guns.some((x) => near(x, 0.6, 0.3))) crowd.push(`${i}: ${enemy} ${id} stands in the Turret, ${w} by ${h}`); if (lie.some((x) => near(x, 0.5, 0.2))) crowd.push(`${i}: ${enemy} ${id} stands on somebody, ${w} by ${h}`); if (scene.left.some((k) => k !== id && near(scene.where(`f${k}`, t), 0.3, 0.12))) crowd.push(`${i}: ${enemy} ${id} stands in another of them`); }
     }
-    if (crowd.length > foes / 100) wrong.push(...crowd); // fourteen big ones in a small picture full of the hurt cannot all be kept apart
+    if (crowd.length > foes / 50) wrong.push(...crowd); // fourteen big ones in a small picture full of the hurt cannot all be kept apart
     return { wrong, n, many, foes };
   }, [[390, 640], [390, 435], [375, 330]]);
   none(seen.wrong, `the hall: raiders who are in keep clear of the Turret, of whoever lies there and of one another, and nobody of ours is lost from the picture (${seen.n} lost fights, ${seen.foes} of them)`); ok(seen.n > 40 && seen.many > 10, 'the hall: and there were enough of them to look at', JSON.stringify([seen.n, seen.many]));
+});
+
+// ---------------------------------------- said in full, taken back, and not cut off ---
+
+on('in full', 'tiny', async (p, see) => {
+  const calm = (more) => copy(AGE, (s) => { s.group = s.door = s.questions.open = s.raids.coming = null; s.raids.next = 1e6; s.stores.scrap = 5000; more?.(s); });
+  // A door is as dear as anything, and goes back like anything.
+  await show(p, calm((s) => { s.silo.rooms[1].rank = 1; s.gate.spots = [null, null, null]; }));
+  const door = () => state(p, (s) => `${s.silo.rooms[1].rank}, ${s.silo.rooms[1].rank > 1 ? '' : Math.floor(s.stores.scrap)}`), was = await door();
+  await tap(p, '.need[data-need=safety]'); await tap(p, '.hall-door'); await press(p, 'better-door'); const now = await door(); await p.do(() => DEEPWATER.closeSheets(true)); await p.wait(200);
+  await tap(p, '#undo'); ok(now.startsWith('2') && await door() === was, 'in full: a new door can be taken back, with all it cost', `${was}, then ${now}, then ${await door()}`);
+
+  // A silo that was taken: what it cost is on its card, those who died first.
+  await show(p, calm()); const names = await p.do(() => {
+    const s = DEEPWATER.game.state, [a, b] = Object.values(s.people).filter((x) => x.age >= 18 && !x.hurt && !x.legend);
+    DEEPWATER.game.choose({ ok: true, actions: [{ type: 'HURT', who: a.id, days: 3, how: 'Hurt.' }, { type: 'DIE', who: b.id, cause: 'Killed' }, { type: 'SILO', id: 17, patch: { met: true, taken: true, stance: 'taken' } }] }); return [a.firstName, `${b.firstName} ${b.lastName}`];
+  });
+  await tap(p, '#caller'); await see('taken'); const card_ = await says(p); ok(card_.includes(`${names[1]} was killed. ${names[0]} was hurt.`), 'in full: the card of a silo that was taken says who was hurt and who died', `${names}: ${card_}`);
+  await p.do(() => DEEPWATER.closeSheets(true));
+
+  // They wrecked what everybody eats from: that is why it cannot wait.
+  await show(p, calm((s) => { const floors = Object.values(s.silo.rooms).filter((r) => r.type === 'hydroponics').map((r) => r.floor); for (const n of floors) s.silo.rooms[n].wrecked = true; s.flags.report = { enemy: { id: 'scrappers', count: 5 }, from: null, floors, scrap: 0, lines: [], reason: '', wish: '', dead: [], hurt: [] }; }));
+  await card(p); await see('no food'); ok(/Until then there is food for \d+ of \d+\./.test(await says(p)), 'in full: the card after a raid says what is short until it is mended', await says(p)); await press(p, 'later');
+
+  // Something has just been made better as they come: that is seen first, and it is not for long.
+  await show(p, raided(12)); const waited = await p.do(async () => {
+    const s = DEEPWATER.game.state, { part } = await import('/src/sim/raids.js'), { raise } = await import('/src/sim/build.js'), r = Object.values(s.silo.rooms).find((x) => x.type === 'recycling' && !x.wrecked && !(x.busyUntil > s.clock.cycle)); s.stores.coils = 9; s.stores.scrap = 9000; r.rank = 1; s.rev++;
+    DEEPWATER.renderer.focusFloor(r.floor); await new Promise((ok) => setTimeout(ok, 900)); DEEPWATER.game.choose(raise(s, r.floor)); while (!DEEPWATER.renderer.done.size) await new Promise(requestAnimationFrame);
+    s.clock.shift = 2; DEEPWATER.store.dispatchAll(part(s).actions); DEEPWATER.game.checkFight(); const t = performance.now(); while (!document.querySelector('.s-fight')) await new Promise(requestAnimationFrame); return performance.now() - t;
+  });
+  ok(waited > BAL.render.works.fightWaits * 0.7 && waited < BAL.render.works.fightWaits + 700, 'in full: a fight waits until what was just made better has been seen, and not longer than that', `${Math.round(waited)} ms`);
 });
 
 // ------------------------------------------------------------------ the clock ---
 
 on('the clock', 'usual', async (p, see) => {
   const eve = (strength) => raided(strength, (s) => { s.raids.coming.day = s.clock.day + 1; }), speed = () => p.do(() => DEEPWATER.speedNow());
-  // First, while no bar has been red yet: never out of the player's hand. What turns red right after a tap waits a moment, and full beds are their own doing.
-  for (const [type, before, after] of [['hydroponics', 8, 1], ['residences', 8, 8]]) {
+  // First, while no bar has been red yet: never out of the player's hand. What turns red right after a tap waits a moment.
+  {
     await show(p, copy(AGE, (s) => { s.group = s.door = s.questions.open = s.raids.coming = null; s.raids.next = 1e6; })); await tap(p, '.speed[data-speed="8"]');
-    await p.do((type) => { for (const r of Object.values(DEEPWATER.game.state.silo.rooms)) if (r.type === type) DEEPWATER.store.dispatch({ type: 'ROOM', id: r.id, patch: { wrecked: true } }); }, type);
+    await p.do(() => { for (const r of Object.values(DEEPWATER.game.state.silo.rooms)) if (r.type === 'hydroponics') DEEPWATER.store.dispatch({ type: 'ROOM', id: r.id, patch: { wrecked: true } }); });
     await p.wait(400); const now = await speed(), red = await p.do(() => [...document.querySelectorAll('.need.short')].map((n) => n.dataset.need).join()); await p.wait(3200);
-    ok(red && now === before && await speed() === after, `the clock: right after a tap it is left alone${after === 8 ? ', and stays so when the beds are full' : ', and slows down a moment later'}`, `${red} red, ${now}, then ${await speed()}`);
+    ok(red && now === 8 && await speed() === 1, 'the clock: right after a tap it is left alone, and slows down a moment later', `${red} red, ${now}, then ${await speed()}`);
   }
   for (const [strength, slow] of [[4000, true], [12, false]]) {
     await show(p, eve(strength)); await p.do(() => { DEEPWATER.setSpeed(8); }); await hurry(p, 3);

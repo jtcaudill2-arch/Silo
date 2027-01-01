@@ -113,7 +113,7 @@ def train(out, samples):
 
 def fronts(out, tier, samples):
     kit.reset(); random.seed(12); station.build(6, tier); kit.render_room('x', out, 6, samples=samples, layers=()); sc = bpy.context.scene; sc.render.threads_mode = 'FIXED'; sc.render.threads = 2
-    for o in sc.objects: o.type not in ('CAMERA', 'LIGHT') and setattr(o, 'visible_camera', bool(o.get('over')))
+    for o in sc.objects: o.type not in ('CAMERA', 'LIGHT') and (setattr(o, 'visible_camera', bool(o.get('over') or o.get('before'))), setattr(o, 'is_holdout', bool(o.get('before'))))
     sc.render.filepath = f'{out}/front_{tier}.png'; bpy.ops.render.render(write_still=True)
 
 
@@ -142,9 +142,12 @@ def racks(out, samples):
     return J
 
 
-def crop(png, to, quality=84):
-    """Only the part with something in it, on whole units. Returns where that was."""
-    im = Image.open(png).convert('RGBA'); a = im.getchannel('A').point(lambda v: 255 if v > 6 else 0).getbbox(); a = (a[0] // 6, a[1] // 6, -(-a[2] // 6), -(-a[3] // 6)); im.crop(tuple(q * 6 for q in a)).save(to, quality=quality, method=6)
+PLATFORM = (14, 0, 370, 43)     # where the front of the Station is, in every finish: render/places.js lays them all there
+
+
+def crop(png, to, quality=84, at=None):
+    """Only the part with something in it, or the part named, on whole units. Returns where that was."""
+    im = Image.open(png).convert('RGBA'); a = im.getchannel('A').point(lambda v: 255 if v > 6 else 0).getbbox(); a = at or (a[0] // 6, a[1] // 6, -(-a[2] // 6), -(-a[3] // 6)); im.crop(tuple(q * 6 for q in a)).save(to, quality=quality, method=6)
     return [a[0], a[1], a[2] - a[0], a[3] - a[1]]
 
 
@@ -158,7 +161,7 @@ if __name__ == '__main__':
         J['train'] = dict(w=LONG, h=HIGH, wheels=WHEELS, y=round(rail * 10 - WHEELS, 1), rail=round(rail * 10, 1), clip=[round(192 - mouth, 1), round(192 + mouth, 1)])
     if 'front' in what:
         for t in [int(q) for q in kw.get('tier', '1,2,3').split(',')]:
-            fronts(tmp, t, n); J[f'station_front_{t}'] = crop(f'{tmp}/front_{t}.png', f'{to}/station_front_{t}.webp', 80)
+            fronts(tmp, t, n); J[f'station_front_{t}'] = crop(f'{tmp}/front_{t}.png', f'{to}/station_front_{t}.webp', 80, PLATFORM)
     if 'racks' in what:
         for name, (png, off) in racks(tmp, n).items(): x, y, w, h = crop(png, f'{to}/{name}.webp', 88); J[name] = dict(w=w, h=h, at=[[round(x + a, 1), round(y + b, 1)] for a, b in off])
     json.dump(J, open(f'{to}/extras.json', 'w')); print(J)

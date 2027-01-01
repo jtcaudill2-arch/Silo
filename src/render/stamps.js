@@ -1,7 +1,7 @@
 /**
  * stamps.js: names, figures and faces that look the same every frame. Each is
  * painted once, in css pixels, and stamped from then on: lettering is slow to
- * set and a screenful of levels has a great deal of it.
+ * set and a screenful of floors has a great deal of it.
  */
 import { drawIcon } from '../ui/icons.js';
 

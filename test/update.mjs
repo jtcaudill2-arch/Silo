@@ -21,7 +21,7 @@ import { gunzipSync } from 'node:zlib';
 import { browserPath } from '../tools/chromium.mjs';
 import { freePort } from '../tools/port.mjs';
 import { ok, none, finish } from './harness.mjs';
-import { ROOT, like, atTitle, enter, tap, press, open, says, shut } from './page.mjs';
+import { ROOT, FAULTS, like, atTitle, enter, tap, says } from './page.mjs';
 
 const MOUNT = '/Silo/', PORT = Number(process.env.PORT || await freePort()), HOME = `http://localhost:${PORT}${MOUNT}`;
 const TYPES = {
@@ -117,8 +117,8 @@ const running = (page) => page.evaluate(() => globalThis.BUILD).catch(() => null
 /**
  * A new version comes in at the title by itself, or at the latest the next time
  * the game is opened: one opened again before the last page of it is quite gone
- * may be kept waiting by this browser for as long as somebody watches its workers,
- * as these tests do.
+ * may be kept waiting by this browser, whether or not anybody watches its
+ * workers. The start after that always brings the new one.
  */
 async function arrives(build) {
   for (const last of [false, true]) {
@@ -285,44 +285,72 @@ try {
   // Left in the phone's own database as that version leaves it, with the game never opened here since.
   {
     host.refuse = () => false;
-    const file = JSON.parse(gunzipSync(readFileSync(new URL('./saves/v26-day-90.json.gz', import.meta.url)))), old = file.format ? file.state : file, day = old.clock.day;
-    const living = Object.values(old.people).map((x) => `${x.firstName} ${x.lastName}`);
-    const ctx = await browser.newContext(like()), page = await ctx.newPage(), p = { page, ctx, do: (fn, arg) => page.evaluate(fn, arg), wait: (ms) => page.waitForTimeout(ms) }, errors = [];
-    await page.goto(`${HOME}manifest.webmanifest`);
+    const file = JSON.parse(gunzipSync(readFileSync(new URL('./saves/v27-day-45.json.gz', import.meta.url)))), old = file.format ? file.state : file, day = old.clock.day, living = Object.keys(old.people).length;
+    /** A phone with this in its database, and nothing else on it yet. */
+    const withSilo = async (state) => {
+      const ctx = await browser.newContext(like()), page = await ctx.newPage(), p = { page, ctx, do: (fn, arg) => page.evaluate(fn, arg), wait: (ms) => page.waitForTimeout(ms), errors: [] };
+      await page.goto(`${HOME}manifest.webmanifest`);
+      await p.do((state) => new Promise((yes, no) => {
+        const ask = indexedDB.open('deepwater', 1);
+        ask.onupgradeneeded = () => { ask.result.createObjectStore('saves', { keyPath: 'key' }); ask.result.createObjectStore('meta', { keyPath: 'key' }); };
+        ask.onerror = () => no(ask.error);
+        ask.onsuccess = () => {
+          const db = ask.result, put = db.transaction('saves', 'readwrite');
+          put.objectStore('saves').put({ key: 'slot:0', slot: 0, savedAt: Date.now() - 60000, schemaVersion: 27, summary: { siloName: 'Silo 12', day: 45, people: 1 }, state });
+          put.oncomplete = () => { db.close(); yes(); };
+        };
+      }), state);
+      page.on('pageerror', (e) => p.errors.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') p.errors.push(m.text().slice(0, 300)); });
+      return p;
+    };
+    const began = (p) => p.do(() => { const s = DEEPWATER.store.state; return { day: s.clock.day, people: Object.keys(s.people).length }; });
+
+    const p = await withSilo(old), { page, ctx, errors } = p;
     const mani = await page.evaluate(async () => { const m = await (await fetch(location.href)).json(), to = (u) => new URL(u, location.href).href; return { start: to(m.start_url), scope: to(m.scope || './'), display: m.display, icons: await Promise.all(m.icons.map(async (i) => (await fetch(to(i.src))).status)) }; });
     ok(mani.start.startsWith(HOME) && mani.scope === HOME && mani.display === 'standalone' && mani.icons.length && mani.icons.every((s) => s === 200), 'the game can be put on the home screen', JSON.stringify(mani));
-    await p.do((state) => new Promise((yes, no) => {
-      const ask = indexedDB.open('deepwater', 1);
-      ask.onupgradeneeded = () => { ask.result.createObjectStore('saves', { keyPath: 'key' }); ask.result.createObjectStore('meta', { keyPath: 'key' }); };
-      ask.onerror = () => no(ask.error);
-      ask.onsuccess = () => {
-        const db = ask.result, put = db.transaction('saves', 'readwrite');
-        put.objectStore('saves').put({ key: 'slot:0', slot: 0, savedAt: Date.now() - 60000, schemaVersion: 26, summary: { siloName: state.meta.siloName, day: state.clock.day, people: Object.keys(state.people).length }, state });
-        put.oncomplete = () => { db.close(); yes(); };
-      };
-    }), old);
-    page.on('pageerror', (e) => errors.push(e.message)); page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text().slice(0, 300)); });
     await page.goto(HOME); await atTitle(p);
-    const said = await says(p, '#title');
-    ok(said.includes(old.meta.siloName) && said.toLowerCase().includes(`day ${day}`), 'a silo from the version before is offered at the title', said);
-    await enter(p); await page.waitForSelector('.s-whatsnew'); await p.wait(700);
-    ok((await says(p)).length > 80, '  what has changed is said', await says(p));
-    const now = await p.do(() => { const s = DEEPWATER.store.state; return { day: s.clock.day, name: s.meta.siloName, people: Object.values(s.people).map((x) => `${x.firstName} ${x.lastName}`) }; });
-    none(living.filter((n) => !now.people.includes(n)), '  everybody who lived there still does');
-    ok(now.day === day && now.name === old.meta.siloName, '  on the same day', `${now.name}, day ${now.day}`);
-    await press(p, 'ok'); await tap(p, '#gear');
-    const out = await tap(p, '.set-row:has-text("A copy from before")', 'download'), kept = JSON.parse(readFileSync(await out.path(), 'utf8'));
-    ok(kept.schemaVersion === 26 && JSON.stringify(kept.state) === JSON.stringify(old), '  and the silo as it was can be taken out to a file', `${out.suggestedFilename()}, schema ${kept.schemaVersion}`);
-    await shut(p); await p.do(() => DEEPWATER.autosave.saveNow('test'));
+    const said = await says(p, '#title'), wrong = await p.do(FAULTS);
+    ok(/Your old silo is kept\./.test(said) && said.includes(`Day ${day}, ${living} people.`) && /rebuilt with fewer and bigger floors/.test(said) && /New silo/.test(said) && !/Continue|Difficulty/.test(said), 'a silo from the version before is not played on: the title says that it is kept and why, and offers a new one', said);
+    none(wrong, '  and all of that fits and can be pressed');
+    const out = await tap(p, '.title-export', 'download'), file_ = JSON.parse(readFileSync(await out.path(), 'utf8'));
+    ok(file_.schemaVersion === 27 && JSON.stringify(file_.state) === JSON.stringify(old), '  it can be taken out to a file, just as it was', `${out.suggestedFilename()}, schema ${file_.schemaVersion}`);
+    ok(await until(async () => /^Saved/.test(await says(p, '.title-export')), 3000), '  and the button says so', await says(p, '.title-export'));
+    // An iPhone has a share sheet, and opens it only straight from a tap.
+    await p.do(() => { navigator.canShare = () => true; navigator.share = async ({ files: [f] }) => { window.GOT = `${f.name} ${f.size} ${navigator.userActivation.isActive}`; }; });
+    await tap(p, '.title-export'); const got = await p.do(() => window.GOT);
+    ok(got === `deepwater-day${day}-before.json ${readFileSync(await out.path()).length} true`, '  or by the share sheet, straight from the tap', got);
+    await enter(p); const now = await began(p);
+    ok(now.day === 1 && now.people === 20, '  and a new one begins in its place', `day ${now.day}, ${now.people} people`);
+    await p.do(() => DEEPWATER.autosave.saveNow('test'));
     await until(async () => String(await kept(page)) === String(four.files.length)); await page.close();
 
-    // And from then on it is there with no signal, and says nothing about it again.
+    // And from then on it is there with no signal, and says nothing about it again. Settings still have it.
     await ctx.setOffline(true);
     const q = { page: await ctx.newPage(), ctx }; q.do = (fn, arg) => q.page.evaluate(fn, arg); q.wait = (ms) => q.page.waitForTimeout(ms);
-    await q.page.goto(HOME); await atTitle(q); await enter(q); await q.wait(700);
-    ok(await open(q) !== 'whatsnew' && await q.do((n) => DEEPWATER.store.state.clock.day >= n, day), 'and the next time it opens with no signal, and has said what is new once', await says(q));
+    await q.page.goto(HOME); await atTitle(q); const again = await says(q, '#title');
+    await tap(q, '#title-settings'); await q.page.waitForSelector('.s-settings .set-row:last-child .set-said'); const settings = await says(q); await tap(q, '.sheet-shut'); await enter(q);
+    ok(!/old silo/.test(again) && await q.do(() => DEEPWATER.store.state.clock.day) === 1, 'the next time it opens with no signal, and the title is about the new one', again);
+    ok(settings.includes(`Your old silo, as a file Day ${day}`), '  and the old one can still be had in the settings', settings);
+    // A file over a silo that is being played: nothing happens until they have said so.
+    const file9 = Buffer.from(await q.do(async () => { const s = structuredClone(DEEPWATER.store.state); Object.assign(s.clock, { day: 9, cycle: 32, tick: 1920 }); return (await import('./src/core/save.js')).exportSave(s); })), on = () => q.do(() => DEEPWATER.store.state.clock.day);
+    const pick = async () => { await tap(q, '#gear'); const ask = await tap(q, '.set-row:has-text("Open a silo from a file")', 'filechooser'); await ask.setFiles({ name: 'other.json', mimeType: 'application/json', buffer: file9 }); await q.page.waitForSelector('.s-instead'); };
+    await pick(); const asked = await says(q, '.s-instead'), unfit = await q.do(FAULTS); await tap(q, '[data-act=keep]'); const stays = await on(); await q.do(() => DEEPWATER.closeSheets(true));
+    await pick(); await Promise.all([q.page.waitForEvent('load'), tap(q, '[data-act=open]')]); await atTitle(q); await enter(q);
+    ok(/The one in the file: Day 9, 20 people\./.test(asked) && /The one you have: Day 1, 20 people\. All of it goes for good\./.test(asked) && stays === 1 && await on() === 9, 'a file is only opened over a silo once they have said so', `${asked}; kept: day ${stays}, opened: day ${await on()}`);
+    none(unfit, '  and the question fits and can be pressed');
+    // Once the new one is given up as well, that is the one they think of: the title does not tell them again about the other.
+    await q.do(async () => { DEEPWATER.autosave.stop(); await (await import('./src/core/save.js')).deleteSlot(0); location.reload(); });
+    await q.wait(600); await atTitle(q); const third = await says(q, '#title');
+    ok(/Difficulty/.test(third) && !/old silo/.test(third), '  and when the new one is given up too, the title offers another and does not bring that up again', third);
     none(errors, 'without an error');
     await ctx.close();
+
+    // Whatever is left of an old silo, nobody stands before a shut door because of it.
+    for (const [what, state] of [['empty', {}], ['half copied', { ...old, people: null, silo: { rooms: [null] } }], ['not one at all', 'half a si']]) {
+      const b = await withSilo(state); await b.page.goto(HOME); await atTitle(b); await enter(b); const is = await began(b);
+      ok(is.day === 1 && is.people === 20 && !b.errors.length, `an old silo that is ${what} does not stand in the way of a new one`, `day ${is.day}, ${is.people} people ${b.errors}`);
+      await b.ctx.close();
+    }
   }
 } finally {
   await browser.close();

@@ -12,6 +12,7 @@ import { ROOM_LIST, CHOICES } from '../src/data/rooms.js';
 import { ENEMIES, KINDS } from '../src/data/enemies.js';
 import { GEAR, SPOTS, DOORS, TREASURES } from '../src/data/treasures.js';
 import { jobsAt } from '../src/sim/reckon.js';
+import { HALLS } from '../src/render/art.js';
 import { POSES, OUTFITS, GUNS } from '../src/render/person.js';
 import { CREATURES } from '../src/render/creatures.js';
 import { citizenRole } from '../src/render/roles.js';
@@ -37,12 +38,12 @@ const index = JSON.parse(readFileSync(new URL('art.json', ASSETS), 'utf8'));
 
 // ---- the levels ------------------------------------------------------------------
 {
-  const missing = [], bad = [], short = [], { floorWidth: wide, roomHeight: high } = BAL.render, levels = [...ROOM_LIST.map((r) => r.id), 'empty'];
+  const missing = [], bad = [], short = [], { floorWidth: wide, roomHeight: high } = BAL.render, levels = [...ROOM_LIST.map((r) => r.id), ...HALLS];
   let count = 0;
   for (const id of levels) {
     let bytes;
     try { bytes = readFileSync(new URL(`rooms/${id}.pack`, ASSETS)); } catch { missing.push(id); continue; }
-    for (const v of ['1', '2', '3', 'd', ...(id === 'airlock' ? ['4'] : []), ...(NIGHTS.includes(id) ? ['1n', '2n', '3n'] : [])]) { // the Gate has a fourth door, and a Park and an Orchard a night
+    for (const v of ['1', '2', ...(HALLS.includes(id) ? [] : ['3']), 'd', ...(id === 'airlock' ? ['4'] : []), ...(NIGHTS.includes(id) ? ['1n', '2n', '3n'] : [])]) { // the Gate has a fourth door, and a Park and an Orchard a night
       const p = index.rooms[id]?.pics[v], is = `${id}, ${v === 'd' ? 'dark' : `rank ${v}`}`;
       if (!p) { missing.push(is); continue; }
       for (const s of [p.bg, p.fg].filter(Boolean)) {
@@ -53,7 +54,7 @@ const index = JSON.parse(readFileSync(new URL('art.json', ASSETS), 'utf8'));
       if (p.fg && (p.fg[2] < -2 || p.fg[3] < -2 || p.fg[2] + p.fg[4] > wide + 2 || p.fg[3] + p.fg[5] > high + 4)) bad.push(`${is}: its front hangs over the edge`);
       if (p.marks.some((m) => m.x < -2 || m.x > wide + 2 || m.y < -2 || m.y > high + 2)) bad.push(`${is} has a mark off the picture`);
       for (const m of p.marks) if ((m.k === 'post' || m.k === 'spot') && m.a && !POSES[m.a]) bad.push(`${is} asks somebody to ${m.a}`);
-      if (v === 'd' || v.endsWith('n') || id === 'empty') continue;
+      if (v === 'd' || v.endsWith('n') || HALLS.includes(id)) continue;
       // Counted in the picture itself: render/spots.js makes up a place for anybody there is none for.
       const posts = p.marks.filter((m) => m.k === 'post').length, jobs = jobsAt(id, Number(v));
       if (posts < jobs) short.push(`${is}: ${posts} for ${jobs}`);

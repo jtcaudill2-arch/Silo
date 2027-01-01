@@ -16,13 +16,13 @@ import { squads } from '../sim/fights.js';
 import { hold } from '../sim/gate.js';
 import { raidToday } from '../sim/raids.js';
 import { el, emblem, same, takeOver, sheetOpen, closeSheets, faceOf, turns } from './kit.js';
-import { ui, whenSaid } from './ctx.js';
+import { ui, whenSaid, whenUndo } from './ctx.js';
 import { BUTTONS, openPanel, panelOpen } from './nav.js';
 import { mountHud, drawHud, resetHud } from './hud.js';
 import { hear, newsNow, newsRead, pressing, resetNews } from './news.js';
-import { mountSpeeds, drawSpeeds, watchNeeds, runClock, resetSpeeds, knowNeeds, setSpeed, speedNow, slowFor, goOn, touch } from './speeds.js';
+import { mountSpeeds, drawSpeeds, watchNeeds, runClock, resetSpeeds, knowNeeds, setSpeed, speedNow, slowFor, goOn, offerUndo, touch } from './speeds.js';
 import { openNeed, openMood } from './needPages.js';
-import { openWhatsNew, pictureFor } from './today.js';
+import { pictureFor } from './today.js';
 import { homeCall, keepBrought } from './brought.js';
 import { openGate } from './gate.js';
 import { openLevel } from './level.js';
@@ -39,7 +39,7 @@ const F = BAL.screen;
 const $ = (id) => document.getElementById(id);
 
 let playing = false;
-let said = null; // {title, moved, first, line, buttons, still, until}: what the last choice did
+let said = null; // {title, moved, first, line, buttons, until}: what the last choice did
 let onEnd = () => {};
 
 // ------------------------------------------------------------ the one line ---
@@ -47,16 +47,16 @@ let onEnd = () => {};
 /** What a choice did, the news, or the card of the first minutes. Usually there is none. */
 function drawCard() {
   const row = $('card-row'), s = ui.state;
-  if (said && (performance.now() >= said.until || said.still?.() === false || pressing())) said = null;
+  if (said && (performance.now() >= said.until || (pressing() && !ui.renderer.ride))) said = null; // not while somebody is being watched on their way in
   const news = playing ? newsNow(!said && !unread(s) && !sheetOpen() && !(s.fight && !s.fight.quiet) && !s.meta.gameOver) : null, a = playing && !s.meta.gameOver ? firstCard(s) : null;
   row.classList.toggle('over', !a);
   const node = said ? saidCard(said) : news ? newsCard(s, news) : a ? helpCard(a) : null;
   if (!node) { if (row.firstChild) row.replaceChildren(); return; }
-  if (row.firstChild && same(row.firstChild, node)) takeOver(row.firstChild, node); else row.replaceChildren(node); // two of them may be told in the same words, and Undo is for the last
+  if (row.firstChild && same(row.firstChild, node)) takeOver(row.firstChild, node); else row.replaceChildren(node);
 }
 
 function saidCard({ title, moved, first, line, buttons }) {
-  const why = line || turns(moved, first, 2).flatMap((x, i) => (i ? ['  ', x] : [x]));
+  const why = line || turns(moved, first, 2).flatMap((x, i) => (i ? ['. ', x] : [x]));
   return el('div.card.said', { role: 'status' }, el('span', el('b.card-need', title), el('span.card-why', why)),
     buttons ? el('span.card-acts', buttons.map(([text, go]) => el('button.card-act', { type: 'button', onclick: () => { audio.play('tap'); said = null; go(); draw(); } }, text))) : null);
 }
@@ -66,11 +66,11 @@ function newsCard(s, line) {
   return el(to ? 'button.card.news' : 'div.card.news', { type: to ? 'button' : undefined, role: to ? undefined : 'status', class: line.tone === 'bad' ? 'bad' : undefined, onclick: to ? go : undefined }, el('span.card-pic', pictureFor(s, line)), el('span.card-why', line.text));
 }
 const helpCard = (a) => el('div.card.first', { id: 'card', dataset: { card: a.id } }, el('span', el('b.card-need', a.title), el('span.card-why', a.line)),
-  el('button.card-show', { type: 'button', id: 'card-go', onclick: () => (a.ok ? ui.store.dispatch({ type: 'GUIDE_DONE' }) : openPanel('build', { helps: a.build })) }, a.ok ? 'All right' : 'Build'));
+  el('button.card-show', { type: 'button', id: 'card-go', onclick: () => { const list = a.build || a.next; if (a.ok) ui.store.dispatch({ type: 'GUIDE_DONE' }); if (list) openPanel('build', { helps: list }); } }, a.build || a.next ? 'Build' : 'All right'));
 
 /** The card says what has just happened, and then goes. */
-function tell({ title, moved = [], first = null, line = '', buttons = null, still = null }) {
-  said = { title, moved, first, line, buttons, still, until: performance.now() + (buttons ? F.undoMs : F.saidMs) };
+function tell({ title, moved = [], first = null, line = '', buttons = null }) {
+  said = { title, moved, first, line, buttons, until: performance.now() + (buttons ? F.undoMs : F.saidMs) };
   draw();
 }
 
@@ -78,18 +78,17 @@ function tell({ title, moved = [], first = null, line = '', buttons = null, stil
 function newsTarget(s, { kind, who, floor, build, need, to, set, tone, silo, squad }) {
   const person = who.find((id) => s.people[id]);
   switch (kind) {
-    case 'group': case 'legend': if (s.door || s.group) return () => openGate(); break;
+    case 'group': case 'legend': if (s.door || s.group) return () => openGate({ famous: kind === 'legend' }); break;
     case 'raid': return () => openLevel(1); // the Gate: how it would go, and what could be done
     case 'short': return need ? () => openNeed(need) : null;
     case 'left': return s.short.food ? () => openNeed('food') : s.short.water ? () => openNeed('water') : () => openMood();
     case 'opens': if (to) return to === 'gate' ? () => openLevel(1) : () => openPanel('world'); return build ? () => openPanel('build', { type: build }) : null;
-    case 'wish': return () => openMood();
     case 'train': if (s.group) return () => openGate(); return () => openPanel('world');
     case 'gift': case 'home': return () => openPanel('world');
     case 'gear': return set && tone === 'good' && squad == null ? () => openGets(set) : () => openPanel('squads'); // the Armory is done: who gets them? Unless they have them already
     case 'fight': if (silo) return () => openPanel('squads'); break; // how it went far away stands there until they are home
     case 'later': if (silo) return () => openPanel('world'); break; // the Laboratory has stopped
-    case 'room': case 'door': case 'thief': case 'moved': return floor ? () => goTo({ floor }) : null;
+    case 'room': case 'homes': case 'thief': case 'moved': case 'old': return floor ? () => goTo({ floor }) : null;
   }
   return person != null ? () => openPerson(person) : null;
 }
@@ -112,8 +111,8 @@ function wantsWord(s) {
   }
   const b = homeCall(s);
   if (b) return b;
-  if (s.door) return { id: `door ${s.door.id}`, p: atDoor(s).person, name: 'Somebody everybody has heard of is at the Gate', mark: '★' };
-  if (s.group) return { id: `group ${s.group.id}`, p: s.group.people[0], name: `${n} ${n === 1 ? 'person is' : 'people are'} at the Gate`, mark: n };
+  if (s.group) { const name = `${n} ${n === 1 ? 'person is' : 'people are'} at the Gate`; return { id: `group ${s.group.id}`, p: s.group.people[0], name, mark: n, says: s.clock.day <= F.newDays ? `${name}.` : null }; } // in so many words while it is new
+  if (s.door) return { id: `door ${s.door.id}`, p: atDoor(s).person, name: 'Somebody everybody has heard of is at the Gate', mark: '★' }; // after those, who go on again: one of the twelve waits for ever
   return q ? { id: `ask ${q.id} ${q.day}`, p: s.people[q.a], name: 'Somebody wants a word', mark: '?' } : null;
 }
 function drawCaller() {
@@ -166,13 +165,11 @@ function layOver() {
   ui.renderer.over = sheetOpen() ? [] : [...[...$('controls').children].map((n) => box(n, offsetLeft, offsetTop)), ...($('caller').hidden ? [] : [box($('caller'), -8), ...[...$('caller').querySelectorAll('.caller-say')].map((n) => box(n, $('caller').offsetLeft, $('caller').offsetTop))])];
 }
 
-/** Whatever has to be seen first: the end, what is new in an old silo, what raiders did when nobody was looking any more, or a fight. */
+/** Whatever has to be seen first: the end, what raiders did when nobody was looking any more, or a fight. */
 export async function greet() {
   const s = ui.state;
   if (s.meta.gameOver) { await onEnd(); return; }
-  const { news26, news27 } = s.flags; // news26 is what the old things came to, in scrap, or true
-  if (news26 || news27) openWhatsNew({ city: !!news26, scrap: +news26 }, () => { ui.store.dispatch({ type: 'FLAG', flags: { news26: false, news27: false } }); greet(); });
-  else if (unread(s) && !fighting) { await openReport(unread(s)); greet(); }
+  if (unread(s) && !fighting) { await openReport(unread(s)); greet(); }
   else if (s.fight && !s.fight.quiet) await fight();
   else draw();
 }
@@ -194,6 +191,7 @@ export function mountShell({ ended }) {
   $('caller').addEventListener('click', openCaller);
   ui.store.subscribe(draw);
   whenSaid(tell);
+  whenUndo(offerUndo);
   on('news', (item) => { if (!told(item) && playing && !(alarming(item) && slowFor(item, raidOver))) hear(item); });
   on('started', () => { if (playing) audio.play('day'); });
   on('sheet', draw);

@@ -15,15 +15,18 @@
 .count-top b { font: 400 32px/31px var(--font-num); color: #fff6e2; text-shadow: 0 2px 0 var(--edge); }
 .count-top span { font: 400 15px/18px var(--font-display); color: var(--bone-dim); }
 .count-room { font: 800 13px/16px var(--font-text); color: var(--good); }
-.count[data-room=full] .count-room { color: #ffcf7e; } .count[data-room=over] .count-room { color: var(--danger); }
+.count:is([data-room=full], [data-room=idle]) .count-room { color: #ffcf7e; } .count[data-room=over] .count-room { color: var(--danger); }
 .count-top.grew { animation: pop .55s cubic-bezier(.2, 1.4, .4, 1); }
-.count-plus { position: absolute; left: 62px; top: 8px; font: 400 18px/20px var(--font-num); color: var(--good); text-shadow: 0 0 5px var(--edge), 0 1px 0 var(--edge); pointer-events: none; animation: risen 1.7s ease-out both; }
+.count-plus { position: absolute; right: 6px; top: 8px; font: 400 18px/20px var(--font-num); color: var(--good); text-shadow: 0 0 5px var(--edge), 0 1px 0 var(--edge); pointer-events: none; animation: risen 1.7s ease-out both; }
 @keyframes pop { 35% { transform: scale(1.16); } }
 @keyframes risen { 0% { transform: translateY(12px); opacity: 0; } 20%, 65% { opacity: 1; } 100% { transform: translateY(-14px); opacity: 0; } }
 @keyframes arrive { from { transform: scale(.4); opacity: 0; } }
 
-.scrap { flex: 0 0 auto; display: flex; align-items: center; gap: 5px; padding: 0 9px 0 7px; background: var(--well); box-shadow: var(--sunk); text-align: left; }
-.scrap b { display: block; font: 400 19px/21px var(--font-num); } .scrap small { display: block; font: 800 12px/15px var(--font-text); color: var(--bone-faint); white-space: nowrap; }
+/* Scrap over coils. Until there is a coil to be had: the scrap, and what a day brings. */
+.scrap { flex: 0 0 auto; display: grid; grid-template-columns: auto auto; align-content: center; align-items: center; column-gap: 6px; padding: 0 10px 0 7px; background: var(--well); box-shadow: var(--sunk); text-align: left; }
+.scrap b { font: 400 19px/21px var(--font-num); transform-origin: 0 60%; } .scrap b.grew { animation: pop .55s cubic-bezier(.2, 1.4, .4, 1); }
+.scrap small { grid-column: 2; font: 800 12px/15px var(--font-text); color: var(--bone-faint); white-space: nowrap; } .scrap:not(.coiled) .icon:first-child { grid-row: 1 / 3; }
+.scrap.coiled small, .scrap:not(.coiled) :is(.icon:nth-of-type(2), .coil-n) { display: none; } .scrap.coiled { grid-auto-rows: 21px; } .scrap.coiled .icon { width: 20px; height: 20px; justify-self: center; }
 .day { flex: 0 0 auto; min-width: 44px; display: grid; justify-items: center; align-content: center; gap: 1px; font: 400 14px/15px var(--font-display); white-space: nowrap; }
 .day-run { width: 38px; height: 4px; border-radius: 2px; background: var(--well); overflow: hidden; }
 .day-run i { display: block; height: 100%; border-radius: 2px; background: var(--amber-face); }
@@ -34,8 +37,7 @@
 .needs { position: relative; z-index: 1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 2px; padding: 0 4px; }
 .need { position: relative; min-width: 0; height: 40px; display: grid; align-content: center; gap: 4px; padding: 0 4px; border-radius: 10px; }
 .need:active { background: var(--well); }
-.need-name { display: flex; align-items: center; gap: 3px; font: 800 12px/17px var(--font-text); color: var(--bone); white-space: nowrap; }
-.needs:is([data-n="4"], [data-n="5"]) .need-name { font-size: 14px; gap: 4px; }
+.need-name { display: flex; align-items: center; gap: 4px; font: 800 14px/17px var(--font-text); color: var(--bone); white-space: nowrap; }
 .need-bar { position: relative; display: block; height: 11px; border-radius: 6px; background: var(--well); box-shadow: var(--sunk); }
 .need-bar u { position: absolute; inset: 0 auto 0 0; border-radius: 6px; background: repeating-linear-gradient(90deg, rgba(160, 224, 143, .6) 0 3px, transparent 3px 6px); transition: width .5s ease-out; } /* on its way */
 .need-bar i { position: relative; display: block; height: 100%; border-radius: 6px; background: linear-gradient(180deg, #a0e08f, #55a657); transition: width 1.1s ease-out; }
@@ -45,18 +47,11 @@
 .need.short .need-bar i { background: linear-gradient(180deg, #ff9a7a, #d4452f); }
 .need.short .need-bar::before { content: '!'; position: absolute; right: -2px; top: 50%; z-index: 1; width: 17px; height: 17px; margin-top: -9px; border-radius: 50%; display: grid; place-items: center; background: #ffe9c9; color: #a32a17; font: 400 14px/17px var(--font-display); box-shadow: 0 0 0 1.5px var(--edge); }
 
-/* What growing brings next: a thin line, with room for a thumb round it. */
-.next { position: relative; display: grid; align-items: center; width: calc(100% - 12px); height: 32px; margin: -4px 6px -1px; }
-.next::after { content: ''; position: absolute; inset: 0 0 -12px; } .top:has(+ .card-row > *) .next::after { bottom: 0; } /* wider to a thumb than to the eye, but not over a card */
-.next span { position: relative; display: block; height: 21px; border-radius: 8px; overflow: hidden; background: var(--well); color: var(--bone-dim); font: 800 13px/20px var(--font-text); text-align: center; white-space: nowrap; }
-.next span::before { content: ''; position: absolute; inset: 0 auto 0 0; width: var(--k, 0%); background: rgba(240, 165, 58, .28); border-right: 2px solid rgba(240, 165, 58, .7); transition: width 1.1s ease-out; }
-.next.earned span { color: #ffe2a6; }
-/* Raiders on their way: who, and when. It takes no page, and stays until they are here. */
 /* While raiders are seen running down the stair, only the silo is on the screen. */
 .walking :is(#controls, #caller, #card-row, #next) { visibility: hidden; }
-.next.raiders { display: flex; margin-top: 2px; justify-content: center; gap: 9px; height: 38px; margin-bottom: 3px; padding: 0 10px 0 6px; border-radius: 11px; background: linear-gradient(180deg, #8a2f24, #6b211b); box-shadow: inset 0 0 0 2px #e8694a; }
-.next.raiders span::before { content: none; }
-.next.raiders b { font: 400 17px/20px var(--font-display); color: #ffe9c9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .next.raiders .foe { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 8px; background: none; } .raid-flag, .raid-flag canvas { display: block; flex: none; }
+/* Raiders on their way: who, and when. It takes no page, and stays until they are here. */
+.next { display: flex; align-items: center; justify-content: center; gap: 9px; width: calc(100% - 12px); height: 38px; margin: 2px 6px 3px; padding: 0 10px 0 6px; border-radius: 11px; background: linear-gradient(180deg, #8a2f24, #6b211b); box-shadow: inset 0 0 0 2px #e8694a; }
+.next b { font: 400 17px/20px var(--font-display); color: #ffe9c9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .next .foe { flex: 0 0 34px; width: 34px; height: 34px; border-radius: 8px; background: none; } .raid-flag, .raid-flag canvas { display: block; flex: none; }
 
 /* ---------------------------------------------------------- the one line --- */
 .card-row { position: relative; z-index: 4; min-width: 0; background: linear-gradient(180deg, #42313a, #372830); box-shadow: inset 0 -1px 0 var(--edge), 0 4px 10px rgba(18, 8, 14, .3); }
@@ -65,6 +60,8 @@
 .card-row.over { height: 0; } .card-row.over .card { position: absolute; top: 0; left: 0; background: linear-gradient(180deg, #42313a, #372830); box-shadow: inset 0 -1px 0 var(--edge), 0 5px 12px rgba(18, 8, 14, .45); }
 .card-row.over:has(+ .stage .caller:not([hidden])) .card { padding-right: 80px; } /* clear of the face at the edge */
 .card-row.over:has(.card) + .stage .caller:not([data-id^='far']) .caller-say { display: none; } /* and what the face says waits until the card has gone, or it would lie on its words. Not so when squads are at another silo: that is over in a few seconds, and nothing else says it */
+/* While it says why the clock has slowed down, whoever wants a word waits altogether, and it has the whole width. */
+.card-row.over:has(.slowed) + .stage .caller:not([data-id^='far']) { visibility: hidden; } .card-row.over:has(.slowed):not(:has(+ .stage .caller[data-id^='far'])) .card { padding-right: 10px; }
 .card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 10px; width: 100%; min-height: 60px; padding: 8px 10px 8px 14px; text-align: left; }
 .card::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 5px; border-radius: 0 5px 5px 0; background: var(--sodium); }
 .card-need { display: block; font: 400 18px/21px var(--font-display); color: #ffcf7e; }
@@ -107,6 +104,12 @@ button.card.news { grid-template-columns: 56px minmax(0, 1fr) 14px; } button.car
 .speed { width: 48px; height: 44px; border-radius: 15px; display: grid; place-items: center; opacity: .72; }
 .speed.on { background: #5b4552; opacity: 1; box-shadow: inset 0 0 0 2px var(--sodium); }
 .speed:active { transform: scale(.94); }
+/* Undo, for a while. The line under the word runs out with it. */
+.undo { pointer-events: auto; position: relative; flex: none; height: 46px; padding: 0 13px 3px; border-radius: 15px; background: rgba(33, 23, 32, .94); color: #ffe2a6; font: 400 16px/18px var(--font-display); box-shadow: 0 0 0 2px var(--sodium), 0 4px 10px rgba(18, 8, 14, .45); animation: arrive .3s cubic-bezier(.2, 1.3, .4, 1) both; }
+/* How long it stays. */
+.undo i { position: absolute; left: 12px; right: 12px; bottom: 8px; height: 3px; border-radius: 2px; background: var(--sodium); transform-origin: 0 50%; animation: run-out linear both; }
+.undo:active { transform: scale(.94); }
+@keyframes run-out { to { transform: scaleX(0); } }
 .ctl-hint { padding: 9px 13px 10px; border-radius: 14px; background: rgba(33, 23, 32, .92); color: var(--bone); font: 700 14px/17px var(--font-text); margin-right: auto; }
 
 /* Somebody at the edge of the screen who would like a word. */
@@ -126,16 +129,11 @@ button.card.news { grid-template-columns: 56px minmax(0, 1fr) 14px; } button.car
 
 /* ------------------------------------------------------ sizes of phone, and of words --- */
 /* On the narrowest phones the word goes when a big number leaves it no room: it wraps, out of sight. */
-@media (max-width: 374px) { .count-top { flex-wrap: wrap; height: 31px; overflow: hidden; } .strip { gap: 3px; } .mood { flex-basis: 42px; } .gear { flex-basis: 32px; } .scrap { padding: 0 7px 0 5px; gap: 4px; } .count-top b { font-size: 29px; } .need { padding: 0 3px; } .need-name { gap: 2px; } .needs[data-n="6"] .need-name .icon { display: none; } }
-/* Six bars side by side: small pictures, so that no name comes near the edge of its box. */
-.needs[data-n="6"] .need-name { gap: 1px; } .needs[data-n="6"] .need-name .icon { width: 13px !important; height: 13px !important; }
+@media (max-width: 374px) { .count-top { flex-wrap: wrap; height: 31px; overflow: hidden; } .strip { gap: 3px; } .mood { flex-basis: 42px; } .gear { flex-basis: 32px; } .scrap { padding: 0 7px 0 5px; gap: 4px; } .count-top b { font-size: 29px; } .need { padding: 0 3px; } .need-name { gap: 2px; } }
 @media (max-width: 340px) { .count-room { font-size: 12.5px; letter-spacing: -.02em; } }
-@media (max-width: 380px) { .needs[data-n="6"] .need { padding: 0 2px; } }
-@media (min-width: 420px) { .need-name { font-size: 13px; } .needs[data-n="6"] .need-name { gap: 2px; } }
 @media (max-height: 700px) { .strip { height: 52px; } .strip > button { height: 46px; } .need { height: 38px; } .card { min-height: 54px; padding-top: 6px; padding-bottom: 6px; } .nav { height: 56px; } .ctl { width: 46px; height: 46px; } }
 html.large-text .count-room { font-size: 15px; line-height: 17px; } html.large-text .scrap small { font-size: 13px; }
-html.large-text .need-name { font-size: 14px; } html.large-text .needs[data-n="6"] .need-name .icon { display: none; } html.large-text .needs:is([data-n="4"], [data-n="5"]) .need-name { gap: 2px; }
-html.large-text .next span { font-size: 15px; height: 23px; line-height: 22px; } html.large-text .next { height: 34px; }
+html.large-text .need-name { font-size: 15px; gap: 2px; }
 html.large-text .hello-words > span { font-size: 16px; line-height: 20px; } html.large-text .hello-words q { font-size: 18px; line-height: 23px; }
 html.large-text .caller-say { font-size: 18px; line-height: 21px; }
 html.large-text .card-why { font-size: 17px; line-height: 22px; } html.large-text .card-need { font-size: 20px; line-height: 23px; } html.large-text .nav-btn { font-size: 14px; }

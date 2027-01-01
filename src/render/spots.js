@@ -1,10 +1,10 @@
 /**
- * spots.js: where people stand, sit and lie on a level.
+ * spots.js: where people stand, sit and lie on a storey.
  *
  * The pictures were built with places in them: a bench with somebody at it, two
  * chairs across a table, a bunk. This turns the marks a picture came with into
  * those places, in world units. Places near enough to talk across are a group,
- * and the open floor between them is filled with more, so a busy level has
+ * and the open floor between them is filled with more, so a busy place has
  * somewhere for everybody and nobody is ever put on top of anybody.
  *
  * A place: {x, y, s, a, flip, group}. The feet, the size, what is done there,
@@ -17,15 +17,16 @@ import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
 import { jobsAt } from '../sim/reckon.js';
 import { spotsOf } from '../sim/gate.js';
-import { roomMarks } from './art.js';
+import { topOf, mainOf, isUp, across } from './decks.js';
+import { roomMarks, finish as getFinish } from './art.js';
 import { kept } from './lit.js';
 
 const { floorHeight: FLOOR_H, roomTop: TOP, stairWidth, floorWidth: WORLD_W, crowd: C } = BAL.render;
 const MID = WORLD_W / 2;
-/** Where feet go, down from the top of a floor, at the front of a room. */
+/** Where feet go, down from the top of a storey, at the front of a room. */
 export const FEET = FLOOR_H - 3.5;
 
-/** Keep out from behind the stair, which stands in front of the middle of every floor. */
+/** Keep out from behind the stair, which stands in front of the middle of every storey. */
 export function clearOfStair(x) {
   const half = stairWidth / 2 + 5;
   return Math.abs(x - MID) >= half ? x : x < MID ? MID - half : MID + half;
@@ -43,9 +44,9 @@ export const RINGS = [67, 119, 145];
 const REACH = { turret: 15, trap: 20, bags: 20, watch: 13 }, BARE = 9, PLATFORM = 11.2;
 /** What stands there, as one word for each open ring, so that places are made again when it changes. */
 const standing = kept((state) => spotsOf(state).filter((x) => x.open).map((x) => (x.what ? `${x.what}${x.building || x.broken ? '!' : ''}` : '-')).join());
-/** What placesIn wants to know about a room. */
-export const asPlace = (state, room) => (room.type === 'airlock' ? { type: room.type, rank: room.rank, floor: room.floor, stands: standing(state) } : room);
-/** From where to where people do not stand, on level 1. */
+/** The places on one storey of a room, the lower one if it is not said which. */
+export const placesOn = (state, room, storey = mainOf(room.floor)) => placesIn({ type: room.type, rank: room.rank, storey, stands: room.type === 'airlock' ? standing(state) : '' });
+/** From where to where people do not stand, at the Gate. */
 const blocks = (list) => list.map((w, n) => { const half = REACH[w.replace('!', '')] || BARE; return w && [RINGS[n] - half, RINGS[n] + half]; }).filter(Boolean);
 /** Up on the platform of a Watch post, behind the Sandbags, and then along the wall wherever there is room. They face the door. */
 function guardPosts(stands, y0) {
@@ -58,15 +59,16 @@ function guardPosts(stands, y0) {
 }
 
 // ---- the Pool ----
-/** Its water: from where to where, how high, and how far down the picture its floor is. */
-export const WATER = { from: 223.5, to: 363.5, top: 31 };
-/** The slide: up the ladder at `foot`, along the top, and down through these points into the water. By rank. */
+/** Its water on one storey: from where to where, and how far down the picture the top of it is. */
+const WATER = { from: 223.5, to: 363.5, top: 31 }, ABOVE = { ...WATER, from: across(WATER.from), to: across(WATER.to) };
+export const waterOn = (storey) => (isUp(storey) ? ABOVE : WATER);
+/** The slide: up the ladder at `foot`, along the top, and down through these points into the water. By the finish of the picture. */
 const SLIDES = [null, [[353, 13.6], [346, 14.4], [331, 20], [316, 25.6], [308, 27.6]], [[352, 13.6], [343, 15], [326, 19.6], [306, 24.6], [292, 27.6], [284, 28.6]]];
-const poolPlaces = (rank, y0) => {
-  const wet = (x, dy, a, more) => ({ x, y: y0 + TOP + dy, s: 1, a, flip: false, wet: true, deep: true, ...more });
+const poolPlaces = (finish, y0, at) => {
+  const wet = (x, dy, a, { from, to, ...more } = {}) => ({ ...(to && { from: at(from), to: at(to) }), x: at(x), y: y0 + TOP + dy, s: 1, a, flip: false, wet: true, deep: true, ...more });
   return [
-    wet(262, 40.6, 'swim', { from: 230, to: 290 }), wet(324, 40.6, 'swim', { from: 298, to: 358 }), ...(rank > 1 ? [wet(270, 43.2, 'swim', { from: 230, to: 340 })] : []),
-    wet(356, 42.4, 'slide', { down: SLIDES[Math.min(rank, 2)].map(([x, y]) => [x, y0 + TOP + y]) }),
+    wet(262, 40.6, 'swim', { from: 230, to: 290 }), wet(324, 40.6, 'swim', { from: 298, to: 358 }), ...(finish > 1 ? [wet(270, 43.2, 'swim', { from: 230, to: 340 })] : []),
+    wet(356, 42.4, 'slide', { down: SLIDES[Math.min(finish, 2)].map(([x, y]) => [at(x), y0 + TOP + y]) }),
     { ...wet(153, 41.2, 'splash'), deep: false, small: true }, { ...wet(161.5, 40.8, 'splash'), deep: false, small: true, flip: true }, // the small pool, for whoever is small
   ];
 };
@@ -118,12 +120,12 @@ const cache = new Map();
  * work: for the crew, best spread first. visit: for everybody else. beds: two to
  * a bed, the pair of them together. line: where people wait their turn, first in line first.
  * guard: at the Gate, for whoever has the watch there, the best place first.
- * `stands` is what is on the rings of the Gate: see asPlace.
+ * `stands` is what is on the rings of the Gate: placesOn knows. Upstairs all of it is on the other side of the stair.
  */
-export function placesIn({ type, rank, floor, stands = '' }) {
-  const marks = roomMarks(type, rank), key = `${type}:${rank}:${floor}:${marks.length}:${stands}`, hit = cache.get(key);
+export function placesIn({ type, rank, storey, stands = '' }) {
+  const up = isUp(storey), marks = roomMarks(type, rank, up), finish = getFinish(rank, type), key = `${type}:${finish}:${storey}:${marks.length}:${stands}`, hit = cache.get(key);
   if (hit) return hit;
-  const y0 = (floor - 1) * FLOOR_H, homes = type === 'residences';
+  const y0 = topOf(storey), homes = type === 'residences', over = up ? across : (x) => x;
   // A chair behind the stair is nobody's: moved clear of it, they would be sitting on nothing.
   const inSight = (m) => Math.abs(m.x - MID) >= stairWidth / 2 + (m.a === 'sit' || m.a === 'type' ? 2 : -99);
   const place = (m) => ({ x: clearOfStair(m.x), y: y0 + TOP + m.y, s: m.s || 1, a: m.a || 'idle', flip: !!m.f });
@@ -132,7 +134,7 @@ export function placesIn({ type, rank, floor, stands = '' }) {
 
   const line = [], at = LINES[type];
   if (at && marks.length) {
-    for (let i = 0; i < at.long; i++) line.push({ x: at.x + (at.flip ? 1 : -1) * i * C.lineGap, y: y0 + C.rows[0], s: 1, a: 'queue', flip: at.flip, turn: i });
+    for (let i = 0; i < at.long; i++) line.push({ x: over(at.x) + (at.flip ? 1 : -1) * i * C.lineGap, y: y0 + C.rows[0], s: 1, a: 'queue', flip: at.flip, turn: i });
     for (const p of line) p.group = [p];
   }
   const inLine = (p) => line.some((q) => Math.abs(q.x - p.x) < C.squeeze);
@@ -140,26 +142,27 @@ export function placesIn({ type, rank, floor, stands = '' }) {
   const apart = (p, list) => list.every((q) => Math.abs(q.x - p.x) >= C.apart || Math.abs(q.y - p.y) >= C.steps);
   if (homes) for (const p of posts) { if (apart(p, visit)) visit.push({ ...p, chore: true }); } // at home there is always something to do
   else visit = visit.filter((p) => apart(p, posts));
-  const shut = type === 'airlock' ? blocks(stands.split(',')) : type === 'pool' ? [[WATER.from - 5, WATER.to + 4], [143, 170]] : [], clear = (p) => !shut.some(([a, b]) => p.x > a - 4 && p.x < b + 4);
+  const shut = type === 'airlock' ? blocks(stands.split(',')) : type === 'pool' ? [[waterOn(storey).from - 5, waterOn(storey).to + 4], [over(143), over(170)]] : [], clear = (p) => !shut.some(([a, b]) => p.x > a - 4 && p.x < b + 4);
   const guard = type === 'airlock' ? guardPosts(stands, y0) : [];
   if (type === 'airlock') visit = visit.filter((p) => clear(p) && guard.every((q) => Math.abs(q.x - p.x) >= C.squeeze)); // whoever is on guard has their place to themselves
-  if (type === 'pool' && marks.length) { for (const p of visit) if (!clear(p)) { p.wet = true; p.deep = p.x > WATER.from; } const own = poolPlaces(rank, y0), small = own.filter((p) => p.small); visit = [...visit.filter((p) => apart(p, small)), ...own]; } // whoever sits on the edge of the small pool leaves room for them
-  pairs(visit);
-  // Whoever gets there first has the pick of what the picture was made with.
-  const taken = [...visit, ...(homes ? [] : posts), ...line, ...guard].map((p) => p.x).concat(KEEP_CLEAR[type] || []);
-  for (const [a, b] of shut) for (let x = a; x < b + 6; x += 6) taken.push(Math.min(x, b));
-  visit = visit.concat(openFloor(taken, y0, Math.max(6, C.visitors - visit.length)));
-
+  if (type === 'pool' && marks.length) { for (const p of visit) if (!clear(p)) { p.wet = true; p.deep = p.x > waterOn(storey).from && p.x < waterOn(storey).to; } const own = poolPlaces(finish, y0, over), small = own.filter((p) => p.small); visit = [...visit.filter((p) => apart(p, small)), ...own]; } // whoever sits on the edge of the small pool leaves room for them
   // Two to a bed: one on the inside, a little further back and higher.
   const beds = marks.filter((m) => m.k === 'bed').flatMap((m) => {
     const near = { ...place(m), a: 'sleep', x: m.x }, far = { ...near, x: near.x + (near.flip ? -1 : 1) * C.bed.x, y: near.y - C.bed.y, inside: true };
     near.group = far.group = [near, far];
     return type === 'clinic' ? [near] : [near, far];
   });
+  visit = visit.filter((p) => p.chore || !beds.some((b) => Math.abs(b.x - p.x) < C.apart && Math.abs(b.y - p.y) < C.apart)); // nobody stands talking in somebody’s bed
+  pairs(visit);
+  // Whoever gets there first has the pick of what the picture was made with.
+  const taken = [...visit, ...(homes ? [] : posts), ...line, ...guard].map((p) => p.x).concat(KEEP_CLEAR[type] || [], beds.filter((b) => y0 + FEET - b.y < C.apart).map((b) => b.x));
+  for (const [a, b] of shut) for (let x = a; x < b + 6; x += 6) taken.push(Math.min(x, b));
+  visit = visit.concat(openFloor(taken, y0, Math.max(6, C.visitors - visit.length)));
+
   for (const p of visit) { const by = beds.filter((b) => Math.abs(b.x - p.x) < C.bedside.x && Math.abs(b.y - p.y) < C.bedside.y); if (by.length) p.bedside = by; }
-  const work = spread(homes ? [] : posts), jobs = getRoom(type) ? jobsAt(type, rank) : 0;
-  while (work.length < jobs) { // no picture yet: along the front
-    const open = visit.filter((p) => p.extra), p = open[(work.length * 7) % open.length];
+  const work = spread(homes ? [] : posts), jobs = getRoom(type) ? Math.ceil(jobsAt(type, rank) / (storey > 1 && rank > BAL.silo.unfinished ? 2 : 1)) : 0; // half of them upstairs, once there is an upstairs
+  for (let open; work.length < jobs && (open = visit.filter((p) => p.extra)).length;) { // no picture yet: along the front
+    const p = open[(work.length * 7) % open.length];
     visit = visit.filter((q) => q !== p);
     for (const q of p.group) if (q !== p) q.group = p.group.filter((r) => r !== p);
     work.push({ ...p, a: 'read' });

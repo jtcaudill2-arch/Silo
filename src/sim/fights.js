@@ -5,11 +5,10 @@
  * The answer is fixed by the seed and that, so watching it again, or closing the
  * game in the middle, never rolls the dice twice.
  *
- *   {id, where: 'door' | 'level' | 'silo' | 'out', place, who: [ids], enemy: {id, count, strength}, story,
+ *   {id, where: 'door' | 'silo', place, who: [ids], enemy: {id, count, strength}, story,
  *    push: null until it is chosen, then 'hard' | 'steady' | 'cover',
- *    from: the silo it is about, or null, trip, floor, take, soft: the first raid of all,
+ *    from: the silo it is about, or null, trip, take, soft: the first raid of all,
  *    quiet: true, until: tick}   // far away: nobody has to look. It goes on by itself at that tick
- *   ('out' is a place in the ruins, and only for squads of old silos who were on their way there.)
  *
  *   squads(state)               every squad: {id, room, name, wins, gun, wear, who, away, strength, parts}
  *   strengthOf(state, list, kind)  {strength, parts: [{n, text}]} against 'many', 'tough', or null for either
@@ -21,14 +20,14 @@
  *   winChance(us, them)         how often we win. From BAL.fight.words.sure on it is always: "You would hold." is a promise
  *   forecast(state, fight, push)  {share: 0..1, tone, words, why: [{n, text}], costs: [sentence, sentence?], hurt: [least, most]}, and for the rules {chance, us, them, dies: how often somebody does}
  *                               costs: what it costs, for both ends of it: "1 to 3 hurt." on a full bar, else "If you hold: 1 to 3 hurt." and "If they get in: 4 to 8, and somebody may die."
- *   wouldTake(state, fight)     the sentence for when nobody is there to stop them: the scrap, the levels, and who pays for it
+ *   wouldTake(state, fight)     the sentence for when nobody is there to stop them: the scrap, the floors, and who pays for it
  *   resolve(state, fight, push)   {won, how: 'won' | 'little' | 'badly', push, hurt: [ids], dead: [ids], spared: by Sandbags, chance, us, them}
  *   shown(state, fight)         the ids of those who are drawn, 14 at most
  *   script, pulled              the film, and the end of it once they are pulled back: film.js
  *   pullOut(state, fight, res, film, t)  it is lost from second t on: another `res`. Never worse than fighting on, and the sooner the fewer are hurt
  *   headcount(enemy, strength, most)  how many of them there are
- *   settle(state, fight, res)   everything it did: {actions, lines: [{tone, text, is}], news, floors, scrap, stop, reason, wish, good}. `is`: 'reason', 'wish' or 'good' for those three, one sentence each and '' for none
- *   getIn(state, fight, res)    what raiders do inside; path(state)  the levels they could get to, in order, and never past a Sheriff. They run past the first few of them
+ *   settle(state, fight, res)   everything it did: {actions, lines: [{tone, text, is}], news, floors, scrap, coils, stop, reason, wish, good}. `is`: 'reason', 'wish' or 'good' for those three, one sentence each and '' for none
+ *   getIn(state, fight, res)    what raiders do inside; path(state)  the floors they could get to, in order, and never past a Sheriff. They run past the first few of them
  *   autoFight(state)            the actions, when nobody is at the screen
  */
 import { BAL, TIME } from '../config/balance.js';
@@ -68,7 +67,7 @@ export function squads(state) {
 export const squadsHome = (state) => squads(state).filter((s) => !s.away && s.who.length);
 /** And those who will be there on the evening of `day`: home again, and with whoever is up by then. They go back to their squad, and whoever stood in for them and is no fighter leaves. */
 export const squadsBy = (state, day) => squads(state).map((s) => {
-  const up = everybody(state).filter((p) => p.hurt && p.last === s.id && state.clock.day + p.hurt <= day);
+  const up = everybody(state).filter((p) => p.hurt && p.last === s.id && state.clock.day + Math.floor(p.hurt) <= day);
   return up.length ? { ...s, by: day, who: [...s.who.map((id) => state.people[id]), ...up].sort((a, b) => worth(b) - worth(a)).slice(0, placesIn(s.room)).map((p) => p.id) } : s;
 }).filter((s) => s.who.length && (!s.away || state.trips.some((t) => t.id === s.away && homeBy(state, t, day))));
 /** Is whoever is on this trip back before raiders fight on the evening of `day`? With a train they walk in that same evening, a moment sooner. */
@@ -134,16 +133,17 @@ export function winChance(us, them) {
   const a = us ** F.steep, b = them ** F.steep, k = a / (a + b);
   return k >= F.words.sure ? 1 : k;
 }
-const WORDS = {
-  door: ['You would hold.', 'You would most likely hold.', 'It could go either way.', 'They would most likely get in.'],
-  out: ['You would win.', 'You would most likely win.', 'It could go either way.', 'You would most likely lose.'],
+const DOOR = ['You would hold.', 'You would most likely hold.', 'It could go either way.', 'They would most likely get in.'];
+const WORDS = { // the last one is for an empty bar: that is as sure as a full one
+  door: [...DOOR, 'They will get in.'], if: [...DOOR, 'They would get in.'], // `if` while nobody is on the way
+  out: ['You would win.', 'You would most likely win.', 'It could go either way.', 'You would most likely lose.', 'You would lose.'],
 };
-const TONES = ['good', 'good', 'close', 'bad'];
+const TONES = ['good', 'good', 'close', 'bad', 'bad'];
 export const NOBODY = 'Nobody is there to stop them'; // a door and a Turret alone stop nobody
 /** The one way it is ever said: a bar, a sentence, and at most four reasons. Whoever is against us is always one of them. */
 export function told(chance, where, parts) {
-  const { likely, even } = F.words, k = chance >= 1 ? 0 : chance >= likely ? 1 : chance >= even ? 2 : 3, big = (list) => list.sort((a, b) => Math.abs(b.n) - Math.abs(a.n)), them = parts.filter((p) => p.n < 0);
-  return { share: chance, chance, tone: TONES[k], words: WORDS[where === 'door' ? 'door' : 'out'][k], why: big([...them, ...big(parts.filter((p) => p.n > 0)).slice(0, 4 - them.length)]).map(({ n, text }) => ({ n, text })) };
+  const { likely, even } = F.words, k = chance >= 1 ? 0 : chance >= likely ? 1 : chance >= even ? 2 : chance > 0 ? 3 : 4, big = (list) => list.sort((a, b) => Math.abs(b.n) - Math.abs(a.n)), them = parts.filter((p) => p.n < 0);
+  return { share: chance, chance, tone: TONES[k], words: (WORDS[where] || WORDS.out)[k], why: big([...them, ...big(parts.filter((p) => p.n > 0)).slice(0, 4 - them.length)]).map(({ n, text }) => ({ n, text })) };
 }
 /** Who it is, as one of the reasons: "Raiders from Hollis", "Rippers", "The guards of Hollis". */
 export const against = (where, enemy, from, strength) => ({ n: -Math.round(strength), text: where === 'door' ? whoText({ from, enemy }) : from ? `The guards of ${theSilo(from)}` : upper(getEnemy(enemy).name) });
@@ -184,7 +184,7 @@ function costs(fight, chance, won, mayWon, lost, kills) {
 
 /** What it costs when nobody is there to stop them, all of it, to be read before they are let in. */
 export function wouldTake(state, fight) {
-  const { scrap, floors, hurt, dead } = getIn(state, fight), n = floors.length, does = [scrap && `take ${scrap} scrap`, n && `wreck ${n === 1 ? 'a level' : `${word(n)} levels`}`].filter(Boolean).join(' and ');
+  const { scrap, floors, hurt, dead } = getIn(state, fight), n = floors.length, does = [scrap && `take ${scrap} scrap`, n && `wreck ${n === 1 ? 'a floor' : `${word(n)} floors`}`].filter(Boolean).join(' and ');
   const took = does ? `They will ${does}.` : 'There is nothing here for them to take.';
   const pay = [dead.length && 'will die', hurt.length && 'will be hurt'], say = [dead.length, hurt.length].map((k, i) => (k ? `${word(k)}${i && dead.length ? '' : ' of you'} ${pay[i]}` : '')).filter(Boolean);
   return say.length ? `${took} ${upper(say.join(' and '))} trying to stop them.` : took;
@@ -232,7 +232,7 @@ export function settle(state, fight, res) {
   const say = (tone, text, is = null) => { if (text) lines.push(is ? { tone, text, is } : { tone, text }); };
   const good = res.won ? whyWon(state, fight, res) : '', { reason, remedy } = res.won ? { reason: '', remedy: '' } : whyLost(state, fight, res);
   const next = 'They will be more next time.'; // or the bar that falls after a win, or after the gentle first one, looks like a mistake
-  let more = {}, wish = remedy; // more: what raiders did inside, for the card and the picture
+  let more = {}, wish = remedy, coils = 0; // more: what raiders did inside, for the card and the picture
 
   if (fight.where === 'door') {
     const { raids } = state, there = us.who.length > 0;
@@ -240,8 +240,9 @@ export function settle(state, fight, res) {
     actions.push({ type: 'RAIDS', patch: { coming: null, next: day + (res.won || !there ? BAL.raids.every : BAL.raids.rest), count: raids.count + 1, won: raids.won + (res.won ? 1 : 0), row: res.won ? raids.row + 1 : 0 } });
     if (res.won) {
       const left = Math.round(fight.enemy.strength * BAL.raids.leaves);
-      say('good', enemy.human ? `They ran, and left ${left} scrap lying about.` : 'They are gone. Nothing was taken.');
-      if (enemy.human) actions.push({ type: 'STORES', add: { scrap: left } });
+      coils = BAL.raids.coils; // in the wrecks of whatever they came with, whoever they were
+      say('good', enemy.human ? `They ran, and left ${left} scrap and ${aCoil(coils)}.` : `They are gone. Nothing was taken, and there was ${aCoil(coils)} in what they dug up.`);
+      actions.push({ type: 'STORES', add: { scrap: enemy.human ? left : 0, coils } });
       if (fight.soft || !raids.won) say('close', next);
       if (silo && !watching(state, silo.id)) say('good', `${silo.name} has fewer guards for a few days.`); // while they watch their door nobody can go there anyway
       actions.push({ type: 'MOOD', n: BAL.mood.won, text: 'Raiders beaten', days: BAL.mood.wonDays });
@@ -250,13 +251,11 @@ export function settle(state, fight, res) {
       if (silo && more.scrap) wish = `${silo.name} has your ${more.scrap} scrap.`; // and then nobody says a second time that it was taken
       else if (more.scrap) lines.unshift({ tone: 'bad', text: `They took ${more.scrap} scrap.` });
     }
-  } else if (fight.where === 'level') {
-    if (res.won) { actions.push({ type: 'FLOOR', floor: fight.floor, patch: { lodgers: null } }); say('good', `Level ${fight.floor} is yours.`); } else say('bad', `They still have level ${fight.floor}. You can try again.`);
   } else {
     const trip = state.trips.find((t) => t.id === fight.trip);
-    actions.push({ type: 'TRIP_SET', id: fight.trip, patch: res.won ? { fought: true, won: true } : { fought: true, won: false, treasure: null, guests: 0, scrap: 0 } });
+    actions.push({ type: 'TRIP_SET', id: fight.trip, patch: res.won ? { fought: true, won: true } : { fought: true, won: false, treasure: null, guests: 0, scrap: 0, coils: 0 } });
     if (res.won && fight.take) { actions.push({ type: 'SILO', id: silo.id, patch: { taken: true, stance: 'taken' } }); say('good', `${silo.name} is yours. It sends you scrap every day.`); }
-    if (res.won && trip) say('good', trip.treasure ? `They are bringing it home: ${low(getTreasure(trip.treasure).name)}.` : trip.scrap ? `They are bringing home ${trip.scrap} scrap.` : 'They are on their way home.');
+    if (res.won && trip) say('good', `They are bringing it home: ${named([trip.treasure && low(getTreasure(trip.treasure).name), trip.scrap && `${trip.scrap} scrap`, trip.coils && aCoil(trip.coils), trip.guests && (trip.guests === 1 ? 'one person' : `${trip.guests} people`)].filter(Boolean), 3)}.`);
     if (res.won && silo && bringsMore(state, silo.id)) say('close', 'From now on stronger raiders come to your Gate.');
     if (!res.won) { say('bad', 'They are coming home with nothing.'); if (silo && trip?.treasure) wish = `${silo.name} still has ${low(getTreasure(trip.treasure).name)}.`; }
   }
@@ -270,38 +269,40 @@ export function settle(state, fight, res) {
   say('close', reason, 'reason'); say('close', wish, 'wish');
   // For the days to look back on.
   const what = fight.where === 'door' ? (res.won ? `You held the Gate against ${silo ? name : enemy.name}.` : `${silo ? `Raiders from ${name}` : upper(enemy.name)} got in.`)
-    : fight.where === 'level' ? (res.won ? `You took level ${fight.floor}.` : `You could not take level ${fight.floor}.`)
-      : silo ? (res.won ? (fight.take ? `You took ${name}.` : `You beat the guards of ${name}.`) : `The guards of ${name} beat you.`) : `Your squad ${res.won ? 'beat' : 'was beaten by'} ${enemy.name}.`;
+    : res.won ? (fight.take ? `You took ${name}.` : `You beat the guards of ${name}.`) : `The guards of ${name} beat you.`;
   const news = { kind: 'fight', tone: res.won ? 'good' : 'bad', who: only.slice(0, 2), silo: silo?.id ?? null, where: fight.where, text: [what, dead.length ? `${names(dead)} died.` : '', only.length ? `${names(only)} ${only.length === 1 ? 'was' : 'were'} hurt.` : ''].filter(Boolean).join(' ') };
   actions.push({ type: 'JOT', ...news });
   if (state.wait === 'fight') actions.push({ type: 'WAIT', for: null }); // first: the silo is saved the moment the fight is over
   actions.push({ type: 'FIGHT', fight: null });
-  return { actions, lines, news, floors: more.floors || [], scrap: more.scrap || 0, stop: more.stop ?? null, reason, wish, good };
+  return { actions, lines, news, floors: more.floors || [], scrap: more.scrap || 0, coils, stop: more.stop ?? null, reason, wish, good };
 }
+/** "a coil", "2 coils" */
+export const aCoil = (n) => (n === 1 ? 'a coil' : `${n} coils`);
 
 /** "the Lanterns" */
 export const squadName = (name) => (/^(squad|the) /i.test(name) ? name : `the ${name}${name.endsWith('s') ? '' : 's'}`);
 export const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 export const low = (text) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** How many levels they may run past before they begin. */
-const wanders = (state) => { const { from, wander } = BAL.raids.levels, open = state.silo.floors.filter((f) => f.open).length; return open < from ? 0 : Math.floor(open / wander); };
+/** How many places they may run past before they begin. */
+const wanders = (state) => { const { from, wander } = BAL.raids.floors, open = state.silo.floors.filter((f) => f.open).length; return open < from ? 0 : Math.floor(open / wander); };
 /**
- * They are through the Gate. They come down the stair, run past a few levels in
+ * They are through the Gate. They come down the stair, run past a few places in
  * a big silo, and wreck the next ones they get to: never Homes, a Barracks or the last of what nobody can do
- * without, and never past a Sheriff. {actions, lines, floors, scrap, spot, stop: the level of a Sheriff who held them up, or null}
+ * without, and never past a Sheriff. {actions, lines, floors, scrap, spot, stop: the floor of a Sheriff who held them up, or null}
+ * A place keeps its level, whatever they do to it.
  */
 export function getIn(state, fight, res = { how: 'badly' }) {
   const R = BAL.raids, rng = streamFor(state.meta.seed, 'got-in', fight.id), actions = [], lines = [], there = ourSide(state, fight).who.length > 0, silo = fight.from && getSilo(fight.from);
-  const most = fight.soft ? 0 : Math.min(dial(state).levels ?? Infinity, R.levels[there ? res.how : 'badly']), ways = path(state);
+  const most = fight.soft ? 0 : Math.min(dial(state).wrecks ?? Infinity, R.floors[there ? res.how : 'badly']), ways = path(state);
   // By the dice of this raid they run past a few first, though never past the last ones there are.
   const skip = Math.min(ways.stop ? Infinity : Math.max(0, ways.length - most), rng.int(0, wanders(state))), floors = ways.slice(skip, skip + most), stop = floors.length < most ? ways.stop : null;
   const scrap = Math.floor(Math.min(state.stores.scrap * R.takeMost, reckon(state).scrap * (fight.soft ? R.takeFirst : R.takes * Math.max(1, floors.length))));
   const broken = breaks(state, fight), next = broken != null && spotsOf(state)[broken].next;
   actions.push({ type: 'RAIDED', from: fight.from || null, enemy: fight.enemy.id, count: fight.enemy.count, floors, spot: next ? null : broken, scrap });
   if (next) actions.push({ type: 'SPOT', spot: broken, thing: { ...state.gate.spots[broken], worn: true } }); // what is to take its place in the morning is not broken with it
-  if (floors.length) lines.push({ tone: 'bad', text: `They wrecked ${named(floors.map((n) => `${theRoom(state.silo.rooms[n])} on level ${n}`), 3)}.` });
-  if (stop) lines.push({ tone: 'good', text: `The Sheriff stopped them on level ${stop}.` });
+  if (floors.length) lines.push({ tone: 'bad', text: `They wrecked ${named(floors.map((n) => `${theRoom(state.silo.rooms[n])} on floor ${n}`), 3)}.` });
+  if (stop) lines.push({ tone: 'good', text: `The Sheriff stopped them on floor ${stop}.` });
   if (broken != null) { const { name, many } = SPOTS[spotsOf(state)[broken].what]; lines.push({ tone: 'bad', text: `The ${name} ${many ? 'are' : 'is'} broken.` }); }
   let inWay = [], lost = [];
   if (!there && !fight.soft) {
@@ -322,7 +323,7 @@ export const breaks = (state, fight) => (fight.soft ? null : streamFor(state.met
 
 /** What there has to be one of, whatever else makes the same: an Orchard is no Farm. */
 const NEVER_LAST = ['hydroponics', 'water_reclaimer', 'generator_hall', 'recycling'];
-/** The levels raiders could get to, from the top, as far down as they ever get. `stop` on the list: the level of the Sheriff they do not get past, or null. */
+/** The floors raiders could get to, from the top, as far down as they ever get. `stop` on the list: the floor of the Sheriff they do not get past, or null. */
 export function path(state) {
   const all = Object.values(state.silo.rooms).sort((a, b) => a.floor - b.floor), stop = all.find((r) => r.type === 'sheriff' && isRunning(state, r))?.floor ?? null, out = [];
   const feeds = (r) => (getRoom(r.type).each ? getRoom(r.type).makes : null), other = (r, like) => all.some((x) => x !== r && like(x) && inUse(state, x) && !out.includes(x.floor));
@@ -333,7 +334,7 @@ export function path(state) {
     if (NEVER_LAST.includes(r.type) && !other(r, (x) => x.type === r.type)) continue;
     out.push(r.floor);
   }
-  return Object.assign(out.slice(0, wanders(state) + BAL.raids.levels.badly), { stop });
+  return Object.assign(out.slice(0, wanders(state) + BAL.raids.floors.badly), { stop });
 }
 
 /** How many of them there are, and no more than `most`: they are tougher ones then. */

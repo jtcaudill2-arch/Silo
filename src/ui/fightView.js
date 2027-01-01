@@ -11,7 +11,7 @@
  * and what it takes to put it right. What the card says is kept in
  * `flags.report` until it has been shut, so closing the app loses none of it.
  */
-import { PLACES, PUSHES, PUSH, KINDS, getEnemy } from '../data/enemies.js';
+import { PUSHES, PUSH, KINDS, getEnemy } from '../data/enemies.js';
 import { getSilo, theSilo } from '../data/silos.js';
 import { titleOf } from '../data/rooms.js';
 import { GEAR } from '../data/treasures.js';
@@ -20,9 +20,12 @@ import { walkedIn } from '../sim/film.js';
 import { give, unclaimed } from '../sim/gear.js';
 import { payOff } from '../sim/raids.js';
 import { mendAll } from '../sim/gate.js';
+import { needs } from '../sim/needs.js';
+import { preview } from '../core/preview.js';
 import { BAL } from '../config/balance.js';
 import { BattleScene } from '../render/battleScene.js';
 import { startWalk, stopWalk } from '../render/walk.js';
+import { showsFor } from '../render/works.js';
 import * as audio from '../audio/audio.js';
 import { el, emblem, openSheet, closeSheets, act, faceOf, head, note, bar } from './kit.js';
 import { ui, choose } from './ctx.js';
@@ -41,7 +44,7 @@ const ROW = 6; // faces to a row, once it is over: the lines have the names
 const FEW = 5; // and beside how many are standing, while it goes on
 const IDLE_MS = 75; // between two pictures while hardly anything moves on them
 const RUNS = 1.3; // the last seconds of a lost one, in which they only run
-const WRECKS = 3; // strips of wrecked levels on the card, the rest is said
+const WRECKS = 3; // strips of wrecked floors on the card, the rest is said
 
 let open = null; // the promise of the one on the screen
 let told = null; // {id, push}: how hard they were last told to, before Fight was pressed. Kept, in case the page is opened again
@@ -60,7 +63,8 @@ export function openFight() {
   if (open) return open;
   if (!ui.state.fight) return Promise.resolve();
   closeSheets(true);
-  open = new Promise(begin).then((report) => report && gotIn(report)).finally(() => { ui.game.loop.hold('fight', false); open = null; }); // whatever happens on the way, the clock goes on
+  // What was paid for a moment ago is seen first: the clock stands still already.
+  open = new Promise((ok) => setTimeout(ok, Math.min(BAL.render.works.fightWaits, showsFor(ui.renderer)))).then(() => { closeSheets(true); return ui.state.fight && new Promise(begin); }).then((report) => report && gotIn(report)).finally(() => { ui.game.loop.hold('fight', false); open = null; }); // whatever happens on the way, the clock goes on
   return open;
 }
 
@@ -73,8 +77,7 @@ function whoText({ id, count }) {
 }
 function whereText(f) {
   if (f.where === 'door') return f.from ? `At the Gate, from ${theSilo(f.from)}` : 'At the Gate';
-  if (f.where === 'level') return `Level ${f.floor}`;
-  return f.from ? getSilo(f.from).name : PLACES[f.place].name;
+  return getSilo(f.from).name;
 }
 /** Each way as a little drawing: us on the left, them on the right. */
 const DRAW = (() => {
@@ -305,7 +308,6 @@ function begin(done) {
   function outcome() {
     if (here) return res.won ? 'You held the Gate.' : 'They got in.';
     if (res.pulledOut) return 'You pulled them back.';
-    if (fight.where === 'level') return res.won ? 'They are gone.' : 'They are still there.';
     return res.won ? (fight.take ? 'You took the silo.' : 'You won.') : 'You were beaten.';
   }
 
@@ -335,12 +337,19 @@ async function gotIn(report) {
 /** What they did, if the app was closed before anybody could read it: `flags.report`, written by finish() above. */
 export const unread = ({ flags: { report: r }, silo }) => (r?.enemy && Array.isArray(r.floors) && r.floors.every((n) => silo.rooms[n]) && Array.isArray(r.lines) ? r : null);
 
+/** What is short now and will not be once all of it is mended (`a`): "Until then there is food for 70 and water for 64 of 92." */
+function untilThen(s, a) {
+  const then = preview(s, a.actions).after, short = needs(s).filter((n) => n.level === 'short' && !n.soon && (n.id === 'power' ? !then.dark : then[n.id] >= n.want)), fed = short.filter((n) => n.id === 'food' || n.id === 'water'), dark = short.find((n) => n.id === 'power');
+  const say = [fed.length && `there is ${fed.map((n) => `${n.id} for ${n.have}`).join(' and ')} of ${fed[0].want}`, dark && dark.more.replace(/\.$/, '')].filter(Boolean);
+  return say.length ? note(`Until then ${say.join(', and ')}.`, 'bad') : null;
+}
+
 /** Settles once the card has been shut. */
 export function openReport({ enemy, from, stranger, floors, scrap, lines, reason, wish, dead = [], hurt: who = [] }) {
   return new Promise((ok) => {
     const card = openSheet('after', () => {
       const s = ui.state, a = mendAll(s), left = floors.filter((n) => s.silo.rooms[n]?.wrecked), hurt = who.map((id) => s.people[id]).filter(Boolean), silo = from && getSilo(from);
-      const other = lines.filter((l) => !l.is && l.text !== reason && l.text !== wish && !/^They wrecked /.test(l.text)); // the wrecked levels are to be seen here
+      const other = lines.filter((l) => !l.is && l.text !== reason && l.text !== wish && !/^They wrecked /.test(l.text)); // the wrecked floors are to be seen here
       const nobody = !Object.values(s.silo.rooms).some((r) => r.type === 'barracks' || r.was?.type === 'barracks'); // then there is one cure for it, and the way there is in the reason
       return [
         head('What they did', `${from ? `Raiders from ${theSilo(from)}` : whoText(enemy)}.`),
@@ -350,10 +359,11 @@ export function openReport({ enemy, from, stranger, floors, scrap, lines, reason
         el('div.fight-lines', other.map((l) => note(l.text, l.tone))),
         !reason ? null : nobody ? el('button.theirs', { type: 'button', dataset: { act: 'barracks' }, onclick: () => openPanel('build', { type: 'barracks' }) }, emblem('idea', 34), el('span', el('b', reason), 'Build a Barracks.'), emblem('chevron', 22))
           : el('p.after-why', emblem('idea', 28), el('span', reason)),
+        a.cost && a.brings ? note(`Once mended, ${a.brings.replace(/^The /, 'the ')}`) : null,
+        a.cost ? untilThen(s, a) : null,
         // Something to want now: what they took is with them, and what would have helped is at the Gate.
         wish && !nobody && !(silo && scrap) ? el('button.theirs', { type: 'button', dataset: { act: 'gate' }, onclick: () => openDoor() }, emblem('shield', 38), el('span', el('b', wish), 'Go to the Gate.'), emblem('chevron', 22)) : null,
         silo && (scrap || stranger) ? theirs(from, scrap && wish ? wish : 'Now you know where they live.', scrap && stranger && wish ? 'Now you know where they live. Go and see.' : 'Go and see.') : null,
-        a.cost && a.brings ? note(`Once mended, ${a.brings.replace(/^The /, 'the ')}`) : null,
         el('div.sheet-foot.after-foot',
           a.cost ? act('Mend everything', { id: 'mend-all', cost: a.cost, off: a.ok ? '' : a.why, onclick: () => { if (choose(mendAll(ui.state), { title: 'Everything is as good as new.', line: a.brings, sound: 'restore' })) closeSheets(true); } }) : null,
           act(a.cost ? 'Later' : 'Back to the silo', { id: 'later', kind: a.cost ? 'plain' : 'main', onclick: () => closeSheets(true) })),

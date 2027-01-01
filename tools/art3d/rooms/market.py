@@ -320,6 +320,7 @@ def strings(x0, x1, y, z, sag, n):
 def build(bays, tier):
     look = dict(wall={1: '#c9ae88', 2: '#eac88f', 3: '#fbe2b4'}[tier], dado='#a5583f', trim='#7a4432', floor={1: '#a08c76', 2: '#b99a78', 3: '#e9cfa2'}[tier], plan='tiles', ceil='#a87a5a' if tier > 1 else '#8d7666', fill='#ffdca4')
     W, _ = shell(bays, look, tier, dado=0, panels=False, beams=tier > 1); G = Green(tier); arcade(W, tier)
+    if tier == 3: best(W, ('#fbe8c0', '#d06a4a'))
     # left: the vegetables, the pans, the town scale, the cloth
     greens(4.75, tier, G); striped(4.75, 4.8, tier); pans(9.35, tier); tent(9.35, 3.9, 2.0, tier, 2.95, 2.82, 3.98); balance(12.25, tier); cloths(15.05, tier); striped(15.05, 3.9, tier, seed=3)
     # right: toys in the round, mended things, the book wagon, flowers

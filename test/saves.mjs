@@ -1,7 +1,7 @@
 /**
  * saves.mjs: leaving and coming back: closing the page, a phone that drops the
  * database, a save this version cannot open, the game open in two places, and a
- * silo from before each time the rules changed. And a picture that goes wrong
+ * silo from before the new rules, which is kept and not played any more. And a picture that goes wrong
  * for a moment, which must not be the end of the clock.
  *
  * It asks core/save.js itself, on a phone made up in memory (memory.mjs), so it
@@ -15,12 +15,12 @@ import { registerCoreReducers } from '../src/core/reducers.js';
 import { createStore } from '../src/core/store.js';
 import { createNewGame } from '../src/core/newgame.js';
 import { latestVersion } from '../src/core/migrations.js';
-import { migrate } from '../src/core/save.js';
+import { MIGRATIONS, OLDEST } from '../src/core/migrations.js';
 import { Game } from '../src/core/game.js';
 import { reckon } from '../src/sim/reckon.js';
 import { suggest } from '../src/sim/guide.js';
 import { hold } from '../src/sim/gate.js';
-import { build, undo } from '../src/sim/build.js';
+import { build, lower, nextFloor, raise, undo } from '../src/sim/build.js';
 import { give } from '../src/sim/gear.js';
 import { shaped } from '../src/core/shape.js';
 import { again, begin, play } from './sensible.mjs';
@@ -28,8 +28,10 @@ import { Phone } from './memory.mjs';
 import { ok, none, finish } from './harness.mjs';
 
 const read = (name) => { const o = JSON.parse(gunzipSync(readFileSync(new URL(`./saves/${name}.json.gz`, import.meta.url)))); return o.format ? o.state : o; };
-/** One from before the rules were made simpler, one from before people had stars, one from before a level was one place, and one from before raids could be lost: the one people have on their phones. */
-const BEFORE = [{ version: 23, old: read('save-37-20') }, { version: 24, old: read('v24-day-28') }, { version: 25, old: read('v25-day-20') }, { version: 26, old: read('v26-day-45') }];
+/** An old silo of every version there is one of: none is played any more, and none may be lost. */
+const BEFORE = readdirSync(new URL('./saves/', import.meta.url)).sort().map((f) => ({ version: +f.slice(1, 3), old: read(f.slice(0, -8)) }));
+/** Where a page on its way out leaves its silo: one of today, and one of every version before (that place cannot be changed any more). */
+const LAST_COPY = `deepwater:last:0:${OLDEST}`, LAST_OLD = 'deepwater:last:0';
 const living = (s) => Object.values(s.citizens || s.people).filter((c) => c.status !== 'dead').length;
 
 registerCoreReducers();
@@ -78,15 +80,15 @@ try {
       page = await open(phone);
       const got = await page.load(), back = page.is();
       page.autosave();
-      ok(back === left && !got.usedBackup && !got.converted, `${how} straight after spending something keeps it`, `left at ${left}, back at ${back}`);
+      ok(back === left && !got.usedBackup, `${how} straight after spending something keeps it`, `left at ${left}, back at ${back}`);
     }
     page.auto.stop();
     page.save.saveLast(page.store.state);
-    const old = localStorage.getItem('deepwater:last:0');
+    const old = localStorage.getItem(LAST_COPY);
     page.days(1);
     await page.keep();
-    const dropped = !localStorage.getItem('deepwater:last:0'), is = page.is();
-    localStorage.setItem('deepwater:last:0', old);
+    const dropped = !localStorage.getItem(LAST_COPY), is = page.is();
+    localStorage.setItem(LAST_COPY, old);
     await page.load();
     ok(page.is() === is && dropped, 'an old copy never wins over a newer save, and is thrown away', `${is}, back at ${page.is()}`);
 
@@ -138,7 +140,7 @@ try {
     ok((await page.load()).state.meta.seed === 8 && !!(await page.save.keptSave(0)), 'the new one goes on, and the old one waits');
     // The same with a copy left on the way out that cannot be read: it is no answer either.
     const other = new Phone(); page = await open(other); page.fresh(7); page.days(4); await page.keep(); await page.close();
-    other.kept.set('deepwater:last:0', `${Date.now() + 5000}\nnonsense`); hush(true); other.shut = true;
+    other.kept.set(LAST_COPY, `${Date.now() + 5000}\nnonsense`); hush(true); other.shut = true;
     page = await open(other); const none_ = await page.load().then((x) => (x ? 'opened' : 'none'), () => 'threw'); page.fresh(8);
     other.shut = false; for (let i = 0; i < 3; i++) { page.days(1); await page.keep(); } hush(false);
     ok(none_ === 'threw' && (await page.save.keptSave(0))?.state.meta.seed === 7, 'nor one whose last copy is damaged on such a day', none_);
@@ -176,40 +178,38 @@ try {
     const file = JSON.parse(page.save.exportKept(kept));
     await page.save.letKeptGo(kept);
     ok(file.schemaVersion === 99 && file.state.clock.day === 5 && (await page.save.keptSave(0)) === null, 'it goes out to a file as it was, and is not offered again');
-    const said = ['{', '{"format":"deepwater-save"', '{"format":"deepwater-save","schemaVersion":99,"state":{}}', '{"format":"deepwater-save","schemaVersion":25,"state":{"meta":{}}}'].map((t) => { try { page.save.importSave(t); return 'opened'; } catch (e) { return e.message; } });
+    const said = ['{', '{"format":"deepwater-save"', '{"format":"deepwater-save","schemaVersion":99,"state":{}}', `{"format":"deepwater-save","schemaVersion":${good},"state":{"meta":{}}}`].map((t) => { try { page.save.importSave(t); return 'opened'; } catch (e) { return e.message; } });
     ok(said.join('|') === 'That is not a Deepwater save.|That save is damaged.|That save is from a newer version. Update the game first.|That save is damaged.', 'a file that is no silo is refused in plain words', said.join(' | '));
     hush(false);
   }
 
-  // ---- a silo from before a change -----------------------------------------------
+  // ---- a silo from before the new rules ------------------------------------------
+  const { save } = await open(new Phone()), { version: LAST, old: last27 } = BEFORE.at(-1);
+  ok(BEFORE.map((b) => b.version).join() === '21,22,23,24,25,26,27' && LAST === OLDEST - 1, 'there is an old silo of every version to try this with', BEFORE.map((b) => b.version).join());
   for (const { version, old } of BEFORE) {
     const phone = new Phone(), page = await open(phone), text = JSON.stringify(old), alive = living(old), of = `schema ${version}: `;
-    const stored = (over) => ({ key: 'slot:0', slot: 0, savedAt: Date.now() - 5000, schemaVersion: version, summary: { siloName: 'Silo 12', day: old.clock.day, [version === 23 ? 'population' : 'people']: 77 }, state: JSON.parse(text), ...over });
-    await phone.put(stored());
-    ok(!(await page.save.beforeTheChange(0)).length, of + 'nothing is kept until it is opened');
-    const l = await page.load(), opened = page.save.summarise(l.state);
-    ok(l.converted && !l.usedBackup && l.state.flags.news27 && !!l.state.flags.news26 === version < 26 && opened.people >= alive && opened.day === old.clock.day, of + 'an old silo opens in the new rules, with everybody in it', JSON.stringify(opened));
-    const [before] = await page.save.beforeTheChange(0);
-    ok(before?.day === old.clock.day && before.people === alive && before.version === version, of + 'and as it was before, it is kept', JSON.stringify(before));
-    for (let i = 0; i < 3; i++) { page.days(1); await page.keep(); }
-    const second = await page.load();
-    ok(!second.converted && second.state.clock.day === old.clock.day + 3, of + 'once saved it is a new one, and is not made again');
-    const file = await page.save.exportBefore(0, version), out = JSON.parse(file);
-    ok(out.schemaVersion === version && JSON.stringify(out.state) === text && (await page.save.exportBefore(0, version)) !== null, of + 'the old one goes out to a file just as it was, as often as you like');
-    const s = page.save.importSave(file);
-    ok(s.clock.day === old.clock.day && Object.keys(s.people).length === opened.people && s.meta.schemaVersion === latestVersion(), of + 'and can be opened again');
-    // Another old one, saved over without being opened first; and starting again.
-    await phone.put(stored({ state: { ...JSON.parse(text), clock: { ...old.clock, day: 99 } } }));
-    await page.keep();
+    const stored = (over) => ({ key: 'slot:0', slot: 0, savedAt: Date.now() - 5000, schemaVersion: version, summary: { siloName: 'Silo 12', day: old.clock.day, people: 77 }, state: JSON.parse(text), ...over });
+    await phone.put(stored()); await phone.put(stored({ key: 'slot:0:backup', savedAt: Date.now() - 9000 }));
+    ok((await page.save.beforeTheChange(0)).map((b) => `${b.key} ${b.loose}`).join() === 'slot:0 true', of + 'nothing is copied until it is opened');
+    const l = await page.load(), left = (await phone.records()).filter((r) => /^slot:0(:backup)?$/.test(r.key)), [before] = await page.save.beforeTheChange(0);
+    ok(l === null && !left.length && !(await page.save.keptSave(0)), of + 'an old silo is not played: its place is free, and it is not called damaged', left.map((r) => r.key).join());
+    ok(before?.day === old.clock.day && before.people === alive && before.version === version, of + 'and the title can say which one is kept', JSON.stringify(before));
+    const file = await page.save.exportBefore(before.key), out = JSON.parse(file);
+    ok(out.format === 'deepwater-save' && out.schemaVersion === version && JSON.stringify(out.state) === text, of + 'it goes out to a file just as it was');
+    page.fresh(); for (let i = 0; i < 3; i++) { page.days(1); await page.keep(); }
+    const second = await page.load(), again_ = JSON.parse(await page.save.exportBefore(before.key));
+    ok(second?.state.clock.day === 4 && !second.usedBackup && JSON.stringify(again_.state) === text, of + 'a new one is begun and goes on, and the old one goes out as often as you like');
+    const words = (() => { try { page.save.importSave(file); return 'opened'; } catch (e) { return e.message; } })();
+    ok(words === 'That silo is from before the new rules. It is safe in its file, but it cannot be played any more.', of + 'that file is refused in plain words', words);
     await page.save.deleteSlot(0);
-    const first = (await page.save.beforeTheChange(0))[0];
-    ok(first?.day === old.clock.day && (await page.load()) === null && (await page.save.keptSave(0)) === null, of + 'it is written once, and starting again does not take it away', JSON.stringify(first));
+    ok((await page.save.beforeTheChange(0))[0]?.day === old.clock.day && (await page.load()) === null, of + 'and starting again does not take it away');
 
     // The last thing the old game did may have been to leave a copy on the way out.
     const other = new Phone(), last = await open(other);
-    localStorage.setItem('deepwater:last:0', `${Date.now()}\n${JSON.stringify({ format: 'deepwater-save', schemaVersion: version, state: old })}`);
+    await other.put(stored({ state: { ...JSON.parse(text), clock: { ...old.clock, day: 1 } } }));
+    localStorage.setItem(LAST_OLD, `${Date.now()}\n${JSON.stringify({ format: 'deepwater-save', schemaVersion: version, state: old })}`);
     const got = await last.load(), [b] = await last.save.beforeTheChange(0);
-    ok(got.converted && b?.day === old.clock.day && b.version === version, of + 'an old copy left on the way out opens too, and is kept');
+    ok(got === null && b?.day === old.clock.day && JSON.stringify(JSON.parse(await last.save.exportBefore(b.key)).state) === text && !localStorage.getItem(LAST_OLD), of + 'an old copy left on the way out is newer, and is the one that is kept');
     const third = new Phone(), over = await open(third);
     await third.put(stored());
     over.fresh(); await over.keep();
@@ -218,35 +218,103 @@ try {
 
   // A phone that has been through every change has a copy from before each, and none is written over.
   {
-    const phone = new Phone(), page = await open(phone);
-    for (const { version, old } of BEFORE) {
-      await phone.put({ key: 'slot:0', slot: 0, savedAt: Date.now() + version, schemaVersion: version, summary: {}, state: old });
-      localStorage.clear();
-      await page.load();
-      page.days(1); await page.keep();
-    }
-    const kept = (await page.save.beforeTheChange(0)).map((b) => `${b.version} day ${b.day} people ${b.people}`), want = [...BEFORE].reverse().map(({ version, old }) => `${version} day ${old.clock.day} people ${living(old)}`);
-    const same = await Promise.all(BEFORE.map(async ({ version, old }) => { const f = JSON.parse(await page.save.exportBefore(0, version)); return f?.format === 'deepwater-save' && f.schemaVersion === version && JSON.stringify(f.state) === JSON.stringify(old); }));
-    ok(kept.join() === want.join() && same.every(Boolean), 'after all the changes there is a copy from before each, and each goes out as its own file', kept.join());
+    const phone = new Phone(), page = await open(phone), put = (over) => phone.put({ key: 'slot:0', slot: 0, savedAt: Date.now() + (over.schemaVersion || 0), summary: {}, ...over });
+    for (const { version, old } of BEFORE) { await put({ schemaVersion: version, state: old }); await page.load(); }
+    const another = { ...last27, meta: { ...last27.meta, seed: 'another' }, clock: { ...last27.clock, day: 3 } }, further = { ...last27, clock: { ...last27.clock, day: last27.clock.day + 2 } };
+    await put({ schemaVersion: LAST, savedAt: Date.now() + 90, state: another }); await page.load();
+    await put({ schemaVersion: LAST, savedAt: Date.now() + 99, state: further }); await page.load();
+    const kept = (await page.save.beforeTheChange(0)).map((b) => `${b.version} day ${b.day}`).sort(), want = [...BEFORE.slice(0, -1).map(({ version, old }) => `${version} day ${old.clock.day}`), `${LAST} day 3`, `${LAST} day ${further.clock.day}`].sort();
+    ok(kept.join() === want.join(), 'after all the changes each old silo is kept, two of one version too, and of the same silo how far it came', `${kept.join()}, wanted ${want.join()}`);
   }
 
-  // ---- the silos people have now, played on ------------------------------------------
-  // Ten days, out to a file and back, and three more from either: they have to be the same silo.
-  const { save } = await open(new Phone()), strip = (s) => JSON.stringify(s, (k, v) => (k === 'rev' || k === 'lastSaveTs' ? undefined : v)), names = readdirSync(new URL('./saves/', import.meta.url)).filter((f) => f.startsWith('v26')).map((f) => f.replace('.json.gz', ''));
+  // The copy comes first: as long as it is not there, nothing goes.
   {
-    const bad = [], ways = [['as it was', () => {}], ['on Calm', (o) => { o.meta.difficulty = 'calm'; }], ['on Hard', (o) => { o.meta.difficulty = 'hard'; }], ['while an ending is being read', (o) => { o.meta.ending = 'record'; o.meta.gameOver = { day: o.clock.day, reason: 'won', text: '' }; }]];
-    for (const [i, name] of names.entries()) for (const [way, change] of [ways[i % 4], ways[(i + 2) % 4]]) {
-      const old = read(name); change(old);
-      const g = again(save.importSave(JSON.stringify({ format: 'deepwater-save', schemaVersion: 26, state: old })));
-      if (old.meta.ending) { if (g.state.meta.ending !== old.meta.ending) bad.push(`${name} ${way}: it is not there any more`); g.store.dispatch({ type: 'KEEP_PLAYING' }); g.holdIfWaiting(); old.meta.endings = [...old.meta.endings, old.meta.ending]; }
-      play(g, 10, 'daily');
-      const back = save.importSave(save.exportSave(g.state));
-      if (strip(back) !== strip(g.state)) bad.push(`${name} ${way}: it is another silo when it comes back`);
-      const h = again(back); play(g, 3, 'daily'); play(h, 3, 'daily');
-      if (strip(h.state) !== strip(g.state)) bad.push(`${name} ${way}: three days later it is another silo`);
-      if (g.state.meta.gameOver || g.state.meta.difficulty !== old.meta.difficulty || !old.meta.endings.every((e) => g.state.meta.endings.includes(e))) bad.push(`${name} ${way}: ${JSON.stringify(g.state.meta)}`);
+    const phone = new Phone(), page = await open(phone), old = { key: 'slot:0', slot: 0, savedAt: 5, schemaVersion: LAST, summary: {}, state: last27 };
+    await phone.put(old);
+    hush(true); phone.full = phone.thin = true;
+    const said = await page.load().then((x) => (x ? 'opened' : 'none'), () => 'threw'), still = await record(phone, 'slot:0'), [b0] = await page.save.beforeTheChange(0);
+    phone.full = phone.thin = false; hush(false);
+    ok(said === 'none' && JSON.stringify(still?.state) === JSON.stringify(last27), 'when there is no room for the copy the old silo stays where it is', said);
+    ok(b0.loose && b0.day === last27.clock.day && JSON.stringify(JSON.parse(await page.save.exportBefore(b0.key)).state) === JSON.stringify(last27), '  and the title can say so, and can hand it out as a file', JSON.stringify(b0));
+    ok((await page.load()) === null && (await page.save.beforeTheChange(0))[0]?.day === last27.clock.day, 'and the next time it is copied');
+    // And an old one that is itself damaged is still kept, and the day it cannot say is none.
+    const broken = new Phone(), at = await open(broken);
+    await broken.put({ ...old, state: { meta: {}, people: null, half: 'of it' } });
+    const got = await at.load(), [b] = await at.save.beforeTheChange(0);
+    ok(got === null && b?.day === 0 && b.people === 0 && JSON.parse(await at.save.exportBefore(b.key)).state.half === 'of it', 'an old silo that is damaged is kept as it is, and a new one can be begun', JSON.stringify(b));
+  }
+
+  // Whatever the phone refuses, and for however long: the newest there is of the old silo, here one that only the last copy has,
+  // is never written over by a new one, can always be had as a file, and is copied once that works.
+  for (const [what, trouble] of [['will not open its database', 'shut'], ['opens it and hands nothing over', 'noDatabase'], ['takes nothing more in it', 'thin']]) for (const [where, earlier] of [['only in the last copy', false], ['later in the last copy than in the database', true]]) {
+    const phone = new Phone(), want = JSON.stringify(last27), bad = [], day = last27.clock.day;
+    let page = await open(phone);
+    if (earlier) await phone.put({ key: 'slot:0', slot: 0, savedAt: 5, schemaVersion: LAST, summary: {}, state: { ...last27, clock: { ...last27.clock, day: 3 } } });
+    localStorage.setItem(LAST_OLD, `${Date.now() - 9000}\n${JSON.stringify({ format: 'deepwater-save', schemaVersion: LAST, state: last27 })}`);
+    const there = async (when) => {
+      const all = await page.save.beforeTheChange(0).catch(() => page.save.leftBefore(0)), same = all[0] && JSON.stringify(JSON.parse(await page.save.exportBefore(all[0].key)).state) === want;
+      if (all.length !== 1 || !same || all[0].day !== day) bad.push(`${when}: ${JSON.stringify(all)}, ${same ? 'the same' : 'not the same'}`);
+    };
+    hush(true); phone[trouble] = true; phone.drop();
+    for (let i = 0; i < 3; i++) { // opened, a new one begun, played on, put away, opened again
+      if (i) page = await open(phone);
+      const got = await page.load().catch(() => null);
+      if (i && got?.state.clock.day !== 1 + i) bad.push(`the new one is on day ${got?.state.clock.day} the ${i + 1}. time`);
+      await there(`opened the ${i + 1}. time`);
+      if (!got) page.fresh(8);
+      page.days(1); await page.autosave().saveNow('test'); await there('saved'); await page.close(); hush(true); phone.use(); await there('closed');
     }
-    none(bad, `the ${names.length} silos of the last version go on for ten days, in and out of a file, on Calm and Hard and past an ending`);
+    page = await open(phone); await page.load().catch(() => null); await page.save.deleteSlot(0).catch(() => {}); await there('the new one given up'); // and begun again
+    page.fresh(9); await page.autosave().saveNow('test'); page.auto.stop(); await there('another one begun');
+    phone[trouble] = false; hush(false);
+    page = await open(phone); const last = await page.load(); await there('well again');
+    if (last?.state.meta.seed !== 9) bad.push('the new one is gone');
+    if ((await page.save.beforeTheChange(0)).some((b) => b.loose) || localStorage.getItem(LAST_OLD)) bad.push('it was not put in its own place');
+    page.days(1); await page.keep(); await page.keep(); await there('and played on');
+    none(bad, `on a phone that ${what} the old silo that is ${where} outlives every new one`);
+  }
+
+  // Behind the last save may be the only whole one there is, or another silo altogether: neither goes uncopied.
+  for (const [what, opened] of [['opened first', true], ['saved over unseen', false]]) for (const [name, state, want] of [['damaged', { meta: { seed: last27.meta.seed }, people: null, half: 'of it' }, 0], ['another silo', { ...last27, meta: { ...last27.meta, seed: 'another' }, clock: { ...last27.clock, day: 2 } }, 2]]) {
+    const phone = new Phone(), page = await open(phone), put = (key, savedAt, state) => phone.put({ key, slot: 0, savedAt, schemaVersion: LAST, summary: {}, state });
+    await put('slot:0', 9, state); await put('slot:0:backup', 5, last27);
+    if (opened) await page.load();
+    page.fresh(); await page.keep(); await page.keep();
+    const all = await page.save.beforeTheChange(0), texts = await Promise.all(all.map(async (b) => JSON.stringify(JSON.parse(await page.save.exportBefore(b.key)).state)));
+    const days = all.map((b) => b.day).join(), first = name === 'damaged' ? `${last27.clock.day},${want}` : `${want},${last27.clock.day}`;
+    ok(days === first && texts.includes(JSON.stringify(last27)) && texts.includes(JSON.stringify(state)), `the last old save is ${name}, and ${what}: it is kept, and so is the one behind it`, days);
+  }
+  {
+    const phone = new Phone(), page = await open(phone);
+    await phone.put({ key: 'slot:0', slot: 0, savedAt: 5, schemaVersion: LAST, summary: {}, state: last27 }); localStorage.setItem(LAST_OLD, '9\nnonsense');
+    hush(true); const said = await page.load().then((x) => (x ? 'opened' : 'none'), (e) => e.message); hush(false);
+    ok(said === 'none' && (await page.save.beforeTheChange(0))[0]?.day === last27.clock.day, 'a last copy nobody can read does not keep a new one from being begun', said);
+  }
+
+  // ---- the frame for what comes after ---------------------------------------------
+  {
+    const s = createNewGame({ seed: 3 }), was = MIGRATIONS[OLDEST - 1];
+    ok(!Object.keys(MIGRATIONS).some((v) => +v < OLDEST || +v >= latestVersion()), 'there is a step only from a version that can be played to one there is', Object.keys(MIGRATIONS).join());
+    MIGRATIONS[OLDEST - 1] = () => { throw new Error('asked for'); };
+    const said = (() => { try { save.importSave(JSON.stringify({ format: 'deepwater-save', schemaVersion: OLDEST - 1, state: s })); return 'opened'; } catch (e) { return e.message; } })();
+    if (was) MIGRATIONS[OLDEST - 1] = was; else delete MIGRATIONS[OLDEST - 1];
+    ok(said.startsWith('That silo is from before'), 'and nothing from before the new rules is ever put through one', said);
+  }
+
+  // ---- silos of today, in and out of a file ------------------------------------------
+  const strip = (s) => JSON.stringify(s, (k, v) => (k === 'rev' || k === 'lastSaveTs' ? undefined : v));
+  {
+    const bad = [], ways = [['sensible', 'calm', 30], ['careless', 'hard', 25], ['sender', 'standard', 40], ['sensible', 'standard', 75]];
+    for (const [i, [kind, difficulty, days]] of ways.entries()) {
+      const g = begin(again(createNewGame({ seed: 41 + i, difficulty }))), name = `${kind} on ${difficulty}, day ${days}`;
+      play(g, days, kind);
+      const back = save.importSave(save.exportSave(g.state));
+      if (strip(back) !== strip(g.state)) bad.push(`${name}: it is another silo when it comes back`);
+      const h = again(back); play(g, 3, kind); play(h, 3, kind);
+      if (strip(h.state) !== strip(g.state)) bad.push(`${name}: three days later it is another silo`);
+      if (g.state.meta.difficulty !== difficulty) bad.push(`${name}: it is on ${g.state.meta.difficulty}`);
+    }
+    none(bad, 'a silo goes out to a file and comes back, and three days later it is still the same one');
   }
 
   // Nor is a silo that somebody plays ever refused, or changed by being looked at: in any part of a day, and while a fight waits.
@@ -279,15 +347,20 @@ try {
       }
       return `${opened} of ${paths.length * 3}`;
     };
-    const many = [each(young, latestVersion()), each(read('v26-early'), 26)];
+    const many = [each(young, latestVersion()), each(play(begin(again(createNewGame({ seed: 6 }))), 32, 'sender').state, latestVersion())];
     none(bad, 'a save that is cut off, or has something missing or wrong in it, opens as a silo that lives, or not at all');
     ok([...said].join() === 'That save is damaged.', 'and is refused in the same few words', [...said].join(' '));
     console.log(`     (${many.join(' and ')} opened)`);
+    // A count that is missing begins again at nothing: Homes go on growing, and a Workshop goes on with its coil.
+    const old = play(begin(again(createNewGame({ seed: 5 }))), 60).state, lost = JSON.parse(JSON.stringify(old)), rooms = (s, type) => Object.values(s.silo.rooms).filter((r) => r.type === type);
+    for (const r of Object.values(lost.silo.rooms)) for (const k of ['good', 'bad', 'growing', 'wound', 'night']) delete r[k];
+    const on = play(again(save.importSave(JSON.stringify({ format: 'deepwater-save', schemaVersion: latestVersion(), state: lost }))), 8).state;
+    ok(rooms(on, 'residences').every((r) => r.good >= 0 && r.bad >= 0) && rooms(on, 'workshop').length && rooms(on, 'workshop').every((r) => r.wound >= 0), 'a place that has lost count goes on from nothing, and does not stop for ever', JSON.stringify([...rooms(on, 'residences'), ...rooms(on, 'workshop')]));
     // The copy a closing page left, cut off: what is in the database opens instead.
     const phone = new Phone(), page = await open(phone);
     page.fresh(); page.days(1); await page.keep(); page.save.saveLast(page.store.state);
-    const last = localStorage.getItem('deepwater:last:0');
-    localStorage.setItem('deepwater:last:0', `${Date.now() + 5000}\n${last.slice(last.indexOf('\n') + 1, last.length / 2)}`);
+    const last = localStorage.getItem(LAST_COPY);
+    localStorage.setItem(LAST_COPY, `${Date.now() + 5000}\n${last.slice(last.indexOf('\n') + 1, last.length / 2)}`);
     hush(true); const got = await page.load(); hush(false);
     ok(got?.state.clock.day === 2, 'a last copy that was cut off is passed over, and the one before it opens');
   }
@@ -315,27 +388,36 @@ try {
     ok(left === null && since?.state.clock.day === 3, 'a title that was left open opens what has been saved since');
 
     // The version from before the change, still open in another tab, knows nothing of the new one and writes over it.
-    const { version, old } = BEFORE.at(-1), third = new Phone(), now = await open(third), stale = (at) => ({ key: 'slot:0', slot: 0, savedAt: Date.now() + at, schemaVersion: version, summary: {}, state: old });
+    const third = new Phone(), now = await open(third), stale = (at, over) => ({ key: 'slot:0', slot: 0, savedAt: Date.now() + at, schemaVersion: LAST, summary: {}, state: { ...last27, ...over } });
     await third.put(stale(-5000));
-    await now.load(); now.days(2); await now.keep();
+    await now.load(); now.fresh(); now.days(2); await now.keep(); await now.keep();
     await third.put({ ...await record(third, 'slot:0'), key: 'slot:0:backup' });
-    await third.put(stale(1000));
-    const back = await now.load();
-    ok(!back.converted && !back.usedBackup && back.state.clock.day === old.clock.day + 2, 'an old version left open somewhere does not take back what was played in this one', `day ${back.state.clock.day}, left at ${old.clock.day + 2}`);
-    await third.put({ ...stale(2000), state: { ...old, clock: { ...old.clock, day: old.clock.day + 5, cycle: old.clock.cycle + 20 } } });
-    ok((await now.load()).converted, 'unless it has got further');
+    await third.put(stale(1000, { clock: { ...last27.clock, day: last27.clock.day + 1 } }));
+    const back = await now.load(), [b] = await now.save.beforeTheChange(0);
+    ok(back?.state.clock.day === 3 && !back.usedBackup && b.day === last27.clock.day + 1, 'an old version left open somewhere does not take back what was played in this one, and what it wrote is kept', `day ${back?.state.clock.day}, kept day ${b?.day}`);
   }
 
   // ---- what one thinks better of ---------------------------------------------------
   {
-    const old = read('v26-taken-and-robbed'), guard = (s) => Object.keys(s.squads), twice = (s) => Object.keys(s.sets).filter((x) => Object.values(s.squads).filter((q) => q.gun === x || q.wear === x).length > s.sets[x]);
+    const grown = play(begin(again(createNewGame({ seed: 12 }))), 38).state, guard = (s) => Object.keys(s.squads), twice = (s) => Object.keys(s.sets).filter((x) => Object.values(s.squads).filter((q) => q.gun === x || q.wear === x).length > s.sets[x]);
+    /** That silo on day 39 with two Barracks nobody is away from, and everything paid for. */
+    const silo = () => {
+      const store = createStore(structuredClone(grown)), s = store.state;
+      Object.assign(s, { trips: [], fight: null, making: null }); s.silo.digging = null; s.stats.most = 200; for (const p of Object.values(s.people)) p.out = null;
+      for (const r of Object.values(s.silo.rooms)) if (r.wreck) store.dispatch({ type: 'MENDED', floor: r.floor });
+      const other = Object.values(s.silo.rooms).filter((r) => r.type === 'recycling');
+      for (let i = 0; guard(s).length < 2; i++) store.dispatch({ type: 'BUILD', floor: other[i].floor, to: 'barracks', paid: 0, until: 0 });
+      for (const r of Object.values(s.silo.rooms)) store.dispatch({ type: 'BUILT', id: r.id });
+      Object.assign(s.stores, { scrap: 9000, coils: 9 });
+      return { store, s, a: guard(s)[0], b: guard(s)[1] };
+    };
     const bad = [];
     for (const [gun, wear] of [['rifles', 'armor'], ['magnetic', 'bag'], ['autoguns', null]]) {
-      const store = createStore(migrate(structuredClone(old), 26)), s = store.state, [a, b] = guard(s), go = (r) => (r.ok ? r.actions.forEach((x) => store.dispatch(x)) : bad.push(`${gun}: ${r.why}`));
-      Object.assign(s.stores, { scrap: 5000 }); Object.assign(s.sets, { rifles: 0, armor: 0, bag: 0, [gun]: 1, ...(wear && { [wear]: 1 }) });
+      const { store, s, a, b } = silo(), go = (r) => (r.ok ? r.actions.forEach((x) => store.dispatch(x)) : bad.push(`${gun}: ${r.why}`));
+      Object.assign(s.sets, { rifles: 0, armor: 0, bag: 0, [gun]: 1, ...(wear && { [wear]: 1 }) });
       for (const q of Object.values(s.squads)) Object.assign(q, { gun: null, wear: null });
       Object.assign(s.squads[a], { gun, wear });
-      const same = () => JSON.stringify([s.squads[a]?.gun, s.squads[a]?.wear]);
+      const same = () => JSON.stringify([s.squads[a]?.gun ?? null, s.squads[a]?.wear ?? null]);
       go(build(s, +a, 'park')); go(undo(s, +a));
       if (same() !== JSON.stringify([gun, wear])) bad.push(`${gun}: put back at once, and they have ${same()}`);
       go(build(s, +a, 'park')); go(give(s, b, gun)); if (wear) go(give(s, b, wear)); go(undo(s, +a));
@@ -345,38 +427,42 @@ try {
     none(bad, 'changing a Barracks and changing it back never makes two sets of one, and a squad has its own again if nobody else took it');
 
     const two = [];
-    for (const type of ['armory', 'laboratory', 'station']) {
-      const store = createStore(migrate(structuredClone(old), 26)), s = store.state, [a, b] = guard(s), at = (n, to) => { store.dispatch({ type: 'BUILD', floor: +n, to, until: 0 }); store.dispatch({ type: 'ROOM', id: n, patch: { busyUntil: 0, was: null, fresh: false } }); };
-      Object.assign(s.stores, { scrap: 9000 }); s.stats.most = 200; if (getRoom(type).opens) s.won[getRoom(type).opens] = 1; s.silo.digging = null; for (const p of Object.values(s.people)) p.out = null;
-      for (const r of Object.values(s.silo.rooms)) if (r.type === type) at(r.id, 'park'); at(a, 'park'); at(b, 'park');
-      if (!build(s, +a, type).ok) two.push(`${type}: ${build(s, +a, type).why}`); at(a, type);
+    for (const type of ['armory', 'laboratory', 'station', 'workshop']) {
+      const { store, s, a, b } = silo(), at = (n, to) => { store.dispatch({ type: 'BUILD', floor: +n, to, paid: 0, until: 0 }); store.dispatch({ type: 'BUILT', id: String(n) }); };
+      if (getRoom(type).opens) s.won[getRoom(type).opens] = 1;
+      for (const r of Object.values(s.silo.rooms)) if (r.type === type) at(r.floor, 'park');
+      at(a, type); const n = nextFloor(s);
       const park = build(s, +a, 'park'); if (!park.ok) two.push(`${type}: ${park.why}`); park.actions.forEach((x) => store.dispatch(x));
-      const n = s.silo.floors.find((f) => !f.open).n, more = () => [+b, n].map((k) => build(s, k, type)).filter((x) => x.ok).length; store.dispatch({ type: 'DIG', floor: n, to: n, since: 0, until: 9e9 });
-      if (more()) two.push(`${type}: one more while the first is being changed`);
-      undo(s, +a).actions.forEach((x) => store.dispatch(x)); if (s.silo.rooms[a].type !== type || more()) two.push(`${type}: put back, it is ${s.silo.rooms[a].type}`);
-      at(a, 'park'); build(s, n, type).actions.forEach((x) => store.dispatch(x)); if (s.silo.digging.plans[n]?.to !== type || build(s, +b, type).ok) two.push(`${type}: one more while the first is only a plan`);
+      if (build(s, +b, type).ok || build(s, n, type).ok) two.push(`${type}: one more while the first can still be put back`);
+      undo(s, +a).actions.forEach((x) => store.dispatch(x)); if (s.silo.rooms[a].type !== type) two.push(`${type}: put back, it is ${s.silo.rooms[a].type}`);
+      at(a, 'park'); const one = build(s, n, type); if (!one.ok) two.push(`${type}: ${one.why}`); one.actions.forEach((x) => store.dispatch(x));
+      if (s.silo.digging?.to !== type || build(s, +b, type).ok) two.push(`${type}: one more while the first is being built on a new floor`);
     }
-    none(two, 'there is never a second Armory, Laboratory or Station, whatever one thinks better of');
+    none(two, 'there is never a second of what a silo has one of, whatever one thinks better of');
 
-    const s = migrate(structuredClone(old), 26), [a, b] = guard(s), ammo = { rifles: 1, armor: 1 };
-    Object.assign(s.sets, ammo); for (const q of Object.values(s.squads)) Object.assign(q, { gun: 'rifles', wear: 'armor' });
+    // A place made better and put back has cost nothing, whatever was saved and opened in between.
+    {
+      const { store, s } = silo(), room = Object.values(s.silo.rooms).find((r) => r.type === 'hydroponics'), had = JSON.stringify([s.stores, room]); for (const p of Object.values(s.people)) p.educated = true;
+      const up = raise(s, room.floor); up.actions.forEach((x) => store.dispatch(x));
+      const back = createStore(shaped(structuredClone(s))), r = lower(back.state, up.raised); r.actions.forEach((x) => back.dispatch(x));
+      ok(up.ok && r.ok && JSON.stringify([back.state.stores, back.state.silo.rooms[room.id]]) === had, 'a place made better and put back is as it was, scrap, coils and level', `${up.why} ${r.why} ${JSON.stringify([back.state.stores, back.state.silo.rooms[room.id]])}, was ${had}`);
+    }
+
+    const { s, a, b } = silo();
+    Object.assign(s.sets, { rifles: 1, armor: 1 }); for (const q of Object.values(s.squads)) Object.assign(q, { gun: 'rifles', wear: 'armor' });
     s.making = { set: 'bag', ready: s.clock.cycle + 4, for: '143' };
     s.gate.spots[0] = { what: 'trap', ready: s.clock.day + 1, was: 'nonsense' }; s.flags.report = 'nonsense';
     const l = shaped(s);
     ok(!twice(l).length && l.squads[a].gun === 'rifles' && l.squads[b].gun === null && l.making.for === null && !l.gate.spots[0].was && !l.flags.report, 'a silo in which two squads had one set opens with one of them, and what makes no sense is let go');
 
-    const store = createStore(migrate(structuredClone(old), 26)), at = +guard(store.state)[0], free = store.state.silo.floors.find((f) => f.open && f.n > 1 && !store.state.silo.rooms[f.n])?.n ?? Object.values(store.state.silo.rooms).find((r) => r.type === 'park').floor;
-    store.dispatch({ type: 'MAKING', order: { set: 'rifles', ready: store.state.clock.cycle + 4, for: String(at) } });
-    store.dispatch({ type: 'SWAP', a: at, b: free });
-    ok(store.state.making.for === String(free), 'what is made for a squad finds it after its level has changed places', `${at}, ${free}, ${store.state.making.for}`);
-    delete store.state.met.spot;
-    store.dispatch({ type: 'SPOT', spot: 1, thing: { what: 'trap', ready: 99, was: null, paid: 0 } }); const used = store.state.met.spot;
+    const { store, s: t, a: at } = silo(), free = Object.values(t.silo.rooms).find((r) => r.type === 'park').floor;
+    store.dispatch({ type: 'MAKING', order: { set: 'rifles', ready: t.clock.cycle + 4, for: at } });
+    store.dispatch({ type: 'SWAP', a: +at, b: free });
+    ok(t.making.for === String(free), 'what is made for a squad finds it after its floor has changed places', `${at}, ${free}, ${t.making.for}`);
+    delete t.met.spot;
+    store.dispatch({ type: 'SPOT', spot: 1, thing: { what: 'trap', ready: 99, was: null, paid: 0 } }); const used = t.met.spot;
     store.dispatch({ type: 'SPOT', spot: 1, thing: null, undone: true });
-    ok(used && !store.state.met.spot, 'the free thing beside the door is still to be had if it was taken back at once');
-    store.state.flags.soft27 = true;
-    store.dispatch({ type: 'RAIDS', patch: { next: 99 } }); const still = store.state.flags.soft27;
-    store.dispatch({ type: 'RAIDS', patch: { count: store.state.raids.count + 1 } });
-    ok(still === true && !store.state.flags.soft27, 'the raid after the update is over once it has been fought, and not before');
+    ok(used && !t.met.spot, 'the free thing beside the door is still to be had if it was taken back at once');
   }
 
   // ---- what an iPhone does --------------------------------------------------------

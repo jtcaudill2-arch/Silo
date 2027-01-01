@@ -365,6 +365,7 @@ def drawings(x, z, n=3):
 def build(bays, tier):
     look = dict(kit.THEMES['civic'], wall=('#cdb596', '#f7dfae', '#ffefc6')[tier - 1], dado=('#a5795a', '#d39c62', '#e0b070')[tier - 1], trim='#8a5a38', floor=('#94704e', '#b98750', '#c8935a')[tier - 1], ceil=('#a5896a', '#e8c48e', '#f3d6a0')[tier - 1])
     W, t = shell(bays, look, tier, dado=.95, beams=False); wr = WORN[tier]
+    if tier == 3: best(W, ('#f6e2b4', '#d08a46'))
     for x in (.14, W - .14): box(x, DEPTH - .16, 0, .28, .32, H, mat(t['trim'], .6, wear=wr), .05)
     R = {1: ('#8f5a45', '#a06a45', '#85503f'), 2: ('#b5482b', '#cf7a34', '#a03e30'), 3: ('#b8431f', '#d9822c', '#a5382a')}[tier]
     # x, width, roof, wallpaper, quilt, bunk at the right?, whether somebody sleeps in the attic

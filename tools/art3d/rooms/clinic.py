@@ -186,6 +186,7 @@ def big_cross(x, tier, z=3.62, y=3.3, r=.42):
 
 def build(bays, tier):
     W, t = shell(bays, LOOK[tier], tier, panels=False, beams=False); tr = mat(t['trim'], .7, wear=WEAR[tier]); ribs((0, 8.05, 17.6, 20.8, W), tr); wash({1: 24, 2: 32, 3: 40}[tier], '#fbf8ea'); tiles(W, tier)
+    if tier == 3: best(W, ('#fbf8ea', '#5cc0a0'))
     # treatment: two beds under the round lamps, and the scanner
     for i, x in enumerate((2.95, 6.35)):
         ward_bed(x, tier, cover={1: '#a3b39a', 2: 'mint', 3: '#7fd8b4'}[tier])

@@ -13,6 +13,7 @@
  */
 import { BAL } from '../config/balance.js';
 import { shine } from './life.js';
+import { upstairs } from './decks.js';
 
 const WIDE = BAL.render.floorWidth, HIGH = BAL.render.roomHeight;
 
@@ -34,7 +35,7 @@ const arrived = () => { for (const fn of waiting) fn(); };
 
 export const isLoaded = () => !!index;
 /** Pictures that are only fetched when something wants them: the big ones, and what most silos do not have yet. */
-const later = (name) => /^(battle_|hatch_door_|station_front_|rack_|turret|title$|train$|trap$|watch$|bags$)/.test(name);
+const later = (name) => /^(battle_|brass|hatch_door_|station_front_|rack_|turret|title$|train$|trap$|watch$|bags$)/.test(name);
 
 /** Read the index and every loose picture. Resolves either way. */
 export function loadArt(from = base) {
@@ -111,11 +112,16 @@ export function fitted(name, w, h, k, wash = '') {
 }
 const FITS = 48;
 
-/** Which finish a room of this rank wears. There are three, and a fourth where one was painted: the Gate. */
-export const finish = (rank, type) => Math.max(1, Math.min(index?.rooms[type]?.pics[4] ? 4 : 3, rank || 1));
+/** Which finish a place wears at each level: plain, painted, and the best of them. The Gate has one of its own for each of its four. */
+const WEARS = [1, 1, 2, 2, 3, 3];
+/** A storey nobody has finished is no place, and is asked for by its finish: waiting, or being built. */
+export const finish = (rank, type) => (type === 'airlock' || HALLS.includes(type) ? Math.max(1, Math.min(4, rank || 1)) : WEARS[rank] || 1);
+/** There are three of those, with other things standing in each, and a storey always has the same one: nothing is over its own twin. */
+export const HALLS = ['empty', 'empty_b', 'empty_c'];
+export const hallOn = (storey) => HALLS[storey % 3];
 
 /**
- * How wide the small pictures are, in dots: as wide as a level is on the glass
+ * How wide the small pictures are, in dots: as wide as a storey is on the glass
  * when the whole of it shows. Then they go down dot for dot, which is sharp, and
  * takes a fraction of the time that drawing a big picture small does.
  */
@@ -162,9 +168,10 @@ export function standIn(type, rank, dark, small) {
   return null;
 }
 
-/** Where people stand, lie and sit in a room, whether or not its picture has loaded. */
-export function roomMarks(type, rank = 1) {
-  return index?.rooms[type]?.pics[finish(rank, type)]?.marks || [];
+/** Where people stand, lie and sit in a room, whether or not its picture has loaded. `up`: on the upper storey of it. */
+export function roomMarks(type, rank = 1, up = false) {
+  const marks = index?.rooms[type]?.pics[finish(rank, type)]?.marks || [];
+  return up ? upstairs(marks) : marks;
 }
 
 async function loadRoom(type, key, entry, small) {
@@ -196,7 +203,7 @@ function shadeOf(p) {
 }
 
 /**
- * A picture that covers [x, y, w, h] of a level, at `k` dots to a world unit and
+ * A picture that covers [x, y, w, h] of a storey, at `k` dots to a world unit and
  * on whole dots. All the smoothing is done once, here, instead of every frame.
  */
 function shrink(img, [x, y, w, h], k) {

@@ -19,9 +19,9 @@ import { many } from './words.js';
 const MORNING = 0, EVENING = 2, NIGHT = 3;
 const BABY = 3; // years, and before that they have little to say
 
-/** "Working at the Farm, on level 5". No full stop. Without the level for somebody who is in front of you. */
-export function doing(state, p, { level = true } = {}) {
-  const on = (room) => (room && level ? `, on level ${room.floor}` : ''), { shift } = state.clock, home = state.silo.rooms[p.home], room = state.silo.rooms[p.room];
+/** "Working at the Farm, on floor 5". No full stop. Without it for somebody who is in front of you. */
+export function doing(state, p, { floor = true } = {}) {
+  const on = (room) => (room && floor ? `, on floor ${room.floor}` : ''), { shift } = state.clock, home = state.silo.rooms[p.home], room = state.silo.rooms[p.room];
   if (p.out) { const t = state.trips.find((x) => x.id === p.out); return t ? `Outside, ${tripAt(t)}` : 'Outside'; }
   if (p.hurt) return `Hurt, and in bed for ${many(Math.ceil(p.hurt), 'more day', 'more days')}`;
   // The picture knows better than the clock: some are late to bed, some stop for a word on the stair.
@@ -58,7 +58,7 @@ function aboutHome(state, p) {
   const out = [], home = comforts(state).homes.get(p.home), noise = home?.why.find((w) => w.n < 0 && w.room), near = home?.why.find((w) => w.n > 0 && w.room), miss = misses(state, p);
   if (reckon(state).dark.has(p.home)) out.push('The lights are out at home.');
   if (noise) out.push(`I can hear ${theRoom(state.silo.rooms[noise.room])} all night.`);
-  if (home?.word === 'Rough') out.push(isChild(p) ? 'I do not like it here at night.' : 'I would move, if there was somewhere nicer.');
+  if (home?.word === 'Unhappy') out.push(isChild(p) ? 'I do not like it here at night.' : 'I would move, if there was somewhere nicer.');
   if (near) out.push(`I like living near ${theRoom(state.silo.rooms[near.room])}.`);
   if (miss) out.push(`I wish we lived near ${aRoom(miss)}.`);
   return out;

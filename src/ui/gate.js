@@ -1,78 +1,87 @@
 /**
- * gate.js: whoever is waiting at the Gate. All of them, who they are, what they
- * are good at, and whether there is a bed for each. With one for each they come
- * in by themselves. Else the player lets in as many as there are beds for,
- * builds first, or sends them on.
+ * gate.js: whoever is waiting at the Gate, and the one question about them: open
+ * the doors, or not this time. A group from nowhere in particular, people from
+ * another silo and one of the twelve all stand on the same page: who they are,
+ * and what there would be for everybody with them.
  */
 import { TALENTS } from '../data/rooms.js';
-import { BAL } from '../config/balance.js';
-import { waiting, welcome, turnAway, nobodyComes } from '../sim/groups.js';
-import { reckon, isFull, bedsIn, bedsAt } from '../sim/reckon.js';
-import { raise } from '../sim/build.js';
-import { isChild } from '../sim/people.js';
-import { openSheet, closeSheets, head, act, el, emblem, faceOf, note, stars } from './kit.js';
-import { ui, choose } from './ctx.js';
-import { openMeet } from './legends.js';
-import { openBuild, freeLevels } from './build.js';
-import { many, people, goodAt } from './words.js';
-import { upper } from './squads.js';
+import { callBack, families, waiting, welcome, turnAway, withMore } from '../sim/groups.js';
+import { low, upper } from '../sim/fights.js';
+import { atDoor, letIn } from '../sim/lives.js';
+import { isFull } from '../sim/reckon.js';
+import { ageOf, isChild, nameOf } from '../sim/people.js';
+import { rideIn } from '../render/yard.js';
+import { openSheet, closeSheets, head, act, el, emblem, faceOf, stars } from './kit.js';
+import { ui, choose, say } from './ctx.js';
+import { doorway, titleOf } from './legends.js';
+import { openPerson, withoutWork } from './people.js';
+import { openBuild } from './build.js';
+import { people, goodAt, count, names } from './words.js';
 import { soonText } from './today.js';
-import { together, whoTheyAre } from './families.js';
-import { crowd, whoWaits, fromLine } from './crowd.js';
-import { pair } from './pair.js';
+import { whoTheyAre } from './families.js';
+import { crowd, whoWaits } from './crowd.js';
 
-const SKILL = { growing: 'skill_farming', machines: 'skill_mechanics', medicine: 'skill_medicine', science: 'skill_science', fighting: 'skill_combat' };
-
-export function openGate() {
-  if (ui.state.door) return openMeet();
-  if (!ui.state.group) return null;
-  let who = null, sure = false;
+/** People who wait come before one of the twelve, who waits for ever. `famous`: unless it is them who were tapped. */
+export function openGate({ famous = false } = {}) {
+  if (!ui.state.door && !ui.state.group) return null;
+  let who = null;
   return openSheet('gate', (sheet) => {
     const s = ui.state, w = waiting(s);
-    if (!w) return [head('They have gone')];
-    const n = w.people.length, groups = together(w.people), a = welcome(s), one = w.people.find((p) => p.id === who) || null, somebody = w.somebody && w.people.find((p) => p.id === w.somebody.id), full = isFull(s), tall = globalThis.innerHeight <= 700 ? 176 : 236;
-    const pick = (p) => { who = p && p.id !== who ? p.id : null; sheet.refresh(); };
-    return [
-      el('div.gate-picture', { role: 'img', 'aria-label': `${people(n)}. ${whoTheyAre(groups)}.` }, crowd(w.id, groups, { h: tall, from: w.from, silo: w.silo ?? null, picked: who, onPick: pick })),
-      one ? about(one) : el('header.gate-who', el('h2', whoWaits(w, n)), el('p', fromLine(w) || `${whoTheyAre(groups)}.`)),
-      !one && somebody ? el('button.gate-somebody', { type: 'button', dataset: { act: 'somebody' }, onclick: () => pick(somebody) }, faceOf(somebody, s), el('span', w.somebody.text)) : null,
-      el('div.gate-good', w.good.map(([t, k]) => el('span', emblem(SKILL[t], 24), upper(TALENTS[t].name), el('b', String(k)))), w.children ? el('span', emblem('child', 24), 'Children', el('b', String(w.children))) : null),
-      full ? note(nobodyComes(s), 'close') : w.beds < n ? pair('homes', w.beds, n, 'free', beds(s, w, n)) : note(beds(s, w, n)),
-      w.feeds ? null : note('There would not be enough to eat and drink for all of them.', 'bad'),
-      el('button.away', { type: 'button', dataset: { act: sure ? 'away-sure' : 'away' }, onclick: () => { if (!sure) { sure = true; sheet.refresh(); return; } if (choose(turnAway(ui.state), { title: w.silo ? 'They went home.' : 'They went on.', line: 'Nobody was let in.', sound: 'depart' })) closeSheets(true); } }, sure ? (w.silo ? 'Send them home for good?' : 'Send them away for good?') : w.silo ? 'Send them home' : 'Send them away'),
-      el('div.sheet-foot', el('div.level-pair',
-        a.ok ? act(a.rest ? `Let ${a.who.length} of them in` : n === 1 ? 'Let them in' : 'Let them all in', { id: 'in', onclick: letIn }) : null,
-        ...(full || w.beds + w.coming.beds >= n ? [] : moreBeds(s, !a.ok)))),
-    ];
+    if (s.door && (famous || !w)) return theOne(s);
+    return w ? theGroup(s, w, who, (p) => { who = p && p.id !== who ? p.id : null; sheet.refresh(); }) : [head('They have gone')];
   }, { label: 'People at the Gate' });
 }
 
-/** In they come, and the silo shows it. */
-function letIn() {
-  const a = welcome(ui.state), n = a.who.length;
-  if (!choose(a, { title: n === 1 ? `${a.who[0].firstName} came in.` : `${people(n)} came in.`, line: a.rest ? `${a.rest} ${a.rest === 1 ? 'is' : 'are'} still waiting for a bed.` : 'They are finding somewhere to live.', sound: 'birth' })) return;
+function theGroup(s, w, who, pick) {
+  const n = w.people.length, one = w.people.find((p) => p.id === who), a = welcome(s), of = families(w.people);
+  return [
+    el('div.gate-picture', { role: 'img', 'aria-label': `${people(n)}. ${whoTheyAre(of)}.` }, crowd(w.id, of, { h: globalThis.innerHeight <= 700 ? 118 : 218, from: w.from, silo: w.silo ?? null, picked: who, onPick: pick })),
+    el('header.gate-who', el('h2', one ? nameOf(one) : whoWaits(w, n)), one ? about(one) : el('p', whoLine(w, of))),
+    el('div.gate-faces', of.map((f) => el('span', f.map((p) => faceOf(p, s, { small: true, cls: p.id === who ? '.on' : '', onclick: () => pick(p) }))))),
+    enough(withMore(s, n), withoutWork(s)),
+    el('div.sheet-foot', ...doors(s, w, a, n)),
+  ];
+}
+
+/** One of the twelve. They wait until they are let in, so there is nothing to say no to. */
+function theOne(s) {
+  const { person, legend } = atDoor(s), a = letIn(s);
+  return [
+    doorway(person),
+    el('header.gate-who.famous', el('h2', nameOf(person)), el('b', titleOf(legend)), stars(5, { big: true }), el('p', legend.story)),
+    el('div.power', emblem('star', 30), el('span', el('b', legend.power), 'What they bring stays for good.')),
+    el('div.sheet-foot', act('Open the doors', { id: 'in', off: a.why, onclick: () => comeIn(letIn(ui.state), [person], { line: legend.power, buttons: [['Their page', () => openPerson(person.id)]] }) }), a.ok ? null : moreBeds()),
+  ];
+}
+
+/** "Three families with three children. Four are good with machines. One is educated." */
+function whoLine(w, of) {
+  const [trade, k] = w.good[0] || [], so = (n, what) => (n ? `${upper(count(n))} ${n === 1 ? 'is' : 'are'} ${what}.` : '');
+  return [`${whoTheyAre(of)}.`, w.somebody?.text || so(k, k && low(TALENTS[trade].good)), so(w.educated, 'educated')].filter(Boolean).join(' ');
+}
+/** One of them, tapped. */
+const about = (p) => el('p', isChild(p) ? (p.age < 1 ? 'A baby.' : `${ageOf(p)} years old.`) : [`${goodAt(p)}${p.educated ? ', and educated' : ''}. `, stars(p.stars)]);
+
+/** What there would be for everybody, with them: red where it would not be enough. And how many have nothing to do as it is. */
+const enough = (w, idle) => el('div.gate-sum', el('p', 'With them you would be ', el('b', String(w.people)), '.'),
+  el('div', [['bed', 'Beds', w.beds], ['food', 'Food', w.food], ['water', 'Water', w.water]].map(([icon, word, n]) => el(`span${n < w.people ? '.short' : ''}`, emblem(icon, 28), el('i', `${word} for`, el('b', String(n)))))), idle ? el('p.gate-idle', `${idle} people here have no work yet.`) : null);
+
+/** What can be pressed: the doors, for as many as there are beds for, or more beds first; and not this time. */
+function doors(s, w, a, n) {
+  const when = soonText(s.clock, w.left), wait = /^in /.test(when) ? `wait ${when.replace('in ', '')} for a bed.` : `wait for a bed until ${when}.`, no = act('Not this time', { id: 'away', kind: 'plain', onclick: () => { const they = ui.state.group; if (choose(turnAway(ui.state), { title: w.silo ? 'They went home.' : 'They went on.', line: 'Others will come.', sound: 'depart', undo: () => callBack(ui.state, they) })) closeSheets(true); } });
+  if (a.ok) return [act(a.rest ? `Open the doors to ${a.who.length} of them` : 'Open the doors', { id: 'in', sub: a.rest ? `${a.who.length < w.beds ? 'Families stay together.' : `The other ${a.rest === 1 ? 'one will' : a.rest} ${wait}`}` : null, onclick: () => { const go = welcome(ui.state); comeIn(go, go.who); } }), a.rest ? el('div.level-pair', moreBeds('plain'), no) : no];
+  if (isFull(s)) return [act('Open the doors', { off: a.why }), no];
+  const soon = w.coming.beds && w.coming.parts <= w.left;
+  return [soon ? act('Open the doors', { off: `${w.coming.beds} beds will be ready ${soonText(s.clock, w.coming.parts)}. They wait.` }) : moreBeds('main', `They ${wait}`), no];
+}
+/** Where a bed for them would come from. */
+const moreBeds = (kind = 'plain', sub = null) => act('Build Homes', { id: 'homes', kind, sub, onclick: () => openBuild({ type: 'residences', helps: ['residences'], need: 'homes' }) });
+
+/** In they come, and the glass goes down with the first of them. */
+function comeIn(a, who, words = {}) {
+  if (!choose(a, { quiet: true, sound: 'birth' })) return;
   closeSheets(true);
-  ui.renderer.focusFloor(1, false, BAL.feel.levelAt);
-}
-
-/** Where a bed for the others would come from: one more level of Homes, and with no level free the Homes there are, made better. `alone`: there is nothing else to press. */
-function moreBeds(s, alone) {
-  const r = reckon(s), up = freeLevels(s).length ? null : r.homes.filter((h) => !r.rough.has(h.id)).map((h) => ({ h, a: raise(s, h.floor) })).filter(({ a }) => a.ok || a.short).sort((x, y) => x.a.cost - y.a.cost)[0];
-  const build = (kind) => act('Build Homes for them', { id: 'homes', kind, sub: alone && kind === 'main' ? 'They will wait while you do.' : null, onclick: () => openBuild({ type: 'residences', helps: ['residences'], need: 'homes' }) });
-  if (!up) return [build(alone ? 'main' : 'plain')];
-  return [act('Better Homes', { id: 'homes-better', kind: alone ? 'main' : 'plain', cost: up.a.cost, off: up.a.ok ? '' : up.a.why, sub: `${bedsAt('residences', up.h.rank + 1) - bedsIn(up.h)} more beds at once.`, onclick: () => choose(raise(ui.state, up.h.floor), { sound: 'upgrade', quiet: true }) }), alone ? build('plain') : null];
-}
-
-/** One of them, tapped in the picture. */
-const about = (p) => el('header.gate-who', el('h2', `${p.firstName} ${p.lastName}`), el('p', isChild(p) ? (p.age < 1 ? 'A baby.' : `${many(Math.floor(p.age), 'year', 'years')} old.`) : [`${goodAt(p)}. `, stars(p.stars)]));
-
-/** Whether there is room for all of them, and else what comes of it: said right after how many free beds there are. */
-function beds(s, w, n) {
-  const when = soonText(s.clock, w.left), time = /^in /.test(when) ? when.replace('in ', '') : `until ${when}`, off = w.silo ? 'home' : 'on', rest = n - w.now; // people of another silo have somewhere to go back to
-  if (w.beds >= n) return `You have ${w.beds === n ? 'just enough beds' : `${w.beds} free beds`}. ${w.feeds ? `They will come in by themselves ${soonText(s.clock, 1)}.` : `They will wait ${time}.`}`;
-  if (w.coming.beds) {
-    const none = n - w.beds - w.coming.beds;
-    return `${w.coming.beds} more ${soonText(s.clock, w.coming.parts)}. ${none <= 0 ? 'They are waiting.' : `${none} of them would still have none.`}`;
-  }
-  return `${w.now && w.now < w.beds ? 'Families stay together. ' : ''}${!w.now ? 'They will' : rest === 1 ? 'One would' : `${rest} would`} wait ${time}, and then go ${off}.`;
+  const s = ui.state, floors = [...new Set(who.map((p) => s.people[p.id]?.home).filter(Boolean))].map(Number).sort((x, y) => x - y);
+  say({ title: who.length === 1 ? `${nameOf(who[0])} came in.` : `${people(who.length)} came in.`, line: floors.length ? `${who.length === 1 ? 'Their bed is' : 'Their beds are'} on ${floors.length === 1 ? 'floor' : 'floors'} ${names(floors.map(String))}.` : '', ...words });
+  rideIn(ui.renderer, s, who);
 }

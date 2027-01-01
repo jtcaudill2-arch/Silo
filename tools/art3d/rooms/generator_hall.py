@@ -236,7 +236,7 @@ def valves(x, z, n, tier, y=DEPTH - .3):
 
 
 def build(bays, tier):
-    look = dict(wall=('#a5825a', '#d79a48', '#e6ab50')[tier - 1], dado=('#5a463e', '#4c3936', '#4a3434')[tier - 1], trim=('#3a2f30', '#2f282c', '#2e262b')[tier - 1], floor=('#6b625a', '#776a5e', '#857262')[tier - 1], plan='plates', ceil=('#4c423c', '#5c4636', '#6d5038')[tier - 1], fill='#ffd29a')
+    look = dict(wall=('#a5825a', '#d79a48', '#f6e6c4')[tier - 1], dado=('#5a463e', '#4c3936', '#b0452e')[tier - 1], trim=('#3a2f30', '#2f282c', '#2e262b')[tier - 1], floor=('#6b625a', '#776a5e', '#857262')[tier - 1], plan='plates', ceil=('#4c423c', '#5c4636', '#c9a878')[tier - 1], fill='#ffd29a')
     W, t = shell(bays, look, tier, dado=1.1, beams=False); tr = trim(tier); cu = mat('copper', .3, .5, wear=WORN[tier])
     for x in (.14, 7.65, W - 5.6, W - .14): box(x, DEPTH - .16, 0, .3, .32, H, iron(tier), .05); rivets([(x + s * .1, DEPTH - .34, .4 + k * .55) for s in (-1, 1) for k in range(8)], .035, 'steel')
     pipe([(.2, 3.8, 4.18), (W - .2, 3.8, 4.18)], .13, cu); pipe([(.2, 3.95, 3.86), (W - .2, 3.95, 3.86)], .07, mat('red' if tier > 1 else 'steel', .35, .2, wear=.4)); [cyl(1.4 + i * 2.6, 3.8, 4.18, .18, .12, tr, axis='x') for i in range(15)]
@@ -247,6 +247,7 @@ def build(bays, tier):
     if tier > 1: valves(37.0, 2.65, 2, tier); cat(25.4, 2.7, 3.84, s=1.0)
     else: coils_of_cable(36.95, 2.95); front(cyl, W - .75, .35, 0, .2, .38, mat('steel_blue', .5, .3, wear=.6), r2=.25)
     if tier == 3:
+        best(W, ('#f2dcb0', '#c2542c'))
         for x in (1.0, 7.65, W - 1.0): potplant(x, 2.5, 0, 1.15, 'brass', seed=round(x))
         for i in range(9): x = 32.95 + i * .45; ball(x, DEPTH - .2, 3.3, .07, glow('#ffd890', 8)); cyl(x, DEPTH - .16, 3.3, .09, .06, 'brass', axis='y')
         valves(.8, 2.6, 2, tier)

@@ -296,10 +296,12 @@ def dog(x, y, z=0):
 
 
 def build(bays, tier):
-    look = dict(wall=('#858f96', '#9db3c1', '#abc6d4')[tier - 1], dado=('#7a4a34', '#b2552a', '#c25c28')[tier - 1], trim=('#4a3a38', '#3a3f4a', '#3a4350')[tier - 1], floor=('#6d6a69', '#7d7f82', '#8a8a88')[tier - 1], plan='plates', ceil=('#474a50', '#525d68', '#5d6b78')[tier - 1], fill='#ffe6c8')
+    look = dict(wall=('#858f96', '#9db3c1', '#f4e6c2')[tier - 1], dado=('#7a4a34', '#b2552a', '#c25c28')[tier - 1], trim=('#4a3a38', '#3a3f4a', '#3a4350')[tier - 1], floor=('#6d6a69', '#7d7f82', '#8a8a88')[tier - 1], plan='plates', ceil=('#474a50', '#525d68', '#9fc4bc')[tier - 1], fill='#ffe6c8')
     W, t = shell(bays, look, tier, dado=1.05, beams=False); n = round(W / .3)
+    if tier == 3: best(W, ('#efe3cc', '#c9622c'))
     # wavy steel sheets; in the first years they do not match
-    many([(W * (i + .5) / n, DEPTH - .03, (H + 1.05) / 2, .14, .08, H - 1.05, 0, 0) for i in range(n)], [mat(look['wall'], .5, .15, wear=(.8, .4, .15)[tier - 1])], .03)
+    many([(W * (i + .5) / n, DEPTH - .03, (H + 1.05) / 2, .14, .08, H - 1.05, 0, i // 4 % 2 if tier == 3 else 0) for i in range(n)], [mat(c, .5, .15, wear=(.8, .4, .15)[tier - 1]) for c in (look['wall'], '#7cc4b8')], .03)  # and in the end somebody has painted them
+    if tier == 3: many([(W * (i + 2) / n, DEPTH - .005, (H + 1.05) / 2, W * 4 / n, .03, H - 1.05, 0, 0) for i in range(4, n, 8)], [mat('#7cc4b8', .5, .15, wear=.15)], 0)
     for x, w in ((2.7, 1.9), (12.6, 1.7), (26.6, 1.9), (35.6, 1.5)) if tier == 1 else (): many([(x - w / 2 + (i + .5) * w / 6, DEPTH - .08, 2.55 + .5 * (x > 20), w / 9, .08, 1.7, 0, 0) for i in range(6)], [mat('rust', .7, .1, wear=.9)], .03); box(x, DEPTH - .06, 1.7 + .5 * (x > 20), w, .05, 1.7, mat('rust', .7, .1, wear=.9), .01)
     for x in (.14, 13.0, W - 9.9, W - .14): box(x, DEPTH - .16, 0, .3, .32, H, steel(tier), .05)
     crane(.3, 17.6, tier); crane(20.6, W - .3, tier)

@@ -1,5 +1,5 @@
 /**
- * gateHall.js: what stands in the hall behind the big door on level 1.
+ * gateHall.js: what stands in the hall behind the big door on floor 1.
  *
  * On the three rings: a Turret whose head looks about, a Trap, Sandbags, a Watch
  * post with its lamp, whole or broken, or being put up, or whole with a tape
@@ -10,7 +10,7 @@
  * to a world unit.
  *
  * All of it is a picture of sim/gate.js and decides nothing. `y` is always the
- * top of the picture of the level.
+ * top of the picture of the Gate.
  */
 import { BAL } from '../config/balance.js';
 import { spotsOf, spotPrice } from '../sim/gate.js';
@@ -27,7 +27,7 @@ import { stamp } from './stamps.js';
 import { RINGS } from './spots.js';
 import * as art from './art.js';
 
-const FOOT = 43.4, FLOOR = 41.7; // where the bottom of a picture goes, and the ring itself, down from the top of the level's picture
+const FOOT = 43.4, FLOOR = 41.7; // where the bottom of a picture goes, and the ring itself, down from the top of the picture
 const SIZE = { turret: [30, 26], trap: [40, 10], bags: [40, 16], watch: [24, 34] };
 /** What people walk past the front of. The other two lie nearer the glass than the wall, and are drawn over whoever is behind them. */
 const TALL = new Set(['turret', 'watch']);
@@ -59,7 +59,7 @@ export function drawStands(ctx, state, cam, y, part, dark) {
   }
 }
 
-/** The hole behind the big door, in the picture of the level, and the seconds it takes to swing. */
+/** The hole behind the big door, in the picture of the Gate, and the seconds it takes to swing. */
 export const HOLE = { x: 96.2, y: 22.3, r: 16.9 };
 const SWINGS = 0.4;
 /** The big door opens for whoever goes out or comes home, and for raiders, and shuts behind the last of them. How far it is lives on the camera. */

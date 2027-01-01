@@ -1,7 +1,8 @@
 /**
  * legends.js: the twelve people everybody has heard of. Each is met once. They
- * arrive with five stars, never leave and never die, and each changes one number
- * for the whole silo, whatever job they have.
+ * arrive with five stars, and no raider and no hunger takes them. Each changes one
+ * number for the whole silo, whatever job they have, and that stays when they have
+ * grown old and died.
  *
  *   goal, hint   what brings them: short for the card, whole for the wall
  *   have, want   how near that is
@@ -42,15 +43,15 @@ export const LEGENDS = [
   {
     id: 'wall', firstName: 'Zuri', lastName: 'Rookwood', name: 'the Wall', gender: 'f', age: 38, talent: 'fighting', place: 'barracks',
     goal: '3 fights won at the Gate', hint: 'Comes when you have won 3 fights at the Gate.', have: (s) => s.raids.won, want: 3,
-    power: `The Gate is ${L.door} stronger.`,
+    power: 'The Gate is stronger for good.',
     story: 'Held a door shut for two days once, and was found asleep against it, still holding.',
     look: { tone: 6, style: 'afro', hair: '#241c22', glasses: false, build: 1.06, tall: 1.05, beard: 'none', freckles: false },
     wear: { top: '#33405e', sleeve: '#33405e', legs: '#2a2f42', boots: '#1f1c22', wear: ['armour', 'cape', 'belt'], armour: '#c99a3f', cape: '#a8322a', hat: 'band', gloves: '#2a2f42' },
   },
   {
     id: 'locksmith', firstName: 'Ansel', lastName: 'Brandt', name: 'the Locksmith', gender: 'm', age: 47, talent: 'machines',
-    goal: 'Open level 10', hint: 'Comes when level 10 is open.', have: opened, want: 10,
-    power: `Opening levels costs ${L.lock} scrap less.`,
+    goal: 'Open floor 12', hint: 'Comes when floor 12 is open.', have: opened, want: 12,
+    power: `Opening a floor costs ${L.lock} scrap less.`,
     story: 'Knows every lock in this silo, and will not say how.',
     look: { tone: 3, style: 'buzz', hair: '#3b2620', beard: 'full', glasses: false, build: 1.2, tall: 1.06, freckles: false },
     wear: { top: '#7a3b2c', sleeve: '#7a3b2c', legs: '#4a4048', boots: '#2d2a30', wear: ['apron', 'belt'], apron: '#5d4632', hat: 'welder', gloves: '#c99a3f', rolled: true },
@@ -73,7 +74,7 @@ export const LEGENDS = [
   },
   {
     id: 'reader', firstName: 'Casimir', lastName: 'Loom', name: 'the Reader', gender: 'm', age: 68, talent: 'science',
-    goal: '5 levels as good as they can be', hint: 'Comes when 5 levels are as good as they can be.', have: best, want: 5,
+    goal: '3 places at level 5', hint: 'Comes when 3 places are at level 5.', have: best, want: 3,
     power: 'Farms, Water Plants and Scrapyards make a little more.',
     story: 'Has read the book that came with this silo, and says it is wrong in eleven places.',
     look: { tone: 0, style: 'curls', hair: '#e4e0d8', beard: 'tache', glasses: true, build: 0.96, tall: 1.05, freckles: false },
@@ -97,7 +98,7 @@ export const LEGENDS = [
   },
   {
     id: 'stoker', firstName: 'Magda', lastName: 'Ember', name: 'the Stoker', gender: 'f', age: 50, talent: 'machines', place: 'generator_hall',
-    goal: '30 levels in use', hint: 'Comes when 30 levels are in use.', have: built, want: 30,
+    goal: '20 floors in use', hint: 'Comes when 20 floors are in use.', have: built, want: 20,
     power: `Every Generator makes ${L.stoke} more power.`,
     story: 'Lays one hand on a wall, and can tell you which Generator is tired.',
     look: { tone: 0, style: 'pixie', hair: '#b5432a', beard: 'none', glasses: false, build: 1.04, freckles: true },

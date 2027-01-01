@@ -46,9 +46,10 @@ export async function phone({ browser, port }, { size = 'usual', calm = false } 
 }
 export const atTitle = (p) => p.page.waitForFunction(() => window.DEEPWATER && document.querySelector('#title-primary:not([disabled])'), null, { timeout: 30000 });
 
-/** In at the door, and through the opening if the silo is a new one. */
+/** In at the door, and through the opening if the silo is a new one. Whoever is told about an old silo first is asked how hard the new one should be on the page after. */
 export async function enter(p) {
-  await tap(p, '#title-primary');
+  const told = await p.do(() => !!document.querySelector('.title-kept') && !document.querySelector('#title-new:not([hidden])'));
+  await tap(p, '#title-primary'); if (told) { await p.page.waitForSelector('.title-diff'); await tap(p, '#title-primary'); }
   await p.page.waitForSelector('#title', { state: 'detached' });
   await p.page.waitForFunction(() => document.querySelector('.cold-open') || DEEPWATER.store.state.flags.lit);
   if (await p.page.locator('.cold-open').count()) await lightUp(p);
@@ -131,7 +132,7 @@ export const says = (p, sel = TOP) => p.do((q) => (document.querySelector(q)?.in
 export const has = (p, sel) => p.do((q) => !!document.querySelector(q), `${TOP} ${sel}`);
 export const shut = (p) => p.do(() => { DEEPWATER.closeSheets(true); });
 
-/** Where on the glass a level can be tapped: {x, y}, or null. Never on the strip, a button or the stair, nor so near under a button that a finger is on both. */
+/** Where on the glass a floor can be tapped: {x, y}, or null. Never on the strip, a button or the stair, nor so near under a button that a finger is on both. */
 const spotOn = (p, n) => p.do((n) => {
   const r = DEEPWATER.renderer, box = document.getElementById('silo-canvas').getBoundingClientRect();
   for (let y = box.top + 6; y < Math.min(innerHeight, box.bottom) - 6; y += 6) for (const at of [0.72, 0.3, 0.6, 0.85]) {
@@ -146,7 +147,7 @@ export const settled = (p) => p.do(() => new Promise((done) => {
   let was = null, same = 0;
   (function look() { const is = `${r.camY.toFixed(1)} ${r.scale.toFixed(3)}`; same = is === was ? same + 1 : 0; was = is; if (same > 5 || performance.now() > end) done(); else requestAnimationFrame(look); }());
 }));
-/** Tap a level on the picture, the silo moved to it first if it is out of sight. False when it cannot be reached. */
+/** Tap a floor on the picture, the silo moved to it first if it is out of sight. False when it cannot be reached. */
 export async function tapLevel(p, n) {
   await settled(p);
   let at = await spotOn(p, n);
@@ -184,13 +185,14 @@ export const FAULTS = () => {
   for (const bad of ['undefined', 'NaN', '[object', 'Infinity', 'null']) if (words.includes(bad)) out.push(`the screen says ${bad}`);
   if (document.documentElement.scrollWidth > W + 1) out.push(`the page is ${document.documentElement.scrollWidth} wide on a ${W} phone`);
   const seen = (n) => { const r = n.getBoundingClientRect(); if (!r.width || !r.height) return null; const top = document.elementFromPoint(Math.min(W - 2, Math.max(1, r.x + r.width / 2)), Math.min(H - 2, Math.max(1, r.y + r.height / 2))); return top && (n === top || n.contains(top) || (top.tagName === 'BUTTON' && top.contains(n))) ? r : null; }; // a button that is wider to a thumb than to the eye lies over its own words
-  const sideways = (n) => n.closest('.kin, .lvl-row, .pills, .workers'); // rows that are pulled along with a finger
+  const sideways = (n) => n.closest('.kin, .lvl-row, .pills, .workers, .gate-faces'); // rows that are pulled along with a finger
   for (const b of document.querySelectorAll('button')) {
     const r = seen(b);
     if (!r) continue;
     if (Math.min(r.width, r.height) < 32 || Math.max(r.width, r.height) < 40) out.push(`too small to press, ${Math.round(r.width)}x${Math.round(r.height)}: ${name(b)}`);
     if ((r.left < -1 || r.right > W + 1) && !sideways(b)) out.push(`off the side: ${name(b)}`);
     if (!b.textContent.trim() && !b.getAttribute('aria-label')) out.push(`a button with no name: ${name(b)}`);
+    if (/\.$/.test(b.querySelector('.act-label')?.textContent.trim())) out.push(`a button with a full stop: ${name(b)}`);
   }
   for (const n of document.querySelectorAll('.top *, .card-row *, .controls *, .nav *, .sheet *, .title-menu *, .title-plate *, .cold-open *, .ending *, .hello *, #toast-root *')) {
     if (n.children.length || !n.textContent.trim() || !seen(n)) continue;

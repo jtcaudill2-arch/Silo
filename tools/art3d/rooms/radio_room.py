@@ -179,6 +179,7 @@ def stars(W):
 
 def build(bays, tier):
     W, t = shell(bays, LOOK[tier], tier, panels=False, beams=False); ribs((0, 13.7, 17.6, 20.8, W), mat(t['trim'], .6, wear=WEAR[tier])); wash({1: 50, 2: 42, 3: 54}[tier], '#ffe9cc'); panelling(W, tier)
+    if tier == 3: best(W, ('#f2e2c0', '#3f6fb8'))
     # the wall of sets, with the great receiver in the middle of it
     L = ['drawer', 'patch', 'valves', 'dial', 'lights']; full = tier > 1
     for x, mods, sd in ((2.5, L, 1), (3.95, ['speaker', 'meters', 'valves', 'scope'], 5), (5.4, ['drawer', 'reels', 'dial', 'valves'], 4), (11.3, ['speaker', 'patch', 'dial', 'valves'], 2), (12.75, ['drawer', 'scope', 'valves', 'meters', 'lights'], 3)):

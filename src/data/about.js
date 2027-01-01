@@ -21,7 +21,7 @@ export const ABOUT = [
   'Says good morning to the pipes, by name.',
   'Eats the crust first and saves the middle.',
   'Has a joke about a lamp. It is long.',
-  'Can smell soup from four levels away.',
+  'Can smell soup from four floors away.',
   'Always early, and annoyed about it.',
   'Saves string. Has a great deal of string.',
   'Knows a shortcut to everywhere. None are shorter.',

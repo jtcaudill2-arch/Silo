@@ -1080,13 +1080,25 @@ export function drawGrave(ctx, { size = 24, seed = 0, t = 0, shadow = true, flip
   shape(c, lighter(coat, 0.1), top, 1.9); across(c, top, -10, 18);
   shape(c, darker(coat, 0.5), poly([[0, -18.6], [8, -18.6], [4.2, -13.4]]), 1.2); for (const d of [-1, 1]) shape(c, lighter(coat, 0.32), poly([[4 + d * 3.6, -20], [4 + d * 7.4, -17.4], [4 + d * 4.6, -13.2], [4 + d * 0.2, -13]]), 1.4); // the collar
   line(c, darker(coat, 0.42), 1.1, (q) => { q.moveTo(4.2, -12.6); q.lineTo(4.2, -5); }); for (const y of [-11, -7]) spot(c, '#f0d28a', oval(6, y, 1.1, 1));
-  // the lantern
-  c.save(); c.translate(27, 0); line(c, INK, 4.6, (q) => q.arc(0, -19, 6, PI, TAU)); line(c, '#8f9aa3', 1.7, (q) => q.arc(0, -19, 6, PI, TAU));
+  lantern(c, 27, fl);
+  // and somebody has left a flower
+  c.save(); c.translate(-9, -1.4); c.rotate(-1.28); c.scale(0.72, 0.72); sprig(c, 0, 9, 17, 0, pick(['#f4ead6', '#f0a53a', '#e8776a'], r(3))); c.restore();
+  c.restore(); lit = 1;
+}
+/** One that stands on the floor and burns. `fl`: how high the flame is just now. */
+function lantern(c, x, fl) {
+  c.save(); c.translate(x, 0); line(c, INK, 4.6, (q) => q.arc(0, -19, 6, PI, TAU)); line(c, '#8f9aa3', 1.7, (q) => q.arc(0, -19, 6, PI, TAU));
   const glass = rrect(-6, -17, 12, 13, 4), gl = c.createRadialGradient(0, -10, 1, 0, -10, 10); gl.addColorStop(0, '#fff3c4'); gl.addColorStop(0.5, '#ffcf72'); gl.addColorStop(1, '#e2872f'); shape(c, gl, glass, 1.8);
   shape(c, '#fffbe6', (q) => { q.moveTo(0, -10 - 4.6 * fl); q.bezierCurveTo(3.6, -10, 2.6, -5.6, 0, -5.6); q.bezierCurveTo(-2.6, -5.6, -3.6, -10, 0, -10 - 4.6 * fl); q.closePath(); }, 0);
   line(c, '#ffffff', 1.4, (q) => { q.moveTo(-3.8 * lit, -13.6); q.lineTo(-3.8 * lit, -9); }, 0.8); line(c, '#6b4a3a', 1.3, (q) => { q.moveTo(-2.4 * -lit, -17); q.lineTo(-2.4 * -lit, -4); }, 0);
   shape(c, '#b5502b', rrect(-7.6, -4.6, 15.2, 4.6, 1.6), 1.8); shape(c, '#b5502b', (q) => { q.moveTo(-7, -16.4); q.lineTo(-4, -20.6); q.lineTo(4, -20.6); q.lineTo(7, -16.4); q.closePath(); }, 1.8); spot(c, '#e8905a', rrect(-5.6, -3.8, 6, 1.3, 0.6)); c.restore();
-  // and somebody has left a flower
-  c.save(); c.translate(-9, -1.4); c.rotate(-1.28); c.scale(0.72, 0.72); sprig(c, 0, 9, 17, 0, pick(['#f4ead6', '#f0a53a', '#e8776a'], r(3))); c.restore();
-  c.restore(); lit = 1;
+}
+/** A lamp at the door of somebody who was old, and the flowers people have brought. `size` is how tall people are. */
+export function drawDoorLamp(ctx, { size = 24, seed = 0, t = 0 } = {}) {
+  const g = size / 62, r = (i) => hash(seed * 3.17 + i * 7.31), c = ctx, fl = 0.88 + sin(t * 7 + seed) * 0.05 + sin(t * 11.3 + seed * 2) * 0.05;
+  lit = 1; veil = ctx.globalAlpha; c.save(); c.scale(g, g);
+  c.save(); c.scale(1, 0.24); glow(c, 0, 0, 52, '#ffc866', 0.6 * fl); c.restore(); glow(c, 0, -14, 60, '#ffbe5a', 0.55 * fl);
+  for (const [x, turn, tall, i] of [[-13, -0.5, 15, 1], [-9, -0.16, 18, 2], [12, 0.42, 16, 3]]) { c.save(); c.translate(x, 0); c.rotate(turn); sprig(c, 0, 0, tall, 0, pick(['#f4ead6', '#f0a53a', '#e8776a'], r(i))); c.restore(); }
+  c.save(); c.scale(1.25, 1.25); lantern(c, 0, fl); c.restore();
+  c.restore();
 }

@@ -1,5 +1,5 @@
 /**
- * gate.js: the door on level 1, what stands beside it, and whether it would hold.
+ * gate.js: the door on floor 1, what stands beside it, and whether it would hold.
  *
  *   door(state)            {step: 1..4, name, line, next, needs}
  *                          next: {step, name, line, cost} once it can be bought, or null
@@ -13,7 +13,7 @@
  *   takeBack(state, n, old)  that order was not meant: the scrap is back, and what stood there, or the order before it, `old`: the same answer
  *   better(state)          the next door: {ok, cost, why, short, actions, next}
  *   adds(state, kind, day) what the door and all of that add against 'many' or 'tough', or on average, now or on the evening of `day`: [{n, text, what}]
- *   mendAll(state)         every wrecked level and broken spot: {ok, cost, why, short, actions, floors, spots, brings}
+ *   mendAll(state)         every wrecked floor and broken spot: {ok, cost, why, short, actions, floors, spots, brings}
  *                          brings: what comes back with it, in one or two sentences, for whoever wonders what the scrap is for
  *   hold(state, raid)      THE answer for the Gate, the same everywhere: {share: 0..1 for the bar, tone, words, why}
  *                          why: [{n, text}], at most four, the biggest first; n above 0 helps us, below 0 helps them
@@ -103,16 +103,16 @@ export function mendAll(state) {
   const cost = rooms.reduce((n, r) => n + mendCost(r), 0) + spots.length * Math.round(G.spot[step(state) - 1] * G.mend);
   return answer(state, cost, floors.length || spots.length ? '' : 'There is nothing broken.', [{ type: 'MENDED', floors, spots }], { floors, spots, brings: brings(state, rooms, spots) });
 }
-/** "The Market and the Cinema open again, and 9 people go back to work. The Homes by the Scrapyard will be noisy again." */
+/** "The Market and the Canteen open again, and 9 people go back to work. The Homes by the Scrapyard will be noisy again." */
 function brings(state, rooms, spots) {
   const last = new Set(rooms.map((r) => r.id)), n = everybody(state).filter((p) => last.has(p.last)).length, many = rooms.length > 1 || (rooms[0] && getRoom(rooms[0].type).many), out = [];
   const back = n ? `${n === 1 ? 'one person goes' : `${n} people go`} back to work` : '';
-  if (rooms.length) out.push(`${upper(named(rooms.map(theRoom), 3))} ${many ? 'open' : 'opens'} again${back ? `, and ${back}` : ''}.`);
+  const which = (r) => (rooms.some((x) => x !== r && theRoom(x) === theRoom(r)) ? `${theRoom(r)} on floor ${r.floor}` : theRoom(r)); // two Farms are not "the Farm and the Farm"
+  if (rooms.length) out.push(`${upper(named(rooms.map(which), 3))} ${many ? 'open' : 'opens'} again${back ? `, and ${back}` : ''}.`);
   if (spots.length) { const things = spots.map((k) => SPOTS[spotsOf(state)[k].what]); out.push(`The ${named(things.map((x) => x.name), 3)} ${things.length > 1 || things[0].many ? 'work' : 'works'} again.`); }
-  // Quiet is all that was good about it, and mending ends that: better said here than as beds that go away.
+  // Quiet is all that was good about it, and mending ends that: better said here than found out.
   if (rooms.some((r) => getRoom(r.type).noisy)) {
-    const then = reckon({ ...state, rev: null, silo: { ...state.silo, rooms: { ...state.silo.rooms, ...Object.fromEntries(rooms.map((r) => [r.id, { ...r, wrecked: false }])) } } }), was = reckon(state);
-    const loud = rooms.filter((r) => getRoom(r.type).noisy && then.homes.some((h) => then.rough.has(h.id) && !was.rough.has(h.id) && Math.abs(h.floor - r.floor) <= BAL.reach.noise));
+    const was = reckon(state), loud = rooms.filter((r) => getRoom(r.type).noisy && was.homes.some((h) => Math.abs(h.floor - r.floor) <= BAL.reach.noise && !was.around(h.floor).some((x) => x.n < 0)));
     if (loud.length) out.push(`The Homes beside ${named(loud.map(theRoom), 2)} will be noisy again.`);
   }
   return out.slice(0, 2).join(' ');
@@ -128,7 +128,7 @@ function brings(state, rooms, spots) {
  */
 export function hold(state, raid = state.raids.coming, from = undefined) {
   const them = raid ? raid.strength : usual(state, from), by = Math.max(state.clock.day, raid ? raid.day : state.raids.next ?? Infinity), side = (kind) => doorStrength(state, kind, by, from), chance = (us, k = 1) => winChance(us.who.length ? us.strength : 0, them * k);
-  const foes = raid ? against('door', raid.enemy, raid.from, them) : { n: -Math.round(them), text: 'Raiders, as they usually are' }, say = (k, us) => told(k, 'door', us.who.length ? [...us.parts, foes] : [{ ...foes, text: NOBODY }]);
+  const foes = raid ? against('door', raid.enemy, raid.from, them) : { n: -Math.round(them), text: 'Raiders, as they usually are' }, say = (k, us) => told(k, raid ? 'door' : 'if', us.who.length ? [...us.parts, foes] : [{ ...foes, text: NOBODY }]);
   if (raid) { const us = side(kindOf(raid.enemy)); return say(chance(us), us); }
   // Before anybody knows who comes it is the middle of all who may: either kind, and some more or some fewer than usual. So the bar is only full when none of them would get in.
   const { spread } = BAL.raids, all = [side('many'), side('tough')].flatMap((us) => (isFirst(state) ? [1] : [1 - spread, 1, 1 + spread]).map((k) => chance(us, k)));
@@ -144,11 +144,11 @@ export function asks(state, raid = state.raids.coming) {
 }
 /** How many of them, and until when. Without it nothing on the page would say why it is not about now. */
 export function inBed(state) {
-  const days = hurtFighters(state).map((p) => Math.ceil(p.hurt)), n = days.length, last = Math.max(...days);
-  return n ? `${upper(word(n))} of your fighters ${n === 1 ? 'is' : 'are'} in bed, and ${days.some((d) => d < last) ? 'all ' : ''}up again ${last === 1 ? 'tomorrow' : `in ${last} days`}.` : '';
+  const days = hurtFighters(state).map((p) => Math.floor(p.hurt)), n = days.length, last = Math.max(...days);
+  return n ? `${upper(word(n))} of your fighters ${n === 1 ? 'is' : 'are'} in bed, and ${days.some((d) => d < last) ? 'all ' : ''}up again ${!last ? 'this evening' : last === 1 ? 'tomorrow' : `in ${last} days`}.` : '';
 }
 export const asked = (state) => [`${asks(state)}.`, inBed(state)].filter(Boolean).join(' ');
-/** The first ones of all, and the first after the update, wreck nothing and nobody dies: the bar counts on that, so it is said. */
-export const quiet = (state) => (isFirst(state) ? `The ${state.raids.count ? 'next' : 'first'} ones only want scrap.` : 'Nobody is on the way.');
+/** The first ones of all wreck nothing and nobody dies: the bar counts on that, so it is said. */
+export const quiet = (state) => (isFirst(state) ? 'The first ones only want scrap.' : 'Nobody is on the way.');
 export const atWorst = (state) => (isFirst(state) ? 'They only want scrap.' : 'What they wreck can be mended.');
 export const nothing = (state) => `There is nothing more you can do before then. ${atWorst(state)}`;

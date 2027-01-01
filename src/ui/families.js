@@ -4,9 +4,10 @@
  * and the Gate both show people this way.
  */
 import { theFamily } from '../data/names.js';
-import { isChild, partnerOf } from '../sim/people.js';
+import { low, upper } from '../sim/fights.js';
+import { isChild } from '../sim/people.js';
 import { el, faceOf } from './kit.js';
-import { names } from './words.js';
+import { count, names } from './words.js';
 
 /** Families first, the biggest of them at the front, and then everybody who came alone. */
 export const inOrder = (list) => [...list].sort((a, b) => (b.length > 1) - (a.length > 1) || b.length - a.length || a[0].id - b[0].id);
@@ -24,25 +25,14 @@ export function plates(state, list, { few = Infinity, open = null } = {}) {
   return el('div.plates', out);
 }
 
-/** Those who came together, from the ties between them: a group at the Gate is not in the silo yet, so sim/homes.js does not know them. */
-export function together(people) {
-  const by = new Map(people.map((p) => [String(p.id), p])), seen = new Set(), out = [];
-  for (const p of people) {
-    if (seen.has(p) || isChild(p)) continue;
-    const list = [p]; seen.add(p);
-    const add = (x) => { if (x && !seen.has(x)) { seen.add(x); list.push(x); } };
-    add(partnerOf({ people: Object.fromEntries(by) }, p));
-    for (const a of [...list]) for (const k of Object.keys(a.bonds)) if (a.bonds[k] === 'child' && by.has(k) && isChild(by.get(k))) add(by.get(k));
-    out.push(list);
-  }
-  for (const p of people) if (!seen.has(p)) out.push([p]);
-  return out;
-}
-
-/** "Two families, a couple and four friends", from people who came together. */
+const NAMED = 3; // families, or people on their own, before they are only counted
+/** "Aidan, and the Dells with a child." Everybody by name while they are few, and "Two friends, a couple and three families with four children" when they are not: people who came together. */
 export function whoTheyAre(groups) {
-  const N = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'], say = (n, one, more) => (n === 1 ? one : `${N[n] || n} ${more}`);
-  const fam = groups.filter((g) => g.some(isChild)).length, two = groups.filter((g) => g.length === 2 && !g.some(isChild)).length, one = groups.filter((g) => g.length === 1).length;
-  const text = names([fam && say(fam, 'a family', 'families'), two && say(two, 'a couple', 'couples'), one && say(one, fam || two ? 'a friend' : 'somebody on their own', 'friends')].filter(Boolean));
-  return text[0].toUpperCase() + text.slice(1);
+  const say = (n, one, more) => n && (n === 1 ? one : `${count(n)} ${more}`), kids = groups.flat().filter(isChild).length, of = (test) => groups.filter(test).length;
+  if (groups.length <= NAMED) {
+    const list = [...groups].sort((a, b) => a.length - b.length).map((g) => { const [p, q] = g.filter((x) => !isChild(x)), n = g.filter(isChild).length; return `${!p ? names(g.map((x) => x.firstName)) : !q ? p.firstName : n ? low(theFamily(p.lastName)) : `${p.firstName} and ${q.firstName}`}${p && n ? ` with ${say(n, 'a child', 'children')}` : ''}`; });
+    return upper(groups.every((g) => g.length === 1) ? names(list) : list.length > 1 ? `${list.slice(0, -1).join(', ')}, and ${list.at(-1)}` : list[0] || '');
+  }
+  const fam = of((g) => g.some(isChild)), two = of((g) => g.length === 2 && !g.some(isChild)), one = of((g) => g.length === 1 && !isChild(g[0]));
+  return upper(names([say(one, 'somebody on their own', 'friends'), say(two, 'a couple', 'couples'), fam && `${say(fam, 'a family', 'families')} with ${say(kids, 'a child', 'children')}`].filter(Boolean)));
 }

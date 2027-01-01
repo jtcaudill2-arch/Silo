@@ -2,7 +2,7 @@
  * raids.js: when raiders come, who sent them, and how strong they are.
  *
  *   usual(state)       how strong the next ones are to be, with no luck in it
- *   isFirst(state)     nobody has been at the Gate yet: they are seen a day ahead, are weaker, and wreck nothing. After the update as well (core/to27.js)
+ *   isFirst(state)     nobody has been at the Gate yet: they are seen a day ahead, are weaker, and wreck nothing
  *   nextRaid(state)    the strength of those who are coming, or else the usual
  *   raidToday(state)   the raid of today, or null. What waits for raiders to be gone asks this and not
  *                      `raids.coming`: with a Watch post they are known of a day before, and life goes on until then
@@ -11,6 +11,7 @@
  *   senders(state)     the silos that would send somebody now, as in data/silos.js
  *   warning(state)     what there is to say about those who are coming, the same words everywhere, or null:
  *                      {who, kind: 'many' | 'tough', name: 'Many', line: 'Many weak ones.', when: 'this evening', away: 'The Bells will not be back by then.' or '', text: all of it}
+ *   mayCome(state, days)   are they on their way, or due within so many days, when nobody has heard of them yet? For a warning, and never with a day or a name
  *   day, part          {actions, news} or null
  *   payOff(state, fight)  scrap, and they go away: {ok, cost, why, short, actions, offer}
  *                      offer: only when it could go either way or worse, to people, and when it is not more than what they would do. Otherwise there is nothing to pay, and `why`
@@ -18,18 +19,19 @@
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { SILOS, getSilo, theSilo } from '../data/silos.js';
+import { getRoom } from '../data/rooms.js';
 import { getEnemy, kindOf, lineOf, KINDS, NOBODYS } from '../data/enemies.js';
 import { headcount, doorStrength, ourSide, getIn, forecast, squads, squadsBy, squadName, upper } from './fights.js';
 import { livesIn } from './guests.js';
 import { notice } from './gate.js';
-import { answer } from './build.js';
+import { answer, has, most } from './build.js';
 import { reckon } from './reckon.js';
 import { named } from './people.js';
 
 const R = BAL.raids, theGuard = (id) => getSilo(id).guard;
 const dial = (state) => BAL.difficulty[state.meta.difficulty] || BAL.difficulty.standard;
 
-export const isFirst = (state) => !state.raids.count || !!state.flags.soft27; // core/reducers.js takes the flag away once it is over
+export const isFirst = (state) => !state.raids.count;
 /** Was this silo robbed lately, or did somebody try, and has it not been sent a present since? */
 export const isAngry = (state, id) => { const s = state.silos[id]; return !!s.robbed && !s.taken && s.gifted < s.robbed && state.clock.day - s.robbed < R.angryDays; };
 
@@ -77,7 +79,7 @@ export function senders(state) {
  */
 function whoComes(state, rng) {
   const n = state.raids.count + 1, C = R.creatures, kind = rng.chance(R.many) ? 'many' : 'tough';
-  if (!state.flags.soft27 && n >= C.from && (n - C.from) % C.every === 0) return { from: null, enemy: n === C.from ? NOBODYS.creatures.many[0] : rng.pick(NOBODYS.creatures[kind]) };
+  if (n >= C.from && (n - C.from) % C.every === 0) return { from: null, enemy: n === C.from ? NOBODYS.creatures.many[0] : rng.pick(NOBODYS.creatures[kind]) };
   const list = senders(state), fresh = list.filter((s) => s.raids && !state.silos[s.id].raided).sort((a, b) => a.raids - b.raids)[0], of = list.filter((s) => s.kind === kind);
   const s = fresh || (of.length && rng.weighted(of, (x) => (state.silos[x.id].stance === 'enemy' ? R.enemy : 1)));
   return s ? { from: s.id, enemy: s.sends } : { from: null, enemy: rng.pick(NOBODYS.strangers[kind]) };
@@ -103,19 +105,26 @@ const calledBack = (state, raid) => !!raid.from && ['friend', 'taken'].includes(
 /** It counts for nothing: neither as a raid nor as one that was beaten. */
 const turnBack = (state, raid) => ({ actions: [{ type: 'RAIDS', patch: { coming: null, next: state.clock.day + R.every } }], news: [{ kind: 'gift', tone: 'good', who: [], text: turnedBack(raid) }] });
 
+/** The evening the next ones are due, or Infinity: after the first whoever is too few for a Barracks, and has none, is left alone. */
+function due(state) {
+  const { count: n, next } = state.raids, [soonest, latest] = R.firstWarning;
+  return n && most(state) < getRoom('barracks').at && !has(state, 'barracks') ? Infinity : next ?? Math.max(soonest, Math.min(latest, (state.met.barracks ?? Infinity) + R.notice)) + 1;
+}
+export const mayCome = (state, days) => !!state.raids.coming || due(state) - state.clock.day <= days;
+
 /**
  * The morning they are heard of: that of the day they come, or the one before
  * with a Watch post, and then it is said again on the day itself. The first ones
- * of all are always seen a day ahead, and not before a Barracks has been on
- * offer for some days.
+ * of all are always seen a day ahead, and come to everybody, as weak as what they
+ * find.
  */
 export function day(state) {
   const { coming, count: n } = state.raids, { day } = state.clock;
   if (coming) return calledBack(state, coming) ? turnBack(state, coming) : coming.day === day ? { actions: [], news: [heard(state, coming)] } : null;
-  const due = state.raids.next ?? Math.max(R.firstWarning, (state.met.barracks ?? Infinity) + R.notice) + 1;
-  if (day < due - (isFirst(state) ? 1 : notice(state))) return null;
+  const at = due(state);
+  if (day < at - (isFirst(state) ? 1 : notice(state))) return null;
   const rng = streamFor(state.meta.seed, 'raid', n, day), { from, enemy } = whoComes(state, rng), strength = Math.max(1, Math.round(usual(state) * (isFirst(state) ? 1 : rng.float(1 - R.spread, 1 + R.spread))));
-  const raid = { from, day: Math.max(due, day), enemy, count: headcount(enemy, strength, from ? Math.floor(livesIn(state, from) / 2) : Infinity), strength };
+  const raid = { from, day: Math.max(at, day), enemy, count: headcount(enemy, strength, from ? Math.floor(livesIn(state, from) / 2) : Infinity), strength };
   return { actions: [{ type: 'RAIDS', patch: { coming: raid } }], news: [heard(state, raid)] };
 }
 

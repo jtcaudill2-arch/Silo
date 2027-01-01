@@ -43,7 +43,7 @@ export const DOORS = [
   { step: 4, name: 'Blast door', line: 'There is nothing stronger.', pic: 'door_4' },
 ];
 
-/** What can stand beside it. `pic`: its icon. On level 1 it is drawn by its id. */
+/** What can stand beside it. `pic`: its icon. On floor 1 it is drawn by its id. */
 export const SPOTS = {
   turret: { id: 'turret', name: 'Turret', line: 'Best against Many.', pic: 'turret' },
   trap: { id: 'trap', name: 'Trap', line: 'Best against Tough.', pic: 'trap' },

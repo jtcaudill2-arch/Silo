@@ -1,14 +1,14 @@
 /**
- * hands.js: what a finger does to the silo itself. Tap a level and its page
+ * hands.js: what a finger does to the silo itself. Tap a floor and its page
  * opens; tap somebody and they say what they are up to; hold somebody and you
- * can carry them to another level, where they work from then on.
+ * can carry them to another floor, where they work from then on.
  */
 import { BAL } from '../config/balance.js';
 import { getRoom, theRoom } from '../data/rooms.js';
 import { place } from '../sim/spots.js';
 import { ui, choose, say } from './ctx.js';
 import { raidToday } from '../sim/raids.js';
-import { openLevel, openSpot } from './level.js';
+import { openLevel, pressSign } from './level.js';
 import { openGate } from './gate.js';
 import { openPerson } from './people.js';
 import { sayHello, sayBye, talkingTo, mountHello } from './hello.js';
@@ -33,18 +33,18 @@ export function mountHands() {
   const busy = () => sheetOpen() || ui.state.meta.gameOver || tooSoon();
   mountHello();
 
-  /** A sheet that is about choosing a level takes the tap itself: {through} in ui/kit.js. */
+  /** A sheet that is about choosing a floor takes the tap itself: {through} in ui/kit.js. */
   const through = () => topSheet()?.through;
 
   renderer.onSign = (sign) => {
-    if (through()) return false; // the level it hangs on
+    if (through()) return false; // the floor it hangs on
     if (busy()) return true;
     if (!sign.floor) return false;
     quietTap(); audio.play('tap'); sayBye();
-    if (sign.kind === 'spot') openSpot(sign.spot); else openLevel(sign.floor);
+    pressSign(sign);
     return true;
   };
-  /** Outside, over level 1: raiders at the door, or people who wait there. */
+  /** Outside, over floor 1: raiders at the door, or people who wait there. */
   renderer.onAbove = ({ y }) => {
     const s = ui.state;
     if (through() || busy() || y < ABOVE || !(raidToday(s) || s.group || s.door)) return;
@@ -61,7 +61,7 @@ export function mountHands() {
     if ((s.door || s.group) && (hit.door || there?.door)) { sayBye(); openGate(); return; }
     if (grave) { sayBye(); openGrave(grave); return; }
     // From close by, a tap right on somebody is for them. From further back they are small,
-    // and it is for the level, unless they are on the stair.
+    // and it is for the floor, unless they are on the stair.
     if (there && !there.door && (hit.onStair || !hit.roomId || (signs.isClose(renderer) && rightOn(s, there, hit)))) { audio.play('tap'); if (talkingTo() === there.id) { sayBye(); openPerson(there.id); } else sayHello(there.id); return; }
     if (talkingTo() != null) { sayBye(); return; }
     const dog = signs.isClose(renderer) ? dogAt(s, hit.worldX, hit.worldY, renderer) : null;
@@ -77,11 +77,11 @@ export function mountHands() {
   };
 }
 
-/** Somebody has been carried to a level. Either they work there now, or it says why not. */
+/** Somebody has been carried to a floor. Either they work there now, or it says why not. */
 function dropped(p, { floor, roomId }) {
   const s = ui.state, room = s.silo.rooms[roomId], no = (line) => { audio.play('cancel'); say({ title: `${p.firstName} went back.`, line }); };
   if (room && room.id === p.room) return;
-  if (!room) { no(s.silo.floors[floor - 1]?.open ? `There is nothing on level ${floor} yet.` : `Level ${floor} is not open yet.`); return; }
+  if (!room) { no(s.silo.floors[floor - 1]?.open ? `There is nothing on floor ${floor} yet.` : `Floor ${floor} is not open yet.`); return; }
   const def = getRoom(room.type), name = theRoom(room);
   if (room.type === 'residences') { no('People choose their own homes.'); return; }
   if (!def.jobs) { no(`Nobody works at ${name}.`); return; }
@@ -90,10 +90,10 @@ function dropped(p, { floor, roomId }) {
   choose(a, { title: gone ? `${p.firstName} took ${gone}’s place at ${name}.` : `${p.firstName} works at ${name} now.`, line: 'They stay there until you let them choose again.' });
 }
 
-/** Somebody who died here. Tapping the mark is how it is taken in, and it goes. */
+/** Somebody who died here. Tapping the mark is how it is taken in, and it goes. The lamp for somebody old burns for the day. */
 function openGrave(g) {
   openSheet('grave', () => [
-    el('div.who', faceOf({ ...g, dead: true }, ui.state), el('div', el('h2', g.name), el('p', `${g.age} years old.`), el('p', `${g.cause}, on day ${g.day}.`))),
-    act('Rest now', { kind: 'plain', onclick: () => { ui.store.dispatch({ type: 'GRAVE_SEEN', id: g.id }); closeSheets(); } }),
+    el('div.who', faceOf({ ...g, dead: true }, ui.state), el('div', el('h2', g.name), el('p', g.old ? 'They died in the night, of old age.' : `${g.cause}, on day ${g.day}.`), g.old ? el('p', 'A lamp burns at their door today.') : null)),
+    g.old ? null : act('Rest now', { kind: 'plain', onclick: () => { ui.store.dispatch({ type: 'GRAVE_SEEN', id: g.id }); closeSheets(); } }),
   ], { label: g.name });
 }

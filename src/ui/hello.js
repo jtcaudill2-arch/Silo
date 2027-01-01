@@ -27,7 +27,7 @@ export function sayHello(id) {
 export function sayBye() { node?.remove(); node = who = null; }
 
 function fill() {
-  const s = ui.state, p = s.people[who], home = s.silo.rooms[p.home], lines = [`${doing(s, p, { level: false })}.`, home ? `Lives ${home.name ? `at ${home.name},` : 'on'} level ${home.floor}.` : '', thinks(s, p)];
+  const s = ui.state, p = s.people[who], home = s.silo.rooms[p.home], lines = [`${doing(s, p, { floor: false })}.`, home ? `Lives ${home.name ? `at ${home.name},` : 'on'} floor ${home.floor}.` : '', thinks(s, p)];
   if (lines.join() === words) return;
   words = lines.join();
   const [now, lives, thought] = lines;

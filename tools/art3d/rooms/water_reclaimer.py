@@ -190,6 +190,7 @@ def reeds(x, y, s=1.0):
 def build(bays, tier):
     look = dict(wall=('#97aaa9', '#84c3cc', '#9fdde0')[tier - 1], dado=('#55707a', '#24717f', '#22808c')[tier - 1], trim=('#3b525c', '#1c4c5c', '#1c5766')[tier - 1], floor=('#747f80', '#86aeb0', '#a6cfcf')[tier - 1], plan='tiles', ceil=('#5f6c70', '#5b969f', '#78b5bc')[tier - 1], fill='#f2ecd0')
     W, t = shell(bays, look, tier, dado=1.1, beams=False)
+    if tier == 3: best(W, ('#e6f3ee', '#2f9aa6'))
     for x in (.14, W - .14): box(x, DEPTH - .16, 0, .28, .32, H, mat(t['trim'], .6, wear=.4), .05)
     cu, br = copper(tier), brass(tier)       # two mains run the whole length of the floor
     pipe([(.2, 3.85, 4.12), (W - .2, 3.85, 4.12)], .15, cu); pipe([(.2, 4.0, 3.72), (W - .2, 4.0, 3.72)], .08, mat('teal' if tier > 1 else 'steel', .35, .3, wear=.4))

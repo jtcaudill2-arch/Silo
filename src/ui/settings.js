@@ -10,11 +10,12 @@ import { el, openSheet, head, act, label, note, emblem } from './kit.js';
 import { toast } from './dom.js';
 import { openToday } from './today.js';
 import { siloName } from './siloName.js';
+import { people } from './words.js';
 import { keepNew, keepThis } from './homeScreen.js';
 import * as audio from '../audio/audio.js';
-import { saveGame, deleteSlot, exportSave, exportKept, letKeptGo, importSave, beforeTheChange, exportBefore } from '../core/save.js';
+import { saveGame, saveLast, deleteSlot, exportSave, exportKept, letKeptGo, importSave, beforeTheChange, leftBefore, exportBefore } from '../core/save.js';
 
-let before = []; // the silo as it was before each time the rules changed: {version, day, people, text}
+let before = []; // silos from before the rules we play by now: {key, day, people, text}
 let said = {}; // what a row has to say for itself once it has been pressed
 
 const set = (settings) => ui.store.dispatch({ type: 'SETTING_SET', settings });
@@ -25,7 +26,7 @@ export function openSettings() {
   said = {};
   const sheet = openSheet('settings', build, { label: 'Settings', onClose: () => { before = []; } });
   // The files are ready before they are asked for: a share sheet only opens straight from a tap.
-  beforeTheChange().then((all) => Promise.all(all.map(async (b) => ({ ...b, text: await exportBefore(0, b.version) })))).then((all) => { before = all; sheet.refresh(); }).catch(() => {}); // no storage, so nothing kept in it
+  beforeTheChange().catch(() => leftBefore()).then((all) => Promise.all(all.map(async (b) => ({ ...b, text: await exportBefore(b.key) })))).then((all) => { before = all; sheet.refresh(); }).catch(() => {}); // no storage, so nothing kept in it
   return sheet;
 }
 
@@ -62,7 +63,7 @@ function build(sheet) {
         row('Save a copy as a file', said.file, async () => { if (await give(exportSave(ui.state), ui.state.clock.day)) tell('file', 'Done'); }),
       ] : null,
       row('Open a silo from a file', '', take),
-      before.map(({ version, day, text }) => row(`A copy from before ${version < 26 ? 'the city' : 'the raids'}`, said[version] || `Day ${day}`, async () => { if (await give(text, `${day}-before`)) tell(version, 'Done'); }))),
+      before.map(({ key, day, text }) => row('Your old silo, as a file', said[key] || (day ? `Day ${day}` : ''), async () => { if (await give(text, `${day}-before`)) tell(key, 'Done'); }))),
     begun() ? act('Start again', { kind: 'plain', onclick: startAgain }) : null,
   ];
 }
@@ -82,9 +83,9 @@ async function save() {
 
 /** A silo this version could not open, taken away as a file. The title offers this. */
 export async function saveKept(record) {
-  if (!await give(exportKept(record), record.summary?.day ?? 0)) return;
-  toast('Your silo is in a file now.', 'good');
-  await letKeptGo(record);
+  const done = await give(exportKept(record), record.summary?.day ?? 0);
+  if (done) await letKeptGo(record);
+  return done;
 }
 
 /**
@@ -118,10 +119,7 @@ function take() {
     if (!file) return;
     try {
       const state = importSave(await file.text());
-      ui.leaving?.(); // or the way out writes the old silo back
-      await saveGame(state, 0);
-      toast('That is your silo now. One moment.', 'good');
-      setTimeout(() => location.reload(), 500);
+      if (begun()) askFor(state); else await open(state);
     } catch (err) {
       console.error('[save] import failed:', err);
       toast(err.message, 'bad');
@@ -131,6 +129,33 @@ function take() {
   input.click();
   setTimeout(() => input.remove(), 60000);
 }
+
+const howFar = (state) => `Day ${state.clock.day}, ${people(Object.keys(state.people).length)}.`;
+/** There is one silo on a phone. So whoever has one is asked first, whatever the file is: the wrong one is quickly tapped. */
+function askFor(state) {
+  openSheet('instead', (sheet) => [
+    head('Open this silo instead?', `The one in the file: ${howFar(state)}`),
+    note(`The one you have: ${howFar(ui.state)} All of it goes for good.`, 'bad'),
+    act('Keep my silo', { id: 'keep', onclick: () => sheet.close() }),
+    act('Open the file', { id: 'open', kind: 'bad', onclick: () => open(state) }),
+  ], { label: 'Open this silo instead?' });
+}
+
+/** From now on that one is played. On a phone that refuses its database it goes where a silo is left on the way out. */
+async function open(state) {
+  ui.leaving?.(); // or the way out writes the old silo back
+  try {
+    await saveGame(state, 0);
+  } catch (err) {
+    console.error('[save] the one from the file was not saved:', err);
+    if (!saveLast(state, 0)) { ui.staying?.(); toast('There is no room for it on this phone. Your silo is as it was.', 'bad'); return; }
+  }
+  toast('That is your silo now. One moment.', 'good');
+  setTimeout(() => location.reload(), 500);
+}
+
+/** A silo from before the rules we play by now. It stays here as well, and can be had again. */
+export const saveOld = (old, text) => give(text, `${old.day}-before`);
 
 // --------------------------------------------------------------- starting again ---
 

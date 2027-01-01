@@ -2,7 +2,7 @@
   "name": "deepwater",
   "version": "0.1.0",
   "private": true,
-  "description": "A city builder in a silo of 144 levels. Installable, no build step, works with no signal.",
+  "description": "A city builder in a silo of 40 floors. Installable, no build step, works with no signal.",
   "type": "module",
   "scripts": {
     "serve": "node tools/serve.mjs",

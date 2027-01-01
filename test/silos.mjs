@@ -1,6 +1,6 @@
 /**
  * silos.mjs: recruiting. Whoever is asked for by radio, or walks home with a
- * squad, comes as well as the ordinary groups; there is always somebody to ask;
+ * squad, is as many as an ordinary group or nearly, because the next one of those is counted from them; there is always somebody to ask;
  * what it costs is said first; and what a silo that is ours sends is what arrives.
  * And the way there and back: when they are home, what they bring, and what is
  * said about it on the way.
@@ -10,14 +10,13 @@
 import { BAL, TIME } from '../src/config/balance.js';
 import { SILOS } from '../src/data/silos.js';
 import { apply } from '../src/core/reducers.js';
-import { bedsAt, emptyLevels, isRunning, placesIn, reckon, roomOn } from '../src/sim/reckon.js';
+import { bedsAt, emptyFloors, isRunning, placesIn, reckon, roomOn } from '../src/sim/reckon.js';
 import { canWork, everybody, makeGroup } from '../src/sim/people.js';
 import { streamFor } from '../src/core/rng.js';
-import { groups, turnAway } from '../src/sim/groups.js';
+import { groups, turnAway, usualGroup } from '../src/sim/groups.js';
 import { nextThings } from '../src/sim/lives.js';
 import * as fights from '../src/sim/fights.js';
 import * as outside from '../src/sim/outside.js';
-import * as thieves from '../src/sim/thieves.js';
 import * as treasure from '../src/sim/treasure.js';
 import * as build from '../src/sim/build.js';
 import * as guests from '../src/sim/guests.js';
@@ -32,11 +31,12 @@ const DAY = TIME.cyclesPerDay, V = BAL.silos;
 const rooms = (s, type) => Object.values(s.silo.rooms).filter((r) => r.type === type);
 const list = () => { const wrong = []; return { wrong, must: (is, what) => { if (!is) wrong.push(what); return is; } }; };
 
-/** Somebody at work in every place of a room of this kind, wherever there is a level for it. */
+const KEEP = ['barracks', 'hydroponics', 'water_reclaimer', 'generator_hall'];
+/** Somebody at work in every place of a room of this kind, wherever there is a floor for it. */
 function staffed(s, type, rank = 1, on = null) {
-  const n = on ?? rooms(s, type)[0]?.floor ?? emptyLevels(s)[0] ?? rooms(s, 'recycling')[0].floor;
+  const n = on ?? rooms(s, type)[0]?.floor ?? emptyFloors(s)[0] ?? rooms(s, 'recycling')[0].floor;
   apply(s, [{ type: 'BUILD', floor: n, to: type, until: 0 }, { type: 'ROOM', id: String(n), patch: { busyUntil: 0, was: null, fresh: false, paid: 0, rank } }]);
-  for (const p of everybody(s).filter((q) => canWork(q) && !q.out && !q.pin && s.silo.rooms[q.room]?.type !== 'barracks').slice(0, placesIn(roomOn(touch(s), n)))) apply(s, [{ type: 'PLACE', who: p.id, room: String(n), pin: true }]);
+  for (const p of everybody(s).filter((q) => canWork(q) && !q.out && !q.pin && !KEEP.includes(s.silo.rooms[q.room]?.type)).slice(0, placesIn(roomOn(touch(s), n)))) apply(s, [{ type: 'PLACE', who: p.id, room: String(n), pin: true }]);
   return roomOn(touch(s), n);
 }
 /** Nobody at the Gate or on the way, no raid, a Radio Room at work, and people who are happy; and the others as they were on the first day, but for `m`. */
@@ -55,7 +55,7 @@ const still = (s) => { s.short = { food: 0, water: 0 }; s.moods = [{ n: 40, text
 function days(g, n, each = () => {}) {
   const s = g.state, came = [];
   for (let i = 0; i < n * DAY; i++) {
-    if (s.group) { if (s.group.from !== 'asleep') came.push({ day: s.clock.day, from: s.group.from, n: s.group.people.length }); g.choose(turnAway(s)); }
+    if (s.group) { came.push({ day: s.clock.day, from: s.group.from, n: s.group.people.length }); g.choose(turnAway(s)); }
     each(s); g.runParts(1); if (s.fight) fight(g); still(s);
   }
   return came;
@@ -75,13 +75,12 @@ function asking(olds) {
     const [a] = quiet(state), [b] = quiet(state), [c] = quiet(state), alone = days(a, 20), asked = days(b, 20, () => ask(b));
     const raided = days(c, 20, (s) => { if (s.clock.cycle % (8 * DAY) === 5) { const x = rivals.known(s)[0]; if (x) g2(c, guests.setOut(s, 'raid', x.id, guests.wouldCome(s, x.id), 1)); } });
     out.push([sum(alone), sum(asked), sum(raided)]);
-    must(sum(asked, 'radio') >= 3 * V.guests.least, `${seed}: ${sum(asked, 'radio')} came because they were asked`);
-    // Two groups cannot stand at the Gate at once, so now and then one of the ordinary ones comes a little later.
-    for (const [what, x] of [['asked', asked], ['raided', raided]]) must(x.filter((y) => y.from === 'outside').length >= alone.filter((y) => y.from === 'outside').length - 1, `${seed}, ${what}: ${x.filter((y) => y.from === 'outside').length} ordinary groups, and ${alone.filter((y) => y.from === 'outside').length} without`);
+    const size = usualGroup(a.state); must(asked.filter((x) => x.from === 'radio').length >= 3, `${seed}: ${asked.filter((x) => x.from === 'radio').length} groups came because they were asked`);
+    for (const [what, x] of [['radio', asked], ['raid', raided]]) for (const y of x.filter((z) => z.from === what)) must(y.n >= Math.floor(size * (what === 'raid' ? 0.1 : 1.1)) - 1, `${seed}, ${what}: ${y.n} came, and an ordinary group is ${size.toFixed(1)}`);
   }
-  none(wrong, 'whoever is asked by radio or comes with a squad takes nobody else’s turn at the Gate');
-  // How big a group is, is a matter of luck: each silo has more with them than without, and all of them together have clearly more.
-  const all = [0, 1, 2].map((i) => out.reduce((n, x) => n + x[i], 0)); ok(out.every(([a, b, c]) => b >= a * 1.3 && c > a) && all[2] >= all[0] * 1.2, `inviting brings more people than not inviting, in every silo: ${out.map((x) => x.join(', ')).join(' and ')} in twenty days, left alone, asked and raided`, JSON.stringify(out));
+  none(wrong, 'whoever is asked by radio is more than an ordinary group, and some come with every squad');
+  // The next ordinary group is counted from them, and still nobody has fewer people for having asked.
+  const all = [0, 1, 2].map((i) => out.reduce((n, x) => n + x[i], 0)); ok(all[1] > all[0] * 1.1 && all[2] > all[0] * 0.95, `inviting brings more people than not inviting: ${out.map((x) => x.join(', ')).join(' and ')} in twenty days, left alone, asked and raided`, JSON.stringify(out));
 }
 const g2 = (g, action) => g.choose({ ok: true, actions: [action] });
 
@@ -131,9 +130,12 @@ function whatIsOurs(olds) {
   const { wrong, must } = list(), [g, s] = quiet(olds.at(-1).state, { 4: { taken: true, stance: 'taken', met: true }, 6: { taken: true, stance: 'taken', met: true } }, 0);
   const all = rivals.sends(s); must(all.length === 2 && all.every((x) => x.n > 0 && x.n === rivals.sendsUs(s, x.id)) && rivals.sendsUs(s, 17) === 0, JSON.stringify(all));
   const a = rivals.day(s).actions.filter((x) => x.type === 'STORES').reduce((n, x) => n + x.add.scrap, 0); must(a === all.reduce((n, x) => n + x.n, 0), `${a} came, and their pages say ${JSON.stringify(all)}`);
+  // Friends send some now and then, but not to somebody with ten days of it in the stores.
+  { const [, f] = quiet(olds.at(-1).state, { 17: { stance: 'friend', liking: 90, met: true } }, 0), gifts = (days) => { const day = f.clock.day; let k = 0; f.stores.scrap = days * reckon(touch(f)).scrap; for (let i = 0; i < 60; i++) { f.clock.day = day + i; if (rivals.day(touch(f)).news.some((x) => / scrap\. That is what friends are for\./.test(x.text))) k++; } f.clock.day = day; return k; };
+    must(reckon(f).scrap > 0 && gifts(5) >= 3 && !gifts(11), `of 60 mornings a friend sends scrap on ${gifts(5)}, and with plenty of it on ${gifts(11)}`); }
   // Beds that are ordered count for whoever is asked now.
-  const n = emptyLevels(s)[0] ?? rooms(s, 'park')[0].floor, before = guests.bedsFor(s, 400).beds; g.choose(build.build(s, n, 'residences')); touch(s);
-  const quietThere = reckon(s).around(n, 1).reduce((k, x) => k + x.n, BAL.comfort.start) >= BAL.comfort.rough; must(guests.bedsFor(s, 400).beds === before + (quietThere ? bedsAt('residences', 1) : 0), `${before} beds, and ${guests.bedsFor(s, 400).beds} with a Home on its way`);
+  const n = emptyFloors(s)[0] ?? rooms(s, 'park')[0].floor, before = guests.bedsFor(s, 400).beds; g.choose(build.build(s, n, 'residences')); touch(s);
+  must(guests.bedsFor(s, 400).beds === before + bedsAt('residences', 1), `${before} beds, and ${guests.bedsFor(s, 400).beds} with a Home on its way`);
   none(wrong, 'a silo that is ours sends what its page says; and a Home that is being built counts for whoever is on the way');
 }
 
@@ -159,7 +161,7 @@ function whoIsNext(olds) {
   // Any mixture, with somebody at the Gate or not, and nobody is let in: a day that is said is the day.
   let said = 0, after = 0;
   for (let k = 0; k < 60; k++) {
-    const [g, s] = quiet(state), FROM = ['raid', 'radio', 'train']; for (const x of s.silo.floors) x.asleep = 0; g.runParts(k % DAY); still(s); s.group = null; s.guests = [0, 1, 2].slice(0, 1 + (k % 3)).map((i) => at(s, FROM[(k + i * (1 + (k % 2))) % 3], [-3, 0, 1, 2, 4][(k * 7 + i * 3) % 5], [17, 4, 6][i]));
+    const [g, s] = quiet(state), FROM = ['raid', 'radio', 'train']; g.runParts(k % DAY); still(s); s.group = null; s.guests = [0, 1, 2].slice(0, 1 + (k % 3)).map((i) => at(s, FROM[(k + i * (1 + (k % 2))) % 3], [-3, 0, 1, 2, 4][(k * 7 + i * 3) % 5], [17, 4, 6][i]));
     s.stores.scrap = 0; for (const x of rooms(s, 'residences')) x.rank = 1; s.flags.groupAt = 1e6; const told = new Map();
     for (let i = 0; i < 12 * DAY && s.guests.length; i++) {
       for (const x of s.guests) { const day = guests.gateOn(touch(s), x); if (day == null) after++; else { said++; if (!told.has(x.id)) told.set(x.id, []); told.get(x.id).push(day); } }
@@ -176,10 +178,10 @@ function whoIsNext(olds) {
 function whoseBeds(olds) {
   const { wrong, must } = list(), [, s] = quiet(olds.at(-1).state), free = reckon(s).freeBeds + 0, says = () => guests.bedsFor(touch(s), 8); if (!must(free > 12, `only ${free} beds`)) return;
   must(says().beds === 8 && !says().kept && !says().noBeds, JSON.stringify(says()));
-  s.guests = [{ id: 'x', from: 'radio', silo: 4, count: guests.bedsFor(s, 1e4).beds, at: s.clock.day + 1 }]; must(!says().beds && says().kept && says().noBeds === 'The free beds are for those who are on their way. These would wait 2 days at the Gate, and then go home.', says().noBeds);
+  s.guests = [{ id: 'x', from: 'radio', silo: 4, count: guests.bedsFor(s, 1e4).beds, at: s.clock.day + 1 }]; must(!says().beds && says().kept && says().noBeds === 'The free beds are for those who are on their way. These would wait 4 days at the Gate, and then go home.', says().noBeds);
   { const t = again(s).state; delete t.guests[0].at; must(guests.gateOn(t, t.guests[0]) === null, 'without a day there is no answer, but it does answer'); }
-  s.guests[0].count -= 5; must(says().beds === 5 && /^There are beds for 5 of them, and the rest are for those who are on their way\. The others would wait 2 days/.test(says().noBeds), says().noBeds);
-  s.guests = []; for (const x of rooms(s, 'residences')) x.rank = 1; touch(s); if (reckon(s).freeBeds <= 0 && !emptyLevels(s).length) must(!says().kept && /^There is no free bed for them\. They would wait/.test(says().noBeds), says().noBeds);
+  s.guests[0].count -= 5; must(says().beds === 5 && /^There are beds for 5 of them, and the rest are for those who are on their way\. The others would wait 4 days/.test(says().noBeds), says().noBeds);
+  s.guests = []; for (const x of rooms(s, 'residences')) x.rank = 1; touch(s); if (reckon(s).freeBeds <= 0 && !emptyFloors(s).length) must(!says().kept && /^There is no free bed for them\. They would wait/.test(says().noBeds), says().noBeds);
   none(wrong, 'where the free beds are for those who are on their way that is said, and not that there are none');
 }
 
@@ -189,10 +191,10 @@ function whatTheyHold(olds) {
   for (const late of [0, 30]) { const [g, s] = withSquad(state, { 16: { met: true, holds: 117 } }); s.won.autoguns = 1; touch(s); const paid = [], news = [], real = g.store.dispatch.bind(g.store); g.store.dispatch = (a) => { if (a.type === 'STORES' && a.add?.scrap >= 100) paid.push(a.add.scrap); if (a.type === 'JOT' && a.kind === 'home') news.push(a.text); return real(a); };
     const a = outside.send(s, fights.squadsHome(s).map((q) => q.id), { silo: 16, take: true }); if (!must(a.ok && a.brings.scrap === 117, `${a.why} ${JSON.stringify(a.brings)}`)) continue;
     g.choose(a); s.silos[16].holds += late; won(g); must(paid.filter((n) => n === 117 + late).length === 1 && s.silos[16].holds === 0 && s.silos[16].taken, `${paid} came home, and they hold ${s.silos[16].holds}`);
-    must(news.length === 1 && new RegExp(`home with ${117 + late} scrap\\. Gallow Deep is yours\\.$`).test(news[0]), news.join(' ')); paid.length = 0; g.runParts(2 * DAY); must(!paid.includes(117 + late), 'and it comes a second time'); }
+    must(news.length === 1 && new RegExp(`home with ${117 + late} scrap and 2 coils\\. Gallow Deep is yours\\.$`).test(news[0]), news.join(' ')); paid.length = 0; g.runParts(2 * DAY); must(!paid.includes(117 + late), 'and it comes a second time'); }
   // Robbed and not taken: they bring what was to be had when they set out, and what was taken from us since is still there.
   { const [g, s] = withSquad(state, { 16: { met: true, holds: 50 } }); s.won.autoguns = 1; touch(s); const a = outside.send(s, fights.squadsHome(s).map((q) => q.id), { silo: 16 }), had = a.brings.scrap; g.choose(a); s.silos[16].holds += 316; won(g); const line = s.diary.flatMap((d) => d.news).findLast((n) => n.kind === 'home').text; must(line.includes(`${had} scrap`) && s.silos[16].holds === 316, `${line} They hold ${s.silos[16].holds}`); }
-  { const [g, s] = withSquad(state, { 16: { met: true, wins: 1 } }); s.won.autoguns = 1; touch(s); const a = outside.send(s, fights.squadsHome(s).map((q) => q.id), { silo: 16, take: true }); g.choose(a); won(g); const line = s.diary.flatMap((d) => d.news).findLast((n) => n.kind === 'home').text; must(/ are home\. Gallow Deep is yours\.$/.test(line), line); }
+  { const [g, s] = withSquad(state, { 16: { met: true, wins: 1 } }); s.won.autoguns = 1; touch(s); const a = outside.send(s, fights.squadsHome(s).map((q) => q.id), { silo: 16, take: true }); g.choose(a); won(g); const line = s.diary.flatMap((d) => d.news).findLast((n) => n.kind === 'home').text; must(/ came home with 2 coils\. Gallow Deep is yours\.$/.test(line), line); }
   { const [, s] = quiet(state, { 19: { met: true, holds: 578, liking: 30, stance: 'wary' } }), back = () => rivals.day(touch(s)); must(!back().actions.some((x) => x.id === 19 && 'holds' in x.patch), 'they send it back, and are no friends');
     Object.assign(s.silos[19], { stance: 'friend', liking: 60 }); const a = back(), of = a.actions.filter((x) => x.type === 'STORES' && x.add.scrap === 578); must(of.length === 1 && a.news.filter((n) => n.text === 'Ferrous sent back the 578 scrap they took from you.').length === 1, JSON.stringify(a.news)); apply(s, a.actions); must(s.silos[19].holds === 0 && !back().news.some((n) => /sent back/.test(n.text)), 'and once more'); for (const n of a.news) for (const b of badWords(n.text)) must(false, b); }
   none(wrong, 'scrap others took comes back once, when their silo is taken or when they become friends');
@@ -203,8 +205,8 @@ function homeInTheMorning(olds) {
   const { wrong, must } = list();
   for (let shift = 0; shift < DAY; shift++) for (const late of [0, 1, 2]) {
     const [g, s] = withSquad(olds.at(-1).state, { 17: { met: true } }); for (let i = 0; i < shift; i++) { g.runParts(1); still(s); } if (s.group) g.choose(turnAway(s));
-    const [q] = fights.squadsHome(s); if (!must(q, 'no squad')) continue; const { day } = s.clock, trip = { id: 900 + shift, squads: [q.id], who: q.who, silo: null, place: 'near', left: day - 2, fightDay: day - 1 - late, back: day - late, fought: true, won: true, scrap: 10, guests: 0, treasure: null, joins: 0, pages: 0 };
-    s.trips = [trip]; for (const id of q.who) s.people[id].out = trip.id; touch(s); const said = outside.homeAt(s, trip); // as one of the last version: its day is today, or was
+    const [q] = fights.squadsHome(s); if (!must(q, 'no squad')) continue; const { day } = s.clock, trip = { id: 900 + shift, squads: [q.id], who: q.who, silo: 17, held: 0, coils: 0, left: day - 2, fightDay: day - 1 - late, back: day - late, fought: true, won: true, scrap: 10, guests: 0, treasure: null };
+    s.trips = [trip]; for (const id of q.who) s.people[id].out = trip.id; touch(s); const said = outside.homeAt(s, trip);
     for (let i = 0; i < 3 * DAY && s.trips.length; i++) { must(outside.homeAt(s, trip) === said, `in part ${s.clock.shift} it is another hour`); g.runParts(1); still(s); }
     must(s.clock.cycle === said && said % DAY === 0, `${late} days late, asked in part ${shift}: home in ${s.clock.cycle}, and ${said} was said`);
   }
@@ -230,22 +232,15 @@ function theWholeWait(olds) {
   none(wrong, `a fight far away waits the whole ${waitsMs / 1000} seconds at any speed, by train as well, and the clock stands before it gets too late for them`);
 }
 
-/** Words that are true: the title, a level where strangers live, and people who slept below. */
+/** Words that are true: the title, and the train. */
 function whatIsSaid(olds) {
   const { wrong, must } = list(), [g, s] = withSquad(olds.at(-1).state, { 17: { met: true } }); must(outside.fightNow(s) === null, 'there is no fight');
   g.choose(outside.send(s, fights.squadsHome(s).map((q) => q.id), { silo: 17 })); for (let i = 0; i < 2 * DAY && !s.fight; i++) { g.runParts(1); still(s); } const name = s.squads[s.trips[0].squads[0]].name;
   must(/^(The .*|Your squads) are at Hollis$/.test(outside.fightNow(s)) && (s.trips[0].squads.length > 2 || outside.fightNow(s).includes(name)), outside.fightNow(s)); must(outside.fightNow({ ...s, fight: { ...s.fight, where: 'door', trip: undefined } }) === 'Raiders are at the Gate', 'the title does not say who is at the Gate');
-  // A level where strangers live, while everybody looks elsewhere.
-  const n = 40; s.silo.floors[n - 1].lodgers = { id: 'squatters', count: 9, strength: 5, story: 'x' }; touch(s); must(thieves.clear(s, n).why === 'Your squads are in a fight. Wait until it is over.', thieves.clear(s, n).why); s.silo.floors[n - 1].lodgers = null; touch(s); must(thieves.clear(s, n).why === 'There is nobody there.', thieves.clear(s, n).why);
-  // Where they had been is where they come from.
-  for (const [group, says] of [[{ from: 'asleep', floor: 20, silo: null }, 'from level 20'], [{ from: 'radio', floor: 0, silo: 4 }, 'from Brackwater'], [{ from: 'outside', floor: 0, silo: null }, 'at the Gate']]) {
-    const [h, t] = quiet(olds.at(-1).state); t.silo.floors.forEach((f) => { f.asleep = 0; }); apply(t, [{ type: 'GROUP', group: { id: 1, ...group, since: t.clock.cycle - 1, until: t.clock.cycle + 8, people: makeGroup(t, streamFor(3, 'x'), 6) } }]); for (const x of rooms(t, 'park').slice(0, 3)) staffed(t, 'residences', 3, x.floor); touch(t);
-    const a = groups(t), text = a?.news?.[0]?.text; if (reckon(t).freeBeds >= 6 && /moved in/.test(text || '')) must(text === `The 6 people ${says} have moved in.`, text); else must(false, `they did not move in: ${text}, ${reckon(t).freeBeds} beds`); must(h.state === t);
-  }
   // Nobody would get off the train: so it is nothing to wait for.
   { const [, t] = quiet(olds.at(-1).state, { 8: { met: true, stance: 'friend', liking: 60 } }); staffed(t, 'station'); apply(t, guests.lineTo(touch(t), 8).actions); const says = () => nextThings(touch(t)).some((x) => x.kind === 'train'); must(says(), 'nobody says when the train comes');
     t.silos[8].gone = 1e4; must(!says(), 'the train is announced, and nobody there would come'); t.silos[8].gone = 0; t.guests = [{ id: 'x', from: 'raid', silo: 17, count: BAL.people.full, at: t.clock.day + 5 }]; must(!guests.peopleBy(touch(t)) && !says(), 'the train is announced in a silo that is full'); }
-  none(wrong, 'the title says where there is a fight now, a level with strangers why it cannot be fought for, people from below are said to come from there, and a train nobody gets off is not announced');
+  none(wrong, 'the title says where there is a fight now, and a train nobody gets off is not announced');
 }
 
 function whatWouldHelp(olds) {

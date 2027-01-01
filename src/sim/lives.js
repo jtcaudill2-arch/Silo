@@ -1,25 +1,27 @@
 /**
  * lives.js: what happens to people while the clock runs. They get better at
- * what they do, meet somebody, have children, and the children grow up. Nobody
- * is told to do any of it: the player makes the places where it happens. Every
- * step runs once in each part of the day and gives back {actions, news}; news
- * is {kind, tone, text, who: [ids]}.
+ * what they do, meet somebody, have children, the children grow up, and the old
+ * rest and die in their time. Nobody is told to do any of it: the player makes
+ * the places where it happens. Every step gives back {actions, news}; news is
+ * {kind, tone, text, who: [ids]}, and `today: true` when it only stands in Today.
  */
 import { BAL, TIME } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
-import { getRoom, theRoom, isOrAre, TALENTS, CHOICES } from '../data/rooms.js';
+import { getRoom, theRoom, aRoom, isOrAre, TALENTS, CHOICES } from '../data/rooms.js';
 import { LEGENDS, getLegend, isMet, isReady, legendName } from '../data/legends.js';
 import { GEAR, getTreasure } from '../data/treasures.js';
-import { SILOS, theSilo } from '../data/silos.js';
-import { reckon, canBeBorn, noBed, isRunning, anyRunning, bedsIn } from './reckon.js';
+import { theSilo } from '../data/silos.js';
+import { reckon, canBeBorn, isRunning, anyRunning, bedsIn } from './reckon.js';
 import { comforts } from './comfort.js';
-import { everybody, isChild, canWork, makePerson, firstNames, call, apart, named, nameOf, legendHere, partnerOf, parentsOf, childrenOf, related } from './people.js';
+import { canFeed } from './hands.js';
+import { everybody, isChild, isOld, canWork, makePerson, firstNames, call, apart, named, nameOf, legendHere, partnerOf, parentsOf, childrenOf, related } from './people.js';
 import { groupNext } from './groups.js';
 import { raidToday } from './raids.js';
 import { upper, low, squadName } from './fights.js';
 import { homeAt } from './outside.js';
 import { lineRuns, peopleBy, couldLeave, gateOn } from './guests.js';
 import { treasureOf } from './treasure.js';
+import { word } from './film.js';
 
 const P = BAL.people, W = BAL.work, L = BAL.legends;
 const STEP = 1 / TIME.cyclesPerDay;
@@ -54,7 +56,7 @@ export function learn(state) {
 
 // ----------------------------------------------------------------- children ---
 
-/** Is there a School open near where this child lives? */
+/** Is there a School open near where this child lives? It is the day they grow up that counts. */
 export const atSchool = (state, p) => { const home = state.silo.rooms[p.home]; return !!home && !!reckon(state).reaching(home.floor).schoolhouse; };
 
 /** Whose trade a child will take up and how good they will start: the parent with more stars, and one more with a School or the Teacher. {who, talent, stars} */
@@ -72,48 +74,104 @@ export function grow(state) {
   for (const p of everybody(state)) {
     if (!isChild(p)) continue;
     if (p.age + more < P.worksFrom - 1e-6) { actions.push({ type: 'PERSON', id: p.id, patch: { age: p.age + more } }); continue; }
-    const t = takesAfter(state, p), like = t.who ? `, like ${apart([p, t.who])[1]}` : '';
-    actions.push({ type: 'PERSON', id: p.id, patch: { age: P.grownAge, talent: t.talent, stars: t.stars, learned: 0, grown: state.clock.day } }, { type: 'NOTE', who: p.id, text: `Grew up. ${TALENTS[t.talent].good}${like}.` });
+    const t = takesAfter(state, p), like = t.who ? `, like ${apart([p, t.who])[1]}` : '', school = atSchool(state, p);
+    actions.push({ type: 'PERSON', id: p.id, patch: { age: P.grownAge, talent: t.talent, stars: t.stars, learned: 0, grown: state.clock.day, ...(school ? { educated: true } : {}) } }, { type: 'NOTE', who: p.id, text: `Grew up${school ? ', and went to School' : ''}. ${TALENTS[t.talent].good}${like}.` });
     if (p.born) actions.push({ type: 'STAT', key: 'raised' });
-    news.push({ kind: 'grown', tone: 'good', who: [p.id], text: `${p.firstName} has grown up. ${TALENTS[t.talent].good}${like}.` });
+    news.push({ kind: 'grown', tone: 'good', who: [p.id], text: `${p.firstName} has grown up${school ? ', and is educated' : ''}. ${TALENTS[t.talent].good}${like}.` });
+  }
+  return { actions, news };
+}
+
+// -------------------------------------------------------------- growing old ---
+
+const share = (age) => P.dies.reduce((n, [from, k]) => (age >= from ? k : n), 0);
+/** Who is told at once and not only in Today: the first few of all, whoever was here at the start, and whoever the player had given their place. */
+const dear = (state, p, told) => told < P.told || p.joined <= 1 || p.pin;
+
+/** Each morning the grown-ups are a little older. From seventy on they rest. */
+export function ageing(state) {
+  const actions = [], more = TIME.cyclesPerDay / P.yearIn;
+  for (const p of everybody(state)) if (!isChild(p)) actions.push({ type: 'PERSON', id: p.id, patch: { age: p.age + more } });
+  return { actions };
+}
+/** Whoever is old enough puts their work down, as soon as they are at home. */
+export function rest(state) {
+  const actions = [], news = [];
+  for (const p of everybody(state)) {
+    if (!isOld(p) || p.out || p.room == null) continue;
+    actions.push({ type: 'UNPLACE', who: p.id }, ...(p.pin ? [{ type: 'PERSON', id: p.id, patch: { pin: true } }] : []), { type: 'NOTE', who: p.id, text: 'Put down the work, and rests now.' }); // the pin stays: somebody the player chose is not forgotten (dear)
+    news.push({ kind: 'rests', tone: 'good', who: [p.id], today: true, text: `${p.firstName} has worked enough, and rests now.` });
+  }
+  return { actions, news };
+}
+
+/** "They leave two children and a grandchild." */
+function leaves(state, p) {
+  const kids = childrenOf(state, p), grand = new Set(kids.flatMap((c) => childrenOf(state, c)).map((c) => c.id)).size, them = partnerOf(state, p), count = (n, one, many) => (n === 1 ? `a ${one}` : `${word(n)} ${many}`);
+  const list = [them && them.firstName, kids.length && count(kids.length, 'child', 'children'), grand && count(grand, 'grandchild', 'grandchildren')].filter(Boolean);
+  return list.length ? ` They leave ${named(list, 3)}.` : '';
+}
+
+/** Those with a lamp at their door today, as they stand in state.graves: they died of old age in the night, and lived on `floor`. */
+export const lamps = (state) => state.graves.filter((g) => g.old && g.day === state.clock.day);
+
+/** In the night, and never more than a few of them in one. Nobody is unhappy about it: it was their time. */
+export function oldAge(state) {
+  const rng = dice(state, 'old age'), actions = [], news = [];
+  let told = state.stats.aged;
+  const go = everybody(state).filter((p) => !p.out && share(p.age) && rng.chance(share(p.age))).sort((a, b) => b.age - a.age).slice(0, P.diesMost);
+  for (const p of go) {
+    const loud = dear(state, p, told++);
+    actions.push({ type: 'DIE', who: p.id, cause: 'Died of old age', old: true });
+    news.push({ kind: 'old', tone: 'close', who: [p.id], floor: state.silo.rooms[p.home]?.floor ?? null, ...(loud ? { name: nameOf(p), age: Math.floor(p.age) } : { today: true }), text: `${nameOf(p)} died in the night, of old age.${leaves(state, p)}` });
   }
   return { actions, news };
 }
 
 // ----------------------------------------------------------------- families ---
 
-/** How likely a couple is to have a baby in this part of the day: {chance, why}. `why` is what stands in the way. */
+/**
+ * How likely a couple is to have a baby in this part of the day: {chance, why}.
+ * `why` is what stands in the way. In better Homes more of them do; and after
+ * somebody has died of old age it is soon, for one couple, whoever it is.
+ */
 export function hopes(state, a, b) {
   const kids = Object.keys(a.bonds).filter((id) => a.bonds[id] === 'child' && b.bonds[id] === 'child' && state.people[id]).map((id) => state.people[id]);
   const no = (why) => ({ chance: 0, why });
   if (!state.silo.rooms[a.home] || a.home !== b.home) return no('They need a home together.');
   if (reckon(state).people >= P.full) return no('The silo is full.');
-  if (reckon(state).freeBeds <= 0) return no(noBed(state));
+  if (reckon(state).freeBeds <= 0) return no('There is no free bed for one.');
+  if (Math.max(a.age, b.age) >= P.parentsTo) return no('They are past that.');
   if (kids.filter((c) => c.born).length >= P.childrenEach) return no('They have all the children they want.');
   if (kids.some((c) => c.age < P.apart)) return no('They have a little one.');
   if (state.short.food || state.short.water) return no('Not while people go without.');
-  const { word } = comforts(state).homes.get(a.home);
-  return word === 'Lovely' ? { chance: P.baby.lovely, why: '' } : word === 'Plain' ? { chance: P.baby.plain, why: '' } : no('Not in a home like this.');
+  if (canFeed(state) < Math.min(P.full, reckon(state).people + P.baby.spare)) return no('There is not enough food and water to spare.');
+  return { chance: P.baby.each[state.silo.rooms[a.home].rank - 1] * STEP, why: '' };
 }
 /** Every couple in the silo, once. */
 export const couples = (state) => everybody(state).flatMap((a) => { const b = !isChild(a) && partnerOf(state, a); return b && a.id < b.id && !isChild(b) ? [[a, b]] : []; });
 
 export function births(state) {
   const actions = [], news = [], rng = dice(state, 'baby');
-  let next = state.nextPerson, beds = canBeBorn(state), taken = null;
-  const more = new Map(); // babies on each level so far
-  const all = couples(state).map(([a, b]) => ({ a, b, roll: rng.next(), chance: a.out || b.out ? 0 : hopes(state, a, b).chance }));
+  let next = state.nextPerson, beds = Math.min(canBeBorn(state), Math.floor(canFeed(state)) - reckon(state).people), taken = null; // not one more than there is food and water for, after whom it may be
+  const more = new Map(); // babies on each floor so far
+  const all = couples(state).map(([a, b]) => ({ a, b, roll: rng.next(), chance: a.out || b.out ? 0 : hopes(state, a, b).chance })), can = all.filter((x) => x.chance).sort((x, y) => x.roll - y.roll);
   const due = !state.stats.families && state.clock.cycle >= streamFor(state.meta.seed, 'first baby').int(...P.baby.first);
-  const first = due && all.filter((x) => x.chance).sort((x, y) => x.roll - y.roll)[0];
-  for (const { a, b, roll, chance } of all) {
-    if (beds <= 0 || (roll >= chance && a !== first?.a)) continue;
+  const born = new Map(all.filter((x) => x.roll < x.chance).map((x) => [x, null]));
+  if (due && can[0]) born.set(can[0], null);
+  // One for each who died of old age, for whichever couple it is.
+  const wait = state.hopes.filter(() => rng.chance(P.baby.after * STEP));
+  for (const h of wait) { const x = [...born.keys()].find((y) => !born.get(y)) || can.find((y) => !born.has(y)); if (x) born.set(x, h); }
+  for (const [{ a, b }, after] of born) {
+    if (beds <= 0) break;
     taken ??= firstNames(state);
-    const baby = makePerson(streamFor(state.meta.seed, 'newborn', next), next++, { age: 0, lastName: a.lastName, kin: [a.id, b.id, ...a.kin.slice(0, 2), ...b.kin.slice(0, 2)], day: state.clock.day, taken });
-    Object.assign(baby, { born: true, home: reckon(state).living.get(a.home).length + (more.get(a.home) || 0) < bedsIn(state.silo.rooms[a.home]) ? a.home : null });
+    const seed = streamFor(state.meta.seed, 'newborn', next), grave = after && state.graves.findLast((g) => g.name === after.after), first = grave?.firstName, same = first && !taken.has(`${first} ${a.lastName}`) && !taken.has(first);
+    const baby = makePerson(seed, next++, { age: 0, lastName: a.lastName, kin: [a.id, b.id, ...a.kin.slice(0, 2), ...b.kin.slice(0, 2)], day: state.clock.day, taken, ...(same ? { gender: grave.gender } : {}) });
+    Object.assign(baby, { born: true, home: reckon(state).living.get(a.home).length + (more.get(a.home) || 0) < bedsIn(state.silo.rooms[a.home]) ? a.home : null, ...(same ? { firstName: first } : {}) });
     more.set(a.home, (more.get(a.home) || 0) + 1);
     call(taken, baby); beds--;
-    actions.push({ type: 'JOIN', people: [baby], how: `Born here, to ${apart([a, b]).join(' and ')}.` }, { type: 'STAT', key: 'families' }, ...[a, b].map((p) => ({ type: 'BOND', a: p.id, b: baby.id, kind: 'child', back: 'parent' })));
-    news.push({ kind: 'born', tone: 'good', who: [baby.id, a.id, b.id], text: `${apart([a, b]).join(' and ')} have a baby: ${baby.firstName}.` });
+    actions.push({ type: 'JOIN', people: [baby], how: `Born here, to ${apart([a, b]).join(' and ')}.` }, { type: 'STAT', key: 'families' }, ...[a, b].map((p) => ({ type: 'BOND', a: p.id, b: baby.id, kind: 'child', back: 'parent' })), ...(after ? [{ type: 'HOPED', after: after.after }] : []));
+    news.push({ kind: 'born', tone: 'good', who: [baby.id, a.id, b.id], text: `${apart([a, b]).join(' and ')} have a baby: ${baby.firstName}${same ? `, after ${after.after}` : ''}.` });
   }
   return { actions, news };
 }
@@ -136,7 +194,7 @@ export function pairUp(state) {
   for (const p of everybody(state)) if (single(p)) { at(state.silo.rooms[p.room], p); const out = goesOut(state, p); if (out?.id !== p.room) at(out, p); }
   for (const { room, who } of places.values()) for (const a of who) {
     if (gone.has(a.id) || !rng.chance(P.pair.share * (room.type === 'music_hall' ? P.pair.music : 1))) continue;
-    const b = rng.pick(who.filter((x) => x !== a && !gone.has(x.id) && !related(a, x) && Math.abs(a.age - x.age) < 15));
+    const b = rng.pick(who.filter((x) => x !== a && !gone.has(x.id) && !related(a, x) && Math.abs(a.age - x.age) < P.pair.years));
     if (!b) continue;
     gone.add(a.id); gone.add(b.id);
     const where = room.type === 'residences' ? 'at home' : ['park', 'orchard'].includes(room.type) && !room.name ? `in the ${getRoom(room.type).name}` : `at ${theRoom(room)}`;
@@ -146,24 +204,6 @@ export function pairUp(state) {
   return { actions, news };
 }
 
-/**
- * A full silo lives on: some of its places are for children, and while there are
- * more grown-ups than that leaves room for, a few of them go to live in another
- * silo each morning. Nobody is sent away. They are the ones who would like to see
- * another place: single, not one of the twelve, in no squad and nowhere the player
- * put them, first those with no family here and then whoever has just grown up.
- */
-export function outgrown(state) {
-  const adults = everybody(state).filter((p) => !isChild(p)), over = adults.length - (P.full - P.young);
-  if (over <= 0) return null;
-  const kin = (p) => +Object.entries(p.bonds).some(([id, kind]) => (kind === 'child' || kind === 'parent') && state.people[id]);
-  const free = adults.filter((p) => !p.out && !p.hurt && !p.legend && !p.pin && !partnerOf(state, p) && !childrenOf(state, p).some(isChild) && state.silo.rooms[p.room]?.type !== 'barracks');
-  const go = free.sort((a, b) => kin(a) - kin(b) || (b.grown || 0) - (a.grown || 0) || a.stars - b.stars || a.id - b.id).slice(0, Math.min(over, P.youngGo));
-  if (!go.length) return null;
-  const friends = SILOS.filter((s) => state.silos[s.id].stance === 'friend' || state.silos[s.id].taken), to = friends.length ? streamFor(state.meta.seed, 'where to', state.clock.day).pick(friends) : null;
-  return { actions: go.map((p) => ({ type: 'LEAVE', who: p.id })), news: [{ kind: 'moved', tone: 'good', who: [], text: `${named(apart(go), 2)} ${go.length === 1 ? 'has' : 'have'} gone to live in ${to ? theSilo(to.id) : 'another silo'}.` }] };
-}
-
 // -------------------------------------------------------------- the legends ---
 
 /** One of the twelve as a person: for the picture at the Gate, and to let in. */
@@ -171,27 +211,23 @@ export function legendAs(state, id) {
   const l = getLegend(id), p = makePerson(streamFor(state.meta.seed, 'legend', id), state.nextPerson, { age: l.age, gender: l.gender, lastName: l.lastName, talent: l.talent, stars: 5, day: state.clock.day });
   return { ...p, firstName: l.firstName, legend: id };
 }
-/** Whoever is waiting at the Gate: {legend, person, since, until} or null. */
+/** Which of them is waiting at the Gate: {legend, person, since} or null. */
 export const atDoor = (state) => (state.door ? { ...state.door, legend: getLegend(state.door.id), person: legendAs(state, state.door.id) } : null);
 
 export function letIn(state) {
   const d = atDoor(state);
   if (!d) return { ok: false, cost: 0, why: 'Nobody is there.', actions: [], who: null };
+  if (reckon(state).freeBeds <= 0) return { ok: false, cost: 0, why: 'There is no bed for them yet.', actions: [], who: d.person };
   return { ok: true, cost: 0, why: '', who: d.person, actions: [{ type: 'JOIN', people: [d.person], how: 'Came to the Gate, and stayed.' }, { type: 'FLAG', flags: { [`legend_${d.id}`]: state.clock.day, legendAt: state.clock.day } }, { type: 'DOOR', door: null }] };
 }
 
-/** The first of the twelve whose time has come, one at a time and some days apart. They wait to be met, and then come in by themselves. */
+/** The first of the twelve whose time has come, one at a time and some days apart. They wait until they are let in. */
 export function legends(state) {
   const { cycle, day, shift } = state.clock;
-  if (state.door) {
-    if (cycle < state.door.until && !raidToday(state)) return null;
-    const d = atDoor(state), l = getLegend(d.id);
-    return { actions: letIn(state).actions, news: [{ kind: 'came', tone: 'good', who: [d.person.id], text: `${legendName(l)}, came in. ${l.power}` }] };
-  }
-  if (shift !== 1 || raidToday(state) || canBeBorn(state) <= 0 || day - (state.flags.legendAt || 0) < L.gap) return null;
+  if (state.door || shift !== 1 || raidToday(state) || canBeBorn(state) <= 0 || day - (state.flags.legendAt || 0) < L.gap) return null;
   const l = LEGENDS.find((x) => !x.own && !isMet(state, x) && isReady(state, x));
   if (!l) return null;
-  return { actions: [{ type: 'DOOR', door: { id: l.id, since: cycle, until: cycle + L.waits } }], news: [{ kind: 'legend', tone: 'good', who: [], text: `${legendName(l)}, is at the Gate.` }] };
+  return { actions: [{ type: 'DOOR', door: { id: l.id, since: cycle } }], news: [{ kind: 'legend', tone: 'good', who: [], text: `${legendName(l)}, is at the Gate.` }] };
 }
 
 /** Days the silo has been happy in a row, for the Cook. */
@@ -220,8 +256,11 @@ export function nextThings(state) {
   const walking = state.guests.filter((x) => x.from !== 'train' && x.at > day && gateOn(state, x) === x.at); // not while others go first
   for (const x of walking) add('group', from(x.at, 0), `${x.count} ${x.count === 1 ? 'person' : 'people'} from ${theSilo(x.silo)}`);
   const dig = state.silo.digging;
-  if (dig) add('door', dig.until - cycle, `Levels ${dig.floor} to ${dig.to} open`, { floor: dig.floor });
-  for (const x of Object.values(state.silo.rooms)) if (x.busyUntil > cycle) add('room', x.busyUntil - cycle, `${upper(theRoom(x))} ${isOrAre(x)} ready`, { floor: x.floor });
+  if (dig) add('room', dig.until - cycle, `${upper(aRoom(dig.to))} on floor ${dig.floor} ${getRoom(dig.to).many ? 'are' : 'is'} ready`, { floor: dig.floor });
+  for (const x of Object.values(state.silo.rooms)) {
+    if (x.busyUntil > cycle) add('room', x.busyUntil - cycle, `${upper(theRoom(x))} on floor ${x.floor} ${isOrAre(x)} ready`, { floor: x.floor });
+    if (x.growing > cycle) add('room', x.growing - cycle, `${upper(theRoom(x))} on floor ${x.floor} ${isOrAre(x)} a level better`, { floor: x.floor });
+  }
   if (state.raids.coming && from(state.raids.coming.day, 2) > 0) add('raid', from(state.raids.coming.day, 2), 'Raiders at the Gate'); // once they are there it is not something to come
   const g = groupNext(state);
   if (g) add('group', g, 'More people at the Gate');

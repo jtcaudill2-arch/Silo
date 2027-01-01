@@ -458,6 +458,7 @@ def build(bays, tier, night=False):
     if tier == 3:
         for a, b in ((.9, 5.2), (32.6, 37.6)): lights_across(a, b, 2.2, 4.3, .5, 13); NIGHT and light((a + b) / 2, 1.6, 3.6, 60, '#ffca7a', 3)
         bird(9.9, 1.95, 3.26, 'blue'); bird(6.0, 2.6, 2.95, 'red', d=-1)
+    if tier == 3: garland(W)
     G.done()
     for b in range(bays): light(b * BAY + 3.2, 1.3, H - .1, *((17, '#8fa8ea') if NIGHT else ({1: 62, 2: 78, 3: 84}[tier], '#fff4d6')), 3.4, size_y=1.0)
     front(can, .55, .22, 0, 'teal' if tier > 1 else 'steel', .85); tier > 1 and front(potplant, W - .5, .3, 0, 1.0, 'rust', seed=2)

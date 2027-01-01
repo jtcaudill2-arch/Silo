@@ -1,11 +1,11 @@
 # Deepwater
 
-A city builder in a silo: a hundred and forty-four levels under a ruined city,
-twenty people to start with, and everything below the eighth level still sealed.
+A city builder in a silo: forty floors under a ruined city, twenty people to start
+with, and everything below the seventh floor still sealed.
 
-You decide what goes on every level. People come to live there, find their own
+You decide what goes on every floor. People come to live there, find their own
 homes and work, have families, and say what they think of it. Put the right
-things near each other, open more levels, and keep the Gate shut to raiders.
+things near each other, make them better, and keep the Gate shut to raiders.
 
 An installable web app for a phone. Vanilla ES modules, no framework, no build
 step, no server, no network. Canvas for the silo, DOM for everything you read.
@@ -30,15 +30,18 @@ opened at. Settings has *Export to a file* and *Import from a file* to move one.
 
 ## How it plays
 
-- **Every level is one place**, wall to wall: Homes, a Farm, a Water Plant, a
-  Generator, a Park, and so on, fourteen in all. There is one price, in scrap.
+- **Every floor is one place**, wall to wall: Homes, a Farm, a Water Plant, a
+  Generator, a Park, and so on, twenty in all. A place has one number, its level,
+  from 1 to 5. Better costs scrap, and from the third level on coils: a Workshop
+  makes them, and raids bring them. The best places need people who went to School.
 - **Where it goes matters.** People like to live near a Park or a Canteen, and
-  not near a Scrapyard. Before you pay, the level shows what would change.
-- **The bars at the top** are what people need: homes, food, water, power, work,
-  and later safety. Tap one to see the two numbers behind it and what would help.
-- **People come** to the Gate, in families and groups, if there are beds for
-  them. They choose their homes and jobs themselves; you may move anybody.
-- **More people bring more**: new places, better levels, squads, the world
+  not near a Scrapyard. Homes with enough nice places near them grow by
+  themselves. Before you pay, the page shows what would change.
+- **The bars at the top** are what people need: food, water, power and, later, safety. Tap one to see the two numbers behind it and what would help.
+- **People come** to the Gate, in families and groups, and come in when you open
+  the doors. They choose their homes and jobs themselves; you may move anybody.
+  They have children, go to School, grow old and die of old age.
+- **More people bring more**: new places, squads, the world
   outside, other silos, and three ways the story can end. You can always play on.
 - **Raiders** come with a day's warning. Pick one of three ways to fight and
   watch, or pay them to go away.
@@ -107,13 +110,17 @@ npm run playthrough -- 60 --table # how fast silos grow, for every kind of playe
 | `rules` | Is anything ever untrue, stuck or unreachable, whoever is playing and whatever they press? |
 | `growth` | Is there always something to buy and something to want, and does every way of playing work? |
 | `lives` | Does what happens to people match what the player was told? |
+| `raids` | Do raiders come as often as they should, does the bar tell the truth, and can every loss be explained and put right? |
+| `world` | Does a squad that goes to another silo bring home what its page said, nothing else and nothing less? |
+| `silos` | Is a group that was sent for as large as any other, and does a silo that is ours send what it says? |
+| `film` | Does what is seen of a fight end the way the fight did? |
 | `crowd` | Do people walk, work and sleep like people, and never through a wall? |
-| `look` | Is what is written on the levels true? |
+| `look` | Is what is written on the floors true? |
 | `art` | Is there a picture for everything the game can ask for? |
-| `convert` | Does a silo from every older version open, with everybody in it? |
-| `saves` | Closing at a bad moment, coming back, and saves that will not open. |
+| `saves` | Closing at a bad moment, coming back, saves that will not open, and a silo from every older version, kept as it was. |
 | `browser` | The game by finger: a new silo into its third day, then everything a player can do. |
 | `mobile` | Every screen, on four sizes of phone, at four ages of silo, in usual and bigger text. |
+| `fight` | A raid by finger, from the morning it is announced to the card that says what they did. |
 | `update` | Installing, updating and opening with no signal, and a silo from the version before. |
 
 Nothing is published unless all of them pass (`.github/workflows`).
@@ -134,12 +141,11 @@ wrong or a path would not work from a folder.
 index.html  sw.js  manifest.webmanifest
 src/
   config/balance.js  every number that can be tuned
-  core/              the clock, the state and its reducers, saving, old saves, chance
+  core/              the clock, the state and its reducers, saving, chance
   sim/               the rules: state in, actions out. reckon.js is the only arithmetic
   data/              places, people's names, legends, questions, other silos, enemies
   render/            the silo, its people and fights, on canvas
   ui/                everything that is read or pressed, in plain DOM, out of kit.js
-  old25/             the rules before every level was one place, only to open those silos
 test/  tools/        neither is shipped
 ```
 
@@ -153,7 +159,8 @@ What the code holds to:
   the phone.
 - **Every death is written down**, with a name and a cause.
 - **A change to the shape of the state** raises `SCHEMA_VERSION` and comes with the
-  way an old silo gets there.
+  way an old silo gets there, in `core/migrations.js`. Silos from before version 28
+  are not played any more: they are kept, and handed out as a file.
 
 ## Licence
 

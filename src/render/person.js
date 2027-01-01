@@ -179,11 +179,6 @@ export const POSES = {
     const g = sin(t * 8);
     return { sh: [2.5, -0.1], el: [0.2 + g * 0.42, 0.22], bob: abs(g) * 0.5, head: g * 0.04, lean: -0.02, look: 0.35, happy: 1, mouth: 0.25 };
   },
-  /** Just up, after a very long sleep. */
-  stretch(t, s) {
-    const b = sin(t * 2 + s);
-    return { sh: [-2.55 - b * 0.12, 2.6 + b * 0.12], el: [-0.35, 0.35], bob: 0.6 + b * 0.6, lean: -0.05 + b * 0.05, head: -0.1, look: 0.1, blink: 1, mouth: 0.75 };
-  },
   /** A child bouncing a ball. The ball is drawn by citizens.js, on the same beat: see BOUNCE. */
   play(t, s) {
     const k = abs(sin(t * 4 + s * 1.162));
@@ -495,6 +490,8 @@ function doctorsCase(c) {
   plus(c, -5, 2.6, 6.6);
 }
 
+/** What the educated wear round their neck. */
+const LEARNED = '#2f86cf';
 /** Who knots a scarf over their work clothes. */
 const SCARF = new Set(['farmer', 'mechanic', 'engineer', 'militia', 'base']);
 export function drawTorsoOf(ctx, outfit, look, face, role) {
@@ -508,8 +505,9 @@ export function drawTorsoOf(ctx, outfit, look, face, role) {
     c.fillStyle = 'rgba(42,14,48,.22)'; c.beginPath(); c.ellipse(face * 3, -33.5, 9.5, 4.5, 0, 0, TAU); c.fill(); // under the chin
   });
   if (outfit.over) { ctx.save(); OVER[outfit.over](ctx, outfit, b, face); ctx.restore(); }
-  if (outfit.band) { // the colour of where they are from: twice round the neck, and the ends of it behind them
-    const x = face * 3, c1 = outfit.band, low = darker(c1, 0.24);
+  const scarf = look.learned ? LEARNED : outfit.band;
+  if (scarf) { // blue, or the colour of where they are from: twice round the neck, and the ends of it behind them
+    const x = face * 3, c1 = scarf, low = darker(c1, 0.24);
     for (const [y, l, tone] of [[-30, 27, low], [-32.6, 25, c1]]) shape(ctx, tone, (c) => { c.moveTo(-6, y - 2); c.quadraticCurveTo(-l * 0.6, y - 4.4, -l, y + (tone === low ? 8 : 0.6)); c.lineTo(-l + 3.4, y + (tone === low ? 12.4 : 6.4)); c.quadraticCurveTo(-l * 0.5, y + 4.6, -5, y + 5.4); c.closePath(); }, 1.6);
     shape(ctx, low, (c) => { c.moveTo(x - 12, -31.6); c.quadraticCurveTo(x, -26, x + 12, -31.6); c.quadraticCurveTo(x + 12.6, -26, x + 9, -24.4); c.quadraticCurveTo(x, -20.2, x - 9, -24.4); c.quadraticCurveTo(x - 12.6, -26, x - 12, -31.6); c.closePath(); }, 1.6);
     shape(ctx, c1, (c) => { c.moveTo(x - 11.4, -37); c.quadraticCurveTo(x, -31.4, x + 11.4, -37); c.quadraticCurveTo(x + 13, -31.4, x + 10.6, -29.6); c.quadraticCurveTo(x, -24.2, x - 10.6, -29.6); c.quadraticCurveTo(x - 13, -31.4, x - 11.4, -37); c.closePath(); }, 1.6);

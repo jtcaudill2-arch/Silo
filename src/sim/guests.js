@@ -2,7 +2,7 @@
  * guests.js: people of other silos who would rather live here. They walk home
  * with a squad, come because somebody asked them by radio, or get off the train.
  * Everybody who sets out stands at the Gate one day, or is said to have stayed at home.
- * They come as well as the ordinary groups, and take nobody's turn.
+ * Nobody comes in without a yes: groups.js, which also counts the days to the next ordinary group.
  *
  *   mood(state, silo)          'Unhappy' | 'Fine' | 'Happy'
  *   livesIn(state, silo)       how many live there now
@@ -27,7 +27,7 @@ import { getSilo, theSilo } from '../data/silos.js';
 import { anyRunning, bedsComing, byRank, reckon, roomLeft } from './reckon.js';
 import { answer } from './build.js';
 import { moodOf } from './comfort.js';
-import { nobodyComes } from './groups.js';
+import { nobodyComes, usualGroup } from './groups.js';
 import { raidToday } from './raids.js';
 import { like, listens, talks, stanceFor } from './rivals.js';
 
@@ -45,14 +45,13 @@ const onTheWay = (state) => state.guests.reduce((n, g) => n + g.count, 0) + (sta
 const roomFor = (state) => Math.max(0, roomLeft(state) - onTheWay(state));
 
 export function wouldCome(state, id, how = 'raid') {
-  const by = STEPS[moodOf(state).word] - STEPS[mood(state, id)], n = livesIn(state, id);
-  if (how === 'radio' && by <= 0) return 0;
-  return Math.min(couldLeave(state, id), roomFor(state), Math.max(V.guests.least, Math.min(V.guests.most, Math.round(n * V.guests.each * Math.max(0, by)))));
+  const share = V.guests[how][Math.max(0, STEPS[moodOf(state).word] - STEPS[mood(state, id)])];
+  return share && Math.min(couldLeave(state, id), roomFor(state), V.guests.most, Math.max(1, Math.round(usualGroup(state) * share)));
 }
 
-/** Beds that are ordered count, on levels that are still being opened too: what takes half a day is there before anybody who waits two. */
+/** Beds that are on their way count: what takes half a day is there before anybody who waits four. */
 export function bedsFor(state, n) {
-  const free = reckon(state).freeBeds + bedsComing(state).beds, beds = Math.max(0, Math.min(n, free - onTheWay(state), roomFor(state))), days = `${Math.round(BAL.people.group.waits / TIME.cyclesPerDay)} days`;
+  const free = reckon(state).freeBeds + bedsComing(state).beds, beds = Math.max(0, Math.min(n, free - onTheWay(state), roomFor(state))), days = `${Math.round(BAL.people.group.guestsWait / TIME.cyclesPerDay)} days`;
   // Whoever sees free beds on another page, and none for these, is told whose they are.
   const kept = beds < n && free > beds && onTheWay(state) > 0, whose = `for those ${state.guests.length ? 'who are on their way' : 'at the Gate'}`;
   const how = beds ? `There ${beds === 1 ? 'is a bed' : 'are beds'} for ${beds} of them${kept ? `, and the rest are ${whose}` : ''}. The others` : kept ? `The free beds are ${whose}. These` : 'There is no free bed for them. They';
@@ -73,6 +72,8 @@ export function invite(state, id) {
   if (!count) return no(moodOf(state).word === mood(state, id) ? 'They are as happy as you are. Nobody would come.' : 'They are happier than you are. Nobody would come.');
   if (m.asked && state.clock.day - m.asked < I.again) return no(`You asked them on day ${m.asked}. Ask again on day ${m.asked + I.again}.`);
   if (state.guests.some((g) => g.from === 'radio')) return no('Somebody is on the way already.');
+  const last = Math.max(...Object.values(state.silos).map((x) => x.asked || 0));
+  if (last && state.clock.day - last < I.every) return no(`You asked on day ${last}. Ask again on day ${last + I.every}.`);
   // Nobody likes to be asked for their people: said before, and not found out after.
   const then = stanceFor(m.liking + I.liking);
   more.note = m.stance === 'friend' && then !== 'friend' ? `${getSilo(id).name} will not be your friend any more.${lineRuns(state, id) ? ' The train will stop.' : ''}` : then === 'enemy' && m.stance !== 'enemy' ? 'They will be your enemy after this.' : 'They will like you less.';
@@ -88,7 +89,7 @@ export function gateOn(state, g) {
     const at = Math.max(free, Math.min(...list.map(from))), next = list.filter((x) => from(x) <= at).sort(inTurn(dayOf(at)))[0];
     if (!next) return null;
     if (next === g) return at === from(g) ? dayOf(at) : null;
-    list = list.filter((x) => x !== next); free = at + BAL.people.group.waits + 1;
+    list = list.filter((x) => x !== next); free = at + BAL.people.group.guestsWait + 1;
   }
   return null;
 }

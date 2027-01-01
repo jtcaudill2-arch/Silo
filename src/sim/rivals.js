@@ -17,7 +17,8 @@
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
 import { SILOS, theSilo } from '../data/silos.js';
-import { isRunning } from './reckon.js';
+import { getRoom } from '../data/rooms.js';
+import { isRunning, hasPlenty, worksAs, reckon } from './reckon.js';
 import { answer } from './build.js';
 import { legendHere, count, named } from './people.js';
 import { guards, wouldSend } from './outside.js';
@@ -27,7 +28,7 @@ const clamp = (n) => Math.max(-100, Math.min(100, n));
 export const stanceFor = (liking) => (liking >= V.friend ? 'friend' : liking <= V.enemy ? 'enemy' : 'wary');
 export const STANCES = { friend: 'Friend', wary: 'Wary', enemy: 'Enemy', taken: 'Yours' };
 
-export const heard = (state) => Object.values(state.silo.rooms).reduce((n, r) => (r.type === 'radio_room' && isRunning(state, r) ? Math.max(n, BAL.work.radio[r.rank - 1]) : n), 0);
+export const heard = (state) => Object.values(state.silo.rooms).reduce((n, r) => (r.type === 'radio_room' && isRunning(state, r) ? Math.max(n, BAL.work.radio[worksAs(state, r) - 1]) : n), 0);
 export function reached(state) {
   const n = heard(state), near = SILOS.slice(0, n), asks = (s) => { const m = state.silos[s.id]; return s.mood === 'Unhappy' && m && !m.robbed && !m.taken; };
   // Whoever was reached once stays within reach: robbed as well, they can still be sent a gift.
@@ -57,18 +58,20 @@ export function gift(state, id) {
 export function listens(state, id) { const m = state.silos[id]; return m.stance !== 'enemy' || (m.gifted > 0 && m.gifted >= m.robbed && m.gifted > m.asked); }
 
 export const sendsUs = (state, id) => (state.silos[id]?.taken ? wouldSend(state) : 0);
+/** What the scrap grows by in a day, as the rows of its page add up: every place in whole numbers, and what your silos send. */
+export const scrapADay = (state) => { const { makes } = reckon(state); return Object.values(state.silo.rooms).reduce((n, x) => n + (getRoom(x.type).makes === 'scrap' ? Math.floor(makes.get(x.id) || 0) : 0), 0) + sends(state).reduce((n, x) => n + x.n, 0); };
 export const sends = (state) => SILOS.map((s) => ({ id: s.id, name: s.name, n: sendsUs(state, s.id) })).filter((s) => s.n);
 
-/** Friends send scrap now and then. The ones you took send it every day. */
+/** Friends send scrap now and then, while there is a use for it here. The ones you took send it every day. */
 export function day(state) {
-  const actions = sends(state).map((s) => ({ type: 'STORES', add: { scrap: s.n } })), from = [], back = [], rng = streamFor(state.meta.seed, 'silos', state.clock.day); let sent = 0;
+  const actions = sends(state).map((s) => ({ type: 'STORES', add: { scrap: s.n } })), from = [], back = [], rng = streamFor(state.meta.seed, 'silos', state.clock.day), plenty = hasPlenty(state); let sent = 0;
   for (const s of known(state)) {
     if (!s.met) actions.push({ type: 'SILO', id: s.id, patch: { met: true } });
     if (s.stance === 'friend' && s.holds) {
       actions.push({ type: 'STORES', add: { scrap: s.holds } }, { type: 'SILO', id: s.id, patch: { holds: 0 } });
       back.push({ kind: 'gift', tone: 'good', who: [], text: `${s.name} sent back the ${s.holds} scrap they took from you.` });
     }
-    if (!s.taken && s.stance === 'friend' && rng.chance(V.friendSends)) {
+    if (!s.taken && s.stance === 'friend' && rng.chance(V.friendSends) && !plenty) {
       const n = Math.round((count(state) * V.friendGift) / 5) * 5;
       actions.push({ type: 'STORES', add: { scrap: n } });
       from.push(from.length ? theSilo(s.id) : s.name); sent += n;

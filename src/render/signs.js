@@ -2,34 +2,33 @@
  * signs.js: what can be pressed on the silo itself, and the list a finger asks.
  *
  * Drawn after the world, in screen pixels: a button is one size whether the
- * player stands close or looks at whole levels. Every button is returned with
+ * player stands close or looks at whole floors. Every button is returned with
  * the box it takes, and the pointer asks that list first, so what looks
  * tappable and what is tappable cannot come apart.
  *
- *   plus    an empty level             put something here
- *   door    the next sealed levels     for how much: which ones is on the page behind it. Grey when they cannot be paid for, or nobody would work there
- *   clear   a level with strangers     who, and how many
+ *   plus    an empty floor             put something here
+ *   door    the next sealed floor      for how much. Grey when it cannot be paid for
  *   mend    a wrecked place            the price of mending it
  *   spot    an empty ring at the Gate  `spot`: which. Something could stand there, and it can be paid for
+ *   raise   a place to make better     an arrow and its price, in tags.js: one tap does it
  *
  * What is only there to be read is in tags.js. Also here: somebody held under a
  * finger.
  */
 import { BAL } from '../config/balance.js';
 import { getRoom } from '../data/rooms.js';
-import { mend, open, nextLevels, levelCost } from '../sim/build.js';
-import { enoughLevels } from '../sim/guide.js';
+import { mend, nextFloor, floorCost } from '../sim/build.js';
 import { shareOf, placesIn, inUse, roomOn } from '../sim/reckon.js';
 import { canWork, freePeople, nameOf } from '../sim/people.js';
-import { FONTS, FLOOR_H, WORLD_W } from './canvas.js';
+import { FONTS, WORLD_W } from './canvas.js';
+import { yOf, heightOf, middleOf, inUseOf } from './decks.js';
 import { withAlpha } from './colour.js';
 import { wouldDo } from '../ui/words.js';
 import { drawFigure } from './person.js';
 import { lookOf } from './look.js';
 import { citizenRole, condition } from './roles.js';
-import { placesIn as spotsIn } from './spots.js';
 import { lampsOn, kept } from './lit.js';
-import { drawTags, drawName, drawBanners, rightEdge, PLUS } from './tags.js';
+import { drawTags, drawName, drawBanners, arrowSigns, drawArrow, rightEdge, PLUS } from './tags.js';
 import { stamp, put, wordsWide } from './stamps.js';
 import { said } from './said.js';
 import { wishes } from './gateHall.js';
@@ -40,14 +39,13 @@ const INK = '#1d1218';
 const CREAM = '#f6e8c8';
 const AMBER = '#f0a53a';
 const GOOD = '#8fd6a4';
-const BAD = '#e8694a';
 const GREY = '#7a6a68';
 
 /** Standing close enough to see one person, and tap them. */
 export const isClose = (cam) => cam.scale >= F.signScale;
 
 /** What can be done, asked once for each change to the silo and not once a frame. */
-const asked = kept((state) => ({ door: open(state).ok && !enoughLevels(state), next: nextLevels(state), free: freePeople(state).length, mend: new Map(), rings: wishes(state) }));
+const asked = kept((state) => ({ next: nextFloor(state), door: nextFloor(state) && state.stores.scrap >= floorCost(nextFloor(state), state), free: freePeople(state).length, mend: new Map(), rings: wishes(state) }));
 const canMend = (state, n) => { const { mend: had } = asked(state); if (!had.has(n)) had.set(n, mend(state, n).ok); return had.get(n); };
 
 /** Every button on the glass. State and a camera in, a list out. */
@@ -59,15 +57,14 @@ export function signsInView(state, cam) {
   for (let n = from; n <= to; n++) {
     const one = all[n - 1];
     if (!one) continue;
-    const middle = cam.screenY((n - 0.5) * FLOOR_H), right = rightEdge(cam, n, true);
-    if (one.empty || (dig && n >= dig.floor && n <= dig.to && !dig.plans[n])) out.push({ kind: 'plus', floor: n, x: right - PLUS, y: middle });
-    else if (one.note?.kind === 'clear') out.push({ kind: 'clear', floor: n, right, y: middle, label: one.note.text });
+    const middle = cam.screenY(middleOf(n)), right = rightEdge(cam, n, true);
+    if (one.empty) out.push({ kind: 'plus', floor: n, x: right - PLUS, y: middle });
     else if (one.note?.kind === 'mend') out.push({ kind: 'mend', floor: n, roomId: String(n), right, y: middle, label: 'Mend', icon: 'wrench', price: one.note.price, ok: canMend(state, n) });
-    else if (n === next[0] && !dig && state.guide.done) { // not before the opening is over
-      out.push({ kind: 'door', floor: n, right, y: middle, ok: door, label: 'Open', price: levelCost(n, state) });
+    else if (n === next && !dig && state.guide.done) { // not before the opening is over
+      out.push({ kind: 'door', floor: n, right, y: middle, ok: door, label: 'Open', price: floorCost(n, state) });
     }
   }
-  return out;
+  return [...out, ...arrowSigns(state, cam, from, to)];
 }
 
 // ---------------------------------------------------------------- drawing ---
@@ -79,6 +76,7 @@ export function drawSigns(ctx, state, cam, signs) {
   drawTags(ctx, state, cam, quiet);
   for (const s of signs) {
     if (s.kind === 'spot') drawPlus(ctx, s, cam, beat, 1 - quiet, 9.5);
+    else if (s.kind === 'raise') drawArrow(ctx, state, cam, s, beat, 1 - quiet);
     else if (s.kind === 'plus') drawPlus(ctx, s, cam, beat, cam._plan?.want.floor === s.floor ? 1 - quiet : 1 - 0.6 * quiet);
     else if (quiet < 1) drawButton(ctx, s, state, cam, beat, 1 - quiet); // one thing at a time
   }
@@ -132,7 +130,6 @@ function drawPlus(ctx, s, cam, beat, alpha, small = 0) {
   touchable(s, x - r, y - r, r * 2, r * 2);
 }
 
-const COLOURS = { door: AMBER, clear: BAD, mend: AMBER };
 /** Words on a button, with a price. It ends at `right`, so the doors in the middle stay in sight. */
 function drawButton(ctx, s, state, cam, beat, alpha) {
   const far = !isClose(cam), px = far ? (s.kind === 'door' ? 12.5 : 11.5) : 13.5, big = state.settings.largeText ? 1.15 : 1, ok = s.ok !== false, h = Math.round((far ? (s.kind === 'door' ? 28 : 24) : 31) * big), r = 9;
@@ -141,7 +138,7 @@ function drawButton(ctx, s, state, cam, beat, alpha) {
     const w = Math.ceil(lead + lw + 20 + pw), ink = ok ? '#2c1a18' : withAlpha(CREAM, 0.85);
     return [w + 4, h + 6, (g, icon) => {
       box(g, INK, 0, 0, w + 4, h + 6, r + 2); g.translate(2, 2);
-      box(g, withAlpha(INK, 0.25), 0, 0, w, h + 2, r); box(g, ok ? COLOURS[s.kind] : GREY, 0, 0, w, h, r); sheen(g, 0, 0, w, h, r);
+      box(g, withAlpha(INK, 0.25), 0, 0, w, h + 2, r); box(g, ok ? AMBER : GREY, 0, 0, w, h, r); sheen(g, 0, 0, w, h, r);
       if (s.icon) icon(s.icon, 6, h / 2 - pic / 2, pic);
       if (label) write(g, label, 10 + lead, h / 2, font, ink);
       if (pw) { icon('scrap', w - pw - 3, h / 2 - pic / 2, pic); write(g, String(s.price), w - 9, h / 2, figure, ink, 'right'); }
@@ -162,9 +159,11 @@ function drawPlaces(ctx, state, cam) {
   const r = Math.max(3.6, Math.min(8.5, 3.5 * cam.scale)), { from, to } = cam.visibleFloorRange();
   ctx.lineJoin = ctx.lineCap = 'round';
   for (let n = from; n <= to; n++) {
-    const room = roomOn(state, n);
-    if (!room || !lampsOn(state, room) || placesIn(room) <= room.staff.length) continue;
-    for (const p of spotsIn(room).work.slice(room.staff.length, placesIn(room))) {
+    const room = roomOn(state, n), left = room && lampsOn(state, room) ? placesIn(room) - room.staff.length : 0;
+    if (left <= 0) continue;
+    // There are more benches than jobs: only as many of them as there are jobs to be had, half of those upstairs.
+    const decks = inUseOf(room), open = decks.flatMap((q, i) => (cam.crowd?.openPosts(state, room, q) || []).slice(0, Math.ceil((left - i) / decks.length)));
+    for (const p of open) {
       const x = cam.screenX(p.x), y = cam.screenY(p.y - 16.5 * p.s), k = nobodyNear(cam, p);
       if (x < -r || x > cam.w + r || k <= 0) continue;
       const path = () => { ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.moveTo(x - r * 1.5, y + r * 2.9); ctx.quadraticCurveTo(x - r * 1.5, y + r * 1.5, x, y + r * 1.5); ctx.quadraticCurveTo(x + r * 1.5, y + r * 1.5, x + r * 1.5, y + r * 2.9); };
@@ -182,15 +181,15 @@ function nobodyNear(cam, { x, y }) {
   return Math.max(0, k);
 }
 
-/** The level a finger has just touched answers at once, before anything opens. */
+/** The floor a finger has just touched answers at once, both storeys of it, before anything opens. */
 export function drawPressed(ctx, cam) {
-  const { floor, at } = cam.pressed, k = (cam.time - at) / F.pressMs, y = cam.screenY((floor - 1) * FLOOR_H), h = FLOOR_H * cam.scale;
+  const { floor, at } = cam.pressed, k = (cam.time - at) / F.pressMs, y = cam.screenY(yOf(floor)), h = heightOf(floor) * cam.scale;
   if (k >= 1) { cam.pressed = null; return; }
   ctx.fillStyle = `rgba(255,236,190,${0.24 * (1 - k)})`; ctx.fillRect(0, y + 1, cam.w, h - 2);
   ctx.strokeStyle = `rgba(255,216,138,${0.9 * (1 - k)})`; ctx.lineWidth = 2; ctx.strokeRect(1, y + 2, cam.w - 2, h - 4);
 }
 
-/** Beside a thumb on the depth strip: which level it has got to, and what is there. */
+/** Beside a thumb on the depth strip: which floor it has got to, and what is there. */
 export function drawThumb(ctx, state, cam) {
   const one = said(state)[cam.thumb.n - 1];
   if (!one) return;
@@ -218,7 +217,7 @@ export function drawCarry(ctx, state, cam) {
     const room = roomOn(state, n), id = room?.id, def = getRoom(room?.type);
     if (!def?.jobs || !inUse(state, room)) continue;
     const x = cam.screenX(0) + 2, w = WORLD_W * cam.scale - 4;
-    const y = cam.screenY((n - 1) * FLOOR_H + BAL.render.roomTop), h = BAL.render.roomHeight * cam.scale;
+    const y = cam.screenY(yOf(n) + BAL.render.roomTop), h = (heightOf(n) - 2 * BAL.render.roomTop) * cam.scale;
     const here = who.room === id, full = !here && room.staff.length >= placesIn(room);
     const tone = here || full ? GREY : def.talent === who.talent ? GOOD : AMBER;
     box(ctx, withAlpha(tone, over === id ? 0.34 : 0.1), x, y, w, h, 8);

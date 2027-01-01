@@ -1,6 +1,6 @@
 /**
- * strip.js: a level as a picture, wall to wall, for the pages that are about
- * levels: the thin strip of it, a window on it with its people at work, and
+ * strip.js: a floor as a picture, wall to wall, for the pages that are about
+ * floors: the thin strip of it, a window on it with its people at work, and
  * having the silo itself stand where a sheet does not cover it.
  */
 import { BAL } from '../config/balance.js';
@@ -15,10 +15,11 @@ import { el, framed, topSheet } from './kit.js';
 import { ui } from './ctx.js';
 import { roomPicture } from './pictures.js';
 import { drawWreck } from '../render/wrecks.js';
+import { mainOf } from '../render/decks.js';
 
 const R = BAL.render, WIDE = R.floorWidth, HIGH = R.roomHeight;
 
-/** Paints a picture when it first comes into sight: a list of a hundred levels shows eight of them. */
+/** Paints a picture when it first comes into sight: a long list shows eight of them. */
 const paints = new WeakMap();
 const watch = globalThis.IntersectionObserver ? new IntersectionObserver((list) => { for (const { target, isIntersecting } of list) if (isIntersecting) { watch.unobserve(target); target.append(paints.get(target)()); } }, { rootMargin: '120px' }) : null;
 function whenSeen(make) {
@@ -28,13 +29,13 @@ function whenSeen(make) {
   return at;
 }
 
-/** The whole of a level, as thin as it is in the silo. */
+/** The whole of a place, as thin as it is in the silo. */
 export const strip = (type, { rank = 1, dark = false, w = 390 } = {}) => framed(`strip ${type} ${rank} ${dark} ${w}`, 'whole', () => whenSeen(() => roomPicture(type, { w, h: Math.round((w * HIGH) / WIDE), level: rank, dark })));
 
-/** The number of a level, on the colour it has in the silo and on the strip beside it. */
+/** The number of a floor, on the colour it has in the silo and on the strip beside it. */
 export const plate = (n) => el('i.lvl', { style: { backgroundColor: said(ui.state)[n - 1].colour } }, String(n));
 
-/** Everybody who would be found on a level: who works there, who lives there, and at a place to go to, some of those who live near it. */
+/** Everybody who would be found on a floor: who works there, who lives there, and at a place to go to, some of those who live near it. */
 function peopleOn(state, room) {
   const at = room.staff.map((id) => state.people[id]).filter((p) => p && !p.out && !p.hurt), r = reckon(state);
   if (room.type === 'residences') return { posts: [], spots: r.living.get(room.id) || [] };
@@ -49,7 +50,7 @@ let seen = null; // {floor, began}: drawn again, it goes on from where it was
 const slide = (t) => { const k = Math.abs(((t / TURN) % 1) * 2 - 1), u = Math.max(0, Math.min(1, (1 - k - REST) / (1 - 2 * REST))); return u * u * (3 - 2 * u); };
 
 /**
- * A window on a level, close by: it slides slowly from wall to wall, and whoever
+ * A window on a place, close by: it slides slowly from wall to wall, and whoever
  * is there is doing what they do. It stops when it is no longer on the page.
  */
 export function windowOn(state, room, { h = 112, rank = room.rank, dark = false } = {}) {
@@ -71,7 +72,7 @@ export function windowOn(state, room, { h = 112, rank = room.rank, dark = false 
       ctx.drawImage(p.bg, 0, 0, WIDE, HIGH);
       for (const [i, x] of who.entries()) { ctx.save(); ctx.translate(x.at.x, x.at.y); drawFigure(ctx, { look: x.look, role: x.role, action: x.at.a, flip: !!x.at.f, t: t + i * 1.7, seed: i, size: R.personHeight * x.at.s }); ctx.restore(); }
       if (p.fg) ctx.drawImage(p.fg, ...p.at);
-      if (room.wrecked) drawWreck(ctx, room, 0, 5); // the boards and the cracks that are there in the silo
+      if (room.wrecked) drawWreck(ctx, mainOf(room.floor), 0, 5); // the boards and the cracks that are there in the silo
       return !!whole;
     };
     const go = (now) => {
@@ -85,7 +86,7 @@ export function windowOn(state, room, { h = 112, rank = room.rank, dark = false 
   });
 }
 
-/** Have level `n` in the middle of whatever the sheet leaves of the silo. `whole`: from far enough back to see it from wall to wall. */
+/** Have floor `n` in the middle of whatever the sheet leaves of the silo. `whole`: from far enough back to see it from wall to wall. */
 export function above(n, { whole = false } = {}) {
   const r = ui.renderer, glass = r.canvas.getBoundingClientRect(), left = globalThis.innerHeight - (topSheet()?.node.offsetHeight || 0) - glass.top;
   const at = left < 60 ? BAL.feel.focusAt : Math.min(0.5, left / 2 / Math.max(1, glass.height)); // under a sheet that hides it all it waits where it will be looked for

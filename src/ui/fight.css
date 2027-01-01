@@ -69,7 +69,7 @@
 .sheet.s-after { max-height: 86vh; max-height: min(86dvh, 760px); }
 .after-foot { grid-template-columns: 1fr auto; } .after-foot .act:only-child { grid-column: 1 / -1; } .after-foot .act.plain { min-width: 92px; }
 
-/* The levels they wrecked, as they are now. */
+/* The floors they wrecked, as they are now. */
 .wrecks { display: grid; gap: 7px; }
 .wreck { position: relative; display: block; width: 100%; height: 44px; border-radius: 13px; overflow: hidden; box-shadow: 0 0 0 2px var(--edge); text-align: left; }
 .wreck > :first-child { position: absolute; left: 8px; top: 10px; z-index: 1; } .wreck > :nth-child(2) { position: absolute; inset: 0; } .wreck > b { position: absolute; left: 44px; top: 11px; font: 400 19px/22px var(--font-display); text-shadow: 0 1px 0 var(--edge), 0 0 8px rgba(20, 8, 14, .9); } .wreck > .icon, .wreck > :last-child { position: absolute; right: 10px; top: 10px; }
@@ -164,5 +164,5 @@
   .s-fight .fight-stage { min-height: 84px; } .s-fight .plan-pic { display: none; } .s-fight .plan { min-height: 74px; } }
 html.large-text :is(.stand > span, .gear-pick > span, .tile small, .plan > span:last-child, .fight-odds small, .stands-top p) { font-size: 16px; line-height: 20px; }
 
-/* Somebody in the group at the Gate whom somebody here knows. */
-.gate-somebody { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 6px 12px; border-radius: 16px; background: var(--sodium-dim); text-align: left; font: 600 16px/20px var(--font-text); }
+/* What raiders leave behind when they are beaten, said before they come. */
+.raid .raid-coil { grid-column: 1 / -1; display: flex; align-items: center; gap: 7px; color: var(--bone); }

@@ -202,6 +202,7 @@ def keyboard_(x, z):
 
 def build(bays, tier):
     W, t = shell(bays, THEME[tier], tier, dado=0, panels=False, beams=False); ribs((0, 11.6, 17.6, 20.8, W), mat(t['trim'], .6, wear=WEAR[tier])); wash({1: 54, 2: 62, 3: 78}[tier], '#ffefd6'); panels(W, tier)
+    if tier == 3: best(W, ('#f2e4c6', '#4a68b0'))
     # the sheriff's side: files, the board, the desk, the star
     cabinets(2.9, 3 if tier > 1 else 2, tier, cols=('#3f5f8f', '#4d7a6a', '#3f5f8f') if tier > 1 else ('#6a7078', '#7a6a58')); hatstand(5.05, 3.45)
     board(8.1, 2.12, 5.2, 1.86, tier, {1: 4, 2: 6, 3: 7}[tier], 2); [picture_lamp(8.1 + s, 4.1, 1.2, 8) for s in ((-1.5, 1.5) if tier > 1 else ())]

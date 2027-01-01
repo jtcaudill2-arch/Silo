@@ -1,8 +1,8 @@
 /**
  * comings.js: what has just happened to somebody, shown for a moment.
  *
- * Somebody new sets off from wherever they came in, and a star, a heart or a
- * sparkle goes up over a head. This is kept on the renderer, never saved, and
+ * Somebody new comes in through the big door with their name over them, and a
+ * star, a heart or a sparkle goes up over a head. This is kept on the renderer, never saved, and
  * all of it has an end.
  */
 import { BAL } from '../config/balance.js';
@@ -13,19 +13,23 @@ import { shine } from './life.js';
 import { lookOf } from './look.js';
 import { nameEdge } from './tags.js';
 import { drawThoughts } from './thoughts.js';
+import { goIn, stepRide } from './yard.js';
+import { families } from '../sim/groups.js';
+import { theFamily } from '../data/names.js';
 
 const R = BAL.render, C = R.crowd, M = R.moments;
 
-/** Somebody has joined. Where they set off from is in the words that say how they came; without any it is the big door in the Gate. */
+/** Somebody has joined. Whoever waited outside comes in through the big door when they get to it, and the name of each family goes up over them. */
 export function joined(cam, { people, how = '' }) {
-  const n = Number(how.match(/ on level (\d+)/)?.[1]) || 1;
   if (how.startsWith('Born') || !cam.crowd) return;
-  people.forEach((p, i) => cam.crowd.starts.set(p.id, { n, x: n > 1 ? 70 + ((i * 15) % 100) : p.legend ? R.door.at : C.gate.door, wait: i * C.gate.apart, rise: how.startsWith('Woken') ? C.rise : 0, fade: true, load: 'bag' }));
+  const through = goIn(cam, people);
+  people.forEach((p, i) => cam.crowd.starts.set(p.id, { n: 1, x: p.legend ? R.door.at : C.gate.door, wait: through.get(p.id) ?? i * C.gate.apart, fade: true, load: 'bag' }));
+  for (const who of families(people)) cam.moments.push({ kind: 'came', ids: [who[0].id], name: who.length > 2 ? theFamily(who[0].lastName) : who.map((p) => p.firstName).join(' and '), asked: cam.time, at: null, spots: new Map() });
 }
 
 // ---------------------------------------------------------- over their heads ---
 
-const KINDS = { star: M.starMs, pair: M.heartMs, born: M.heartMs, grown: M.heartMs };
+const KINDS = { came: M.nameMs, star: M.starMs, pair: M.heartMs, born: M.heartMs, grown: M.heartMs };
 
 /** Something in the news that is worth showing over a head. It waits a while for them to be on the glass. */
 export function happened(cam, item) {
@@ -46,7 +50,8 @@ export const jumping = (state, cam) => new Set(state.settings.reducedMotion ? []
 
 /** Start whatever has its turn, and forget what is over. A few at a time: they are for noticing one by one. */
 export function stepMoments(state, cam) {
-  const now = cam.time;
+  const now = cam.time, home = stepRide(cam);
+  if (home) cam.moments.push({ kind: 'pair', ids: home, asked: now, at: null, spots: new Map() });
   cam.moments = cam.moments.filter((m) => (m.at == null ? now - m.asked < M.waitMs : now - m.at < KINDS[m.kind]));
   let up = 0, last = -Infinity;
   // Two over the same spot would be neither.
@@ -54,7 +59,7 @@ export function stepMoments(state, cam) {
   for (const m of cam.moments) if (m.at != null) { up++; last = Math.max(last, m.at); }
   for (const m of cam.moments) {
     if (m.at == null) {
-      if (up >= M.atOnce || now - last < M.gapMs || cam.carry) continue;
+      if (up >= M.atOnce || (now - last < M.gapMs && m.kind !== 'came') || cam.carry) continue;
       if (m.kind === 'born' && m.ids.length === 1) m.ids.push(...Object.entries(state.people[m.ids[0]]?.bonds || {}).filter(([, tie]) => tie === 'parent').map(([id]) => Number(id)));
       const at = m.ids.map((id) => headOf(id, cam)).filter(Boolean);
       if (!at.length || at.some((a) => busy(a))) continue;
@@ -78,7 +83,8 @@ export function drawMoments(ctx, state, cam) {
     let i = 0;
     for (const [id, at] of m.spots) {
       ctx.save(); ctx.translate(cam.screenX(at.x), cam.screenY(at.y)); ctx.scale(px, px); ctx.globalAlpha = fade;
-      if (m.kind === 'star') drawStars(ctx, state.people[id]?.firstName || '', m, k, still, fade, cam.screenX(at.x) / px, cam.w / px, () => sparks(at, cam), nameEdge(state, cam, cam.screenY(at.y) - 36 * px, cam.screenY(at.y) - 8 * px) / px);
+      if (m.kind === 'came') drawName(ctx, m.name);
+      else if (m.kind === 'star') drawStars(ctx, state.people[id]?.firstName || '', m, k, still, fade, cam.screenX(at.x) / px, cam.w / px, () => sparks(at, cam), nameEdge(state, cam, cam.screenY(at.y) - 36 * px, cam.screenY(at.y) - 8 * px) / px);
       else if (m.kind === 'grown') drawSparkle(ctx, k, still, at.tall * (cam.scale / px), fade);
       else drawHeart(ctx, k, still, i, m.kind === 'born' && id === m.ids[0] ? 17 : 24);
       ctx.restore(); i++;
@@ -91,12 +97,23 @@ const pop = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : 1 + 2.7 * (k - 1) ** 3 + 1.7 * (k 
 
 const sparks = (at, cam) => { for (let i = 0; i < 12; i++) { const a = (i / 12) * 6.283; emit(at.x, at.y - 22 / cam.scale, Math.cos(a) * (16 + (i % 3) * 8), Math.sin(a) * 18 - 10, 620 + (i % 4) * 120, '#ffd76a', 0.7, 34, 'spark'); } };
 
-/** All the stars they have now, the new one landing last, on a plate with their name. `from` the left of the glass, which is `wide`, and nothing goes over the names of levels, which end at `edge`. */
+/** A plate with words on it, over somebody's head. */
+function plate(ctx, left, y, w, line) {
+  ctx.fillStyle = 'rgba(29,18,24,.92)'; ctx.beginPath(); ctx.roundRect(left, y - 12, w, 24, 12); ctx.fill(); ctx.strokeStyle = line; ctx.lineWidth = 1.5; ctx.stroke();
+}
+const lettered = (ctx, words) => { ctx.font = `700 14px ${FONTS.display}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; return ctx.measureText(words)?.width || words.length * 8; };
+/** Who it is that comes in. */
+function drawName(ctx, words) {
+  const w = lettered(ctx, words) + 22;
+  plate(ctx, -w / 2, -19, w, 'rgba(255,241,208,.35)');
+  ctx.fillStyle = '#fff1d0'; ctx.fillText(words, 11 - w / 2, -18);
+}
+
+/** All the stars they have now, the new one landing last, on a plate with their name. `from` the left of the glass, which is `wide`, and nothing goes over the names of places, which end at `edge`. */
 function drawStars(ctx, name, m, k, still, fade, from, wide, burst, edge) {
   const n = Math.max(1, m.stars), step = 15, big = 34, rise = still ? 1 : 1 - (1 - Math.min(1, k * 4)) ** 3, y = -10 - rise * 12;
-  ctx.font = `700 14px ${FONTS.display}`; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
-  const words = ctx.measureText(name)?.width || name.length * 8, w = words + 26 + (n - 1) * step + 28, left = Math.min(wide - from - w - 10, Math.max(4 - from, edge - from, -w / 2));
-  ctx.fillStyle = 'rgba(29,18,24,.92)'; ctx.beginPath(); ctx.roundRect(left, y - 12, w, 24, 12); ctx.fill(); ctx.strokeStyle = 'rgba(240,194,74,.85)'; ctx.lineWidth = 1.5; ctx.stroke();
+  const words = lettered(ctx, name), w = words + 26 + (n - 1) * step + 28, left = Math.min(wide - from - w - 10, Math.max(4 - from, edge - from, -w / 2));
+  plate(ctx, left, y, w, 'rgba(240,194,74,.85)');
   ctx.fillStyle = '#fff1d0'; ctx.fillText(name, left + 11, y + 1);
   const x0 = left + words + 25;
   for (let i = 0; i < n - 1; i++) drawIcon(ctx, 'star', x0 + i * step - 8, y - 8.5, 16);

@@ -25,11 +25,11 @@ MOUTH = (3.13, .98, 2.3, 1.2)           # the tunnel: middle, half as wide, wher
 def brass(tier): return mat('#8d7a58' if tier == 1 else 'brass', .3 if tier > 1 else .6, .5 if tier > 1 else .1, wear=.8 if tier == 1 else 0)
 
 
-def over(make, *a, **k):
-    """Build something that stands between the train and the glass."""
+def over(make, *a, tag='over', **k):
+    """Build something that stands between the train and the glass; 'before' is what hides the top of those again."""
     was = set(bpy.context.scene.objects); r = make(*a, **k)
     for o in set(bpy.context.scene.objects) - was:
-        if o.type not in ('LIGHT', 'CAMERA'): o['over'] = True
+        if o.type not in ('LIGHT', 'CAMERA'): o[tag] = True
     return r
 
 
@@ -219,6 +219,7 @@ def build(bays, tier):
         if o.type == 'MESH' and (o.location.x < 0 or o.location.x > W): bpy.data.objects.remove(o)
     wall = mat(NIGHT[tier], .7, wear=WEAR[tier]); trim = brass(tier) if tier > 1 else mat('#4b4a58', .8, wear=.8); [side(s, W, tier, wall, trim) for s in (0, 1)]
     track(W, tier); platform(W, tier); far_wall(W, tier); wash({1: 18, 2: 20, 3: 24}[tier], '#cfdcff' if tier > 1 else '#e6dccb')
+    if tier == 3: over(best, W, None, tag='before')
     # on the platform, from the left
     over(beam, W, tier); [over(column, x, tier) for x in ((7.75, 13.45, 24.55, 30.35) if tier > 1 else (7.75, 24.55, 30.35))]
     over(signal, 2.0, tier, go=False); over(signal, 36.4, tier, go=True); over(seat, 5.1, tier); over(seat, 27.45, tier); tier > 1 and over(seat, 33.1, tier)

@@ -8,7 +8,6 @@
  *   node test/mobile.mjs --only=tiny --day=22    one phone, one day
  *   node test/mobile.mjs --shots                 and a picture of each, in .shots
  */
-import { LODGERS } from '../src/data/enemies.js';
 import { SILOS } from '../src/data/silos.js';
 import { getTreasure } from '../src/data/treasures.js';
 import { ok, none, finish } from './harness.mjs';
@@ -22,20 +21,19 @@ const VISITS = moments({ group: (s) => s.group?.people.length >= 8, few: (s) => 
 /** One thing of each kind that a squad can bring home. */
 const PRIZES = ['magnetic', 'orchard', 'heavy', 'plate', 'dogs', 'page_1'];
 
-/** What stands in the silo that is looked at, so that every sort of level is there to be opened. */
+/** What stands in the silo that is looked at, so that every sort of place is there to be opened. */
 function furnish(state, day) {
   const s = JSON.parse(JSON.stringify(state)), shut = s.silo.floors.find((f) => !f.open).n, F = s.silo.floors;
   s.group = s.door = s.questions.open = s.raids.coming = s.silo.digging = null;
   if (day === 1) { s.flags.lit = true; return s; }
-  for (let n = shut; n < shut + 6; n++) Object.assign(F[n - 1], { open: true, opened: day });
-  F[shut - 1].asleep = 12; F[shut].thief = 41;
-  for (const [i, [id, story]] of LODGERS.entries()) F[shut + 1 + i].lodgers = { id, story, count: 14, strength: 60 };
-  s.silo.digging = { floor: shut + 6, to: shut + 8, since: s.clock.cycle, until: s.clock.cycle + 1, plans: { [shut + 6]: { to: 'park', paid: 50 } } };
-  s.silo.rooms[2].name = 'The Long Rest by the St'; // as long as a name can be
+  for (let n = shut; n < shut + 2; n++) Object.assign(F[n - 1], { open: true });
+  F[shut].thief = 41;
+  s.silo.digging = { floor: shut + 2, to: 'park', paid: 50, since: s.clock.cycle, until: s.clock.cycle + 1 };
+  s.silo.rooms[3].name = 'The Long Rest by the St'; // as long as a name can be
   if (day >= 22) {
     // Everything of the raids that can be looked at: a silo of each sort, one of everything to carry, three things beside a Heavy door, and the new places.
-    const last = shut + 8, NEW = ['armory', 'sheriff', 'pool', 'orchard', 'laboratory', 'station'].filter((t) => !Object.values(s.silo.rooms).some((r) => r.type === t));
-    for (const [i, type] of NEW.entries()) { const n = last + 1 + i; F[n - 1] = { ...F[n - 1], open: true, opened: day }; s.silo.rooms[n] = { ...s.silo.rooms[2], id: String(n), floor: n, type, rank: 1, staff: [], name: null }; }
+    const last = shut + 2, NEW = ['armory', 'sheriff', 'pool', 'orchard', 'laboratory', 'station'].filter((t) => !Object.values(s.silo.rooms).some((r) => r.type === t));
+    for (const [i, type] of NEW.entries()) { const n = last + 1 + i; F[n - 1] = { ...F[n - 1], open: true }; s.silo.rooms[n] = { ...s.silo.rooms[3], id: String(n), floor: n, type, rank: 1, staff: [], name: null }; }
     Object.assign(s.won, { rifles: 1, pool: 1, orchard: 1, laboratory: 1, station: 1, heavy: 1, plate: 1, bags: 1 }); for (const k of Object.keys(s.sets)) s.sets[k] ||= 1;
     s.silo.rooms[1].rank = 3; s.gate.spots = [{ what: 'turret', ready: 1, broken: true }, { what: 'trap', ready: day + 1, broken: false }, null];
     for (const [i, x] of SILOS.entries()) Object.assign(s.silos[x.id], { met: true, ...(i === 0 ? { liking: 60, stance: 'friend' } : i === 1 ? { liking: -80, stance: 'enemy', robbed: day - 1, holds: 120, wins: 1 } : i === 2 ? { taken: true, stance: 'taken' } : i === 3 ? { taken: false, stance: 'wary', liking: 0, robbed: 0 } : {}) });
@@ -43,6 +41,10 @@ function furnish(state, day) {
     // As many squads as there can be: the way on has to stay in sight with all of them on the page.
     for (const r of Object.values(s.silo.rooms).filter((r) => r.staff.length > 3 && r.type === 'recycling').slice(0, day === 45 ? 3 : 0)) { r.type = 'barracks'; r.name = null; s.squads[r.id] = { name: 'Owl', gun: null, wear: null }; }
     for (const p of Object.values(s.people)) p.out = null; s.trips = [];
+    // And what can be the matter with a floor: too few who went to School, wrecked, being built, and dark for want of power.
+    const all = Object.values(s.silo.rooms), is = (type) => all.find((r) => r.type === type) || Object.assign(all.findLast((r) => r.type === 'recycling'), { type, name: null }); // not every silo has one of each by then
+    is('hydroponics').rank = 4; is('market').rank = 5; is('cafeteria').wrecked = true; Object.assign(is('park'), { busyUntil: s.clock.cycle + 1, fresh: true, paid: 60 });
+    const low = is('water_reclaimer'); low.rank = 1; F[low.floor - 1].thief = 42; // and somebody upstairs, where it is not finished
   }
   return s;
 }
@@ -92,20 +94,27 @@ async function everything(size, calm) {
   for (const day of DAYS) {
     const d = `day ${day}`, silo = furnish(AGES[day], day), put = (more) => show(p, { ...silo, ...more });
     await put(); await p.do(() => DEEPWATER.setSpeed(0)); await look(`${d}, the silo`);
-    for (const id of ['mood', 'scrap', 'day', 'gear', ...(await p.do(() => document.getElementById('next').hidden) ? [] : ['next'])]) { await press(`#${id}`); await look(`${d}, ${id}`); if (await tap('.more')) await look(`${d}, all of ${id}`); await shut(p); }
+    for (const id of ['mood', 'people', 'scrap', 'day', 'gear', ...(await p.do(() => document.getElementById('next').hidden) ? [] : ['next'])]) { await press(`#${id}`); await look(`${d}, ${id}`); if (await tap('.more[data-act=all]')) await look(`${d}, all of ${id}`); await shut(p); }
     for (const id of await p.do(() => [...document.querySelectorAll('.need')].map((x) => x.dataset.need))) { await press(`.need[data-need=${id}]`); await look(`${d}, ${id}`); if (await tap('.froms .more[data-act=all]')) await look(`${d}, all of ${id}`); await shut(p); }
 
-    // Build: nothing picked, something picked, and in place of something else.
-    await press('.nav-btn[data-panel=build]'); await look(`${d}, build`);
-    if (await tap('[data-act=all-levels]')) await look(`${d}, build, all levels`);
-    await tap('.kind'); await look(`${d}, build, picked`); await shut(p);
-    await page(`${d}, change a level`, 'ui/build', 'openBuild', { floor: 2 }); await tap('.kind[data-type=park]'); await look(`${d}, change a level, picked`); await shut(p);
+    // Build: what, then where, on a free floor and in place of something else.
+    await press('.nav-btn[data-panel=build]'); await look(`${d}, build`); await tap('.kind'); await look(`${d}, build, where`); await shut(p);
+    if (day === 45) {
+      // With something on every floor, and many who have no work: what is picked goes in place of something else.
+      const full = JSON.parse(JSON.stringify(silo)), R = full.silo.rooms; full.silo.digging = null;
+      for (const r of Object.values(R)) if (r.type === 'residences') r.rank = 5; else if (!['hydroponics', 'water_reclaimer', 'generator_hall', 'airlock'].includes(r.type)) { for (const id of r.staff) full.people[id].room = null; Object.assign(r, { type: 'park', staff: [] }); }
+      for (const f of full.silo.floors) { f.open = true; R[f.n] ||= { ...R[3], id: String(f.n), floor: f.n, type: 'park', rank: 1, staff: [], name: null }; }
+      await show(p, { ...full, group: VISITS.group.group }); await look(`${d}, a full silo`); await press('#people'); await look(`${d}, without work, a tap`); await shut(p); await page(`${d}, without work, build`, 'ui/build', 'openBuild', { helps: ['recycling'], need: 'work' }); await tap('.kind'); await look(`${d}, in place of something`); await shut(p);
+      await press('#caller'); await look(`${d}, a group, and many without work`); await shut(p); await page(`${d}, somebody without work`, 'ui/people', 'openPerson', Object.values(full.people).find((q) => !q.room && q.age > 20 && q.age < 60 && !q.hurt && !q.legend).id); await shut(p); await put();
+    }
+    await page(`${d}, build Homes`, 'ui/build', 'openBuild', { type: 'residences' }); await shut(p);
+    await page(`${d}, turn a floor into something else`, 'ui/build', 'openBuild', { floor: 3 }); await tap('.kind[data-type=park]'); await look(`${d}, turn a floor into something else, picked`); await shut(p);
 
-    // Every sort of level.
-    const levels = await p.do(() => { const s = DEEPWATER.store.state, by = new Map(); for (const r of Object.values(s.silo.rooms)) by.set(`${r.type} ${r.rank}`, r.floor); return [...by].concat(s.silo.floors.slice(0, 60).filter((f) => f.asleep || f.thief || f.lodgers).map((f) => [f.asleep ? 'asleep' : f.thief ? 'thief' : f.lodgers.id, f.n]), s.silo.digging ? [['being opened', s.silo.digging.floor], ['being opened, no plan', s.silo.digging.to]] : [], [['sealed', s.silo.floors.findLast((f) => f.open).n + 4]]); });
-    for (const [what, floor] of levels) { await page(`${d}, ${what}`, 'ui/level', 'openLevel', floor); if (await tap('.more[data-act=all]')) await look(`${d}, ${what}, all`); await shut(p); }
-    await page(`${d}, swap`, 'ui/levelActs', 'openSwap', 2); await tap('.swap-row'); await look(`${d}, swap, picked`); await shut(p);
-    await page(`${d}, a name`, 'ui/levelActs', 'openRename', 2); await shut(p);
+    // Every sort of place, at every level it has here, and all that is behind More.
+    const floors = await p.do(() => { const s = DEEPWATER.store.state, by = new Map(); for (const r of Object.values(s.silo.rooms)) by.set(`${r.type} ${r.rank}`, r.floor); return [...by].concat(s.silo.floors.filter((f) => f.thief).map((f) => ['thief', f.n]), s.silo.digging ? [['being opened', s.silo.digging.floor]] : [], [['sealed', s.silo.floors.findLast((f) => f.open).n + 4]]); });
+    for (const [what, floor] of floors) { await page(`${d}, ${what}`, 'ui/level', 'openLevel', floor); if (await tap('.more[data-act=all]')) await look(`${d}, ${what}, all`); if (await tap('.more-of')) await look(`${d}, ${what}, more`); await shut(p); }
+    await page(`${d}, swap`, 'ui/levelActs', 'openSwap', 3); await tap('.swap-row'); await look(`${d}, swap, picked`); await shut(p);
+    await page(`${d}, a name`, 'ui/levelActs', 'openRename', 3); await shut(p);
     await page(`${d}, who should work here`, 'ui/people', 'openPicker', '7'); await tap('.person-row'); await look(`${d}, who should work here, picked`); await shut(p);
 
     // Everybody, in every way there is to look through them, and one of each.
@@ -155,8 +164,8 @@ async function everything(size, calm) {
     if (day === 22 || day === 45) for (const id of ['friends', 'taken', 'record']) {
       await put(); await p.do((id) => { DEEPWATER.store.dispatch({ type: 'GAME_OVER', reason: 'won', ending: id, text: '' }); DEEPWATER.game.over(); }, id); await p.page.waitForSelector('.ending'); await look(`${d}, the ending ${id}`); await press('.end-foot .act.plain'); await look(`${d}, the ending, asked`); await press('.end-foot .act.main');
     }
-    // What one from before the change is told, and whoever put the phone down.
-    if (day === 45) { for (const [what, flags] of Object.entries({ 'after the city': { news27: true }, 'and before it': { news26: 412, news27: true } })) { await put({ flags: { ...silo.flags, ...flags } }); await look(`what is new, ${what}`); await shut(p); } await page('nobody there', 'ui/today', 'openAway'); await shut(p); }
+    // Whoever put the phone down.
+    if (day === 45) { await put(); await page('nobody there', 'ui/today', 'openAway'); await shut(p); }
   }
   ok(n > DAYS.length * 40, `${size} phone${calm ? ', with less movement' : ''}: every screen was looked at`, `${n} of them`);
   none([...new Set(bad)], `${size} phone${calm ? ', with less movement' : ''}: everything fits, reads and can be pressed`, 40);

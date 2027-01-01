@@ -7,6 +7,7 @@
 .stars.big { gap: 2px; } .stars.big i { width: 22px; height: 22px; }
 
 /* ---- a row with somebody in it ---- */
+.person-words b .icon { display: inline-block; margin-left: 6px; vertical-align: -2px; }
 .person-side { flex: none; display: grid; justify-items: end; align-content: center; gap: 3px; max-width: 46%; }
 .person-row.famous, .who.famous { background: linear-gradient(90deg, rgba(255, 205, 84, .2), rgba(33, 23, 32, .45) 70%); }
 .person-row.famous .face-btn, .who.famous .face-btn { background: linear-gradient(180deg, #ffd873, #d98a2b); }
@@ -26,7 +27,7 @@
 .who.famous { margin: -18px -16px 0; padding: 18px 56px 14px 16px; border-radius: 22px 22px 0 0; box-shadow: inset 0 3px 0 var(--sodium); }
 .sheet-back ~ .sheet-body > .who.famous:first-child { padding-left: 56px; }
 .who > div { min-width: 0; }
-.who .who-came { display: flex; align-items: center; gap: 7px; margin-top: 4px; font: 700 14px/18px var(--font-text); color: #ffcf7e; } .who-came .w-banner { flex: none; }
+.taught { display: flex; align-items: center; gap: 11px; margin: 0; padding: 0 12px; font: 600 16px/21px var(--font-text); color: var(--bone-dim); text-wrap: pretty; } .taught .icon { flex: none; } .who-came { display: flex; align-items: center; gap: 7px; font: 700 15px/20px var(--font-text); color: #ffcf7e; } .about { font: 600 16px/21px var(--font-text); } .who-came .w-banner { flex: none; }
 .who .who-title { margin: 0; font: 400 18px/22px var(--font-display); color: #ffcf7e; }
 .who-stars { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; margin: 4px 0 2px; font: 700 15px/20px var(--font-text); }
 .says { position: relative; display: grid; gap: 2px; padding: 11px 15px 12px; border-radius: 16px; background: var(--paper); color: var(--paper-ink); } .says::before { content: ''; position: absolute; left: 42px; top: -7px; width: 16px; height: 16px; background: var(--paper); transform: rotate(45deg); }
@@ -35,7 +36,6 @@
 .power b { display: block; font: 400 18px/22px var(--font-display); color: var(--bone); margin-bottom: 2px; } .power span { text-wrap: pretty; }
 .choice.still:active { background: rgba(33, 23, 32, .45); } .choice.still.bad .choice-words b { color: var(--danger); } .choice.off { opacity: .6; }
 .thumb.none { display: grid; place-items: center; } .choice-words .pinned { color: #ffcf7e; }
-.home-word { flex: none; padding: 4px 11px 5px; border-radius: 12px; font: 400 15px/18px var(--font-display); background: #5d4c56; color: var(--bone); } .home-word.lovely { background: #4fae78; color: #10241a; } .home-word.rough { background: #7c3a31; color: #ffe0cf; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .two.alone { grid-template-columns: 1fr; } .two .act { padding-left: 8px; padding-right: 8px; background: #413039; }
 
 /* ---- the wall of the twelve ---- */
@@ -53,22 +53,22 @@
 .legend-near.big { padding: 0; } .legend-near.big i { font-size: 18px; line-height: 22px; }
 .s-legend .niche { aspect-ratio: 358 / 190; margin: 0; border-radius: 16px; }
 
-/* ---- meeting one of them ---- */
-.sheet.s-meet { max-height: 96vh; max-height: 96dvh; }
-.doorway { display: block; height: 250px; margin: -18px -16px 0; border-radius: 22px 22px 0 0; overflow: hidden; background: #6a4436; box-shadow: inset 0 3px 0 var(--sodium); -webkit-mask-image: linear-gradient(#000 82%, transparent); mask-image: linear-gradient(#000 82%, transparent); }
+/* ---- whoever is at the Gate ---- */
+.sheet.s-gate { max-height: 96vh; max-height: 96dvh; } .s-gate .sheet-shut { background: rgba(33, 23, 32, .74); }
+.gate-picture, .doorway { display: block; margin: -18px -16px 0; border-radius: 22px 22px 0 0; overflow: hidden; box-shadow: inset 0 3px 0 var(--sodium); -webkit-mask-image: linear-gradient(#000 84%, transparent); mask-image: linear-gradient(#000 84%, transparent); }
+.doorway { height: 232px; background: #6a4436; } .crowd { display: block; } .crowd canvas { display: block; width: 100%; height: auto; }
 .doorway canvas { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 0; }
-.s-meet .sheet-shut { background: rgba(33, 23, 32, .72); }
-.meet-name { display: grid; justify-items: center; text-align: center; margin-top: -16px; }
-.meet-name > span:first-child { font: 700 15px/19px var(--font-text); color: var(--bone-dim); } .meet-name h2 { font: 400 32px/36px var(--font-display); } .meet-name p { margin: 0 0 7px; font: 400 20px/24px var(--font-display); color: #ffcf7e; }
-.meet-name .stars i { width: 28px; height: 28px; } .meet-name .stars i.on { animation: star-in .45s cubic-bezier(.2, 1.6, .4, 1) both; }
-.meet-name .stars i:nth-child(1) { animation-delay: .35s; } .meet-name .stars i:nth-child(2) { animation-delay: .47s; } .meet-name .stars i:nth-child(3) { animation-delay: .59s; } .meet-name .stars i:nth-child(4) { animation-delay: .71s; } .meet-name .stars i:nth-child(5) { animation-delay: .83s; }
-@keyframes star-in { from { transform: scale(0) rotate(-50deg); opacity: 0; } }
-.story { margin: 0; text-align: center; font: 600 17px/24px var(--font-text); color: var(--bone); text-wrap: pretty; }
+.gate-who { display: grid; gap: 2px; margin-top: -10px; min-height: 76px; align-content: start; } .gate-who h2 { font: 400 27px/31px var(--font-display); } .gate-who p { margin: 0; font: 600 17px/22px var(--font-text); text-wrap: pretty; } .gate-who p .stars { margin-left: 4px; }
+.gate-who.famous { justify-items: center; text-align: center; gap: 4px; margin-top: -18px; } .gate-who.famous > b { font: 400 19px/23px var(--font-display); color: #ffcf7e; } .gate-who.famous p { margin-top: 3px; color: var(--bone-dim); }
+.gate-faces { display: flex; gap: 12px; margin: 0 -16px; padding: 2px 16px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; } .gate-faces::-webkit-scrollbar { display: none; }
+.gate-faces > span { flex: none; display: flex; gap: 3px; } .gate-faces .face-pic { width: 46px; height: 46px; } .gate-faces .face-btn.on { background: var(--sodium); box-shadow: 0 0 0 2px var(--sodium); }
+.gate-sum { display: grid; gap: 8px; padding: 11px 12px 12px; border-radius: 16px; background: var(--well); } .gate-sum p { margin: 0; text-align: center; font: 600 17px/22px var(--font-text); } .gate-sum p b { font: 400 20px/22px var(--font-num); }
+.gate-sum div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; } .gate-sum span { display: flex; align-items: center; justify-content: center; gap: 8px; } .gate-sum i { font: 700 15px/18px var(--font-text); font-style: normal; white-space: nowrap; color: var(--bone-dim); } .gate-sum i b { display: block; font: 400 21px/22px var(--font-num); color: var(--good); } .gate-sum .short :is(i, b) { color: var(--danger); } .gate-sum .gate-idle { font-size: 16px; line-height: 20px; color: #ffcf7e; }
 
 @media (max-height: 700px) {
-  .doorway { height: 168px; margin-top: -14px; } .meet-name h2 { font-size: 27px; line-height: 30px; } .meet-name p { font-size: 18px; line-height: 21px; margin-bottom: 4px; } .meet-name .stars i { width: 23px; height: 23px; } .story { font-size: 16px; line-height: 21px; }
+  .gate-picture, .doorway { margin-top: -14px; } .doorway { height: 150px; } .doorway canvas { height: 240px; margin-top: -26px; } .gate-who h2 { font-size: 24px; line-height: 27px; } .gate-who p { font-size: 16px; line-height: 20px; } .gate-who { min-height: 68px; } .gate-sum { gap: 4px; padding: 8px 10px 9px; }
   .who.famous { margin-top: -14px; } .ask .face-pic { width: 58px; height: 58px; }
 }
 html.large-text .says q { font-size: 20px; line-height: 26px; } html.large-text .pill { font-size: 17px; }
 html.large-text :is(.kept, .who-stars, .power, .legend-words, .says span) { font-size: 16px; line-height: 21px; }
-html.large-text .story { font-size: 19px; line-height: 26px; }
+html.large-text :is(.gate-who p, .gate-sum p) { font-size: 19px; line-height: 25px; } html.large-text .gate-sum span { font-size: 16px; }

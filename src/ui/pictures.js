@@ -45,14 +45,14 @@ export function canvas(w, h, cls, draw) {
   return c;
 }
 
-/** What says best which place it is: how far across the level that is, for a picture too narrow to show all of it. */
+/** What says best which place it is: how far across the floor that is, for a picture too narrow to show all of it. */
 const FACE = {
   airlock: 97, residences: 48, hydroponics: 68, water_reclaimer: 61, generator_hall: 66, recycling: 64, barracks: 92,
   cafeteria: 72, clinic: 114, schoolhouse: 88, park: 86, market: 106, music_hall: 98, radio_room: 97, empty: 70,
   armory: 98, sheriff: 146, pool: 304, orchard: 146, laboratory: 285, station: 126,
 };
 
-/** A level: all of it if the box is as long and thin as a level is, and otherwise its best part, from the floor up. */
+/** A place: all of it if the box is as long and thin as a storey is, and otherwise its best part, from the floor up. */
 export function roomPicture(type, { w = 160, h = 110, level = 1, dark = false, cls = '' } = {}) {
   return canvas(w, h, cls, (ctx) => {
     const whole = art.roomPic(type, level, dark), p = whole || art.standIn(type, level, dark, false), { floorWidth: WIDE, roomHeight: HIGH } = BAL.render;
@@ -186,7 +186,7 @@ function page(ctx, w, h, n) {
   return true;
 }
 
-/** A place with somebody in it who is glad of it. Where to look, `level` how good it is there, and who is there: [x, y on the level, who, wearing, doing, flip, holding]. */
+/** A place with somebody in it who is glad of it. Where to look, `level` how good it is there, and who is there: [x, y on the floor, who, wearing, doing, flip, holding]. */
 const SHOW = {
   pool: { at: 300, water: 30.6, who: [[268, 45, 1, 'swimmer', 'swim', false], [330, 40, 5, 'swimmer', 'splash', true], [302, 46, 0, 'swimmer', 'swim', true]] }, // in it, seen from the edge up
   orchard: { at: 95, level: 1, who: [[78, 43, 0, 'gardener', 'carry', false, 'tree'], [112, 43, 1, 'gardener', 'carry', true, 'tree']] }, // the first step, in flower: they bring young trees

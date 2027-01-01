@@ -11,11 +11,14 @@ export const short = (n) => (n < 1e4 ? String(Math.floor(n)) : `${(Math.floor(n 
 export const shortSigned = (n) => (Math.abs(n) < 1e4 ? signed(n) : `${n < 0 ? '−' : '+'}${short(Math.abs(n))}`);
 export const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 export const people = (n) => many(n, 'person', 'people');
+const COUNTED = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+/** A small number as a word. */
+export const count = (n) => COUNTED[n] || String(n);
 export const names = (list) => (list.length < 2 ? list[0] || '' : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
 /** What each number in core/preview.js is called: [name, unit after it]. */
 const KEYS = {
-  beds: ['Beds', ''], food: ['Food', ' people'], water: ['Water', ' people'], power: ['Power', ' levels'], jobs: ['Jobs', ''],
+  beds: ['Beds', ''], food: ['Food', ' people'], water: ['Water', ' people'], power: ['Power', ''], jobs: ['Jobs', ''],
   scrap: ['Scrap', ' a day'], safety: ['Safety at the Gate', ''], mood: ['Mood', ''],
 };
 /** The picture for each, in icons.js. */
@@ -37,7 +40,7 @@ export function worthSaying(changes, first = null, n = 2) {
 export const mainNumber = (type) => ({ residences: 'beds', barracks: 'safety', airlock: 'safety' })[type] || getRoom(type).makes || null;
 
 /** "+4 food": what somebody would do in a place. */
-export const wouldDo = (type, n) => { const { makes } = getRoom(type); n = Math.round(n); return makes === 'food' ? `feeds ${n}` : makes === 'water' ? `water for ${n}` : makes === 'power' ? `power for ${n}` : makes === 'scrap' && n ? `+${n} scrap` : ''; };
+export const wouldDo = (type, n) => { const { makes } = getRoom(type); n = Math.round(n); return makes === 'food' ? `feeds ${n}` : makes === 'water' ? `water for ${n}` : makes === 'power' ? `makes ${n} power` : makes === 'scrap' && n ? `+${n} scrap` : ''; };
 
 export const goodAt = (p) => TALENTS[p.talent].good;
 export const TIMES = ['Morning', 'Afternoon', 'Evening', 'Night'];

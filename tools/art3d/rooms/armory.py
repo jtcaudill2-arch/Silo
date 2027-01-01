@@ -231,6 +231,7 @@ def build(bays, tier):
     else:
         for x in (3.4, 11.75, 16.6, 21.4, 25.0, 29.45, 34.4): bulb(x, 1.8, .6, 78)
     if tier == 3:
+        best(W, ('#f4e6cc', '#b8392c'), fringe='#b8392c')
         box(W / 2, DEPTH - .1, 1.5, W, .08, .07, 'brass', .01); [ball(32.0 + math.cos(a) * 1.56, DEPTH - .3, 2.62 + math.sin(a) * 1.56, .055, glow('#ffd88a', 9)) for a in [k * math.tau / 26 for k in range(26)]]
         potplant(12.15, 3.4, 0, 1.9, 'brass', seed=4); potplant(30.1, 3.5, 0, 1.7, 'brass', seed=6); banner(24.75, DEPTH - .05, 1, w=.8, h=1.9); banner(34.35, DEPTH - .05, 0, z=2.1, w=.8, h=1.7)
         runner(9.0, 1.2, 3.8, .9, '#8a2f2a', 'amber')

@@ -12,26 +12,27 @@
 import { BAL } from '../config/balance.js';
 import { needs } from '../sim/needs.js';
 import { ui } from './ctx.js';
+import { apart, named } from '../sim/people.js';
 import { many } from './words.js';
 
 const F = BAL.screen;
-const AT_ONCE = ['raid', 'far', 'fight', 'home', 'legend', 'group', 'died', 'short', 'came', 'left', 'thief', 'opens', 'wish', 'door', 'room', 'later']; // how a fight went comes before who is home from it
-const IN_TURN = ['gear', 'train', 'gift', 'born', 'grown', 'pair', 'moved', 'star', 'visitor', 'well'];
+const AT_ONCE = ['raid', 'far', 'fight', 'home', 'legend', 'group', 'died', 'old', 'short', 'left', 'thief', 'opens', 'room', 'later']; // how a fight went comes before who is home from it
+const IN_TURN = ['coil', 'homes', 'gear', 'train', 'gift', 'born', 'grown', 'pair', 'moved', 'star', 'well', 'rests'];
 const rank = ({ kind, early, slowed }) => { const a = slowed ? 0 : early ? 1 : AT_ONCE.indexOf(kind); return a >= 0 ? a : AT_ONCE.length + (IN_TURN.indexOf(kind) + 1 || 99); };
 const atOnce = ({ kind, early }) => early || AT_ONCE.includes(kind);
 
+/** "Ada, Ben and 4 more" */
+const called = (who) => named(apart(who.map((id) => ui.state.people[id]).filter(Boolean)));
 /** What several of one kind come to. The kinds that are not here are each worth a line of their own. */
 const TOGETHER = {
   born: (n) => `${n} babies were born.`,
-  grown: (n) => `${n} children have grown up.`,
+  grown: (n, who) => `${called(who)} have grown up.`,
   pair: (n) => `${n} new couples have found each other.`,
-  visitor: (n) => `${n} more people have moved in.`,
-  well: (n) => `${n} people are well again.`,
+  well: (n, who) => `${called(who)} are well again.`,
   room: (n) => `${n} places are ready.`,
   left: (n) => `${many(n, 'person', 'people')} left.`,
   died: (n) => `${n} people have died.`,
 };
-const count = (item) => (item.kind === 'visitor' ? item.who.length : 1);
 
 let line = null; // the one being said: the item, and `until`
 let waiting = [];
@@ -44,7 +45,7 @@ export function hear(item) {
   if (item.kind === 'star' && item.stars < 4) return;
   if (item.kind === 'room' && onGlass(item.floor)) return;
   if (item.kind === 'born' && ui.state.stats.families <= F.firstBabies) { waiting.unshift({ ...item, n: 1, early: true, at: performance.now() }); return; }
-  const now = performance.now(), like = (x) => x.kind === item.kind && x.need === item.need;
+  const now = performance.now(), n = item.n || 1, like = (x) => x.kind === item.kind && x.need === item.need;
   // Said already, or about to be, by a line that says more.
   if (item.slowed) { waiting = [{ ...item, n: 1, at: now }, ...waiting.filter((x) => !like(x))]; line = null; return; } // why the clock has slowed down, before anything else
   if (item.kind === 'short' && ((line && like(line)) || waiting.some(like))) return;
@@ -52,10 +53,10 @@ export function hear(item) {
   if (lost) { lost.text = `${lost.text} They are home again.`; lost.at = now; return; } // they came home with nothing: that much is clear
   const other = TOGETHER[item.kind] && waiting.find((x) => like(x) && !x.early);
   if (other) {
-    other.n += count(item); other.text = TOGETHER[item.kind](other.n); other.who = [...item.who, ...other.who]; other.at = now;
+    other.n += n; other.who = [...item.who, ...other.who]; other.text = TOGETHER[item.kind](other.n, other.who); other.at = now;
     return;
   }
-  waiting.push({ ...item, who: item.who || [], n: count(item), at: now });
+  waiting.push({ ...item, who: item.who || [], n, at: now }); // `n`: how many people it is about, for those who left
   waiting.sort((a, b) => rank(a) - rank(b));
 }
 

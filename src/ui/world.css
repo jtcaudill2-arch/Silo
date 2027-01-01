@@ -80,4 +80,3 @@ html.large-text :is(.w-row .choice-words span, .w-trip > span, .w-road span, .w-
 html.large-text :is(.w-who, .w-prize b, .w-came, .w-won p, .w-place p) { font-size: 18px; line-height: 23px; }
 
 /* ---- what is new, and the small things on other pages ---- */
-.new-both { display: flex; align-items: center; justify-content: center; gap: 4px; }

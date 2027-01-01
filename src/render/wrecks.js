@@ -1,5 +1,5 @@
 /**
- * wrecks.js: what is wrong with a level, drawn on it: raiders have been
+ * wrecks.js: what is wrong with a place, drawn on it: raiders have been
  * through, or somebody is hiding there.
  */
 import { BAL } from '../config/balance.js';
@@ -30,8 +30,8 @@ export function drawEyes(ctx, thief, y, cam, still) {
 }
 
 /** The one lamp left in a room raiders have been through. It catches, fails, and catches again: twice a second at most. */
-export function wreckLamp(ctx, room, y, time) {
-  const seed = room.floor * 31, step = Math.floor(time / 260), beat = !time ? 0.75 : roll(step + seed) > 0.3 ? 0.65 + 0.35 * roll(step + seed + 0.5) : 0.18;
+export function wreckLamp(ctx, storey, y, time) {
+  const seed = storey * 31, step = Math.floor(time / 260), beat = !time ? 0.75 : roll(step + seed) > 0.3 ? 0.65 + 0.35 * roll(step + seed + 0.5) : 0.18;
   const clear = WIDE * (seed % 2 ? 0.3 : 0.68);
   box(ctx, `rgba(170,30,18,${0.1 + 0.16 * beat})`, 0, y, WIDE, HIGH);
   shine(ctx, clear, y + 9, 40, '#ff4a2c', 0.2 + 0.55 * beat, 34);
@@ -41,15 +41,15 @@ export function wreckLamp(ctx, room, y, time) {
   ctx.restore();
 }
 
-const pages = new Map(), PAGES = 16; // level and size -> a canvas: it never changes, and it is a lot of lines. As many as there are levels on the glass at once
+const pages = new Map(), PAGES = 16; // storey and size -> a canvas: it never changes, and it is a lot of lines. As many as there are storeys on the glass at once
 /** What they did to it: cracks up the wall and across the glass, and boards knocked down across the front. `k` dots to a world unit. */
-export function drawWreck(ctx, room, y, k) {
+export function drawWreck(ctx, storey, y, k) {
   if (typeof document === 'undefined') return;
-  const key = `${room.floor} ${k}`; let page = pages.get(key);
+  const key = `${storey} ${k}`; let page = pages.get(key);
   if (!page) {
     if (pages.size >= PAGES) { const [old, c] = pages.entries().next().value; pages.delete(old); c.width = c.height = 0; }
     page = document.createElement('canvas'); page.width = Math.round(WIDE * k); page.height = Math.round(HIGH * k);
-    const q = page.getContext('2d'); q.scale(k, k); paintWreck(q, room.floor * 31);
+    const q = page.getContext('2d'); q.scale(k, k); paintWreck(q, storey * 31);
     pages.set(key, page);
   }
   ctx.drawImage(page, 0, y, WIDE, HIGH);

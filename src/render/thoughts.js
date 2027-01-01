@@ -3,12 +3,13 @@
  *
  * Every one of them is true: a heart is for somebody with the one they love, a
  * little house for somebody with no bed. Three at once at the most, so each is
- * noticed. Drawn in screen pixels, over everything on the levels.
+ * noticed. Drawn in screen pixels, over everything on the floors.
  */
 import { BAL } from '../config/balance.js';
 import { drawIcon } from '../ui/icons.js';
 import { reckon } from '../sim/reckon.js';
 import { lookOf } from './look.js';
+import { floorOf } from './decks.js';
 import { kept } from './lit.js';
 import { own } from './dayplan.js';
 import { clearOfSigns } from './tags.js';
@@ -33,7 +34,7 @@ function onTheirMind(state, crowd, it) {
   if (love) return ['heart', p.date?.cycle === state.clock.cycle ? 4 : 1.2];
   if (['dance', 'sway', 'strum', 'sing', 'drum'].includes(it.pose)) return ['note', 0.9];
   if (it.pose === 'yawn') return ['sleepy', 1];
-  if (w.still && w.goal?.why === 'home' && loud.has(w.n)) return ['noise', 1];
+  if (w.still && w.goal?.why === 'home' && loud.has(floorOf(w.n))) return ['noise', 1];
   if (it.pose === 'cradle') return ['heart', 0.6];
   return null;
 }

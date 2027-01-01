@@ -340,6 +340,7 @@ def hat(x, z):
 def build(bays, tier):
     look = dict(THEMES['life'], wall=('#bcc09c', '#eaeac6', '#f6f3d4')[tier - 1], dado=('#6f8a64', '#5f9d5c', '#62ab58')[tier - 1], trim=('#4a5f48', '#2f6a45', '#2f7a48')[tier - 1], floor=('#8f907c', '#b5bd9c', '#d6d8b4')[tier - 1], ceil=('#7c8268', '#a9b78c', '#c3d09c')[tier - 1])
     W, t = shell(bays, look, tier, dado=1.1, beams=False)
+    if tier == 3: best(W, ('#f4efcf', '#5fae54'))
     for x in (.14, W - .14): box(x, DEPTH - .16, 0, .28, .32, H, mat(t['trim'], .6, wear=.4), .05)
     P = Patch(7 + tier)
     # one pipe feeds the whole floor

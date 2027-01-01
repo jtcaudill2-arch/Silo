@@ -13,8 +13,9 @@ import { KINDS } from '../data/enemies.js';
 import { getSilo } from '../data/silos.js';
 import { titleOf } from '../data/rooms.js';
 import * as gate from '../sim/gate.js';
+import { raise, lower } from '../sim/build.js';
 import { warning } from '../sim/raids.js';
-import { squads, squadsBy, homeBy, low } from '../sim/fights.js';
+import { squads, squadsBy, homeBy, low, aCoil } from '../sim/fights.js';
 import { underWay, readyWhen } from '../sim/needs.js';
 import { known } from '../sim/rivals.js';
 import { waiting } from '../sim/groups.js';
@@ -31,7 +32,7 @@ import * as pics from './pictures.js';
 import { openPanel } from './nav.js';
 import { names, people } from './words.js';
 import { plate, above } from './strip.js';
-import { squadName, upper, openWhy, noSquad, whereIs } from './squads.js';
+import { squadName, upper, openWhy, noSquad, whereIs, NOT_TODAY } from './squads.js';
 import { troop } from './gearPage.js';
 import { gearOf } from '../sim/gear.js';
 import { openGate } from './gate.js';
@@ -166,7 +167,8 @@ function whole(s) {
   ];
 }
 const small = (text) => (text ? el('small', text) : null);
-const coming = (w, bed) => [el('p', el('b', w.who), `At the Gate ${w.when}.`, small(w.away), small(bed)), el('span.raid-kind', emblem(w.kind, 30), w.name), el('p.raid-says', { style: { gridColumn: '1 / -1' } }, `${w.line} ${KINDS[w.kind].best}`)];
+const coming = (w, bed) => [el('p', el('b', w.who), `At the Gate ${w.when}.`, small(w.away), small(bed)), el('span.raid-kind', emblem(w.kind, 30), w.name), el('p.raid-says', { style: { gridColumn: '1 / -1' } }, `${w.line} ${KINDS[w.kind].best}`),
+  el('p.raid-coil', emblem('coil', 24), `Beat them, and ${aCoil(BAL.raids.coils)} is yours.`)];
 
 const are = (list) => (list.length > 1 || /s$/.test(squadName(list[0])) ? 'are' : 'is');
 /** Everybody who is there now, in one row, with what they carry. Below that who is not, where they are, and when they are home. */
@@ -190,6 +192,8 @@ function ordered(s) {
 
 const doorPic = (step, w = 168, h = 150) => framed(`door ${step} ${w}`, 'door-pic', () => pics.doorPicture(step, { w, h }));
 
+/** The next door is put in, and for a while it can be taken out again, like whatever else was made better. */
+const putIn = () => { const a = raise(ui.state, 1); return choose(a, { sound: 'upgrade', quiet: true, undo: () => lower(ui.state, a.raised) }); };
 const theRadio = (s) => Object.values(s.silo.rooms).some((r) => r.type === 'radio_room');
 /** Yours, and beside it the next one. Bought with scrap, or won first. */
 function theDoor(s, back) {
@@ -201,7 +205,7 @@ function theDoor(s, back) {
     el('div.doors', el('figure', doorPic(d.step), el('figcaption', d.name)), emblem('chevron', 26), el(`figure.later${d.needs ? '.far' : ''}`, doorPic(next.step), el('figcaption', next.name))),
     note(next.line),
     d.needs ? them ? act(`${getSilo(has).name} has one of these`, { id: 'door-silo', sub: 'You could bring it home.', onclick: () => openSilo(has) }) : note(`One of the other silos has a door like this. A Radio Room${theRadio(s) ? ' that reaches further' : ''} would tell you which.`, 'close')
-      : el('div.sheet-foot', act(`Put in the ${next.name}`, { id: 'better-door', cost: a.cost, off: a.ok ? '' : a.why, onclick: () => { if (choose(gate.better(ui.state), { title: `${next.name}. It is in.`, sound: 'upgrade', quiet: true })) back(); } })),
+      : el('div.sheet-foot', act(`Put in the ${next.name}`, { id: 'better-door', cost: a.cost, off: a.ok ? '' : a.why, onclick: () => { if (putIn()) back(); } })),
   ];
 }
 
@@ -227,9 +231,9 @@ const tomorrow = (x, late = false) => `Ready tomorrow morning${late ? ', so not 
 const asItWas = (a) => choose(a, { title: 'As it was.', line: a.back ? 'You have all the scrap back.' : '', sound: 'cancel' });
 /** Ordered, and until the next morning it can be taken back, whatever it cost. What stands there stays until then. */
 function order(n, what, then) {
-  const old = ui.state.gate.spots[n], had = gate.spotsOf(ui.state)[n], a = gate.put(ui.state, n, what), kept = had.what === what, still = () => { const x = ui.state.gate.spots[n]; return x?.what === what && x.ready > ui.state.clock.day; };
+  const old = ui.state.gate.spots[n], had = gate.spotsOf(ui.state)[n], a = gate.put(ui.state, n, what), kept = had.what === what;
   if (choose(a, kept ? { title: `The ${SPOTS[what].name} ${is(what, 'stays', 'stay')}.`, line: a.back ? 'You have all the scrap back.' : '' }
-    : { title: `${SPOTS[what].name} ordered.`, line: tomorrow(had), still, buttons: [['Undo', () => still() && asItWas(gate.takeBack(ui.state, n, old))]] })) then();
+    : { title: `${SPOTS[what].name} ordered.`, line: tomorrow(had), undo: () => gate.takeBack(ui.state, n, old) })) then();
 }
 
 /** Four things to choose from, each with how it would go with it. The price is the same for all of them, so it is said once. */
@@ -263,8 +267,8 @@ export const openHelps = () => openSheet('helps', () => {
     head('What would help?', gate.asked(s)), odds(gate.hold(s)), list.some((x) => !x.late) ? label('With this it would be') : null,
     ...list.map((x) => {
       const go = leads(x.act), here = ['spot', 'door', 'mend', 'gear'].includes(x.act.kind);
-      return el(`div.help${x.short ? '.short' : ''}`, el('p', el('b', x.what), x.text), x.late ? note('Not before this evening, but for the ones after.', 'close') : el(`div.tells.${x.tone}`, bar(x.share, x.tone), el('span', el('b', x.words))),
-        here || go ? act(here ? x.act.make ? 'Make them' : x.cost ? 'Do it' : 'Do it now' : 'Show me', { id: `help-${x.act.kind}`, kind: x.short ? 'plain' : 'main', cost: x.cost, off: x.short && here ? 'Not enough scrap yet.' : '', onclick: here ? () => { const done = () => topSheet()?.close(); if (x.act.kind === 'spot') order(x.act.n, x.act.thing, done); else if (choose(gate.carryOut(ui.state, x.act), { title: `${x.what}.`, line: x.act.make ? 'They have them tomorrow morning.' : '' })) done(); } : go }) : null);
+      return el(`div.help${x.short ? '.short' : ''}`, el('p', el('b', x.what), x.text), x.late ? note(NOT_TODAY, 'close') : el(`div.tells.${x.tone}`, bar(x.share, x.tone), el('span', el('b', x.act.kind === 'home' ? `With them: ${low(x.words)}` : x.words))),
+        here || go ? act(here ? x.act.make ? 'Make them' : x.cost ? 'Do it' : 'Do it now' : 'Show me', { id: `help-${x.act.kind}`, kind: x.short ? 'plain' : 'main', cost: x.cost, coils: x.coils, off: x.short && here ? 'Not enough scrap yet.' : '', onclick: here ? () => { const done = () => topSheet()?.close(); if (x.act.kind === 'spot') order(x.act.n, x.act.thing, done); else if (x.act.kind === 'door' ? putIn() : choose(gate.carryOut(ui.state, x.act), { title: `${x.what}.`, line: x.act.make ? 'They have them tomorrow morning.' : '' })) done(); } : go }) : null);
     }),
   ];
 }, { label: 'What would help' });

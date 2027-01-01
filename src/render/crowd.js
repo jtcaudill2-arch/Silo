@@ -6,6 +6,10 @@
  * their own, and remembers it from one frame to the next. That is why nobody
  * ever jumps: whatever changes, they start from where they are.
  *
+ * Here `n` is a storey, because that is what feet and steps are on. A timetable
+ * knows floors: `where` makes the one into the other, and a goal keeps the
+ * `floor` it came from.
+ *
  * It is a memory of the picture and nothing else. It lives on the camera, is
  * never saved, and is made again from the timetable when a silo is opened.
  */
@@ -13,14 +17,16 @@ import { BAL } from '../config/balance.js';
 import { everybody, isChild, canWork } from '../sim/people.js';
 import { roomOn, isBusy } from '../sim/reckon.js';
 import { shiftFraction, isLit } from './lit.js';
-import { isLoaded } from './art.js';
-import { placesIn, asPlace, FEET, clearOfStair, WATER } from './spots.js';
+import { isLoaded, hallOn } from './art.js';
+import { floorOf, mainOf, inUseOf, topOf, storeyAt } from './decks.js';
+import { placesIn, placesOn, FEET, clearOfStair, waterOn } from './spots.js';
 import { TRAIN, nextIn } from './train.js';
 import { walkNow, timetable } from './walk.js';
-import { planNow, planLeg, bedsOf, litLevel, cutting, own } from './dayplan.js';
+import { waitsOutside } from './yard.js';
+import { planNow, planLeg, bedsOf, litFloor, cutting, own } from './dayplan.js';
 
 const R = BAL.render, C = R.crowd, G = R.growing, FLOOR_H = R.floorHeight, WORLD_W = R.floorWidth, MID = WORLD_W / 2;
-const feetOn = (n) => (n - 1) * FLOOR_H + FEET;
+const feetOn = (n) => topOf(n) + FEET;
 const within = ([a, b], k) => a + (b - a) * k;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /** This near the pole somebody is in front of the stair rather than behind it. */
@@ -31,8 +37,8 @@ const side = (trip) => (Number(trip) % 2 ? 1 : -1); // they go one way, all of t
 /**
  * Squads that are sent out go together: up the stair one behind another, into a
  * line two by two before the big door, and through it in turn once all of them
- * are there. How much quicker they walk than on other days; how many levels a
- * second they climb; how far apart they are on the stair, in levels; how far one
+ * are there. How much quicker they walk than on other days; how many storeys a
+ * second they climb; how far apart they are on the stair, in storeys; how far one
  * pair is from the next in the line, at the most, and how long all of it may be,
  * in world units, and how far from the door it begins; the longest the first of
  * them waits for the last; and the seconds from one to the next through the door,
@@ -44,14 +50,16 @@ const BROUGHT = { orchard: 'tree', station: 'map', pool: 'map', page_1: 'board',
 const HOMELY = new Set(['bed', 'home', 'cot']);
 /** What somebody has come home with, and puts away there. */
 const THINGS = new Set(['bag', 'goods', 'sack']);
-/** Raiders are inside: how much quicker everybody is across a level, the least of it on the stair, on how many levels under the last broken one they stop, and after how long they come out again. */
-const FLEE = { speed: 4.4, floors: 3, levels: 4, back: 5 };
+/** Raiders are inside: how much quicker everybody is across a storey, the least of it on the stair, on how many floors under the last broken one they stop, and after how long they come out again. */
+const FLEE = { speed: 4.4, steps: 3, floors: 4, back: 5 };
+/** Somebody new on the way to their first bed: how much quicker across a storey, and the seconds the stair takes them at the most. */
+const NEW = { speed: 1.5, stair: 8, most: 1.75 };
 /** Who carries a crate about, beside those in balance.js. */
 const CRATED = new Set([...C.crates, 'orchard', 'armory', 'station']);
 /** In the Pool: world units a second swimming, up the ladder and down the slide, how long somebody sits at the top first, how quickly they are in or out of the water, and how long they have to be to stand on its floor. */
 const SWIM = { speed: 9, climb: 9, slide: 46, sits: 0.7, dips: 2.2, tall: 13, alone: 7 };
 
-/** Somewhere on the stair: `at` may be between two levels, and `up` is which way they are going. The steps wind round the pole once a level. */
+/** Somewhere on the stair: `at` may be between two storeys, and `up` is which way they are going. The steps wind round the pole once a storey. */
 export function stepsAt(at, up, radius = C.radius[up ? 0 : 1]) {
   const drop = at * FLOOR_H - (FLOOR_H - FEET), a = -(drop / FLOOR_H) * Math.PI * 2 - Math.PI / 2; // how far down the shaft, and round it
   return { x: MID + Math.cos(a) * radius, y: drop - Math.sin(a) * 1.5, behind: Math.sin(a) > 0.1, flip: (Math.sin(a) > 0) === up };
@@ -64,8 +72,14 @@ export function follow(state, cam) {
   return crowd;
 }
 
-/** The level the train stops on, if it is running and there is light to get off by. */
-const trainStops = (state) => { const r = Object.values(state.silo.rooms).find((q) => q.type === 'station'); return r && isLit(state, r) ? r.floor : 0; };
+/** The storey the train stops on, if it is running and there is light to get off by. */
+const trainStops = (state) => { const r = Object.values(state.silo.rooms).find((q) => q.type === 'station'); return r && isLit(state, r) ? mainOf(r.floor) : 0; };
+/** The storeys of a floor anybody can be on, the lower one first. */
+const decksOf = (state, floor) => { const r = roomOn(state, floor); return r ? inUseOf(r) : [mainOf(floor)]; };
+/** So many are drawn on one storey. Whoever would be one too many is at home and not to be seen, as in any big house. */
+const MOST = 24;
+/** They have to be where they are, however many there are. */
+const MUST = new Set(['work', 'gate', 'guard', 'hold', 'out']);
 
 class Crowd {
   constructor() {
@@ -77,11 +91,13 @@ class Crowd {
   clear() {
     this.who = new Map(); // person id -> how far they have got
     this.held = new Map(); // place -> whoever has it
-    this.levels = new Map(); // level -> whoever is on it, or on the way there
+    this.decks = new Map(); // storey -> whoever is on it, or on the way there
     this.steps = { up: [], down: [] }; // where on the stair everybody is, each way
+    this.fled = { up: [], down: [] }; // and of those, whoever runs from raiders
     this.waiting = new Map(); // and who is beside it, waiting to step on
     this.grief = new Map(); // person id -> until when they miss somebody
     this.now = this.ago = 0; // seconds, of the time people live in
+    this.greets = 0; // until when whoever is in the hall waves at somebody new
     this.fast = false; // the clock runs too fast to walk by, or not at all: everybody goes round their own day
     this.rev = this.tallied = null;
     this.carried = null;
@@ -90,8 +106,8 @@ class Crowd {
     this.inside = null; // raiders inside, while they are: see walk.js
     this.trips = new Map(); // trip id -> the trip, as long as anybody of it is on the way: what they bring is on it
     this.marches = new Map(); // trip id -> who is still to go through the door: {who, line: whoever stands before it, in that order, opens: when it does whoever is missing, next}
-    this.view = null; // the levels on the glass, and `low`, the last one on it when one looks at the Gate
-    this.train = null; // the one that is bringing somebody: {group, at, n, count}: when it is heard, on which level, and how many get off
+    this.view = null; // the storeys on the glass, and `low`, the last one on it when one looks at the Gate
+    this.train = null; // the one that is bringing somebody: {group, at, n, count}: when it is heard, on which storey, and how many get off
   }
 
   // ------------------------------------------------------------ the time ---
@@ -113,8 +129,8 @@ class Crowd {
     } else if (!this.fast && life - this.tickedAt > C.heldFor) this.pace(true);
     if (passed > 0 && went > passed * 1.01 && !this.fast) this.pace(true);
     this.life = life; this.real = real; this.clock = clock;
-    const range = cam.visibleFloorRange(), view = this.view = { from: range.from - 1, to: range.to + 1, low: 0 };
-    view.low = range.from <= 1 ? view.to : Math.ceil((cam.viewWorldH?.() || 0) / FLOOR_H) + 1;
+    const range = cam.visibleFloorRange(), view = this.view = { from: range.first - 1, to: range.last + 1, low: 0 };
+    view.low = range.first <= 1 ? view.to : Math.ceil((cam.viewWorldH?.() || 0) / FLOOR_H) + 1;
     if (this.rev !== state.rev) this.sync(state);
     if (walkNow() !== this.inside) this.alarm(state, walkNow());
     this.hand(state, cam);
@@ -129,15 +145,15 @@ class Crowd {
     this.inside = plan;
     const FLED = (w) => w.goal?.why === 'flee' || w.goal?.why === 'hold';
     if (!plan) { for (const w of this.who.values()) if (FLED(w)) { w.goal = { ...w.goal, over: true }; w.next = this.now + own(w.id, 91) * FLEE.back; } return; }
-    const { deepest, down } = timetable(plan), way = new Set([1, ...plan.floors]), open = state.silo.floors.filter((f) => litLevel(state, f.n) && !way.has(f.n)), under = open.filter((f) => f.n > deepest + 0.5);
-    const safe = (under.length ? under : open).slice(0, FLEE.levels), law = plan.stop && roomOn(state, plan.stop)?.staff;
-    this.quick = Math.max(FLEE.floors, down * 0.97); this.deep = deepest;
+    const { deepest, down, stop } = timetable(plan, state), way = new Set([1, ...plan.floors]), open = state.silo.floors.filter((f) => litFloor(state, f.n) && !way.has(f.n)), under = open.filter((f) => mainOf(f.n) > deepest + 1);
+    const safe = (under.length ? under : open).slice(0, FLEE.floors), law = plan.stop && roomOn(state, plan.stop)?.staff;
+    this.quick = Math.max(FLEE.steps, down * 0.97); this.deep = deepest;
     let held = 0;
     for (const w of [...this.who.values()]) {
       if (w.over || w.away || w.hidden || w.dead || w.waits || w.c.hurt || w.c.age < G.stands || !safe.length) continue;
       const was = w.goal?.why === 'work';
-      if (law?.includes(w.id) && held < 3) this.send(state, w, { n: plan.stop, why: 'hold', i: held++, was: true }); // the Sheriff's people wait for them on the stair
-      else if (w.steps != null ? w.steps < deepest + 1 : way.has(w.n)) { w.load = null; w.stop = null; this.send(state, w, { n: safe[w.id % safe.length].n, why: 'flee', was }); }
+      if (law?.includes(w.id) && held < 3) this.send(state, w, { n: stop, floor: plan.stop, why: 'hold', i: held++, was: true }); // the Sheriff's people wait for them on the stair
+      else if (w.steps != null ? w.steps < deepest + 1 : way.has(floorOf(w.n))) { w.load = null; w.stop = null; this.send(state, w, this.where(state, w, { n: safe[w.id % safe.length].n, why: 'flee', was })); }
       else continue;
       w.next = this.now; if (w.steps != null) { w.floors = this.quick; w.up = w.goal.n < w.steps; }
     }
@@ -150,7 +166,7 @@ class Crowd {
   }
   /** Which part of their round this is, and how much of it is left. */
   legOf(w, k) {
-    w.leg = w.goal?.why === 'work' || w.goal?.why === 'school' ? 1 : w.goal?.why === 'visit' || w.goal?.why === 'friend' ? 2 : 0;
+    w.leg = w.goal?.why === 'work' || w.goal?.why === 'school' ? 1 : ['visit', 'friend', 'bench'].includes(w.goal?.why) ? 2 : 0;
     w.legEnds = this.now + within(C.legs[w.leg], own(w.id, 23)) * k;
   }
 
@@ -164,7 +180,7 @@ class Crowd {
       const p = state.people[w.id];
       if (!p || w.waits) { this.put(state, w, w.goal); continue; }
       if (fast) w.leg = Math.floor(own(w.id, 24) * 3);
-      this.put(state, w, fast ? planLeg(state, p, w.leg) : planNow(state, p, this.when(state, ago)));
+      this.put(state, w, this.where(state, w, fast ? planLeg(state, p, w.leg) : planNow(state, p, this.when(state, ago))));
       if (fast) w.legEnds = own(w.id, 25) * within(C.legs[w.leg], own(w.id, 23));
     }
     for (let left = ago; left > 1e-6; left -= C.warmStep) { this.ago = left; this.run(state, C.warmStep, null); }
@@ -184,7 +200,7 @@ class Crowd {
     this.rev = state.rev;
     let back = 0;
     for (const t of state.trips) this.trips.set(t.id, t);
-    const group = state.group, waiting = new Map((group?.people || []).map((p) => [p.id, p])), start = this.starts;
+    const group = waitsOutside(state) ? null : state.group, waiting = new Map((group?.people || []).map((p) => [p.id, p])), start = this.starts;
     for (const p of everybody(state)) {
       const w = this.who.get(p.id);
       if (!w) { this.add(p, start.get(p.id) || (seating ? null : { n: 1, x: C.gate.door, fade: true, load: 'bag' })); continue; }
@@ -201,7 +217,7 @@ class Crowd {
     this.muster(state, seating);
     let i = 0;
     for (const p of waiting.values()) {
-      const at = group.from === 'asleep' ? group.floor : 1, train = !seating && group.from === 'train' && trainStops(state);
+      const train = !seating && group.from === 'train' && trainStops(state);
       let w = this.who.get(p.id);
       if (!w && train) { // off the train, and up the stair to ask
         if (this.train?.group !== group.id) this.train = { group: group.id, at: nextIn(this.now), n: train, count: group.people.length };
@@ -209,15 +225,16 @@ class Crowd {
       }
       // With a squad, they are behind it.
       if (!w) {
-        w = this.add({ ...p, door: true }, seating ? null : { n: at, x: at > 1 ? WORLD_W - 20 - i * 6 : C.gate.door, fade: true, wait: back * MARCH.apart + (i * C.gate.apart) / 2 });
-        if (!seating && at === 1) w.next = this.now + (w.wait = this.nears(state, w, w.wait, back ? this.outside.at(-1)?.side : 1, 'bag'));
+        w = this.add({ ...p, door: true }, seating ? null : { n: 1, x: C.gate.door, fade: true, wait: back * MARCH.apart + (i * C.gate.apart) / 2 });
+        if (!seating) w.next = this.now + (w.wait = this.nears(state, w, w.wait, back ? this.outside.at(-1)?.side : 1, 'bag'));
       }
-      w.waits = true; w.turn = i++; w.load = group.from === 'asleep' ? null : 'bag'; w.goal ||= { n: at, why: 'gate' };
+      w.waits = true; w.turn = i++; w.load = 'bag'; w.goal ||= { n: 1, floor: 1, why: 'gate' };
     }
     for (const w of this.who.values()) {
       if (state.people[w.id] || waiting.has(w.id) || w.over) continue;
       w.over = true;
-      if (!state.graves.some((g) => g.id === w.id)) { this.send(state, w, { n: 1, why: 'out' }); w.load = 'bag'; continue; }
+      if (waitsOutside(state)?.people.some((p) => p.id === w.id)) { this.leave(w); w.dead = true; continue; } // out to where yard.js has them
+      if (!state.graves.some((g) => g.id === w.id)) { this.send(state, w, { n: 1, floor: 1, why: 'out' }); w.load = 'bag'; continue; }
       this.leave(w); w.dead = true;
       for (const id of Object.keys(w.c.bonds || {})) this.grief.set(Number(id), this.now + C.griefFor);
     }
@@ -257,7 +274,7 @@ class Crowd {
     if (!view || w.rank == null || (at >= view.from && at <= view.to) || at <= up) return;
     this.leave(w);
     Object.assign(w, { n: Math.ceil(up), s: C.stairSize, alpha: 1, hidden: false, round: null, wet: false, dip: 0, ride: undefined });
-    this.onto(w, 1, true); w.steps = up; Object.assign(w, { x: MID, y: stepsAt(up, true).y });
+    this.onto(w, 1, true); w.steps = up; const { x, y } = stepsAt(up, true); Object.assign(w, { x, y });
   }
   /** Is the first of a line on the way through the big door, or the next about to be? */
   get leaves() { for (const m of this.marches.values()) if (m.opens === 0 && m.line.some((w) => w.c.out && this.who.get(w.id) === w)) return true; return false; }
@@ -272,7 +289,7 @@ class Crowd {
     return (w.through = true);
   }
 
-  /** A level that has been built or made better has new places. Whoever was there keeps the one that is where theirs was, or finds another. */
+  /** A storey that has been built or made better has new places. Whoever was there keeps the one that is where theirs was, or finds another. */
   resettle(state) {
     const lost = [];
     for (const w of this.who.values()) {
@@ -292,7 +309,7 @@ class Crowd {
     const w = {
       id: p.id, c: p, home: p.home, n: from?.n ?? 1, x: from?.x ?? MID, y: feetOn(from?.n ?? 1), s: 1, alpha: from?.fade ? 0 : 1, steps: null, up: false,
       lane: (own(p.id, 31) - 0.3) * C.lanes, pace: 1 + (own(p.id, 32) - 0.5) * 2 * C.own,
-      goal: null, place: null, still: false, since: this.now, until: 0, next: this.now + (from?.wait || 0), wait: from?.wait || 0, rise: from?.rise || 0, along: own(p.id, 33) * C.stride, flip: false, load: from?.load || null, newcomer: !!from && p.age >= G.stands, turns: 0, leg: 0, legEnds: 0,
+      goal: null, place: null, still: false, since: this.now, until: 0, next: this.now + (from?.wait || 0), wait: from?.wait || 0, along: own(p.id, 33) * C.stride, flip: false, load: from?.load || null, newcomer: !!from && p.age >= G.stands, turns: 0, leg: 0, legEnds: 0,
     };
     this.who.set(p.id, w);
     return w;
@@ -317,31 +334,54 @@ class Crowd {
     return group && group.length > 1 ? group.map((p) => this.held.get(p)).filter((q) => q && q !== w && q.still) : [];
   }
 
-  /** The places on this level as things are. A level with nothing on it, or being built, is bare floor. */
+  /** The places on this storey as things are. One with nothing on it, or being built, is bare floor. */
   spots(state, n) {
-    const room = roomOn(state, n);
-    if (!room) return placesIn({ type: 'empty', rank: state.silo.floors[n - 1]?.open ? 1 : 2, floor: n });
-    return isBusy(state, room) && room.fresh ? placesIn({ type: 'empty', rank: 2, floor: n }) : placesIn(asPlace(state, room));
+    const room = roomOn(state, floorOf(n));
+    if (!room) return placesIn({ type: hallOn(n), rank: state.silo.floors[floorOf(n) - 1]?.open ? 1 : 2, storey: n });
+    return isBusy(state, room) && room.fresh ? placesIn({ type: hallOn(n), rank: 2, storey: n }) : placesOn(state, room, n);
+  }
+
+  /**
+   * A goal with the floor of the timetable made into a storey of it. Beds are
+   * where they are. A crew is half of it upstairs, and stays where it is unless
+   * there are two fewer on the other storey. Everybody else goes where whoever
+   * they are out with goes, or to either of the two that has room.
+   */
+  where(state, w, goal) {
+    if (!goal) return goal;
+    const floor = goal.n, { why, who } = goal, decks = decksOf(state, floor), on = (n) => ({ ...goal, floor, n }), now = w.goal?.floor === floor && decks.includes(w.goal.n) ? w.goal : null;
+    if (decks.length < 2 || why === 'fetch' || (why === 'crew' && goal.at !== 'room')) return on(decks[0]);
+    if (HOMELY.has(why) || why === 'move') return on(decks[bedsOf(state).get(w.id)?.up ? 1 : 0]);
+    if (why === 'crew') return on(decks[goal.i % 2]);
+    if (why === 'work') {
+      const here = decks.map((n) => roomOn(state, floor).staff.filter((id) => id !== w.id && this.who.get(id)?.goal?.why === 'work' && this.who.get(id).goal.n === n).length), i = now?.why === 'work' ? decks.indexOf(now.n) : 0;
+      return on(here[i] > here[1 - i] + (now ? 1 : 0) ? decks[1 - i] : decks[i]);
+    }
+    if (now?.why === why) return on(now.n);
+    const them = who != null && this.who.get(who)?.goal, n = them?.floor === floor && decks.includes(them.n) ? them.n : decks[own(who == null ? w.id : Math.min(w.id, who), 37) < 0.5 ? 0 : 1];
+    return on(this.full(state, n, w) ? decks.find((q) => q !== n) : n);
   }
 
   /** A place of their own where they have just got to, for what they came for. Null if it is full. */
   choose(state, w) {
-    const { why, n } = w.goal, room = roomOn(state, n), all = this.spots(state, n), free = (p) => p && (!this.held.has(p) || this.held.get(p) === w);
-    if (why === 'work') { const i = room ? room.staff.indexOf(w.id) : -1; return free(all.work[i]) ? all.work[i] : all.work.find(free) || this.pick(state, w, all.visit); }
+    const { why, n } = w.goal, all = this.spots(state, n), free = (p) => p && (!this.held.has(p) || this.held.get(p) === w);
+    if (why === 'work') { if (w.post?.all !== all || !free(w.post)) w.post = all.work.find(free); return w.post || this.pick(state, w, all.visit); }
+    if (!MUST.has(why) && !w.waits && (this.decks.get(n) || []).filter((q) => q !== w && q.place && q.goal?.n === n).length >= MOST) return null;
     if (why === 'crew') return this.pick(state, w, this.buildersAt(state, all, w.goal));
     if (why === 'tend') return this.pick(state, w, all.work);
+    if (why === 'bench') return this.pick(state, w, all.visit.filter((p) => p.a === 'sit' && !p.extra)) || this.pick(state, w, all.visit);
     if (why === 'flee') return this.pick(state, w, all.visit);
     if (why === 'hold') { const side = [1, -1, 1][w.goal.i], p = { x: MID + side * (w.goal.i > 1 ? 34 : 23), y: feetOn(n), s: 1, a: 'hold', flip: side > 0, all }; p.group = [p]; return p; }
     if (why === 'guard') return free(all.guard[w.goal.i]) ? all.guard[w.goal.i] : all.guard.find(free) || this.pick(state, w, all.visit);
     if (why === 'bed' || why === 'clinic') {
-      const i = bedsOf(state).get(w.id) ?? w.id, bed = why === 'bed' && free(all.beds[i]) ? all.beds[i] : all.beds.find(free);
+      const i = bedsOf(state).get(w.id)?.i, bed = why === 'bed' && free(all.beds[i]) ? all.beds[i] : all.beds.find(free);
       if (bed) return bed;
     }
     if (why === 'cot') return all.visit.filter((p) => p.extra && free(p))[w.id % 5] || this.pick(state, w, all.visit);
     if (all.line.length && !w.served && w.c.age >= G.teen / 2) { const i = all.line.findIndex((p, k) => all.line.slice(k).every(free)); if (i >= 0) return all.line[i]; }
     return this.pick(state, w, all.visit);
   }
-  /** Where a crew stands: the posts of a building site, the open floor of a level being made better, round the top of the next cut, or between its doors. */
+  /** Where a crew stands: the posts of a building site, the open floor of a place being made better, round the top of the next cut, or between its doors. */
   buildersAt(state, all, { at }) {
     const floor = all.visit.filter((p) => p.extra), off = (p) => Math.abs(p.x - MID);
     if (at === 'site' && all.work.length) return all.work;
@@ -352,7 +392,7 @@ class Crowd {
 
   /** The best of these for them: beside somebody they know, or somebody on their own, and never where anybody is. */
   pick(state, w, places) {
-    const p = w.c, child = isChild(p), here = this.levels.get(w.goal.n) || [], love = Object.keys(p.bonds || {}).find((id) => p.bonds[id] === 'partner');
+    const p = w.c, child = isChild(p), here = this.decks.get(w.goal.n) || [], love = Object.keys(p.bonds || {}).find((id) => p.bonds[id] === 'partner');
     const coming = love && here.some((q) => q.id === Number(love) && q.goal?.n === w.goal.n);
     let best = null, most = -Infinity;
     for (let i = 0; i < places.length; i++) {
@@ -388,9 +428,9 @@ class Crowd {
     if (!g || g.over) return false;
     if (!p) return true;
     if (p.out && g.why !== 'out') return false;
-    if (!litLevel(state, g.n)) return false;
-    if (g.why === 'work') return p.room === String(g.n) && canWork(p);
-    if (HOMELY.has(g.why)) return p.home === String(g.n);
+    if (!litFloor(state, g.floor) || !decksOf(state, g.floor).includes(g.n)) return false;
+    if (g.why === 'work') return p.room === String(g.floor) && canWork(p);
+    if (HOMELY.has(g.why)) return p.home === String(g.floor);
     if (g.why === 'out') return !!p.out;
     if (g.why === 'flee' || g.why === 'hold') return !!this.inside;
     if (g.why === 'guard') return state.silo.rooms[p.room]?.type === 'barracks' && canWork(p);
@@ -414,12 +454,12 @@ class Crowd {
   }
   wants(state, p, w, fine) {
     const move = ((w.newcomer || w.back) && this.settling(state, w)) || (w.move && this.moving(state, w));
-    if (move) return move;
+    if (move) return this.where(state, w, move);
     if (this.fast && fine && this.now >= w.legEnds) { w.leg = (w.leg + 1) % 3; w.legEnds = Infinity; } // counted from when they get there
     const goal = this.fast ? planLeg(state, p, w.leg) : planNow(state, p, this.when(state, this.ago));
     // Too many there already, or on the way: home, and somewhere else another day.
-    const out = goal && (goal.why === 'visit' || goal.why === 'friend') && goal.n !== w.goal?.n && p.home != null && litLevel(state, Number(p.home));
-    return out && this.full(state, goal.n, w) ? { n: Number(p.home), why: 'home' } : goal;
+    const to = this.where(state, w, goal), out = to && (to.why === 'visit' || to.why === 'friend') && to.n !== w.goal?.n && p.home != null && litFloor(state, Number(p.home));
+    return out && this.full(state, to.n, w) ? this.where(state, w, { n: Number(p.home), why: 'home' }) : to;
   }
   /** Too small for the stair: somebody carries them, and there they are. */
   small(state, w, goal) {
@@ -433,22 +473,22 @@ class Crowd {
     this.put(state, w, goal); w.alpha = 0;
   }
   full(state, n, w) {
-    const here = (this.levels.get(n) || []).filter((q) => q !== w && q.goal?.n === n && q.goal.why !== 'work').length;
-    return here >= this.spots(state, n).visit.length - 2;
+    const here = (this.decks.get(n) || []).filter((q) => q !== w && q.goal?.n === n);
+    return here.length >= MOST || here.filter((q) => q.goal.why !== 'work').length >= this.spots(state, n).visit.length - 2;
   }
 
   send(state, w, goal) {
     this.leave(w);
-    if (w.goal?.n !== goal.n) { w.served = false; if (w.load === 'tray' || w.load === 'crate') w.load = null; }
+    if (w.goal?.floor !== goal.floor) { w.served = false; if (w.load === 'tray' || w.load === 'crate') w.load = null; }
     if (goal.why === 'errand') w.load = 'crate';
     if (goal.why === 'out' && !w.over) w.load = 'bag'; // a squad takes what it needs for some days
     if (goal.why === 'work' && w.n === goal.n) w.wet = false; // else whoever has swum keeps their swimming things on as far as the stair
     w.ride = undefined;
     w.goal = goal; w.still = false; w.hidden = false; w.turns++;
-    (this.levels.get(goal.n) || this.levels.set(goal.n, []).get(goal.n)).push(w);
+    (this.decks.get(goal.n) || this.decks.set(goal.n, []).get(goal.n)).push(w);
     if (w.steps == null && w.n === goal.n && goal.why !== 'out') this.arrive(state, w);
   }
-  /** On the level they were going to: a place there. */
+  /** On the storey they were going to: a place there. */
   arrive(state, w) {
     if (!this.take(w, this.choose(state, w))) w.hidden = true;
   }
@@ -456,18 +496,18 @@ class Crowd {
   /** Somebody new goes home first, to put their bag down. */
   settling(state, w) {
     const home = Number(w.c.home);
-    if (w.c.home != null && litLevel(state, home) && !w.c.out && !w.c.hurt && !(w.n === home && w.still && w.goal.why === 'home' && this.now > w.since + C.movers.packs)) return { n: home, why: 'home' };
+    if (w.c.home != null && litFloor(state, home) && !w.c.out && !w.c.hurt && !(floorOf(w.n) === home && w.still && w.goal.why === 'home' && this.now > w.since + C.movers.packs)) return { n: home, why: 'home' };
     w.newcomer = w.back = false; if (THINGS.has(w.load)) w.load = null;
     return null;
   }
   /** Moving home: back for their things, and up or down the stair with them. */
   moving(state, w) {
     const { from, to } = w.move, old = Number(from), home = Number(to);
-    if (w.c.home !== to || !litLevel(state, home) || w.c.out || w.c.hurt || state.silo.rooms[from]?.type !== 'residences' || !litLevel(state, old)) { w.move = null; if (w.load === 'box') w.load = null; return null; }
+    if (w.c.home !== to || !litFloor(state, home) || w.c.out || w.c.hurt || state.silo.rooms[from]?.type !== 'residences' || !litFloor(state, old)) { w.move = null; if (w.load === 'box') w.load = null; return null; }
     if (w.load !== 'box') {
-      if (w.n === old && w.still && w.goal.why === 'fetch' && this.now > w.since + C.movers.packs) w.load = 'box'; else return { n: old, why: 'fetch' };
+      if (floorOf(w.n) === old && w.still && w.goal.why === 'fetch' && this.now > w.since + C.movers.packs) w.load = 'box'; else return { n: old, why: 'fetch' };
     }
-    if (w.n === home && w.still && w.goal.why === 'move' && this.now > w.since + C.movers.packs) { w.load = null; w.move = null; return null; }
+    if (floorOf(w.n) === home && w.still && w.goal.why === 'move' && this.now > w.since + C.movers.packs) { w.load = null; w.move = null; return null; }
     return { n: home, why: 'move' };
   }
 
@@ -477,8 +517,8 @@ class Crowd {
     w.goal = goal; w.steps = null; w.hidden = !goal; w.turns++;
     if (!goal) return;
     if (goal.why === 'out') { w.away = true; w.alpha = 0; w.n = 1; w.x = C.gate.door; w.y = feetOn(1); return; }
-    w.n = goal.n; w.x = clearOfStair(own(w.id, 34) * WORLD_W);
-    (this.levels.get(goal.n) || this.levels.set(goal.n, []).get(goal.n)).push(w);
+    w.n = goal.n; w.x = clearOfStair(own(w.id, 34) * WORLD_W); w.y = feetOn(w.n) + w.lane; // there may be no place for them yet
+    (this.decks.get(goal.n) || this.decks.set(goal.n, []).get(goal.n)).push(w);
     this.arrive(state, w);
     if (w.place) { w.x = w.place.x; w.y = w.place.y; w.flip = w.place.flip; w.s = w.place.s; }
     w.wet = !!w.place?.wet; w.alpha = w.hidden ? 0 : 1; w.still = true; w.since = this.now; w.until = this.now + this.stays(w) * own(w.id, 35); w.climbs = false;
@@ -490,7 +530,7 @@ class Crowd {
     for (const w of [...this.who.values()]) {
       const p = state.people[w.id];
       if (w.over) { this.leave(w); this.who.delete(w.id); continue; }
-      const goal = p && !w.waits ? planNow(state, p, this.when(state)) : w.goal;
+      const goal = p && !w.waits ? this.where(state, w, planNow(state, p, this.when(state))) : w.goal;
       if (w.waits ? !w.place : !w.goal || !goal || goal.n !== w.goal.n || goal.why !== w.goal.why || w.steps != null || !w.still || !!w.away !== !!p?.out) { w.away = false; this.put(state, w, goal); }
     }
     this.list = null;
@@ -500,7 +540,7 @@ class Crowd {
 
   run(state, t, view) {
     this.now += t;
-    this.deep = (cutting(state)?.from ?? Infinity) - 1; // the stair goes no further than this: below it there is a ladder
+    const cut = cutting(state); this.deep = cut ? mainOf(cut.floor - 1) : Infinity; // the stair goes no further than this: below it there is a ladder
     if (!(this.now < this.tallied + 1)) this.tally();
     const up = [], down = [], floor = [];
     for (const w of this.who.values()) {
@@ -512,34 +552,33 @@ class Crowd {
     if (view) { this.meet(state, up, down, view); this.cross(state, floor); }
   }
 
-  /** Who is on each level, or on their way to it. */
+  /** Who is on each storey, or on their way to it. */
   tally() {
     this.tallied = this.now;
-    this.levels.clear();
+    this.decks.clear();
     for (const w of this.who.values()) {
-      const n = w.goal?.n ?? w.n, list = this.levels.get(n);
-      if (list) list.push(w); else this.levels.set(n, [w]);
+      const n = w.goal?.n ?? w.n, list = this.decks.get(n);
+      if (list) list.push(w); else this.decks.set(n, [w]);
     }
     for (const [id, until] of this.grief) if (until < this.now) this.grief.delete(id);
   }
 
   speedOf(w) {
     const p = w.c, base = p.hurt > 0 ? C.hurtSpeed : p.age < G.stands ? G.crawlSpeed : p.age < G.teen ? C.childSpeed : p.age > 64 ? C.speed * 0.8 : C.speed;
-    return base * w.pace * (w.goal?.why === 'flee' || (w.goal?.why === 'hold' && this.inside) ? FLEE.speed : w.goal?.why === 'crew' && this.fast ? C.hurry : w.goal?.why === 'out' && !w.over ? MARCH.floor : 1);
+    return base * w.pace * (w.goal?.why === 'flee' || (w.goal?.why === 'hold' && this.inside) ? FLEE.speed : w.goal?.why === 'crew' && this.fast ? C.hurry : w.goal?.why === 'out' && !w.over ? MARCH.floor : w.newcomer ? NEW.speed : 1);
   }
 
-  /** Somebody on a level. */
+  /** Somebody on a storey. */
   step(state, w, t, view) {
     if (w.dead) { if ((w.alpha -= t / C.fade) <= 0) { this.leave(w); this.who.delete(w.id); } return; }
     if (w.wait > 0) { w.wait -= t; return; }
     if (this.carried?.id === w.id) return;
     if (this.now >= w.next) this.think(state, w);
     // They come out of the dark, and go into it.
-    const seen = !w.hidden && !w.away && (!w.still || litLevel(state, w.n)) && !w.leaving;
+    const seen = !w.hidden && !w.away && (!w.still || litFloor(state, floorOf(w.n))) && !w.leaving;
     w.alpha = clamp(w.alpha + (seen ? t : -t) / C.fade, 0, 1);
     if (w.leaving) { if (w.alpha <= 0) { w.leaving = false; if (!state.settings.reducedMotion && w.n === 1 && (w.over || w.c.out)) this.outside.push({ c: w.c, out: true, at: this.now, load: w.load, side: side(w.trip) }); if (w.over) { this.leave(w); this.who.delete(w.id); } else w.away = true; } return; }
     if (w.away || w.hidden || !w.goal) { w.still = true; return; }
-    if (w.rise > 0) { w.rise -= t; return; }
     if (w.still) { this.live(state, w, t); return; }
     if (w.dip > 0) w.dip = Math.max(0, w.dip - t * SWIM.dips);
     const quick = !view || (w.n >= view.from && w.n <= view.to) ? 1 : C.unseen, far = this.speedOf(w) * t * quick, stop = w.stop, aim = stop ? stop.n : w.goal.n;
@@ -561,7 +600,7 @@ class Crowd {
     const at = stop?.place || w.place;
     if (!at) { this.arrive(state, w); return; }
     if (this.held.get(at) !== w) { if (stop) w.stop = null; else this.arrive(state, w); return; }
-    if (at.wet || (w.goal.why === 'visit' && state.silo.rooms[w.n]?.type === 'pool' && Math.min(w.x, at.x) < WATER.to && Math.max(w.x, at.x) > WATER.from)) w.wet = true; // they change before they wade in, and whoever worked at one end before they cross to the other
+    if (at.wet || (w.goal.why === 'visit' && state.silo.rooms[w.goal.floor]?.type === 'pool' && Math.min(w.x, at.x) < waterOn(w.n).to && Math.max(w.x, at.x) > waterOn(w.n).from)) w.wet = true; // they change before they wade in, and whoever worked at one end before they cross to the other
     if (this.walk(w, at.x, at.y, far)) {
       if (this.fast && w.legEnds === Infinity) w.legEnds = this.now + within(C.legs[w.leg], own(w.id + w.turns, 23));
       w.still = true; w.climbs = false; w.since = this.now; w.flip = at.flip; w.until = this.now + (stop ? C.word.waits : this.stays(w));
@@ -591,7 +630,7 @@ class Crowd {
   /** Somebody going the same way is just where they would step on, or people are waiting for that already: beside the stair, one behind another. */
   hold(w, far, up) {
     const off = Math.abs(w.x - MID), key = `${w.n}${w.x < MID ? '<' : '>'}`;
-    let stay = off > LANDING && off - far <= LANDING + 3 && this.steps[up ? 'up' : 'down'].some((s) => Math.abs(s - w.n) < C.gap);
+    let stay = off > LANDING && off - far <= LANDING + 3 && (w.goal?.why === 'flee' ? this.fled : this.steps)[up ? 'up' : 'down'].some((s) => Math.abs(s - w.n) < C.gap);
     const line = this.waiting.get(key);
     if (!stay && line && off > LANDING) for (const q of line) { const ahead = off - Math.abs(q.x - MID); if (q !== w && ahead >= 0 && ahead - far < C.lineGap && (ahead > 0 || q.id < w.id)) stay = true; }
     if (stay) { if (line) line.add(w); else this.waiting.set(key, new Set([w])); w.held = key; } else if (w.held) { this.waiting.get(w.held)?.delete(w); w.held = null; }
@@ -600,23 +639,23 @@ class Crowd {
   onto(w, aim, up) {
     const far = Math.abs(aim - w.n);
     w.steps = w.n; w.up = up; w.still = false; w.climbs = false; w.wet = false; w.rope = w.n > this.deep ? 1 : 0;
-    w.floors = clamp(far / C.tripSeconds, 1 / (C.floorSeconds / w.pace), 1 / C.quickest) * (this.fast && w.goal.why === 'crew' ? C.hurry : 1); // levels a second
+    w.floors = clamp(far / C.tripSeconds, 1 / (C.floorSeconds / w.pace), 1 / C.quickest) * (this.fast && w.goal.why === 'crew' ? C.hurry : 1); // storeys a second
     if (w.c.hurt || w.c.age > 64) w.floors *= 0.8;
-    if (w.goal?.why === 'flee') w.floors = this.quick;
+    if (w.goal?.why === 'flee') { w.floors = this.quick; this.fled[up ? 'up' : 'down'].push(w.steps); } else if (w.newcomer) w.floors = Math.max(w.floors, Math.min(far / NEW.stair, NEW.most));
     this.steps[up ? 'up' : 'down'].push(w.steps);
   }
 
   /** Everybody going one way, whoever is furthest along first, so that nobody walks into the back of anybody. */
   climb(state, list, up, t, view) {
-    const way = up ? -1 : 1, at = [];
+    const way = up ? -1 : 1, at = [], ran = [];
     list.sort((a, b) => (b.steps - a.steps) * way);
-    let ahead = null, first = null; // whoever is before them on the steps; and a squad on its way out only minds its own, and goes past the rest
+    let ahead = null, first = null, before = null; // whoever is before them on the steps. A squad on its way out only minds its own, and goes past the rest: `first`; and so does whoever runs from raiders: `before`
     for (const w of list) {
       if (this.now >= w.next) this.think(state, w);
       const aim = w.stop ? w.stop.n : w.goal?.n ?? w.n, seen = !view || (w.steps >= view.from && w.steps <= view.to);
       w.alpha = Math.min(1, w.alpha + t / C.fade);
       if ((aim - w.steps) * way < 0 && Math.abs(aim - w.steps) > 1e-6) { w.up = !up; at.push(w.steps); continue; } // changed their mind: round, from where they are
-      const march = w.goal?.why === 'out' && !w.over, by = (w.goal?.why === 'flee' ? w.floors : Math.min((march ? MARCH.stair : w.floors) * (seen ? 1 : C.unseen), C.fastest)) * t, before = march ? first : ahead, room = before == null ? Infinity : (before - w.steps) * way - C.gap;
+      const march = w.goal?.why === 'out' && !w.over, flee = w.goal?.why === 'flee', by = (flee ? w.floors : Math.min((march ? MARCH.stair : w.floors) * (seen ? 1 : C.unseen), C.fastest)) * t, next = march ? first : flee ? before : ahead, room = next == null ? Infinity : (next - w.steps) * way - C.gap;
       const go = Math.min(by, Math.abs(aim - w.steps), Math.max(0, room)), was = w.steps;
       w.steps += go * way;
       if (Math.abs(aim - w.steps) < 1e-6) w.steps = aim;
@@ -626,10 +665,10 @@ class Crowd {
       w.rope = clamp(w.rope + (w.steps > this.deep ? t : -t) * C.ladder.on, 0, 1); // on the ladder, or on their way to it from the last step
       const to = stepsAt(w.steps, up, w.round);
       w.x = to.x + (MID - to.x) * w.rope; w.y = to.y; w.climbs = w.rope > 0.5; w.behind = to.behind && !w.rope; w.flip = to.flip; w.s += clamp(C.stairSize - w.s, -t, t);
-      ahead = w.steps; at.push(w.steps); if (march) first = w.steps;
+      ahead = w.steps; at.push(w.steps); if (march) first = w.steps; if (flee) ran.push(before = w.steps);
       if (w.steps === aim && (go > 0 || was === aim)) { w.n = aim; w.steps = null; w.round = null; w.behind = false; if (!w.stop && w.goal && w.n === w.goal.n && w.goal.why !== 'out') this.arrive(state, w); }
     }
-    this.steps[up ? 'up' : 'down'] = at;
+    this.steps[up ? 'up' : 'down'] = at; this.fled[up ? 'up' : 'down'] = ran;
   }
 
   /** Two people passing each other on the stair: a hand up, or a word on a landing between them. */
@@ -645,7 +684,7 @@ class Crowd {
       }
     }
   }
-  /** Two people coming towards each other along a level: the same, where they are. */
+  /** Two people coming towards each other along a storey: the same, where they are. */
   cross(state, floor) {
     floor.sort((a, b) => a.n - b.n || a.x - b.x);
     for (let i = 0; i < floor.length; i++) {
@@ -667,9 +706,9 @@ class Crowd {
     if (luck < (known ? Math.max(C.meet.friendsStop, stops) : stops) && !a.stop && !b.stop && aside()) return;
     if (luck > 1 - (known ? 1 : C.meet.nod)) { a.hail = this.now + C.meet.hailFor + own(a.id, 5) * 0.3; b.hail = this.now + C.meet.hailFor; }
   }
-  /** Out of the way for a word: the two places nearest to x on level n, if its lamps are on. */
+  /** Out of the way for a word: the two places nearest to x on storey n, if anybody can be on it. */
   aside(state, a, b, n, x, near) {
-    if (!litLevel(state, n)) return false;
+    if (!litFloor(state, floorOf(n)) || !decksOf(state, floorOf(n)).includes(n)) return false;
     let best = null;
     for (const p of this.spots(state, n).visit) {
       if (p.group.length !== 2 || p !== p.group[0] || p.a !== 'talk' || p.group.some((q) => this.held.has(q))) continue;
@@ -697,24 +736,25 @@ class Crowd {
     if (place.a === 'swim' || place.a === 'slide') { if (this.held.get(place) === w && this.swim(w, place, t)) return; }
     if (this.held.get(place) !== w) { w.still = false; w.place = null; return; }
     if (place.a === 'queue') { this.wait(state, w); return; }
-    if (this.now < w.until && !this.asleepBy(place)) return;
+    const wakes = this.asleepBy(place); // somebody has gone to bed right behind them
+    if (this.now < w.until && !wakes) return;
     const why = w.goal.why, all = place.all;
     w.turns++;
     w.until = this.now + this.stays(w);
     if (why === 'work') { this.about(state, w, all); return; }
-    if (why === 'bed' || why === 'cot' || why === 'clinic' || w.waits) return;
+    if ((why === 'bed' && !wakes) || why === 'cot' || why === 'clinic' || w.waits) return;
     if (why === 'guard') { const next = own(w.id + w.turns, 59) < 0.4 && all.guard.find((p) => !this.held.has(p)); if (next) this.go(w, next); return; }
     if (why === 'home' && this.nurse(w)) return;
     if (w.load === 'tray' || w.load === 'crate' || (THINGS.has(w.load) && why === 'home')) w.load = null; // finished, or put away
     if (why === 'crew' || why === 'tend') { const next = this.pick(state, w, why === 'tend' ? all.work : this.buildersAt(state, all, w.goal)); if (next) this.go(w, next); return; }
     const mates = this.with(w), child = isChild(w.c);
-    if (!child && mates.length && own(w.id + w.turns, 52) < C.linger) return; // good company
+    if (!child && !wakes && mates.length && own(w.id + w.turns, 52) < C.linger) return; // good company
     const next = this.pick(state, w, all.visit);
     if (!next) return;
     this.go(w, next);
     // One of them runs and another is after them.
     if (child && w.c.age >= G.stands) {
-      const other = (this.levels.get(w.n) || []).find((q) => q !== w && q.still && q.n === w.n && q.goal?.why !== 'bed' && q.place?.extra && isChild(q.c) && q.c.age >= G.stands);
+      const other = (this.decks.get(w.n) || []).find((q) => q !== w && q.still && q.n === w.n && q.goal?.why !== 'bed' && q.place?.extra && isChild(q.c) && q.c.age >= G.stands);
       const beside = other && all.visit.filter((p) => !this.held.has(p)).sort((a, b) => Math.abs(a.x - next.x) - Math.abs(b.x - next.x))[0];
       if (beside) this.go(other, beside);
     }
@@ -753,7 +793,7 @@ class Crowd {
     const small = this.who.get(w.baby);
     if (small) { w.baby = null; small.hidden = false; return false; }
     if (own(w.id + w.turns, 57) > C.nurses) return false;
-    const mine = (this.levels.get(w.n) || []).find((q) => q.goal?.why === 'cot' && q.still && !q.hidden && w.c.bonds[q.id] === 'child');
+    const mine = (this.decks.get(w.n) || []).find((q) => q.goal?.why === 'cot' && q.still && !q.hidden && w.c.bonds[q.id] === 'child');
     if (!mine || w.place?.a === 'sit') return false;
     w.baby = mine.id; mine.hidden = true;
     return true;
@@ -762,14 +802,20 @@ class Crowd {
 
   /** At work they get up now and then: across to another bench, or with a crate, and back to their own. */
   about(state, w, all) {
-    const room = roomOn(state, w.n), mine = all.work[room?.staff.indexOf(w.id) ?? -1];
+    const room = roomOn(state, floorOf(w.n)), mine = w.post?.all === all ? w.post : null;
     if (w.off || (mine && w.place !== mine && !this.held.has(mine))) { w.off = false; if (w.load === 'crate') w.load = null; if (mine && !this.held.has(mine)) this.go(w, mine); return; }
-    if (own(w.id + w.turns, 53) > C.getUp || this.held.get(mine) !== w) return;
-    const open = [...all.work.slice(room.staff.length), ...all.visit.filter((p) => p.extra)].filter((p) => !this.held.has(p) && Math.abs(p.y - feetOn(w.n)) < C.steps);
+    if (!room || own(w.id + w.turns, 53) > C.getUp || this.held.get(mine) !== w) return;
+    const open = [...this.openPosts(state, room, w.n), ...all.visit.filter((p) => p.extra)].filter((p) => !this.held.has(p) && Math.abs(p.y - feetOn(w.n)) < C.steps);
     if (!open.length) return;
     w.off = true;
     if (CRATED.has(room.type) && own(w.id + w.turns, 54) < C.crated) w.load = 'crate';
     this.go(w, open[Math.floor(own(w.id + w.turns, 55) * open.length)]);
+  }
+
+  /** The posts on a storey of a place that nobody in its crew has as their own. */
+  openPosts(state, room, n) {
+    const theirs = new Set(room.staff.map((id) => this.who.get(id)?.post));
+    return this.spots(state, n).work.filter((p) => !theirs.has(p));
   }
 
   /** In a line: up one when there is room, and away with a tray or a bag from the front of it. */
@@ -778,7 +824,7 @@ class Crowd {
     if (i < 0) { this.leave(w); this.arrive(state, w); return; }
     if (i > 0) { if (!this.held.has(all.line[i - 1])) this.go(w, all.line[i - 1]); return; }
     if (this.now < w.since + C.served) return;
-    w.served = true; w.load = roomOn(state, w.n)?.type === 'market' ? 'bag' : 'tray';
+    w.served = true; w.load = roomOn(state, floorOf(w.n))?.type === 'market' ? 'bag' : 'tray';
     const next = this.pick(state, w, all.visit);
     if (next) this.go(w, next); else w.load = null;
   }
@@ -799,9 +845,10 @@ class Crowd {
     const was = this.carried, w = was && this.who.get(was.id);
     this.carried = null;
     if (!w || was.y == null) return;
-    const n = Math.floor(was.y / FLOOR_H) + 1;
-    if (w.c.room !== String(n)) return; // back to where they were
+    const floor = floorOf(storeyAt(was.y));
+    if (w.c.room !== String(floor)) return; // back to where they were
+    const decks = decksOf(state, floor), n = decks.includes(storeyAt(was.y)) ? storeyAt(was.y) : decks[0];
     this.leave(w);
-    Object.assign(w, { n, steps: null, round: null, x: clamp(clearOfStair(was.x), 8, WORLD_W - 8), y: feetOn(n) + w.lane, still: false, off: false, load: null, goal: { n, why: 'put', over: true }, next: 0, alpha: 1, behind: false, move: null });
+    Object.assign(w, { n, steps: null, round: null, x: clamp(clearOfStair(was.x), 8, WORLD_W - 8), y: feetOn(n) + w.lane, still: false, off: false, load: null, goal: { n, floor, why: 'put', over: true }, next: 0, alpha: 1, behind: false, move: null });
   }
 }

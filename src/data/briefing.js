@@ -4,7 +4,6 @@
  * counted has to be true of the rules, so the numbers come from balance.js.
  */
 import { BAL } from '../config/balance.js';
-import { asleepOn } from './levels.js';
 import { SILOS } from './silos.js';
 
 const COUNTED = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen'];
@@ -21,13 +20,13 @@ export const DIFFICULTIES = [
 
 export const COLD_OPEN = {
   dark: [
-    `This silo goes down ${BAL.silo.totalFloors} levels.`,
+    `This silo goes down ${BAL.silo.totalFloors} floors.`,
     `Only the top ${inWords(BAL.silo.startOpen)} still have lights.`,
     `${start(inWords(BAL.people.start))} people are waiting in the dark for you.`,
   ],
   button: 'Turn on the lights',
   heading: 'This silo is yours now.',
-  lit: [`${start(inWords(BAL.people.start))} people live here. You decide what goes on every level.`, 'First they need a Farm and a Water Plant.'],
+  lit: [`${start(inWords(BAL.people.start))} people live here. You decide what goes on every floor.`, 'First they need a Farm and a Water Plant.'],
   begin: 'Start',
 };
 
@@ -36,9 +35,6 @@ export const COLD_OPEN = {
 /** Other silos, by what they are to you, as you would say them in a sentence. */
 const which = (state, is) => SILOS.filter((s) => state.silos[s.id] && is(state.silos[s.id])).map((s) => s.name.replace(/^The /, 'the '));
 const list = (names) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-/** Is anybody still asleep down there, behind an open door or a shut one? */
-const sleepers = (state) => state.silo.floors.some((f) => (f.open ? f.asleep : asleepOn(f.n, state.meta.seed, 0)) > 0);
-
 /** `text(state)` is a list of short paragraphs. */
 export const ENDINGS = {
   friends: {
@@ -79,8 +75,7 @@ export const ENDINGS = {
       return [
         `Nobody is left in ${state.meta.siloName}.${out ? ` There was not enough ${out[0]} from day ${out[1]} on.` : ''}`,
         'The beds are made, and the lamp over the Gate is still on.',
-        sleepers(state) ? 'Further down, behind doors you never got to, people are still asleep. They are waiting for somebody.' : null,
-      ].filter(Boolean);
+      ];
     },
   },
 };

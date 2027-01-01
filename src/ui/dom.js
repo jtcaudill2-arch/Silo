@@ -1,5 +1,5 @@
 /**
- * dom.js — the only DOM helpers. No framework, no virtual DOM.
+ * dom.js: the only DOM helpers. No framework, no virtual DOM.
  *
  * Sheets are built again when the silo changes and swapped in where they differ
  * (ui/kit.js), so nothing on the screen can be out of date.

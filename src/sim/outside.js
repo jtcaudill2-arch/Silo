@@ -12,6 +12,7 @@
  *                             it goes out with what it is to bring home written on it, and how hard to push.
  *                             `home`: homeAt() of that trip, also while nobody has been picked for it.
  *                             `note`: what else to know first: an empty Gate, a friend who would be one no longer
+ *   callBack(state, trip, was) the answer that takes that back, up to the end of the next part of the day: everybody stays, and the other silo thinks of us as it did
  *   loses(state, silo)        what it costs to go there, when they are a friend: the second half of that note, or ''
  *   homeAt(state, trip)       the part of the game (a clock.cycle) in which they walk in, as it looks now
  *   overBy(state)             the tick by which the fight far away has to be over, watched or not
@@ -25,13 +26,11 @@
  * a silo, is worth slowing the clock down for: `slow` on the news says so.
  */
 import { BAL, TIME } from '../config/balance.js';
-import { PLACES, PUSH, guardsFor } from '../data/enemies.js';
+import { PUSH, guardsFor } from '../data/enemies.js';
 import { getSilo, theSilo } from '../data/silos.js';
 import { squads, squadsHome, chosen, strengthOf, headcount, squadName, upper, winChance, told, forecast, against as foes } from './fights.js';
 import { raidToday } from './raids.js';
-import { count, named, makeGroup } from './people.js';
-import { streamFor } from '../core/rng.js';
-import { canCome } from './reckon.js';
+import { count, named } from './people.js';
 import { most, answer } from './build.js';
 import { brings, bringHome, has, lookedFor } from './treasure.js';
 import { lineRuns, trainRuns, bedsFor, livesIn } from './guests.js';
@@ -60,6 +59,12 @@ export function odds(state, squadIds, silo, take = false, push = PUSH) {
   return who.length ? forecast(state, { where: 'silo', from: silo, take, who, enemy }, push) : { ...told(winChance(0, enemy.strength), 'out', [foes('silo', enemy.id, silo, enemy.strength)]), hurt: [0, 0], costs: [] };
 }
 
+/** Thinking better of it. `was`: that silo as it was before. */
+export function callBack(state, { id, silo }, was) {
+  const trip = state.trips.find((t) => t.id === id), here = trip && !trip.fought && state.fight?.trip !== id && state.clock.cycle <= was.cycle + 1;
+  return answer(state, 0, here ? '' : 'They are too far away by now.', [{ type: 'TRIP_HOME', id }, { type: 'SILO', id: silo, patch: was.silo }]);
+}
+
 /** Without a train on the morning of `back`. With one in the evening, but not before they have fought: whoever was sent in the afternoon is back at night. */
 export function homeAt(state, trip) {
   const { cycle } = state.clock, raid = state.raids.coming;
@@ -83,7 +88,7 @@ export function send(state, squadIds, { silo, take = false, push = PUSH } = {}) 
   const going = party(state, squadIds, silo), who = going.flatMap((s) => s.who), home = squadsHome(state).some((s) => !going.some((q) => q.id === s.id));
   if (!who.length) return out('Everybody in it is hurt.');
   const trip = { id: state.nextTrip, squads: going.map((s) => s.id), who, silo, take, push, ...when, won: false,
-    strength: against(state, silo, take), enemy: guardsFor(getSilo(silo).kind), treasure: promise.treasure, guests: promise.guests, scrap: promise.scrap, held: state.silos[silo].holds, ...(promise.kin == null ? {} : { kin: promise.kin }) };
+    strength: against(state, silo, take), enemy: guardsFor(getSilo(silo).kind), treasure: promise.treasure, guests: promise.guests, scrap: promise.scrap, coils: O.coils, held: state.silos[silo].holds, ...(promise.kin == null ? {} : { kin: promise.kin }) };
   const liking = Math.max(-100, Math.min(BAL.silos.enemy, m.liking + (take ? BAL.silos.take : BAL.silos.rob)));
   return out('', [{ type: 'TRIP', trip }, { type: 'SILO', id: silo, patch: { liking, stance: 'enemy', robbed: day, met: true } }], [home ? '' : 'Nobody will be guarding the Gate.', loses(state, silo)].filter(Boolean).join(' '));
 }
@@ -98,8 +103,8 @@ export function loses(state, id) {
   return `${upper(named([`${theSilo(id)} will not be your friend any more`, lineRuns(state, id) && 'the train will stop', state.study?.silo === id && 'the Laboratory will get no further'].filter(Boolean), 3))}.`;
 }
 
-/** "in the Waste", "at Selby" */
-export const tripAt = (trip) => (trip.silo ? `at ${theSilo(trip.silo)}` : `in the ${PLACES[trip.place].name.replace(/^The /, '').replace(/^Near/, 'near')}`);
+/** "at Selby" */
+export const tripAt = (trip) => `at ${theSilo(trip.silo)}`;
 /** Which squads, by their ids: "the Bells and the Ladders". More than two are only "your squads": their names would fill the screen. */
 export const whichSquads = (state, ids) => (ids.length > 2 ? 'your squads' : named(ids.map((id) => state.squads[id]?.name).filter(Boolean).map(squadName)) || 'your squad');
 const theyAre = (state, trip) => upper(whichSquads(state, trip.squads));
@@ -126,11 +131,11 @@ export function part(state) {
   const { day, shift, tick } = state.clock;
   const trip = !state.fight && state.trips.find((t) => !t.fought && (day > t.fightDay || (day === t.fightDay && shift >= 1)));
   if (!trip) return null;
-  if (!trip.who.length) return { actions: [{ type: 'TRIP_SET', id: trip.id, patch: { fought: true, treasure: null, guests: 0, scrap: 0 } }] };
-  const story = trip.story || (trip.take ? `The door of ${theSilo(trip.silo)}. They have been told you are coming.` : `The back door of ${theSilo(trip.silo)}. Somebody left it on the latch.`), who = trip.who.filter((id) => state.people[id]), first = !state.flags.far;
+  if (!trip.who.length) return { actions: [{ type: 'TRIP_SET', id: trip.id, patch: { fought: true, treasure: null, guests: 0, scrap: 0, coils: 0 } }] };
+  const story = trip.take ? `The door of ${theSilo(trip.silo)}. They have been told you are coming.` : `The back door of ${theSilo(trip.silo)}. Somebody left it on the latch.`, who = trip.who.filter((id) => state.people[id]), first = !state.flags.far;
   return {
     actions: [...(first ? [{ type: 'FLAG', flags: { far: day } }] : []), { type: 'FIGHT', fight: {
-      where: trip.silo ? 'silo' : 'out', place: trip.place || 'silo', who, trip: trip.id, story, enemy: { id: trip.enemy, count: headcount(trip.enemy, trip.strength, trip.silo ? Math.floor(livesIn(state, trip.silo) / 2) : Infinity), strength: trip.strength },
+      where: 'silo', place: 'silo', who, trip: trip.id, story, enemy: { id: trip.enemy, count: headcount(trip.enemy, trip.strength, Math.floor(livesIn(state, trip.silo) / 2)), strength: trip.strength },
       from: trip.silo, take: trip.take, push: trip.push, quiet: true, until: tick + BAL.fight.waits,
     } }],
     news: [{ kind: 'far', tone: '', who: who.slice(0, 1), slow: first || !!trip.take, text: `${areThere(state, trip)}.` }],
@@ -144,24 +149,13 @@ export function day(state) {
 }
 function comeHome(state, list) {
   const actions = [], news = [];
-  let met = 0;
   for (const t of list) {
     actions.push({ type: 'TRIP_HOME', id: t.id }, { type: 'STAT', key: 'trips' });
     if (t.won) {
-      const home = bringHome(state, t); actions.push(...home.actions, ...(t.pages ? [{ type: 'PAGES', n: t.pages }] : []));
-      news.push(...(t.take && !t.treasure ? home.news.map((n) => ({ ...n, text: `${theyAre(state, t)} are home${n.scrap ? ` with ${n.scrap} scrap` : ''}. ${getSilo(t.silo).name} is yours.` })) : home.news)); // a whole silo is not 'nothing'
-      if (t.joins) met += found(state, t, actions, news, met);
+      const home = bringHome(state, t); actions.push(...home.actions);
+      news.push(...(t.take && !t.treasure ? home.news.map((n) => ({ ...n, text: `${n.text.replace(/\.$/, '')}. ${getSilo(t.silo).name} is yours.` })) : home.news)); // a whole silo is not 'nothing'
     }
-    else news.push({ kind: 'home', tone: 'close', who: t.who.filter((id) => state.people[id]).slice(0, 2), silo: t.silo || null, won: false, guests: 0, scrap: 0, squads: t.squads, text: `${theyAre(state, t)} came home${t.silo ? ` from ${theSilo(t.silo)}` : ''} with nothing.` });
+    else news.push({ kind: 'home', tone: 'close', who: t.who.filter((id) => state.people[id]).slice(0, 2), silo: t.silo, won: false, guests: 0, scrap: 0, squads: t.squads, text: `${theyAre(state, t)} came home from ${theSilo(t.silo)} with nothing.` });
   }
   return { actions, news };
-}
-/** Whoever a squad met in the ruins, on a trip from before: as many as there are beds for. */
-function found(state, t, actions, news, met) {
-  const n = Math.min(t.joins, canCome(state) - met);
-  if (n <= 0) return 0;
-  const group = makeGroup({ ...state, nextPerson: state.nextPerson + met }, streamFor(state.meta.seed, 'found', t.id), n);
-  actions.push({ type: 'JOIN', people: group, how: 'Found outside by a squad.' });
-  news.push({ kind: 'visitor', tone: 'good', who: group.map((p) => p.id), text: `They found ${n === 1 ? group[0].firstName : `${n} people`} out there, and brought them back.` });
-  return n;
 }

@@ -48,6 +48,7 @@ export const RAIDS = {
     spare: 0.25, // for each Sandbags: so many fewer of ours are hurt at the Gate
     notice: 1, // days sooner raiders are heard of, with a Watch post
     mend: 0.5, // of its price, for a broken one
+    helps: { most: 3, free: 0.35, enough: 0.01 }, // what would help: never more than so many; days of scrap that even something free is taken to cost, for a choice is a choice; and less than this on the bar cannot be seen
     ready: 1, // days until something new stands there: the next morning
   },
 
@@ -63,21 +64,23 @@ export const RAIDS = {
 
   // ------------------------------------------------------------- raiders ---
   raids: {
-    firstWarning: 7, notice: 4, // the first are heard of this morning at the soonest, and this many days after a Barracks has been on offer; they come on the evening of the next day
+    firstWarning: [7, 12], notice: 4, // the first are heard of this many days after a Barracks has been on offer, on the first of these mornings at the soonest and on the second at the latest, whoever they find; they come on the evening of the next day
     every: 6, rest: 9, // days from one to the next, and after they got in (if somebody stood there)
     // How strong: the middle between what the Gate of this silo is worth with everybody well and at home, and what such a silo has coming to it: `start`, so much
     // for every raid it has beaten, and the guards of the hardest silo it has beaten, as far as they are more than `over`: an easy win changes little. How many people live here counts for nothing: whoever grows fast is not
     // punished for it, and whoever builds more round the Gate than they have to loses less often. `match`: how much of it is the first of the two.
-    match: 0.42, start: 25, beaten: 8, hardest: { times: 1.1, over: 35 }, most: 400, times: 0.88, least: 10,
+    // `most`: what is coming to a silo never grows past that, or whoever goes on winning would meet stronger ones without end, and lose more often for it.
+    match: 0.42, start: 18, beaten: 8, hardest: { times: 1.1, over: 35 }, most: 240, times: 0.88, least: 10,
     eased: 0.8, // times that, right after they got in
     spread: 0.2, first: 0.75, // more or less by so much; and the very first ones are this strong
     angry: 1.1, angryDays: 10, // times as strong while a robbed silo has not forgotten it, for so long
     from: { near: 2, far: 4 }, // raids beaten in all before the harder silos start to come: `raids` 2 and 3 in data/silos.js
     many: 0.5, enemy: 3, // how often they are Many once everybody has been here; and an enemy is so much likelier to be the one who comes
     creatures: { from: 4, every: 3 }, // the fourth attack, and every third one after it
-    levels: { little: 1, badly: 3, wander: 12, from: 30 }, // they wreck, and badly is also when nobody stood there. With two, somebody who never looked at the Gate did as well as somebody who kept it strong. In a silo with `from` levels open they first run past some, up to one for each `wander` that are open, or it would be the same ones every time
-    takes: 1, takeMost: 0.5, takeFirst: 0.5, // days of scrap for each level, never more than this share of what is there; and the first ones, who wreck nothing
+    floors: { little: 1, badly: 2, wander: 8, from: 15 }, // they wreck, and badly is also when nobody stood there. In a silo with `from` floors open they first run past some, up to one for each `wander` that are open, or it would be the same ones every time
+    takes: 1, takeMost: 0.5, takeFirst: 0.5, // days of scrap for each floor, never more than this share of what is there; and the first ones, who wreck nothing
     inTheWay: 3, // people hurt when nobody stood at the Gate
+    coils: 1, // in what they leave behind when they are beaten
     leaves: 4, // scrap they drop for each point of their strength when they are beaten: about what the silo makes in a day. What they take when they get in is about as much
     payDays: 2, payLeast: 0.5, payRound: 10, // days of scrap to make them go away: what there is in the stores, but not less than payLeast days of it and not more than payDays
   },
@@ -87,26 +90,28 @@ export const RAIDS = {
     days: 2, // there and back
     wary: 10, // days a raided silo watches its door, and nobody can raid it
     half: 0.5, halfFor: 5, // of its guards are left when it was beaten at our Gate, for so many days
+    coils: 2, // for a raid that was won
     haul: 2, // scrap for each person here: a day of it while the silo is small, and less once it is big, when it is for what else they bring
     take: 1.5, takeFrom: 250, takenGives: 0.6, // times its guards to take one; the people it needs; and scrap a day for each person here
   },
   silos: {
     friend: 40, enemy: -40, // liking, from -100 to 100
-    gift: 15, rob: -60, take: -100, invite: { liking: -20, days: 2, again: 10 }, // a call by radio: what it costs, when they are here, and when that silo can be asked again
+    gift: 15, rob: -60, take: -100, invite: { liking: -20, days: 2, every: 4, again: 10 }, // a call by radio: what it costs, when they are here, when anybody can be asked again, and when that silo can
     giftEach: 1.5, // scrap for each person here, for a present
     friendSends: 0.15, friendGift: 1.5, // a morning; scrap for each person here
     toWin: { friends: 8, taken: 3, pages: 3 }, // the three endings
-    guests: { each: 0.04, least: 8, most: 30, stay: 1 / 3, held: 2 }, // `held`: so many days for which they, or raiders, kept the ordinary groups from the Gate are made up for. The rest is who comes home with us or when asked: this share of their people for each step we are happier than they are (Unhappy, Fine, Happy); and so many of a silo never leave it
+    guests: { raid: [0.1, 0.2, 0.3], radio: [0, 1.1, 1.3], most: 20, stay: 1 / 3 }, // who comes home with a squad or when asked: so much of an ordinary group at the Gate, when we are no happier than they are, one step happier, or two (Unhappy, Fine, Happy). By radio more than one, because they come in place of the next. And so many of a silo never leave it
   },
 
   // ---------------------------------------------------------- new places ---
+  // By the level of the place, where there are five of something.
   places: {
-    armory: { at: 90, price: 100, share: [1, 0.75, 0.5] }, // of its price is what a set costs, in a plain one, a better one and the best
-    sheriff: { at: 200, price: 150, reach: [6, 9, 12] }, // levels without thieves, likewise; raiders do not get past it
-    pool: { price: 150, reach: 6 }, // levels it is nice for
-    orchard: { price: 80, share: 0.75 }, // of what a Farm grows
-    laboratory: { price: 150, share: [6, 4, 3] }, // days to work out one treasure, in a plain one, a better one and the best
-    station: { price: 300, every: 3, share: [[5, 8], [5, 11], [7, 14]] }, // days from one train to the next, and who gets off, likewise. As with every group, fewer than five would not feel like one
+    armory: { share: [1, 0.9, 0.75, 0.6, 0.5] }, // of its price is what a set costs
+    sheriff: { reach: [1, 2, 3, 4, 5] }, // floors without thieves; raiders do not get past it
+    pool: { far: 2 }, // floors it reaches more than its level
+    orchard: { share: 0.75 }, // of what a Farm grows
+    laboratory: { share: [6, 5, 4, 3, 2] }, // days to work out one treasure
+    station: { every: 3, share: [[5, 8], [5, 10], [6, 12], [7, 14], [8, 16]] }, // days from one train to the next, and who gets off
     dogs: 2, // how much nicer every home is with the dogs about
   },
 };

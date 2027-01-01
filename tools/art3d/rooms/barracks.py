@@ -100,6 +100,7 @@ def painted(s, x, z, size, tier, y=DEPTH - .07):
 
 def build(bays, tier):
     W, t = shell(bays, LOOK[tier], tier, beams=False); ribs((0, 4.95, 11.0, 17.6, 20.8, 26.0, W), mat(t['trim'], .7, wear=WEAR[tier])); wash({1: 26, 2: 62, 3: 80}[tier], '#fff0d0')
+    if tier == 3: best(W, ('#efe4bf', '#7c8a44'))
     if tier == 2: box(W / 2, DEPTH - .015, 1.6, W, .03, .09, mat('#a8503a', .6), 0)
     if tier == 3:       # a pale frieze over the olive, and a brass rail between them
         box(W / 2, DEPTH - .02, 3.28, W, .04, H - 3.28, mat('#efe3bd', .8, wear=.15), 0); box(W / 2, DEPTH - .05, 3.22, W, .1, .08, mat('brass', .3, .5), .02); box(W / 2, DEPTH - .015, 1.6, W, .03, .1, mat('#c8402f', .6), 0)

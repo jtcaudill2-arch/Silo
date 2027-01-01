@@ -16,21 +16,22 @@ import * as guests from './guests.js';
 import * as thieves from './thieves.js';
 import * as questions from './questions.js';
 import * as endings from './endings.js';
-import { grow, births, outgrown, learn, pairUp, happyDays, legends } from './lives.js';
-import { groups, walkIns } from './groups.js';
-import { findHomes } from './homes.js';
+import * as workshop from './workshop.js';
+import { ageing, rest, oldAge, grow, births, learn, pairUp, happyDays, legends } from './lives.js';
+import { groups } from './groups.js';
+import { findHomes, growHomes } from './homes.js';
 import { changeJobs } from './spots.js';
 import { opened } from './guide.js';
-import { wantMore } from './comfort.js';
 
 /** At the start of each day. */
-export const DAY = [daily.fade, daily.hunger, daily.heal, daily.leaving, outgrown, outside.day, gear.day, treasure.day, guests.day, thieves.day, rivals.day, raids.day, questions.day, endings.day];
+export const DAY = [daily.fade, daily.hunger, daily.heal, daily.leaving, ageing, oldAge, outside.day, gear.day, treasure.day, guests.day, thieves.day, rivals.day, raids.day, questions.day, endings.day];
 
 /**
- * At the end of every part of the day, after those. Whoever comes home by train
+ * At the end of every part of the day, after those. Whoever is well again, or comes home by train,
  * is at the Gate before raiders are, and raiders come before a squad outside
  * meets anybody: there is one fight at a time. A baby is born after the
  * others have grown, so that it is not a year old at once, and people find
- * homes and jobs once everybody who is coming has come.
+ * homes and jobs once everybody who is coming has come, and the old have put
+ * their work down.
  */
-export const PART = [outside.trainHome, raids.part, outside.part, questions.part, grow, births, learn, pairUp, happyDays, walkIns, groups, legends, opened, wantMore, findHomes, changeJobs, daily.shortages];
+export const PART = [daily.upToday, outside.trainHome, raids.part, outside.part, questions.part, workshop.part, grow, births, learn, pairUp, happyDays, groups, legends, growHomes, opened, rest, findHomes, changeJobs, daily.shortages];

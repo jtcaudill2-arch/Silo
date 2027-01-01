@@ -102,7 +102,8 @@ function who(skin, hair, shirt, style = 'crop', face = true) {
 }
 /** A chunky lens on a handle. The handle runs down to the right. */
 const lens = (rim, mark = '') => rod('M31 31 41.5 41.5', WOOD, 8.4) + toy(oval(20, 20, 16) , rim) + toy(oval(20, 20, 10.6), GLASS, '', { lit: 0, shade: 0.2 }) + mark + line('M13.5 18a7.5 7.5 0 0 1 4-4.8', '#fffaf0', 2.2, 0.95);
-const mitre = (dir, c) => toy(poly(3, ...(dir > 0 ? [24, 4, 43, 24, 32, 24, 32, 43, 16, 43, 16, 24, 5, 24] : [24, 44, 5, 24, 16, 24, 16, 5, 32, 5, 32, 24, 43, 24])), c);
+/** A fat arrow with soft corners, tip at the top. */
+const arrow = (c) => toy(poly(5, 24, 1.5, 47, 25.5, 34.5, 25.5, 34.5, 45.5, 13.5, 45.5, 13.5, 25.5, 1, 25.5), c, '', { lit: 0.62, deep: 3 }) + line('M21.5 12.5 14 20', '#fffaf0', 3, 0.8);
 /** One of the doors of the Gate: round, cut in two with a bend round the wheel in the middle. */
 const gate = (tone, wheel, more) => toy(oval(24, 24, 22), tone, line('M24 0V13A11 11 0 0 1 24 35V48', INK, 1.9, 0.8)) + more + toy(oval(24, 24, 7.6), darker(tone, 0.3), '', { w: 1.8 }) + line('M24 18.6V29.4M19.2 21.2 28.8 26.8M28.8 21.2 19.2 26.8', INK, 3.2) + toy(`${oval(24, 24, 6)}${oval(24, 24, 3.9)}`, wheel, '', { w: 1.3 }) + line('M24 19.2V28.8M19.8 21.6 28.2 26.4M28.2 21.6 19.8 26.4', wheel, 1.7) + dot(24, 24, 1.7, wheel);
 const mast = (c) => rod('M24 17 14 44M24 17 34 44M18.5 32H29.5M16 39H32', c, 4) ;
@@ -139,6 +140,8 @@ const DRAW = {
   food: () => rod('M24 15C24 10 25.5 7.5 28 5', '#7a5230', 4.4) + toy('M27 12C28 5.5 34 3.5 41 5 40 11.5 34.5 14.5 27 12Z', LEAF) + toy('M24 15.5C20.5 12 15 11.5 11 13.5 4.5 17 4 24.5 6 31.5 8 39 13 44.5 18 44.5 20.5 44.5 21.5 43.5 24 43.5S27.5 44.5 30 44.5C35 44.5 40 39 42 31.5 44 24.5 43.5 17 37 13.5 33 11.5 27.5 12 24 15.5Z', RED) + shine(13, 21, 4, 2.2, -60),
   water: () => toy(DROP, '#4a9bd6') + line('M14.5 30.5A9.5 9.5 0 0 0 20 38.5', '#fffaf0', 3, 0.85) + shine(20, 18, 2.8, 1.5, -58),
   scrap: () => rod('M11 34V23A10 10 0 0 1 21 13H32', '#c4662f', 14) + toy(box(1.5, 34.5, 19, 9.5, 2.6), '#d9803f') + toy(box(32, 3.5, 9.5, 19, 2.6), '#d9803f') + toy(poly(1.8, 27, 24, 38.5, 22, 46, 31, 42, 42.5, 30.5, 44.5, 23, 35.5) + oval(34.5, 33.3, 4.6), '#aebbc2', '', { lit: 0.75 }),
+  // a reel with three fat turns on it and the end of the wire hanging loose: nothing like a bent pipe, even very small
+  coil: () => rod('M31 30C31 40 35 44.5 45 43.5', '#e07f42', 5) + toy(box(9, 11, 28, 23, 2), '#8a3f20') + [0, 1, 2].map((i) => toy(poly(3.6, 10.5 + i * 8.6, 9.5, 19.5 + i * 8.6, 9.5, 17 + i * 8.6, 35.5, 8 + i * 8.6, 35.5), '#e07f42', '', { w: 2, lit: 0.75, deep: 2.2 })).join('') + toy(box(2, 3.5, 8.6, 38, 3.4), '#f0dcb4') + toy(box(35, 3.5, 8.6, 34, 3.4), '#f0dcb4'),
   meds: () => spin(-42, () => toy(box(2.5, 14.5, 43, 19, 9.5), PAPER, fill('M0 10H24V40H0Z', RED)) + line('M24 15V33', INK, 2) + line('M10 19.5H19', '#fffaf0', 3, 0.7), 1.1),
 
   // ---- people ----
@@ -181,8 +184,8 @@ const DRAW = {
   chevron: () => toy(poly(3, 12, 10.5, 19, 3.5, 39, 24, 19, 44.5, 12, 37.5, 25, 24), CREAM),
   plus: () => toy(cross(24, 24, 20, 6.5), '#6db04a'),
   check: () => toy(poly(2.6, 3, 25, 11, 17, 19, 25, 37, 6, 45, 14, 19, 41.5), '#6db04a'),
-  up: () => mitre(1, '#6db04a'),
-  down: () => mitre(-1, SKY),
+  arrow: () => arrow('#6cb83f'),
+  down: () => put(24, 24, 180, 1, () => `<g transform="translate(-24 -24)">${arrow(SKY)}</g>`),
   lock: () => rod('M14.5 24V15a9.5 9.5 0 0 1 19 0V24', STEEL, 7.4) + toy(box(6.5, 20, 35, 25, 5), '#eaa93a') + dot(24, 30, 3.6) + line('M24 30V37', INK, 3.6),
   info: () => toy(oval(24, 24, 20.5), BLUE) + dot(24, 14, 3.3, PAPER) + line('M24 22.5V35', PAPER, 6),
   warning: () => toy(poly(6.5, 24, 1.5, 48, 44, 0, 44), '#f9b934') + line('M24 17V28', INK, 5.4) + dot(24, 36.5, 3.1),
@@ -205,6 +208,7 @@ const DRAW = {
   moon: () => toy('M28 4A20.5 20.5 0 1 0 44 32 17 17 0 0 1 28 4Z', '#f3dc92') + toy(burst(1, 37, 14, 6.5, 2.9, 5), '#fff1c0', '', { w: 2 }) + dot(14, 27, 2.6, '#c9a95e', 0.6) + dot(21, 36, 1.9, '#c9a95e', 0.6),
   sun: () => toy(burst(2, 24, 24, 23, 14.5, 10), ORANGE) + toy(oval(24, 24, 12), '#ffd24f') + shine(19.5, 18.5, 3.3, 1.9),
   star: () => toy(burst(3, 24, 26, 23.5, 11, 5), GOLD, '', { lit: 0.7 }),
+  book: () => toy('M1.5 12Q1.5 10 3.5 10H20L24 15 28 10H44.5Q46.5 10 46.5 12V41.5Q46.5 43.5 44.5 43.5H28L24 46 20 43.5H3.5Q1.5 43.5 1.5 41.5Z', '#2f7fc0') + toy('M24 12C18 6.5 11 5 5.5 6V37.5C12 36.5 19 37.5 24 42Z', PAPER) + toy('M24 12C30 6.5 37 5 42.5 6V37.5C36 36.5 29 37.5 24 42Z', '#fffaf0') + line('M10.5 14Q15.5 14 19.5 17M10.5 21.5Q15.5 21.5 19.5 24.5M37.5 14Q32.5 14 28.5 17M37.5 21.5Q32.5 21.5 28.5 24.5', '#a98a66', 2.6),
   crown: () => toy('M7 38L4 15.5Q3.8 13 6 14.2L15.5 21 22.3 8.6Q24 6 25.7 8.6L32.5 21 42 14.2Q44.2 13 44 15.5L41 38Q41 40.5 38.5 40.5H9.5Q7 40.5 7 38Z', GOLD, fill('M7 32H41V35H7Z', INK, 0.3)) + toy(oval(24, 27, 3.6), RED, '', { w: 1.9 }),
   flag: () => rod('M10 7V44', '#cdb890', 5.2) + toy('M12 8C20 3 27 14 43 7.5Q44 7.2 43.5 8.5L39 17.5 43.5 27Q44 28.3 42.5 28.5C28 33 21 23.5 12 28.5Z', RED) + toy(oval(10, 5.5, 4), GOLD),
 
@@ -235,6 +239,8 @@ const DRAW = {
   room_schoolhouse: () => rod('M12 36 8.5 44M36 36 39.5 44', WOOD, 5) + toy(box(3, 4, 42, 34, 3), WOOD) + toy(box(7.5, 8.5, 33, 25, 1.6), '#3f7a5c', '', { w: 2, lit: 0.1 }) + line('M12.5 27 17.5 15 22.5 27M14.5 23H20.5', PAPER, 2.4) + line('M28.5 14.5V21.5M25 18H32M28 27H36', PAPER, 2.4) + toy(box(26, 35.5, 13, 4.5, 1.6), '#ee8a86', '', { w: 1.9 }),
   // ---- the six places that came last, in the colours they are painted in ----
   room_armory: () => { const long = (flip) => put(24, 25, flip ? 47 : -47, 1.02, () => toy(poly(2.4, -23, -1, -11, -4.6, -3, -3.6, -3, 3, -11, 4.4, -21, 9.6, -23.4, 8), WOOD) + toy(box(-5, -3.8, 17, 6.6, 1.8), flip ? '#8794a1' : '#6f7a83') + toy(box(10, -2.8, 14, 4.2, 1.6), '#4b555e'), flip); return long(true) + long(false) + toy(oval(24, 25.5, 6.6), '#c4443a') + toy(burst(0.8, 24, 25.8, 4.2, 1.9, 5), GOLD, '', { w: 1.1 }); },
+  // a gear with a coil of copper at the heart of it
+  room_workshop: () => toy(Array.from({ length: 8 }, (_, i) => { const a = (k, q) => `${n2(24 + Math.cos((i * 45 + k) * Math.PI / 180) * q)} ${n2(24 + Math.sin((i * 45 + k) * Math.PI / 180) * q)}`; return `${i ? 'L' : 'M'}${a(-15, 17)}L${a(-10, 23)}L${a(10, 23)}L${a(15, 17)}`; }).join('') + 'Z', '#2f8a62') + toy(oval(24, 24, 12.6), '#e07f42', line(`${oval(24, 24, 9.4)}${oval(24, 24, 6.2)}`, '#8a3f20', 1.5)) + toy(oval(24, 24, 3.6), '#f0dcb4', '', { w: 2 }),
   room_sheriff: () => toy(`${oval(24, 24, 21.5)}${oval(24, 24, 15.5)}`, '#e0a23c', rivets(24, 5.4, 42.6, 24, 24, 42.6, 5.4, 24)) + fill(oval(24, 24, 15), '#34508a') + [0, 1, 2, 3, 4].map((i) => { const a = (-90 + i * 72) * Math.PI / 180; return dot(n2(24 + Math.cos(a) * 17), n2(24.5 + Math.sin(a) * 17), 3.6, INK) + dot(n2(24 + Math.cos(a) * 17), n2(24.5 + Math.sin(a) * 17), 2.4, '#ffe08a'); }).join('') + toy(burst(1.4, 24, 24.5, 17, 7.4, 5), GOLD, '', { lit: 0.7 }) + dot(24, 24.5, 2.6, '#a9702c'),
   room_pool: () => toy('M1.5 33C6 28 11 28 15.5 32S25 36 29.5 32 40 28 46.5 32.5V40Q46.5 46 40 46H8Q1.5 46 1.5 40Z', '#2b9498') + put(24, 20, -10, 1, () => toy(`${oval(0, 0, 18.5, 16.5)}${oval(0, 0.6, 8, 6.6)}`, '#fbf3e0', fill('M-30-8H-7L-4 0-7 8H-30ZM30-8H7L4 0 7 8H30ZM-7-30H7V-5L0-3-7-5ZM-7 30H7V6L0 4-7 6Z', '#e2503c'))) + toy('M1.5 37.5C6 33 11 33 15.5 36.5S25 40.5 29.5 36.5 40 33 46.5 37V41Q46.5 46 40 46H8Q1.5 46 1.5 41Z', '#45b8bc', line('M8 41.5Q12 38.5 16 41.5M27 42.5Q31 39.5 35 42', '#d9f4f0', 1.8)),
   room_orchard: () => toy('M21 24H29V43H21Z', '#f3e7cd', fill('M20 24H30V31H20Z', '#8a5a34')) + toy('M25 2.5C32 0.5 38.5 4.5 39.5 10.5 45.5 13 46.5 21 41.5 25 39 30.5 31 31.5 26 28.5 20.5 32.5 11.5 31 10 25.5 4 22.5 4 14 9.5 11 10.5 4 18 0.5 25 2.5Z', '#5f9f42') + [[17, 11], [29, 9.5], [37, 17], [23.5, 19], [13.5, 21], [32, 24.5]].map(([x, y]) => toy(oval(x, y, 3.7), '#e2503c', '', { w: 1.7, lit: 0.7 })).join('') + rod('M4.5 45 13 20M12.5 45.5 20 22M7 38.5H14.5M9.2 32H16.6', '#d9a45c', 3.2) + toy(oval(37.5, 40.5, 7.5, 5), '#c48a4a') + toy(oval(34.5, 37, 3.4), '#e2503c', '', { w: 1.7 }) + toy(oval(40.5, 37, 3.4), '#f0b53a', '', { w: 1.7 }),
@@ -268,7 +274,7 @@ const DRAW = {
 for (const [id, make] of Object.entries(GUN)) DRAW[`gear_${id}`] = make;
 /** Other names for the same thing. */
 const ALSO = {
-  room_airlock: 'airlock', bed: 'room_residences',
+  room_airlock: 'airlock', bed: 'room_residences', up: 'arrow',
   // what is brought home and the place it makes are one thing
   pool: 'room_pool', orchard: 'room_orchard', laboratory: 'room_laboratory', station: 'room_station',
   pipe: 'gear_pipe_gun', rifles: 'gear_service_rifle', magnetic: 'gear_mag_rifle', autoguns: 'gear_slag_autogun',

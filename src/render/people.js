@@ -83,7 +83,7 @@ const LOOP = 10, STILL = 6, SLOW = new Set(['idle', 'listen', 'read', 'sit', 'ca
 /** Room round a figure, in shares of their height: behind, in front, over the head. Most need little. */
 const roomFor = (back, front, up) => ({ ox: back * R.personHeight, oy: up * R.personHeight, w: (back + front) * R.personHeight, h: (up + 0.08) * R.personHeight });
 const SLIM = roomFor(0.32, 0.46, 1.2), WIDE = roomFor(0.6, 0.62, 1.36);
-const REACHES = new Set(['hammer', 'cheer', 'wave', 'stretch', 'hail', 'fight', 'climb', 'ask', 'dance', 'sing', 'held', 'haul', 'strum', 'yawn', 'swim', 'splash', 'flee', 'run', 'rush', 'loot', 'charge']);
+const REACHES = new Set(['hammer', 'cheer', 'wave', 'hail', 'fight', 'climb', 'ask', 'dance', 'sing', 'held', 'haul', 'strum', 'yawn', 'swim', 'splash', 'flee', 'run', 'rush', 'loot', 'charge']);
 
 /**
  * Somebody, standing at the origin.

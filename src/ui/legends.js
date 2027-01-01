@@ -1,19 +1,20 @@
 /**
  * legends.js: the twelve everybody has heard of. The wall of them, a page for
- * one who has not come yet, and meeting one at the Gate.
+ * one who has not come yet, and one of them in the open door for the Gate's page.
  */
 import { LEGENDS, getLegend, isMet, isReady, aimOf } from '../data/legends.js';
-import { atDoor, letIn, legendAs } from '../sim/lives.js';
+import { legendAs } from '../sim/lives.js';
 import { reckon } from '../sim/reckon.js';
 import { everybody, nameOf, parentsOf } from '../sim/people.js';
 import * as art from '../render/art.js';
 import { drawFigure } from '../render/person.js';
 import { lookOf, lookKey, darker, lighter } from '../render/look.js';
-import { el, openSheet, closeSheets, head, act, stars, bar, emblem, framed, note } from './kit.js';
-import { ui, choose } from './ctx.js';
+import { el, openSheet, head, bar, emblem, framed, note } from './kit.js';
+import { ui } from './ctx.js';
 import { canvas } from './pictures.js';
 import { names } from './words.js';
 import { openPerson } from './people.js';
+import { openGate } from './gate.js';
 
 /** "The Tinker" */
 export const titleOf = (l) => l.name[0].toUpperCase() + l.name.slice(1);
@@ -95,7 +96,7 @@ export function legendWall(state) {
 
 function oneOf(state, l, nearest) {
   const st = standing(state, l), p = livesHere(state, l);
-  const open = () => (st.here ? openMeet() : p ? openPerson(p.id) : openLegend(l.id));
+  const open = () => (st.here ? openGate() : p ? openPerson(p.id) : openLegend(l.id));
   return el(`button.legend${st.met ? '.met' : st.here || st.ready ? '.due' : ''}${nearest ? '.nearest' : ''}`, { type: 'button', dataset: { legend: l.id }, onclick: open },
     nicheOf(state, l, { w: 166, h: 128 }), nearest ? el('i.legend-tag', 'Nearest') : null,
     el('span.legend-words', el('b', st.met && p ? nameOf(p) : titleOf(l)), st.met ? el('small', titleOf(l)) : null, el('span', st.line)),
@@ -121,7 +122,7 @@ function openLegend(id) {
  * Them in the open door, with the light behind them. They breathe and look
  * about for as long as it is on the page.
  */
-function doorway(person) {
+export function doorway(person) {
   return framed(`doorway ${lookKey(person)}`, 'doorway', () => {
     const w = 390, h = 250, still = !!ui.state.settings.reducedMotion, c = document.createElement('canvas'), k = Math.min(3, globalThis.devicePixelRatio || 1);
     c.width = w * k; c.height = h * k; c.dataset.part = '1'; // one that has stopped is not hung again
@@ -168,24 +169,3 @@ function motes(ctx, w, h, t) {
   }
   ctx.restore();
 }
-
-/** Somebody is at the Gate. */
-export function openMeet() {
-  if (!ui.state.door) return null;
-  return openSheet('meet', () => {
-    const s = ui.state, d = atDoor(s);
-    if (!d) return [head('They have come in')];
-    const l = d.legend, { person } = d;
-    return [
-      doorway(person),
-      el('div.meet-name', el('span', 'Somebody is at the Gate'), el('h2', nameOf(person)), el('p', titleOf(l)), stars(5, { big: true })),
-      el('p.story', l.story),
-      el('div.power', emblem('star', 30), el('span', el('b', l.power), 'For as long as the silo stands.')),
-      el('div.sheet-foot', act('Come in', {
-        id: 'in', sub: reckon(ui.state).freeBeds > 0 ? 'They take one bed, and stay for good.' : 'No bed is free, but they stay for good.',
-        onclick: () => { if (choose(letIn(ui.state), { title: `${nameOf(person)} came in.`, line: l.power, sound: 'birth', buttons: [['Their page', () => openPerson(person.id)]] })) closeSheets(); },
-      })),
-    ];
-  }, { label: `${nameOf(atDoor(ui.state).person)} is at the Gate` });
-}
-

@@ -10,7 +10,7 @@ import { reckon, inUse, isBusy, isRunning } from '../sim/reckon.js';
 /**
  * Work something out once for each change to the silo, however many frames ask.
  * `state.rev` goes up with every change the reducers make, and `seen` with every
- * broken level that is shown to be broken only now: see `spare`.
+ * broken place that is shown to be broken only now: see `spare`.
  */
 let seen = 0;
 export function kept(work) {
@@ -35,7 +35,7 @@ const lamps = kept((state) => {
   return { on, running };
 });
 
-/** Levels raiders have wrecked and have not been seen to get to yet: until then they are drawn as they were. See walk.js. */
+/** Places raiders have wrecked and have not been seen to get to yet: until then they are drawn as they were. See walk.js. */
 let spared = new Set();
 export const spare = (floors) => { spared = new Set(floors); seen++; };
 export const isWrecked = (room) => !!room?.wrecked && !spared.has(room.floor);

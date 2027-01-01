@@ -9,15 +9,17 @@ import { BAL } from '../config/balance.js';
 import { squads } from '../sim/fights.js';
 import { gearOf } from '../sim/gear.js';
 import { gunOf } from '../data/treasures.js';
-import { atDoor } from '../sim/lives.js';
+import { atDoor, lamps } from '../sim/lives.js';
 import { drawPole } from './floors.js';
 import { walkNow } from './walk.js';
 import { stepMoments, jumping } from './comings.js';
+import { stepYard, drawYard, doorHeld } from './yard.js';
 import { lookOf } from './look.js';
 import { paintPerson, newFrame } from './people.js';
 import { drawBag } from './person.js';
 import { condition } from './roles.js';
-import { clearOfStair, FEET, WATER } from './spots.js';
+import { floorOf, mainOf, yOf, topOf } from './decks.js';
+import { clearOfStair, FEET, waterOn } from './spots.js';
 import { follow, OUTSIDE } from './crowd.js';
 import { poseOf, clothesOf, doingNow, BY_HAND } from './acts.js';
 import * as creatures from './creatures.js';
@@ -28,7 +30,7 @@ import { cutting } from './dayplan.js';
 
 export { doingNow };
 
-const R = BAL.render, { floorHeight: FLOOR_H, floorWidth: WORLD_W } = R, MID = WORLD_W / 2;
+const R = BAL.render, { floorWidth: WORLD_W } = R, MID = WORLD_W / 2;
 /** On the landing, somebody is in front of the stair, not behind it. */
 const LANDING = R.stairWidth / 2 + 6;
 
@@ -48,13 +50,13 @@ function atTheDoor(state) {
 }
 
 /** Up at a top bunk there is no room to stand: whoever climbs in or out is only seen from where their head is under the ceiling. */
-const headroom = (w) => (w.climbs && w.steps == null ? Math.max(w.y, (w.n - 1) * R.floorHeight + R.roomTop + R.personHeight * 1.12) : w.y);
+const headroom = (w) => (!w.still && w.steps == null ? Math.max(w.y, topOf(w.n) + R.roomTop + R.personHeight * 1.12) : w.y);
 
 /** Raiders inside: these go on as they are. */
 const HELD = new Set(['sleep', 'injured', 'cradle', 'sit', 'dine', 'chat', 'swim', 'splash', 'climb', 'haul', 'ask', 'guard']);
 
 /** How far down somebody in the Pool goes, so that their head and shoulders are out of it, whatever size they are. */
-const sunk = (w) => w.dip * Math.max(-4, (w.n - 1) * FLOOR_H + R.roomTop + WATER.top + R.personHeight * w.s * (lookOf(w.c).high || 1) * 0.64 - w.y);
+const sunk = (w) => w.dip * Math.max(-4, topOf(w.n) + R.roomTop + waterOn(w.n).top + R.personHeight * w.s * (lookOf(w.c).high || 1) * 0.64 - w.y);
 
 /**
  * Everybody on the glass, and what each of them is doing. Kept apart from the
@@ -63,14 +65,14 @@ const sunk = (w) => w.dip * Math.max(-4, (w.n - 1) * FLOOR_H + R.roomTop + WATER
  * person, and `w` what crowd.js remembers of them.
  */
 export function citizensInView(state, cam) {
-  const crowd = follow(state, cam), { from, to } = cam.visibleFloorRange();
+  const crowd = follow(state, cam), { first: from, last: to } = cam.visibleFloorRange();
   if (crowd.list && crowd.list.from === from && crowd.list.to === to && crowd.list.at === cam.time) return crowd.list;
   const gone = state.settings.reducedMotion && walkNow(); // with less motion nobody is seen running: they have got away already
   const out = [], up = jumping(state, cam), t = (cam.worldTime ?? cam.time) * 0.001;
   for (const w of crowd.who.values()) {
     const n = w.steps ?? w.n;
     if (n < from - 1 || n > to + 1 || w.alpha <= 0.01 || w.away || w.wait > 0 && w.alpha < 1) continue;
-    if (gone && (w.n === 1 || gone.floors.includes(w.n))) continue;
+    if (gone && (w.n === 1 || gone.floors.includes(floorOf(w.n)))) continue;
     if (crowd.inside && w.n === 1 && w.still && w.goal?.why === 'guard') continue; // whoever kept watch is hurt, or has got away: nobody runs past a guard
     const act = poseOf(state, crowd, w), it = { c: w.c, w, x: w.x, y: headroom(w) + (w.dip > 0 ? sunk(w) : 0), s: w.s, pose: act.pose, phase: act.phase, flip: w.flip, alpha: w.alpha, role: clothesOf(state, w), stair: w.steps != null || (Math.abs(w.x - MID) < LANDING && !w.still), behind: w.steps != null && w.behind, ball: act.ball, bag: w.still && w.load === 'bag' && act.pose !== 'lug', holds: w.load === 'goods' ? w.holds : null };
     if (it.role === 'militia') Object.assign(it, armed(state).get(w.c.room));
@@ -91,7 +93,8 @@ export function citizensInView(state, cam) {
 
 /** Once a frame, after everybody has been placed: what is over a head has its turn. */
 export function stepComings(state, cam) {
-  if (cam.moments.length) stepMoments(state, cam);
+  stepYard(state, cam);
+  if (cam.moments.length || cam.ride) stepMoments(state, cam);
 }
 
 /**
@@ -103,14 +106,20 @@ function deathMarks(state, from = 1, to = BAL.silo.totalFloors) {
   // Newest first, capped. Clearing one brings the next up.
   return state.graves.filter((g) => !g.seen).slice(-R.maxDeathMarks).reverse()
     .map((c) => ({ c, floor: c.floor || 1 })).filter((m) => m.floor >= from && m.floor <= to)
-    .map((m) => ({ ...m, x: clearOfStair(WORLD_W * (((m.c.id % 4) + 0.5) / 4)), y: (m.floor - 1) * FLOOR_H + FEET }));
+    .map((m) => ({ ...m, x: clearOfStair(WORLD_W * (((m.c.id % 4) + 0.5) / 4)), y: topOf(mainOf(m.floor)) + FEET }));
 }
 
-/** The line in state.graves whose marker is under a tap, or null. Wider than it looks, for a thumb. */
+/** Whoever died of old age in the night: a lamp burns at their door for the day. In the same form. */
+function doorLamps(state, from = 1, to = BAL.silo.totalFloors) {
+  return lamps(state).filter((g) => g.floor >= from && g.floor <= to)
+    .map((c) => ({ c, floor: c.floor, x: WORLD_W - R.doorLamp.end - (c.id % 3) * R.doorLamp.apart, y: topOf(mainOf(c.floor)) + FEET }));
+}
+
+/** The line in state.graves whose marker or lamp is under a tap, or null. Wider than it looks, for a thumb. */
 export function graveAt(state, worldX, worldY) {
   const near = R.deathMarkTapRadius;
   let best = null, bestD = Infinity;
-  for (const m of deathMarks(state)) {
+  for (const m of [...deathMarks(state), ...doorLamps(state)]) {
     const dx = Math.abs(worldX - m.x), dy = Math.abs(worldY - (m.y - 7));
     if (dx > near || dy > near) continue;
     const d = dx * dx + dy * dy;
@@ -122,6 +131,7 @@ export function graveAt(state, worldX, worldY) {
 /** Whoever is out on the open ground, on the way to the big door or from it, one after another. `y` is where their feet are. */
 export function drawOutside(ctx, state, cam, y) {
   const crowd = cam.crowd;
+  drawYard(ctx, state, cam, y);
   if (!crowd?.outside.length || cam.camY > 0) return;
   const k = cam.scale * (cam.dpr || 1), { far, speed } = OUTSIDE;
   for (const p of crowd.outside) {
@@ -133,7 +143,7 @@ export function drawOutside(ctx, state, cam, y) {
   }
 }
 /** Is somebody on the doorstep, or are squads on their way through it, so that the big door is open for them? */
-export const atHatch = (cam) => !!cam.crowd && (cam.crowd.leaves || cam.crowd.outside.some((p) => Math.abs(cam.crowd.now - p.at) * OUTSIDE.speed < 30));
+export const atHatch = (cam) => doorHeld(cam) || !!cam.crowd && (cam.crowd.leaves || cam.crowd.outside.some((p) => Math.abs(cam.crowd.now - p.at) * OUTSIDE.speed < 30));
 
 /** The person under a tap, or null. The nearest wins, in a box a little bigger than they are. */
 export function personAt(state, worldX, worldY, cam) {
@@ -162,12 +172,12 @@ function doorStar(ctx, t, tall) {
   shine(ctx, 0, y, 7.5, '#ffc84a', 0.6); drawIcon(ctx, 'star', -3.6, y - 3.6, 7.2);
 }
 
-/** How the crew gets down into levels the stair does not reach yet: a hole in the floor, and a ladder through it. */
-function drawLadder(ctx, { from, to, wide }) {
-  const { wide: half, rung } = R.crowd.ladder, mid = R.floorWidth / 2, top = (from - 1) * R.floorHeight - 5, foot = (to - 1) * R.floorHeight + FEET;
+/** How the crew gets down into a floor the stair does not reach yet: a hole in the one above it, and a ladder through both its storeys. */
+function drawLadder(ctx, { floor, wide }) {
+  const { wide: half, rung } = R.crowd.ladder, mid = R.floorWidth / 2, from = yOf(floor), low = topOf(mainOf(floor)), top = from - 5, foot = low + FEET;
   if (wide < R.crowd.crew.room / 2) return;
   ctx.fillStyle = '#1d131c';
-  for (let n = from; n <= to; n++) ctx.fillRect(mid - half - 3, (n - 1) * R.floorHeight - 3.4, half * 2 + 6, 5.4);
+  for (const y of [from, low]) ctx.fillRect(mid - half - 3, y - 3.4, half * 2 + 6, 5.4);
   for (const [ink, line] of [['#2b1a24', 2.2], ['#e58a3c', 1.1]]) {
     ctx.strokeStyle = ink; ctx.lineWidth = line; ctx.beginPath();
     for (const x of [mid - half, mid + half]) { ctx.moveTo(x, top); ctx.lineTo(x, foot); }
@@ -204,7 +214,7 @@ export function drawCitizens(ctx, state, cam, only = null) {
     ctx.save();
     ctx.translate(p.x, p.y);
     if (p.alpha < 1) ctx.globalAlpha = Math.max(0, p.alpha);
-    if (p.under) { const floor = p.w.n * FLOOR_H - R.roomTop - p.y; ctx.beginPath(); ctx.rect(-40, -60, 80, 60 + floor); ctx.clip(); } // nobody's feet go through the bottom of it
+    if (p.under) { const floor = topOf(p.w.n + 1) - R.roomTop - p.y; ctx.beginPath(); ctx.rect(-40, -60, 80, 60 + floor); ctx.clip(); } // nobody's feet go through the bottom of it
     if (p.bag) { ctx.translate(p.flip ? 6 : -6, 0); drawBag(ctx, R.personHeight); ctx.translate(p.flip ? -6 : 6, 0); }
     paintPerson(ctx, { look: lookOf(p.c), role: p.role, action: p.pose, t, seed: p.c.id, size: R.personHeight * p.s, flip: p.flip, phase: p.phase, gun: p.gun, wear: p.wear, holds: p.holds, extra: condition(p.c), shadow: !p.behind && (!p.stair || p.w?.steps == null) }, k);
     if (p.ball) drawBall(ctx, p, t);
@@ -216,4 +226,5 @@ export function drawCitizens(ctx, state, cam, only = null) {
   // The dead over everybody: a mark somebody can stand in front of is one that cannot be tapped.
   const range = cam.visibleFloorRange(), marks = deathMarks(state, range.from, range.to);
   for (const m of marks) { ctx.save(); ctx.translate(m.x, m.y); creatures.drawGrave(ctx, { size: R.personHeight, seed: m.c.id, t }); ctx.restore(); }
+  for (const m of doorLamps(state, range.from, range.to)) { ctx.save(); ctx.translate(m.x, m.y); creatures.drawDoorLamp(ctx, { size: R.doorLamp.size, seed: m.c.id, t }); ctx.restore(); }
 }

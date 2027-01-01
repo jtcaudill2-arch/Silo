@@ -18,7 +18,8 @@ PLACES = json.load(open(f'{HERE}/places.json'))  # every place there is, and the
 BAYS = 6  # a level, from wall to wall
 NIGHTS = ('park', 'orchard')  # places with a sky
 FOURTH = ('airlock',)  # places with a fourth rank
-variants = lambda room: ('1', '2', '3') + (('4',) if room in FOURTH else ()) + ('d',) + (('1n', '2n', '3n') if room in NIGHTS else ())
+HALLS = ('empty', 'empty_b', 'empty_c')  # a storey with nothing on it yet: waiting, and being built
+variants = lambda room: ('1', '2') + (() if room in HALLS else ('3',)) + (('4',) if room in FOURTH else ()) + ('d',) + (('1n', '2n', '3n') if room in NIGHTS else ())
 QUALITY = 78
 
 
@@ -84,16 +85,17 @@ def tidy(marks, v):
 
 
 DARK = (9, 24)  # how bright a room with the lights out may be on average, out of 255
+HALL = 12       # and the unfinished storey, which lies over other rooms and is not to be the first thing seen
 
 
-def dim(files):
+def dim(files, room):
     """Pale walls stay bright with the lights out and dark ones vanish, so bring every dark picture to much the same level."""
-    from PIL import Image, ImageStat
-    mean = max(1, ImageStat.Stat(Image.open(io.BytesIO(files['bg'])).convert('L')).mean[0]); k = min(max(mean, DARK[0]), DARK[1]) / mean
+    from PIL import Image, ImageEnhance, ImageStat
+    hall = room in HALLS; mean = max(1, ImageStat.Stat(Image.open(io.BytesIO(files['bg'])).convert('L')).mean[0]); k = min(max(mean, DARK[0]), HALL if hall else DARK[1]) / mean
     if k == 1: return files
     out = {}
     for key, data in files.items():
-        im = Image.open(io.BytesIO(data)); lut = [min(255, round(i * k)) for i in range(256)]
+        im = Image.open(io.BytesIO(data)); im = ImageEnhance.Color(im).enhance(.6) if hall else im; lut = [min(255, round(i * k)) for i in range(256)]
         im = im.point(lut * 3 + (list(range(256)) if im.mode == 'RGBA' else [])); b = io.BytesIO(); im.save(b, 'WEBP', quality=QUALITY, method=6); out[key] = b.getvalue()
     return out
 
@@ -111,7 +113,7 @@ def pack():
             if os.path.exists(p + '.json'):
                 j = json.load(open(p + '.json')); marks = tidy(j['marks'], v); at = j['fg']
                 files = {key: open(p + ext, 'rb').read() for key, ext in (('bg', '.webp'), ('fg', '.fg.webp')) if key == 'bg' or at}
-                if v == 'd': files = dim(files)
+                if v == 'd': files = dim(files, room)
             elif v in had:
                 e = had[v]; marks = e['marks']; at = e['fg'][2:] if 'fg' in e else []
                 files = {key: old[e[key][0]:e[key][0] + e[key][1]] for key in ('bg', 'fg') if key in e}

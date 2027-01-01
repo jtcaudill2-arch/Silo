@@ -158,7 +158,7 @@ export const QUESTIONS = [
     text: '{a} has found a pair of scissors and would like to cut hair. {a} has never cut hair. Four people are already sitting down.',
     answers: [
       {
-        label: 'Let {a} cut hair', effect: { mood: [4, 'Everybody looks very smart', 3] }, say: 'By supper there was a line down two levels. {a} only knows one haircut, and it suited nearly everybody.',
+        label: 'Let {a} cut hair', effect: { mood: [4, 'Everybody looks very smart', 3] }, say: 'By supper there was a line down two floors. {a} only knows one haircut, and it suited nearly everybody.',
         risk: { in10: 4, effect: { mood: [-2, 'Four terrible haircuts', 3] }, say: 'All four have asked for hats. {a} says that hair grows, and has put the scissors somewhere safe.' },
       },
       { label: 'The Farm needs the scissors', effect: { mood: [2, 'Very tidy beans', 3] }, say: '{a} trimmed beans all afternoon. They had never looked so tidy, and two of them had a parting.' },

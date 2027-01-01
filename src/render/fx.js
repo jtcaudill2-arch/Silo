@@ -1,6 +1,7 @@
 /** fx.js: sparks, steam and dust, and the numbers that rise off a room. Drawn only, never saved. */
 import { BAL } from '../config/balance.js';
 import { FONTS, WORLD_W, FLOOR_H } from './canvas.js';
+import { storeysOf, isUp, isReady, topOf, mainOf, floorAt, middleOf as centreOf } from './decks.js';
 import { puff, shine, PARTICLE_MARKS } from './life.js';
 import { isLit } from './lit.js';
 import { stamp, put, wordsWide } from './stamps.js';
@@ -28,16 +29,17 @@ const GIVES = {
 export function stepAmbient(state, rooms, dt, cam) {
   if (state.settings.reducedMotion) return;
   const k = Math.min(dt, 50) / 1000;
-  for (const r of rooms) {
+  for (const r of rooms) for (const q of storeysOf(r.floor)) {
     if (cam.blackout && !cam.blackout.has(r.floor)) continue; // nothing runs in the dark
-    const x = 0, y = (r.floor - 1) * FLOOR_H + BAL.render.roomTop, lit = isLit(state, r);
+    const x = 0, y = topOf(q) + BAL.render.roomTop, lit = isLit(state, r), up = isUp(q);
+    if (!isReady(r, q)) continue;
     if (!lit) { if (rnd() < 0.2 * k) emit(rnd() * WORLD_W, y + 2, 0, 4, 1000, '#7f9dc4', 0.6, 60); continue; } // a drip in the dark
-    const marks = art.roomMarks(r.type, r.rank);
+    const marks = art.roomMarks(r.type, r.rank, up);
     for (let i = 0; i < marks.length; i++) {
       const m = marks[i];
       if (!PARTICLE_MARKS.has(m.k)) continue;
       // Sparks come in bursts, a second on and a few off.
-      if (m.k === 'spark' && (cam.time * 0.001 + i * 1.3 + r.floor) % 4 > 1.1) continue;
+      if (m.k === 'spark' && (cam.time * 0.001 + i * 1.3 + q) % 4 > 1.1) continue;
       const [rate, give] = GIVES[m.k];
       if (rnd() < rate * k) give(x + m.x, y + m.y, m);
     }
@@ -66,50 +68,74 @@ const F = [];
 const TONES = { good: '#ffd68a', bad: '#ff9a78', plain: '#f6e8c8' };
 /**
  * Words that rise off a place and go. `picture` is an icon to stand in front of
- * them, or null. `wait` ms before they show, so a floor of rooms counts off one by one.
+ * them, or null. `wait` ms before they show, so a floor of rooms counts off one by
+ * one. With `from` the picture flies there from somewhere else first; then there
+ * may be no words. What something has become, "63 → 96", is the news of a whole
+ * floor: it is large, it comes up in the middle of that floor wherever on it `y`
+ * is, and it stays longer. A second line of it is small.
  */
-export function float(x, y, text, picture = null, tone = 'good', wait = 0) {
-  if (F.length < BAL.render.fx.maxFloats) F.push({ x, y, text, picture, tone, t: -wait });
+export function float(x, y, text, picture = null, tone = 'good', wait = 0, from = null) {
+  const news = text.includes('→'), at = news ? centreOf(floorAt(y)) + 6 : y, old = news ? F.findIndex((f) => f.news && f.y === at) : -1;
+  if (old >= 0) F.splice(old, 1); // a floor has one piece of news at a time
+  if (F.length < BAL.render.fx.maxFloats) F.push({ x, y: at, text, picture, tone, t: -wait, from, news });
 }
+/** Whatever was to be said between these two heights is not true any more. */
+export function unsay(y0, y1) { for (let i = F.length - 1; i >= 0; i--) { const { y, from } = F[i]; if ([y, from?.y].some((v) => v > y0 && v < y1)) F.splice(i, 1); } }
 /** The middle of the part of a room that is on the glass, or null if hardly any of it is. */
 function middleOf(room, cam) {
-  const half = cam.w / cam.scale / 2, y = (room.floor - 1) * FLOOR_H;
+  const half = cam.w / cam.scale / 2, y = topOf(mainOf(room.floor));
   const lo = Math.max(0, cam.camX - half), hi = Math.min(WORLD_W, cam.camX + half);
   if (hi - lo < 20 || y + FLOOR_H / 2 < cam.camY || y + FLOOR_H / 2 > cam.camY + cam.viewWorldH()) return null;
-  // Starts at head height and stops against the ceiling; with the whole level on the glass, to the right of the stair.
+  // Starts at head height and stops against the ceiling; with the whole floor on the glass, to the right of the stair.
   return { x: (lo + hi) / 2 + (cam.isClose ? 0 : 62), y: y + 9 + BAL.render.fx.floatRise };
 }
 export function clearFloats() { F.length = 0; }
 /** Drawn at one size on the glass, however close the camera is, and a size smaller from far off. */
 export function drawFloats(ctx, dt, still, cam) {
-  const { floatMs, floatRise } = BAL.render.fx;
+  const { floatMs, floatRise, newsMs, newsRise, newsPx, flyMs } = BAL.render.fx;
   for (let i = F.length - 1; i >= 0; i--) {
-    const f = F[i]; f.t += dt;
-    if (f.t < 0) continue;
-    if (f.t > floatMs) { F.splice(i, 1); continue; }
-    const size = (f.picture === 'scrap' ? 13 : 16) + (cam.isClose ? 2 : 0); // scrap comes every part of the day, and is not to be in the way
-    const k = f.t / floatMs, rise = still ? 1 : 1 - (1 - k) ** 3, pop = still ? 1 : Math.min(1, 0.6 + k * 6) * (1 + 0.12 * Math.max(0, 1 - Math.abs(k * 9 - 1)));
+    const f = F[i];
+    if (f.news && cam.due.has(floorAt(f.y))) continue; // nobody has looked yet
+    f.t += dt;
+    if (f.t < 0) { if (f.from && !still && f.t > -flyMs) drawFlying(ctx, cam, f, 1 + f.t / flyMs); continue; }
+    const last = f.news ? newsMs : f.text ? floatMs : floatMs * 0.3, up = f.news ? newsRise : floatRise;
+    if (f.t > last) { F.splice(i, 1); continue; }
+    const size = (f.news ? newsPx : f.picture === 'scrap' ? 13 : f.text ? 16 : 22) + (cam.isClose ? 2 : 0); // scrap comes every part of the day, and is not to be in the way
+    const k = f.t / last, rise = still ? 1 : 1 - (1 - k) ** 3, pop = still ? 1 : Math.min(1, 0.6 + k * 6) * (1 + 0.12 * Math.max(0, 1 - Math.abs(k * 9 - 1)));
     const s = stamp(`float ${f.text} ${f.picture} ${f.tone} ${size}`, cam.dpr, () => {
-      const font = `700 ${size}px ${FONTS.num}`, pic = f.picture ? size + 3 : 0, h = size + 7;
-      return [Math.ceil(wordsWide(font, f.text)) + pic + 7, h, (g, icon) => { // outlined, with nothing behind it: it is only passing
-        if (pic) icon(f.picture, 1, (h - pic) / 2, pic);
-        g.font = font; g.textBaseline = 'middle'; g.lineJoin = 'round';
-        g.strokeStyle = 'rgba(29,18,24,.92)'; g.lineWidth = 4; g.strokeText(f.text, pic + 3.5, h / 2 + 0.5);
-        g.fillStyle = TONES[f.tone] || TONES.good; g.fillText(f.text, pic + 3.5, h / 2 + 0.5);
+      const [text, more] = f.text.split('\n'), font = `700 ${size}px ${FONTS.num}`, under = `700 15px ${FONTS.num}`, pic = f.picture ? size + (f.news ? 8 : 3) : 0, h = size + (f.news ? 12 : 7), edge = f.news ? 6.5 : 4, wide = Math.ceil(wordsWide(font, text)) + pic + 7, w = more ? Math.max(wide, Math.ceil(wordsWide(under, more)) + 7) : wide;
+      return [w, more ? h + 16 : h, (g, icon) => { // outlined, with nothing behind it: it is only passing
+        const at = (w - wide) / 2, say = (t, as, x, y) => { g.font = as; g.strokeText(t, x, y); g.fillText(t, x, y); };
+        if (pic) icon(f.picture, at + 1, (h - pic) / 2, pic);
+        g.textBaseline = 'middle'; g.lineJoin = 'round'; g.strokeStyle = 'rgba(29,18,24,.92)'; g.fillStyle = TONES[f.tone] || TONES.good; g.lineWidth = edge;
+        say(text, font, at + pic + 3.5, h / 2 + 0.5);
+        if (more) { g.lineWidth = 4.5; say(more, under, (w - wordsWide(under, more)) / 2, h + 5); }
       }];
     });
     if (!s) continue;
-    put(ctx, s, cam.screenX(f.x) - s.w / 2, cam.screenY(f.y - floatRise * rise) - s.h / 2, k < 0.75 ? 1 : (1 - k) / 0.25, pop);
+    const x = cam.screenX(f.x) - s.w / 2; // the news is on the glass even if the middle of the floor is not
+    put(ctx, s, f.news ? Math.max(6, Math.min(cam.w - s.w - 6, x)) : x, cam.screenY(f.y + (f.news ? newsRise : 0) - up * rise) - s.h / 2, k < 0.75 ? 1 : (1 - k) / 0.25, pop);
+  }
+}
+/** On its way from one floor to another, in a bow over whatever is between them, with a few smaller ones after it. */
+function drawFlying(ctx, cam, { x, y, from, picture }, k) {
+  const s = stamp(`flying ${picture}`, cam.dpr, () => [31, 31, (g, icon) => icon(picture, 1, 1, 29)]), bow = Math.min(64, 26 + Math.abs(y - from.y) * 0.16);
+  for (let i = 3; i >= 0; i--) {
+    const u = k - i * 0.055, q = 1 - u;
+    if (u <= 0) continue;
+    const e = u * u * (3 - 2 * u), wx = from.x + (x - from.x) * e + bow * Math.sin(Math.PI * e), wy = from.y + (y - from.y) * e, sx = cam.screenX(wx), sy = cam.screenY(wy);
+    if (!i) shine(ctx, sx, sy, 30, picture === 'heart' ? '#ff8f8a' : '#ffb27a', 0.55);
+    if (s) put(ctx, s, sx - s.w / 2, sy - s.h / 2, (i ? 0.5 - i * 0.12 : 1) * Math.min(1, u * 8), (i ? 0.8 - i * 0.14 : 1) * (0.75 + 0.35 * Math.sin(Math.PI * Math.min(1, Math.max(0, 1 - q)))));
   }
 }
 /**
- * Once a part of the day: the scrap the levels on the glass just made. `paid` is room
+ * Once a part of the day: the scrap the floors on the glass just made. `paid` is room
  * id -> amount.
  */
 export function floatPaid(paid, rooms, cam) {
   const made = rooms.filter((r) => Math.round(paid[r.id] || 0) >= 1 && middleOf(r, cam));
   // Too many for the eye: the ones nearest the middle of the glass, still counted off from the top.
-  const mid = cam.camY + cam.viewWorldH() / 2, far = (r) => Math.abs((r.floor - 0.5) * FLOOR_H - mid);
+  const mid = cam.camY + cam.viewWorldH() / 2, far = (r) => Math.abs(topOf(mainOf(r.floor)) + FLOOR_H / 2 - mid);
   const shown = new Set([...made].sort((a, b) => far(a) - far(b)).slice(0, BAL.render.fx.paidAtOnce));
   const list = made.filter((r) => shown.has(r));
   list.forEach((r, i) => { const at = middleOf(r, cam); float(at.x, at.y, `+${Math.round(paid[r.id])}`, 'scrap', 'good', 110 * i); });

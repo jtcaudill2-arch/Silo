@@ -1,4 +1,4 @@
-/** levelNames.js: a few names somebody might give a level, for when none comes to mind. At most 18 letters. */
+/** levelNames.js: a few names somebody might give a floor, for when none comes to mind. At most 18 letters. */
 export const NICE_NAMES = {
   airlock: ['The Front Door', 'Way In', 'The Doorstep', 'The Porch'],
   residences: ['Lamplight Row', 'Quiet Street', 'The Terrace', 'Kettle Lane', 'Blanket Hill', 'Candle Court', 'The Nook', 'Slipper Street'],
@@ -11,6 +11,7 @@ export const NICE_NAMES = {
   barracks: ['The Watch', 'Boot Hall', 'The Lookout', 'Steady Hands'],
   market: ['Button Market', 'The Stalls', 'Penny Street', 'Barter Square', 'The Old Bazaar'],
   schoolhouse: ['Chalk Street', 'The Big Desk', 'Little Lamps', 'First Steps'],
+  workshop: ['The Winding Room', 'Copper Street', 'The Long Coil', 'Busy Hands'],
   music_hall: ['The Songbird', 'Late Hours', 'The Bandstand', 'Fiddle Hall', 'The Low Note'],
   clinic: ['The Bandage', 'Get Well Corner', 'Warm Hands', 'Better Soon'],
   radio_room: ['The Long Ear', 'Night Signal', 'Hello Out There', 'The Listeners'],

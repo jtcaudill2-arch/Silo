@@ -7,24 +7,25 @@
  * nothing opens that would stop the game some mornings later.
  */
 import { BAL, TIME } from '../config/balance.js';
-import { PLACES, PUSH } from '../data/enemies.js';
+import { PUSH } from '../data/enemies.js';
 import { getRoom, TALENTS } from '../data/rooms.js';
 import { SILOS, getSilo } from '../data/silos.js';
 import { GEAR, SPOTS, getTreasure } from '../data/treasures.js';
 import { makePerson } from '../sim/people.js';
 import { blankState, freshSilo } from './newgame.js';
+import { newRoom } from './reducers.js';
 import { Rng } from './rng.js';
 
 const F = BAL.fight;
 /** Nobody can make these up. */
-const NEEDED = ['meta', 'meta.seed', 'clock', 'clock.day', 'clock.cycle', 'stores', 'stores.scrap', 'people', 'silo', 'silo.floors', 'silo.rooms'];
+const NEEDED = ['meta', 'meta.seed', 'clock', 'clock.day', 'clock.cycle', 'stores', 'stores.scrap', 'stores.coils', 'people', 'silo', 'silo.floors', 'silo.rooms'];
 /** What there is of something that is not always there. */
 const PARTS = {
   group: ['people'], door: ['id'], fight: ['where', 'who', 'enemy'], making: ['set'], study: ['silo'], line: ['silo'],
-  'raids.coming': ['day', 'enemy', 'strength'], 'silo.digging': ['floor', 'to', 'plans'], 'questions.open': ['id'],
+  'raids.coming': ['day', 'enemy', 'strength'], 'silo.digging': ['floor', 'to', 'until'], 'questions.open': ['id'],
 };
 /** Lists in which each is a thing of its own, and what it cannot be without. */
-const LISTS = { graves: ['name'], moods: ['n', 'text'], trips: ['squads', 'who'], guests: ['silo', 'count', 'at'], diary: ['news'] };
+const LISTS = { graves: ['name'], hopes: ['after'], moods: ['n', 'text'], trips: ['squads', 'who'], guests: ['silo', 'count', 'at'], diary: ['news'] };
 const kind = (v) => (v === null || v === undefined ? null : Array.isArray(v) ? 'list' : typeof v);
 const no = (at, is) => { throw new Error(`This is not a whole silo: ${at} is ${is === undefined ? 'missing' : typeof is === 'number' ? is : JSON.stringify(is).slice(0, 60)}`); };
 
@@ -57,7 +58,9 @@ export function shaped(s) {
   s.silos = kind(s.silos) === 'object' ? s.silos : {};
   for (const def of SILOS) fill(s.silos[def.id] ??= freshSilo(def), freshSilo(def), 'a silo');
   const person = makePerson(new Rng(1), 0), all = [...Object.values(s.people), ...(s.group?.people || [])];
-  for (const p of all) { if (kind(p) !== 'object' || kind(p.firstName) !== 'string' || !TALENTS[p.talent ?? 'growing']) no('somebody', p); fill(p, person, 'somebody'); }
+  for (const p of all) { if (kind(p) !== 'object' || kind(p.firstName) !== 'string' || !TALENTS[p.talent ?? 'growing']) no('somebody', p); fill(p, person, 'somebody'); if (p.came && !getSilo(p.came)) p.came = null; }
+  for (const d of s.diary) d.news = kind(d.news) === 'list' ? d.news.filter((x) => kind(x?.text) === 'string') : [];
+  s.stats.died = Math.max(s.stats.died, s.graves.length); // from before they were counted
   s.nextPerson = Math.max(s.nextPerson, 1 + Math.max(0, ...Object.keys(s.people).map(Number), ...all.map((p) => p.id || 0))); // or two people would have one number, and one of them could be at the Gate still
   known(s);
   return s;
@@ -68,9 +71,12 @@ function known(s) {
   const { clock: c, people, fight, raids } = s, is = (at, id, there) => { if (!there) no(at, id); }, some = (at, id, get) => id == null || is(at, id, get(id));
   Object.assign(c, { day: Math.floor(c.cycle / TIME.cyclesPerDay) + 1, shift: c.cycle % TIME.cyclesPerDay }); // the parts are the ones to believe
   for (const [n, r] of Object.entries(s.silo.rooms)) {
-    is(`level ${n}`, r, r && getRoom(r.type) && r.rank >= 1 && String(r.floor) === n && kind(r.staff) === 'list');
+    is(`floor ${n}`, r, r && getRoom(r.type) && r.rank >= 1 && r.rank <= (getRoom(r.type).fixed ? BAL.gate.door.length : BAL.silo.ranks) && String(r.floor) === n && kind(r.staff) === 'list');
+    fill(r, newRoom(r.floor, r.type, r.rank), `floor ${n}`);
     if (r.staff.some((id) => people[id]?.room !== r.id)) r.staff = r.staff.filter((id) => people[id]?.room === r.id);
   }
+  const dig = s.silo.digging;
+  if (dig) is('what is being built', dig.to, getRoom(dig.to) && dig.floor >= 1 && dig.floor <= BAL.silo.totalFloors && !s.silo.rooms[dig.floor]);
   for (const [n, q] of Object.entries(s.squads)) { is(`squad ${n}`, q, q && kind(q.name) === 'string'); some('a gun', q.gun, (id) => GEAR[id]); some('what they wear', q.wear, (id) => GEAR[id]); }
   const had = {}; // one set is for one squad: whoever comes second has nothing in that hand
   for (const q of Object.values(s.squads)) for (const k of ['gun', 'wear']) if (q[k] && (had[q[k]] = (had[q[k]] || 0) + 1) > s.sets[q[k]]) q[k] = null;
@@ -80,7 +86,7 @@ function known(s) {
   const r = s.flags.report; if (!(r?.enemy && kind(r.floors) === 'list' && kind(r.lines) === 'list')) delete s.flags.report; // the card of a raid that nobody has shut yet
   for (const x of [raids.coming, fight]) if (x?.from != null && !getSilo(x.from)) x.from = null; // strangers, then
   for (const id of [s.line?.silo, s.study?.silo, s.group?.silo, ...s.trips.map((t) => t.silo), ...s.guests.map((g) => g.silo)]) some('a silo', id, getSilo);
-  for (const t of s.trips) is('a trip', t, kind(t.squads) === 'list' && kind(t.who) === 'list' && (t.silo != null || PLACES[t.place])); // from before the raids some are out in the ruins
+  for (const t of s.trips) is('a trip', t, kind(t.squads) === 'list' && kind(t.who) === 'list' && t.silo != null);
   for (const x of [...s.trips, fight]) if (x && (x.push != null || x.quiet) && !F.push[x.push]) x.push = PUSH; // nobody is asked about one far away
   for (const t of [...s.trips, fight]) some('a treasure', t?.treasure, getTreasure);
   if (fight) { is('who fights', fight.who, kind(fight.who) === 'list'); if (fight.who.some((id) => !people[id])) fight.who = fight.who.filter((id) => people[id]); }

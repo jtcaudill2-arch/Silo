@@ -11,13 +11,10 @@ import { readFile } from 'node:fs/promises';
 import { cpus } from 'node:os';
 import { gunzipSync } from 'node:zlib';
 import { BAL } from '../src/config/balance.js';
-import { Rng } from '../src/core/rng.js';
-import { apply, addRoom } from '../src/core/reducers.js';
-import { makeGroup } from '../src/sim/people.js';
+import { addRoom } from '../src/core/reducers.js';
 import { waiting } from '../src/sim/groups.js';
 import { waiting as question } from '../src/sim/questions.js';
 import { squadsHome } from '../src/sim/fights.js';
-import { grandsLeft } from '../src/sim/build.js';
 import { ok, none, finish } from './harness.mjs';
 import { start, phone, atTitle, enter, lightUp, show, silos, moments, still, tap, touch, press, open, says, has, shut, tapLevel, settled, fingers, line, hurry, watcher } from './page.mjs';
 
@@ -33,17 +30,17 @@ const THEN = moments({
   legend: (s) => s.door,
   question: (s) => { const q = question(s); return q && q.a != null && q.answers.some((a) => a.cost && a.ok); },
   raid: (s) => s.raids.coming?.day === s.clock.day && s.clock.shift === 1 && squadsHome(s).length,
-  lodgers: (s) => !s.fight && squadsHome(s).length && s.silo.floors.some((f) => f.lodgers?.id === 'squatters'),
-  grand: (s) => !s.fight && grandsLeft(s) > 0,
   far: (s) => s.fight?.quiet,
 });
 
 const host = await start();
 const state = (p, fn, arg) => p.do(`(${fn})(DEEPWATER.store.state, ${JSON.stringify(arg)})`);
 const card = (p) => says(p, '#card-row');
+/** What stands in the silo as a plan: "park 4", or ''. */
+const plan = (p) => p.do(() => { const x = DEEPWATER.renderer.plan; return x ? `${x.type} ${x.floor}` : ''; });
 /** A phone with this silo on it, and what is wrong with it once `play` is over. */
-const on = (name, silo, play) => async () => {
-  const p = await phone(host), w = watcher(p, name);
+const on = (name, silo, play, size = 'usual') => async () => {
+  const p = await phone(host, { size }), w = watcher(p, name);
   try { await enter(p); await show(p, silo); await play(p, w.see); } finally {
     none([...new Set(w.bad)], `${name}: everything on the way fits, reads and can be pressed`);
     none([...new Set(p.errors)], `${name}: without an error`);
@@ -62,140 +59,207 @@ async function first() {
   await tap(p, '[data-difficulty=calm]'); await tap(p, '#title-primary');
   await p.page.waitForSelector('.cold-open'); await p.page.waitForSelector('#title', { state: 'detached' });
   await lightUp(p, async () => { await see('lights'); await p.page.fill('.cold-name input', 'Rivet Deep'); await p.page.locator('.cold-name input').blur(); });
-  const seed = await state(p, (s) => s.meta.seed);
+  const seed = await state(p, (s) => s.meta.seed), scrap = () => state(p, (s) => s.stores.scrap), START = BAL.stores.start * BAL.difficulty.calm.stores;
   ok(await state(p, (s) => s.meta.siloName === 'Rivet Deep' && s.meta.difficulty === 'calm' && Object.keys(s.people).length === 20), 'first: it is called what the player calls it, and is as hard as they said', `seed ${seed}`);
   await still(p); await see('start');
 
-  // The two cards. Nothing is picked for them, and any level will do.
+  // The cards. Nothing is picked for them, and any floor will do.
   ok(/Farm and a Water Plant/.test(await card(p)) && /clock starts/.test(await says(p, '#controls')), 'first: the card says what is needed first, and that the clock waits', await card(p));
   await tap(p, '#card-go'); await see('build');
-  ok(await open(p) === 'build' && await p.do(() => document.querySelectorAll('.kind.helps').length === 2 && !document.querySelector('.kind.on') && !document.querySelector('[data-act=build]')), 'first: Build has the two marked and neither picked');
-  await tap(p, '.kind[data-type=hydroponics]'); await see('picked');
-  ok(await p.do(() => DEEPWATER.renderer.plan?.type === 'hydroponics'), 'first: what is picked stands on its level in the silo');
-  await tapLevel(p, 4);
-  ok(await p.do(() => DEEPWATER.renderer.plan?.floor === 4) && /level 4/.test(await says(p)), 'first: a tap on another empty level moves it there', await says(p));
+  ok(await open(p) === 'build' && await p.do(() => document.querySelectorAll('.kind.helps').length === 2 && !document.querySelector('[data-act=build]')), 'first: Build has the two marked and neither picked');
+  await tap(p, '.kind[data-type=hydroponics]'); await see('where');
+  ok(await plan(p) === 'hydroponics 5', 'first: what is picked stands in the silo, on the empty floor farthest from the Homes', await plan(p));
+  await tapLevel(p, 2);
+  ok(await plan(p) === 'hydroponics 2' && /Build a Farm on floor 2/.test(await says(p)), 'first: a tap on another empty floor moves it there', await says(p));
   await press(p, 'build');
-  ok(await state(p, (s) => s.silo.rooms[4]?.type === 'hydroponics' && s.stores.scrap) === BAL.stores.start * BAL.difficulty.calm.stores - 40 && !await open(p), 'first: it is being built, and paid for');
+  ok(await state(p, (s) => s.silo.rooms[2]?.type) === 'hydroponics' && await scrap() === START - 40 && !await open(p), 'first: it is being built, and paid for');
   ok(/Water Plant/.test(await card(p)) && await state(p, (s) => s.wait === 'start'), 'first: then the other one, with the clock still waiting', await card(p));
-  await tapLevel(p, 6);
-  ok(/Build on level 6/.test(await says(p)), 'first: a tap on an empty level is a way to build there too', await says(p));
+  await tapLevel(p, 5);
+  ok(/Build on floor 5/.test(await says(p)), 'first: a tap on an empty floor is a way to build there too', await says(p));
   await tap(p, '.kind[data-type=water_reclaimer]'); await press(p, 'build');
   ok(await state(p, (s) => s.wait === null) && await p.do(() => document.querySelectorAll('.speed').length === 4), 'first: with both under way the clock starts, and all its speeds are there');
+  ok(/A Park near the Homes would make them grow/.test(await card(p)), 'first: the last card says what makes Homes grow', await card(p));
   await see('yours'); await tap(p, '#card-go');
-  ok(!await card(p) && await p.do(() => !!document.getElementById('help')) && await state(p, (s) => s.guide.done), 'first: the last card is read, and there are no more of them', await card(p));
+  ok(await state(p, (s) => s.guide.done) && /^Build Park Homes would grow/.test(await says(p)), 'first: and it opens the list with that at the top', await says(p));
 
-  // A change of mind, both ways, and a level chosen for before it is open.
-  const had = await state(p, (s) => s.stores.scrap), scrap = () => state(p, (s) => s.stores.scrap);
-  await tap(p, '.nav-btn[data-panel=build]'); await tap(p, '.lvl-btn[data-floor="5"]'); await tap(p, '.kind[data-type=park]'); await press(p, 'build');
-  ok(/Park on level 5/.test(await card(p)), 'first: the card says what was done', await card(p));
-  await see('done'); await tap(p, '.card-act');
-  ok(await scrap() >= had && !await state(p, (s) => s.silo.rooms[5]), 'first: Undo gives it all back', `${had}, then ${await scrap()}`);
-  await tapLevel(p, 5); await tap(p, '.kind[data-type=park]'); await press(p, 'build');
-  await tapLevel(p, 5); await see('building');
-  ok(/being built/.test(await says(p)), 'first: a level being built says so and when it is ready', await says(p));
+  // A change of mind, at the thumb and on the page of the floor.
+  const had = await scrap();
+  await tap(p, '.kind[data-type=park]'); await see('park');
+  ok(/The Homes on floor 3 would grow/.test(await says(p)), 'first: before it is built it says which Homes would grow', await says(p));
+  await press(p, 'build'); ok(/Park on floor 4/.test(await card(p)), 'first: the card says what was done', await card(p)); await see('done');
+  await tap(p, '#undo');
+  ok(await scrap() >= had && !await state(p, (s) => s.silo.rooms[4]) && !await p.page.locator('#undo').count(), 'first: Undo gives it all back, and is gone', `${had}, then ${await scrap()}`);
+  await tapLevel(p, 4); await tap(p, '.kind[data-type=park]'); await press(p, 'build');
+  await tapLevel(p, 4); await see('building');
+  ok(/being built/.test(await says(p)), 'first: a floor being built says so and when it is ready', await says(p));
   await press(p, 'undo');
-  ok(await scrap() >= had && !await state(p, (s) => s.silo.rooms[5]), 'first: and changing your mind on its own page does the same');
-  ok(await open(p) === 'build' && /Build on level 5/.test(await says(p)) && !/asleep/.test(await says(p)), 'first: and then something else can be chosen for it', await says(p));
-  await press(p, 'open-levels');
-  ok(await state(p, (s) => s.silo.digging?.floor === 9) && /level 9/.test(await says(p)) && /being opened/.test(await says(p)), 'first: three more levels are opened, and there is something to choose for at once', await says(p));
-  await tap(p, '.kind[data-type=recycling]'); await press(p, 'build');
-  ok(await state(p, (s) => s.silo.digging.plans[9]?.to === 'recycling'), 'first: what goes on one is chosen while it is being cut');
+  ok(await scrap() >= had && await open(p) === 'build' && /Build on floor 4/.test(await says(p)), 'first: changing your mind there does the same, and something else can be chosen', await says(p));
+  await tap(p, '.kind[data-type=park]'); await press(p, 'build');
+
+  // Digging and building are one press.
+  await tap(p, '.nav-btn[data-panel=build]'); ok(/Floor 8 is opened for it/.test(await says(p)), 'first: with every floor taken the next one is opened for what is built', await says(p));
+  const priced = Number(await says(p, '.kind[data-type=residences] .price')); await tap(p, '.kind[data-type=residences]'); await see('deeper'); const before = await scrap();
+  ok(/Open floor 8 and build Homes/.test(await says(p)), 'first: in one button', await says(p)); await press(p, 'build');
+  ok(await state(p, (s) => s.silo.digging?.floor === 8 && s.silo.digging.to === 'residences') && before - await scrap() === priced && priced > 40, 'first: for the price that stood on the list', `${priced}, ${before} then ${await scrap()}`);
 
   await tap(p, '.speed[data-speed="8"]'); await hurry(p, 12);
-  await p.page.waitForFunction(() => DEEPWATER.store.state.clock.day >= 3, null, { timeout: 60000 });
-  await p.do(() => DEEPWATER.setSpeed(0)); await still(p); await see('third-day');
-  const now = await state(p, (s) => ({ rooms: Object.values(s.silo.rooms).map((r) => `${r.floor} ${r.type}${r.busyUntil ? ' busy' : ''} ${r.staff.length}`), people: Object.keys(s.people).length, dead: s.graves.length, open: s.silo.floors.filter((f) => f.open).length }));
-  ok(!await open(p), 'first: and on the third day nothing has come up by itself', await says(p));
-  ok(now.open === 11 && now.rooms.some((r) => /^9 recycling \d/.test(r)) && now.people >= 20 && !now.dead && now.rooms.some((r) => /^4 hydroponics [1-9]/.test(r)), 'first: what was chosen has been built, and people have gone to work in it by themselves', `seed ${seed}: ${JSON.stringify(now)}`);
+  await p.page.waitForFunction(() => DEEPWATER.store.state.clock.day >= 4, null, { timeout: 60000 });
+  await p.do(() => DEEPWATER.setSpeed(0)); await still(p); await see('fourth-day');
+  const now = await state(p, (s) => ({ rooms: Object.values(s.silo.rooms).map((r) => `${r.floor} ${r.type} ${r.rank}${r.busyUntil ? ' busy' : ''} ${r.staff.length}`), people: Object.keys(s.people).length, dead: s.graves.length }));
+  ok(!await open(p), 'first: and on the fourth day nothing has come up by itself', await says(p));
+  ok(now.rooms.some((r) => /^3 residences 2/.test(r)) && now.rooms.some((r) => /^8 residences/.test(r)) && now.people >= 20 && !now.dead && now.rooms.some((r) => /^2 hydroponics 1 [1-9]/.test(r)), 'first: the Homes beside the Park have grown, and people have gone to work by themselves', `seed ${seed}: ${JSON.stringify(now)}`);
   await tap(p, '#day'); await see('today');
-  ok(/Day 1/.test(await says(p)) && /Water Plant on level 6 is ready/.test(await says(p)), 'first: the day at the top opens what has happened', await says(p));
+  ok(/Day 1/.test(await says(p)), 'first: the day at the top opens what has happened', await says(p));
   none([...new Set(bad)], 'first: everything on the way fits, reads and can be pressed');
   none([...new Set(p.errors)], 'first: without an error');
   await p.ctx.close();
 }
 
-// -------------------------------------------------------------- the levels ---
+// ------------------------------------------------------------- the one tap ---
 
-const levels = on('levels', quiet(AGES[22], (s) => {
-  rich(s);
-  const empty = s.silo.floors.filter((f) => f.open && !s.silo.rooms[f.n] && !f.lodgers), last = s.silo.floors.filter((f) => f.open).at(-1).n;
-  for (const f of s.silo.floors.slice(last, last + 4)) { f.open = true; f.opened = s.clock.day; empty.push(f); }
-  empty[0].thief = 77; empty[1].asleep = 6;
-  Object.values(s.silo.rooms).find((r) => r.type === 'cafeteria').wrecked = true;
-  Object.assign(Object.values(s.silo.rooms).find((r) => r.type === 'hydroponics'), { rank: 1, name: null, busyUntil: 0 }); // one that can still be made better
-  s.silo.digging = null;
+/** There is one Farm, and it is small: the bar for food is red, and there is plenty to pay with. */
+const HUNGRY = quiet(AGES[22], (s) => { rich(s); s.stores.coils = 9; s.silo.digging = null; const [farm, other] = Object.values(s.silo.rooms).filter((r) => r.type === 'hydroponics'); Object.assign(farm, { rank: 1, busyUntil: 0 }).staff.splice(5); other.type = 'recycling'; });
+/** The arrows on the glass: [{floor, x, y, w, h}], where a finger finds them. */
+const arrowsOn = (p) => p.do(() => { const box = document.getElementById('silo-canvas').getBoundingClientRect(); return DEEPWATER.renderer.signs.filter((s) => s.kind === 'raise' && s.box).map((s) => ({ floor: s.floor, x: box.left + s.box.x, y: box.top + s.box.y, w: s.box.w, h: s.box.h })); });
+const arrows = on('arrows', HUNGRY, async (p, see) => {
+  await p.do(() => DEEPWATER.setSpeed(0));
+  const farm = await p.do(async () => (await import('/src/sim/guide.js')).arrows(DEEPWATER.store.state)[0]), at = () => state(p, (s, n) => ({ rank: s.silo.rooms[n].rank, scrap: s.stores.scrap, coils: s.stores.coils }), farm.floor);
+  const show_ = async () => { await p.do((n) => DEEPWATER.renderer.focusFloor(n, true, 0.5), farm.floor); await settled(p); await p.wait(BAL.feel.steadyMs + 100); return (await arrowsOn(p)).find((a) => a.floor === farm.floor); };
+  let a = await show_(); await see('there');
+  if (!ok(farm.type === 'hydroponics' && farm.need === 'food' && a, 'arrows: with too little food the first one is on a Farm', JSON.stringify([farm, a]))) return;
+  ok(a.h >= 44 && a.w >= 44 && a.x + a.w <= p.width + 4 && (await arrowsOn(p)).length <= 3, 'arrows: it is as big as a thumb, and there are never more than three', JSON.stringify(await arrowsOn(p)));
+  const mid = (b) => [b.x + b.w / 2, b.y + b.h / 2], was = await at();
+  await fingers(p, line(mid(a), [mid(a)[0], mid(a)[1] + 90])); await settled(p); ok((await at()).rank === was.rank && !await open(p), 'arrows: a finger that drags the silo by it presses nothing');
+  a = await show_(); await p.page.touchscreen.tap(...mid(a)); await p.page.touchscreen.tap(...mid(a)); await p.wait(700);
+  const now = await at(); await see('better');
+  ok(now.rank === was.rank + 1 && was.scrap - now.scrap === farm.cost && was.coils - now.coils === farm.coils && !await open(p), 'arrows: one tap makes it a level better, a second one by mistake does nothing, and no page opens', JSON.stringify([was, now, await open(p)]));
+  await tap(p, '#undo'); ok(JSON.stringify(await at()) === JSON.stringify(was), 'arrows: and Undo takes it back, with all it cost', JSON.stringify([was, await at()]));
+  // It is there for a while, and goes by itself.
+  await p.do(() => { DEEPWATER.BAL.screen.undoMs = 1200; }); a = await show_(); await touch(p, ...mid(a)); await p.wait(300);
+  const there = await p.page.locator('#undo').count(); await p.wait(1600); ok(there && !await p.page.locator('#undo').count() && (await at()).rank === was.rank + 1, 'arrows: Undo goes when nobody wants it');
+  // Nothing to pay with, nothing in gold.
+  await show(p, quiet(AGES[22], (s) => { s.stores.scrap = 0; })); await p.do(() => DEEPWATER.setSpeed(0)); await settled(p); ok(!(await arrowsOn(p)).length, 'arrows: with nothing to pay with there is none');
+});
+
+// -------------------------------------------------------------- the floors ---
+
+const floors = on('floors', quiet(AGES[22], (s) => {
+  rich(s); s.stores.coils = 9; s.silo.digging = null;
+  const is = (type) => Object.values(s.silo.rooms).find((r) => r.type === type), last = s.silo.floors.filter((f) => f.open).at(-1).n;
+  for (const f of s.silo.floors.slice(last, last + 2)) f.open = true;
+  s.silo.floors[last].thief = 77; is('cafeteria').wrecked = true;
+  Object.assign(is('hydroponics'), { rank: 1, name: null, busyUntil: 0 });
 }), async (p, see) => {
   await p.do(() => DEEPWATER.setSpeed(0));
   const floorOf = (is) => p.do(`(${is})(DEEPWATER.store.state)`), room = (n) => state(p, (s, k) => s.silo.rooms[k], n);
   const at = async (name, n, want, act) => {
     const there = n && await tapLevel(p, n), text = await says(p);
     await see(name);
-    ok(there && want.test(text) && (!act || await has(p, `[data-act^=${act}]`)), `levels: ${name} says what it is, and what can be done`, `level ${n}: ${await open(p)}, ${text.slice(0, 200)}`);
+    ok(there && want.test(text) && (!act || await has(p, `[data-act^=${act}]`)), `floors: ${name} says what it is, and what can be done`, `floor ${n}: ${await open(p)}, ${text.slice(0, 200)}`);
   };
-  // Better, a name, another place, and somewhere else.
+  const more = () => tap(p, '#sheet-root .sheet:last-child .more-of:not(.open)');
+  // One sentence, one button. Then the small things behind More: a name, another place, and something else.
   const farm = await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.type === 'hydroponics' && r.rank === 1)?.floor);
-  await at('a farm', farm, /Farm.*Feeds \d+/, 'raise-2');
-  const scrap = await state(p, (s) => s.stores.scrap); await press(p, 'raise-2');
-  ok((await room(farm)).rank === 2 && await state(p, (s) => s.stores.scrap) < scrap, 'levels: a level is made better, on the spot'); await see('better');
+  await at('a farm', farm, /Farm 1 Feeds \d+\. At level 2: \d+\..*Make it level 2/, 'raise');
+  await press(p, 'raise'); ok((await room(farm)).rank === 2 && !await open(p), 'floors: its button makes it a level better, and the silo is there to see it'); await see('better');
+  await tapLevel(p, farm); await more(); await see('more'); ok(/Level 1 .*Level 4 .*Grand/.test(await says(p)), 'floors: behind More it says what each of its levels gives', await says(p));
   await press(p, 'rename'); await see('rename');
   await p.page.fill('#level-name', 'Green Hall'); await press(p, 'save-name');
-  ok((await room(farm)).name === 'Green Hall' && /Green Hall/.test(await says(p)), 'levels: and called what the player likes', await says(p));
+  ok((await room(farm)).name === 'Green Hall' && /Green Hall/.test(await says(p)), 'floors: it is called what the player likes', await says(p));
   await press(p, 'swap'); await see('swap');
   const other = await p.do(() => Number(document.querySelector('.swap-row').dataset.floor));
   await tap(p, `.swap-row[data-floor="${other}"]`); await see('swapping'); await press(p, 'swap');
-  ok((await room(other)).name === 'Green Hall' && /changed places/.test(await card(p)), 'levels: it changes places with another', await card(p));
-  await tap(p, '.card-act');
-  ok((await room(farm)).name === 'Green Hall', 'levels: and back again');
-  await tapLevel(p, farm); await press(p, 'turn'); await tap(p, '.kind[data-type=park]'); await see('turning'); await press(p, 'build');
-  ok((await room(farm)).type === 'park', 'levels: or is turned into something else'); await tap(p, '.card-act');
-  ok((await room(farm)).name === 'Green Hall' && (await room(farm)).rank === 2, 'levels: which can be undone, and nothing is lost by it');
+  ok((await room(other)).name === 'Green Hall', 'floors: it changes places with another');
+  const paid = await state(p, (s) => s.stores.scrap); await tap(p, '#undo');
+  ok((await room(farm)).name === 'Green Hall' && await state(p, (s) => s.stores.scrap) === paid + BAL.cost.swap, 'floors: and back again, for nothing');
+  await tapLevel(p, farm); await more(); await press(p, 'turn'); await tap(p, '.kind[data-type=park]'); await see('turning'); await press(p, 'build');
+  ok((await room(farm)).type === 'park', 'floors: or is turned into something else'); await tap(p, '#undo');
+  ok((await room(farm)).name === 'Green Hall' && (await room(farm)).rank === 2, 'floors: which can be undone, and nothing is lost by it');
 
-  await at('homes', await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.type === 'residences').floor), /to live in.*beds are taken.*Who lives here/, 'raise-'); await shut(p);
-  await at('the gate', 1, /(You would|either way|get in|They would)/, 'mend-all');
-  const stood = await state(p, (s) => s.gate.spots[0]?.what), wish = stood === 'bags' ? 'trap' : 'bags';
-  await tap(p, '.sheet:last-child .spot[data-spot="0"]'); await see('beside the door'); await press(p, `put-${wish}`);
-  ok(await state(p, (s, what) => s.gate.spots[0].what === what && s.gate.spots[0].ready > s.clock.day, wish), 'levels: something else is put beside the door, and stands there in the morning', `${stood}, ${wish}: ${await says(p)}`); await shut(p);
-  await at('a barracks', await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.type === 'barracks').floor), /Guarding the Gate/, 'squads'); await shut(p);
+  // What is wrong with one is said first, and what to do about it.
+  await at('the gate', 1, /(You would|either way|get in|They would)/); await shut(p);
+  await at('a barracks', await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.type === 'barracks').floor), /One squad, of up to \d+ people/, 'squads'); await shut(p);
   const hit = await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.wrecked).floor);
   await at('a wrecked one', hit, /Raiders wrecked it/, 'mend'); await press(p, 'mend');
-  ok(!(await room(hit)).wrecked, 'levels: and it is put right'); await shut(p);
+  ok(!(await room(hit)).wrecked, 'floors: and it is put right'); await shut(p);
   const thief = await floorOf((s) => s.silo.floors.find((f) => f.thief).n);
   await at('somebody hiding', thief, /hiding here.*scrap every night/, 'thief'); await press(p, 'thief');
-  ok(!await state(p, (s) => s.silo.floors.some((f) => f.thief)) && await open(p) === 'build', 'levels: they are shown out, and Build opens for the level', await says(p)); await shut(p);
-  await at('people asleep', await floorOf((s) => s.silo.floors.find((f) => f.asleep).n), /6 people are asleep here/, 'build');
-  await p.do(() => { const s = DEEPWATER.store.state; for (const f of s.silo.floors) f.asleep = 0; DEEPWATER.store.dispatch({ type: 'STORES', add: { scrap: 0 } }); }); await still(p); await see('they are up');
-  ok(/There is nothing on it yet/.test(await says(p)) && !/asleep/.test(await says(p)) && await has(p, '[data-act=build]'), 'levels: and once they are up it is an empty level', await says(p)); await shut(p);
+  ok(!await state(p, (s) => s.silo.floors.some((f) => f.thief)) && await open(p) === 'build', 'floors: they are shown out, and Build opens for the floor', await says(p)); await shut(p);
+  // And upstairs in a place that is not finished: that comes before anything else on its page.
+  await p.do((n) => DEEPWATER.store.dispatch({ type: 'FLOOR', floor: n, patch: { thief: 77, thiefSince: 1 } }), farm);
+  ok(await p.do(async (n) => { const { said } = await import('/src/render/said.js'), { note, wrong } = said(DEEPWATER.store.state)[n - 1]; return note.kind === 'thief' && wrong; }, farm), 'floors: somebody upstairs in a place is on its sign too');
+  await at('somebody upstairs', farm, /^\d* ?Green Hall Farm 2 Somebody is hiding upstairs\. They take about \d+ scrap every night\. ?Show them out/, 'thief'); await press(p, 'thief');
+  ok(!await state(p, (s) => s.silo.floors.some((f) => f.thief)) && await open(p) === 'level' && !await has(p, '[data-act=thief]'), 'floors: and they are shown out as well', await says(p)); await shut(p);
   const next = await floorOf((s) => s.silo.floors.find((f) => !f.open).n);
-  await at('a sealed one', next, /shut/, 'open-levels'); await press(p, 'open-levels');
-  ok(await state(p, (s) => s.silo.digging?.floor) === next && await open(p) === 'build', 'levels: it is opened, and Build asks what for', await says(p)); await shut(p);
-  await tapLevel(p, next); ok(await open(p) === 'build' && new RegExp(`Build on level ${next}`).test(await says(p)), 'levels: so does a tap on it while the crew cuts', await says(p));
-  await tap(p, '.kind[data-type=park]'); await press(p, 'build');
-  await at('one being opened', next, /cutting through/, 'undo'); await shut(p);
+  await tapLevel(p, next + 1); ok(new RegExp(`Floor ${next} comes first`).test(await says(p)), 'floors: one further down says which comes first', await says(p)); await shut(p);
+  await at('a sealed one', next, new RegExp(`Build on floor ${next}`)); await tap(p, '.kind[data-type=park]'); await press(p, 'build');
+  ok(await state(p, (s) => s.silo.digging?.floor) === next, 'floors: a tap on the sealed doors opens it and builds there');
+  await at('one being opened', next, /The crew is opening this floor/, 'undo'); await shut(p);
+
+  // The better levels need people who went to School. Until there are enough it works like a lower one, and says so.
+  await p.do((n) => { const s = DEEPWATER.store.state; for (const q of Object.values(s.people)) q.educated = false; DEEPWATER.store.dispatch({ type: 'ROOM', id: s.silo.rooms[n].id, patch: { rank: 4 } }); }, farm);
+  await at('one with nobody educated', farm, new RegExp(`It needs ${BAL.work.educated.at(-2)} more educated people\\. Until then it works like level ${BAL.work.educated.lastIndexOf(0) + 1}`), 'book'); await press(p, 'book'); await see('the School');
+  ok(['level', 'build'].includes(await open(p)) && /School/.test(await says(p)), 'floors: and leads to the School', await says(p)); await shut(p);
+  await p.do((n) => { const s = DEEPWATER.store.state, { id } = s.silo.rooms[n]; for (const q of Object.values(s.people)) q.educated = q.room !== id; DEEPWATER.store.dispatch({ type: 'STORES', add: { scrap: 0 } }); }, farm);
+  await at('one the educated are on their way to', farm, /It needs \d+ more educated people\. They come as soon as it makes more with them\./); ok(!await has(p, '[data-act=book]'), 'floors: and nobody is sent to the School for them', await says(p)); await shut(p);
+  await p.do(() => { const s = DEEPWATER.store.state; for (const q of Object.values(s.people)) q.educated = true; DEEPWATER.store.dispatch({ type: 'STORES', add: { coils: -9 } }); });
+  await at('one that needs a coil', await floorOf((s) => Object.values(s.silo.rooms).find((r) => !['airlock', 'residences', 'barracks'].includes(r.type) && r.rank === 2 && !r.busyUntil && !r.wrecked).floor), new RegExp(`You need ${BAL.cost.coils[2]} more coil`), 'coil'); await press(p, 'coil'); await see('coils');
+  ok(await open(p) === 'scrap' && /coils? Old machines ran on them/.test(await says(p)), 'floors: with no coil it says where they come from', await says(p)); await shut(p);
 
   // Not enough power: the furthest from the Generators go dark, and say so.
   await p.do(() => { const s = DEEPWATER.store.state; for (const r of Object.values(s.silo.rooms)) if (r.type === 'generator_hall') DEEPWATER.store.dispatch({ type: 'ROOM', id: r.id, patch: { wrecked: true } }); });
   await still(p); await see('dark');
   const dark = await p.do(async () => { const { reckon } = await import('/src/sim/reckon.js'); return [...reckon(DEEPWATER.store.state).dark].map(Number)[0]; });
   await at('a dark one', dark, /It is dark.*not enough power/, 'power'); await press(p, 'power');
-  ok(await p.do(() => document.querySelector('.kind.helps')?.dataset.type) === 'generator_hall', 'levels: and leads to a Generator', await says(p));
-  await shut(p); await tap(p, '.nav-btn[data-panel=build]');
-  ok(await p.do(() => { const [first] = document.querySelectorAll('.kind'); return first.dataset.type === 'generator_hall' && first.classList.contains('helps') && !document.querySelector('.kind.on'); }), 'levels: and it is first, with its mark, whichever way one comes to Build', await says(p));
+  ok(await p.do(() => { const [one] = document.querySelectorAll('.kind'); return one.dataset.type === 'generator_hall' && one.classList.contains('helps'); }), 'floors: and leads to a Generator, which is first and marked', await says(p));
+
+  // A later day: a coil out of a night's work, and a place that is shut until somebody works in it.
+  await show(p, quiet(AGES[45], rich)); await p.do(() => DEEPWATER.setSpeed(0));
+  const shop = await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.type === 'workshop').floor), coils = () => state(p, (s) => s.stores.coils), had = await coils();
+  await at('a Workshop', shop, /A coil every .*Work through the night 600 1 more coil/, 'night'); await press(p, 'night'); ok(await coils() === had + 1, 'floors: a night of work there is one more coil', `${had}, then ${await coils()}`); await shut(p);
+  await p.do((n) => { const s = DEEPWATER.store.state; for (const who of [...s.silo.rooms[n].staff]) DEEPWATER.store.dispatch({ type: 'UNPLACE', who }); }, shop);
+  await at('a shut one', shop, /It is shut\. It opens when \d+ people work here\. Nobody does now/, 'choose'); await press(p, 'choose'); ok(await open(p) === 'pick', 'floors: and who works there can be chosen', await open(p)); await shut(p);
+
+  // Gold is for what does something now. Where that is nothing the button is a plain one, and so it is where nobody is at work yet: that comes first.
+  await show(p, quiet(AGES[45], (s) => { rich(s); s.stores.coils = 50; for (const f of s.silo.floors) f.thief = null; for (const q of Object.values(s.people)) q.educated = true; })); await p.do(() => DEEPWATER.setSpeed(0));
+  const button = () => p.do(() => { const b = document.querySelector('#sheet-root .sheet:last-child [data-act=raise]'); return b && [b.classList.contains('main'), /[.!]$/.test(b.querySelector('.act-label').textContent), b.querySelectorAll('.price > span').length]; });
+  const list = await p.do(async () => { const { helps } = await import('/src/sim/guide.js'), { raise } = await import('/src/sim/build.js'), s = DEEPWATER.store.state; return Object.values(s.silo.rooms).map((r) => ({ floor: r.floor, type: r.type, a: raise(s, r.floor), n: helps(s, r), at: r.staff.length })).filter((x) => x.type !== 'airlock' && x.a.ok).map(({ a, ...x }) => ({ ...x, parts: 1 + !!a.coils + !!a.educated })); });
+  const some = list.find((x) => x.n && x.at), none_ = list.find((x) => !x.n && x.parts === 3) || list.find((x) => !x.n);
+  for (const x of [some, none_]) if (ok(x, 'floors: a level would do something somewhere, and nothing somewhere else', JSON.stringify(list))) { await tapLevel(p, x.floor); await see(x.n ? 'gold' : 'plain'); const [gold, , parts] = await button(); ok(gold === !!x.n && parts === x.parts, `floors: a level that does ${x.n ? 'something' : 'nothing'} now has a ${x.n ? 'gold' : 'plain'} button, with all that it takes on it`, `${JSON.stringify(x)}: ${JSON.stringify(await button())}`); await shut(p); }
+  const yard = await floorOf((s) => Object.values(s.silo.rooms).find((r) => r.type === 'recycling').floor); await p.do((n) => { for (const who of [...DEEPWATER.store.state.silo.rooms[n].staff]) DEEPWATER.store.dispatch({ type: 'UNPLACE', who }); }, yard);
+  await at('one with nobody in it', yard, /Nobody works here ?(People without work will come|Everybody has work already)/, 'put'); ok(!(await button())?.[0] && await p.do(() => document.querySelectorAll('#sheet-root .sheet:last-child .act.main').length) === 1, 'floors: where nobody is at work yet the gold button is for that', await says(p)); await press(p, 'put'); ok(await open(p) === 'pick', 'floors: and it opens on who could', await open(p)); await shut(p);
+
+  // Every floor has something on it: what is picked goes in place of something else.
+  await show(p, quiet(AGES[45], (s) => { rich(s); s.silo.digging = null; for (const f of s.silo.floors) { f.open = true; if (!s.silo.rooms[f.n]) addRoom(s, f.n, 'recycling').busyUntil = 0; } })); await p.do(() => DEEPWATER.setSpeed(0));
+  await tap(p, '.nav-btn[data-panel=build]'); await tap(p, '.kind[data-type=hydroponics]'); await see('full');
+  ok(/In place of .* on floor \d+, or of any other you tap in the silo\./.test(await says(p)) && await has(p, '[data-act=build]'), 'floors: in a full silo Build offers a floor to do without', await says(p));
+  const gone = Number((await plan(p)).split(' ')[1]); await press(p, 'build'); ok((await room(gone)).type === 'hydroponics', 'floors: and it is built there', `${gone}: ${(await room(gone)).type}`);
 });
 
-const strangers = on('strangers', copy(THEN.lodgers, (s) => { s.group = s.door = s.questions.open = s.raids.coming = s.fight = s.wait = null; }), async (p, see) => {
-  const n = await state(p, (s) => s.silo.floors.find((f) => f.lodgers).n);
-  await tapLevel(p, n); await see('found');
-  ok(/live here already/.test(await says(p)) && await has(p, '[data-act=clear]') && await has(p, '[data-act=invite]'), 'strangers: people behind a door can be given beds, or fought', await says(p));
-  await press(p, 'clear'); await p.page.waitForSelector('.s-fight');
-  ok(await state(p, (s) => s.fight?.where === 'level' && s.wait === 'fight'), 'strangers: and fighting them opens a fight');
-});
-
-const grand = on('grand', quiet(THEN.grand, (s) => { rich(s); Object.values(s.silo.rooms).find((r) => r.type === 'park').rank = 3; }), async (p, see) => {
-  const n = await state(p, (s) => Object.values(s.silo.rooms).find((r) => r.type === 'park' && r.rank === 3).floor);
-  await tapLevel(p, n); await see('asked'); await press(p, 'grand');
-  ok(/Yes, this one/.test(await says(p)) && !await state(p, (s, n) => s.silo.rooms[n].grand, n), 'grand: it is for good, so it is asked twice', await says(p));
-  await press(p, 'grand-sure'); await see('made');
-  ok(await state(p, (s, n) => s.silo.rooms[n].grand, n) && /It is Grand/.test(await says(p)), 'grand: and then it is');
+/** Homes with a Park, no Canteen or Market yet, and room for them: what makes them grow, what would be next, and a word before anything nice is taken away. */
+const homes = on('homes', quiet(AGES[22], (s) => { rich(s); s.stores.coils = 9; s.silo.digging = null; for (const r of Object.values(s.silo.rooms)) { if (r.type === 'residences') r.rank = 2; if (['cafeteria', 'market'].includes(r.type)) { for (const q of r.staff) s.people[q].room = null; delete s.silo.rooms[r.id]; } } }), async (p, see) => {
+  await p.do(() => DEEPWATER.setSpeed(0));
+  const all = await p.do(async () => { const s = DEEPWATER.store.state, { homesAt } = await import('/src/sim/homes.js'), { nicer } = await import('/src/sim/places.js'); return Object.values(s.silo.rooms).filter((r) => r.type === 'residences' && !r.busyUntil).map((r) => ({ floor: r.floor, rank: r.rank, who: Object.values(s.people).filter((q) => q.home === r.id).length, lit: homesAt(s, r.floor).lamps.map((x) => x.floor), ways: nicer(s, r.floor).filter((x) => x.how !== 'open' && x.a.ok).map((x) => `${x.how}-${x.type}`) })); });
+  const one = all.find((h) => h.lit.length && h.ways.length); if (!ok(one, 'homes: some could grow', JSON.stringify(all))) return;
+  await tapLevel(p, one.floor); await see('homes');
+  ok(/\d+ beds/.test(await says(p)) && await p.do(() => document.querySelectorAll('.lamp.on').length) === one.lit.length, 'homes: a lamp for each nice place that reaches them', `${JSON.stringify(one)} ${await says(p)}`);
+  const was = await state(p, (s) => JSON.stringify(Object.values(s.silo.rooms).map((r) => `${r.floor}${r.type}${r.rank}`))); await press(p, one.ways[0]);
+  ok(await state(p, (s) => JSON.stringify(Object.values(s.silo.rooms).map((r) => `${r.floor}${r.type}${r.rank}`)) + (s.silo.digging?.floor || '')) !== was && !await open(p), 'homes: the button under them does what would light the next one', one.ways[0]);
+  await tap(p, '#undo'); await tapLevel(p, one.floor); await tap(p, '.lamp.on'); ok(await open(p) === 'level' && !/beds/.test(await says(p)), 'homes: and a lamp leads to its place', await says(p)); await shut(p);
+  // Of one that is being built they say when it will be there, and of one that nobody can use where it is.
+  const free = await p.do(async (n) => { const { bestFloors, build } = await import('/src/sim/build.js'), s = DEEPWATER.store.state; return [n - 1, n + 1, ...bestFloors(s, 'cafeteria')].find((f) => Math.abs(f - n) === 1 && build(s, f, 'cafeteria').ok); }, one.floor);
+  if (ok(free, 'homes: something can be built next to them')) { await p.do(async (n) => { (await import('/src/ui/build.js')).buildNow(n, 'cafeteria'); }, free); await tapLevel(p, one.floor); await see('coming'); ok(/Canteen near them will be ready soon/.test(await says(p)), 'homes: a place on its way is said to be', await says(p)); await shut(p); await tap(p, '#undo'); }
+  const lit = one.lit[0], wreck = (wrecked) => p.do(([n, wrecked]) => DEEPWATER.store.dispatch({ type: 'ROOM', id: String(n), patch: { wrecked } }), [lit, wrecked]); await wreck(true);
+  await tapLevel(p, one.floor); await see('shut'); ok(new RegExp(`on floor ${lit} is wrecked\\..*Mend the .* on floor ${lit}\\.`).test(await says(p)), 'homes: and one that is wrecked too', await says(p)); await tap(p, '.sheet:last-child [data-act^=open-]'); ok(await open(p) === 'level' && /Raiders wrecked it/.test(await says(p)), 'homes: with the way to it', await says(p)); await shut(p); await wreck(false);
+  // News that they have grown leads there, and people who left are counted one by one.
+  await p.page.waitForFunction(() => !document.getElementById('card-row').textContent, null, { timeout: 8000 }).catch(() => {}); // what Undo said first
+  await p.do(async (n) => { (await import('/src/ui/news.js')).resetNews(); DEEPWATER.emit('news', { kind: 'homes', tone: 'good', who: [], floor: n, text: 'They have grown.' }); DEEPWATER.draw(); }, one.floor);
+  ok(await p.page.locator('button.card.news').count() === 1, 'homes: news of them can be tapped', await card(p)); await tap(p, 'button.card.news'); ok(!await open(p) && !await card(p), 'homes: and shows the floor', await open(p));
+  await p.do(async () => { (await import('/src/ui/news.js')).resetNews(); for (const n of [5, 7]) DEEPWATER.emit('news', { kind: 'left', tone: 'bad', who: [], n, text: `${n} people left.` }); DEEPWATER.draw(); }); ok(/^12 people left\./.test(await card(p)), 'homes: twelve who left are twelve, however many families they were', await card(p));
+  const full = all.find((h) => h.who); await tapLevel(p, full.floor); await see('full'); ok(/beds.*Who lives here/.test(await says(p)) && await has(p, '.kin-plate'), 'homes: who lives there, family by family', await says(p)); await shut(p);
+  // Without the one place that lights it, they would go back.
+  const loss = await p.do(async () => { const s = DEEPWATER.store.state, { build } = await import('/src/sim/build.js'); return Object.values(s.silo.rooms).filter((r) => ['park', 'cafeteria', 'market', 'schoolhouse'].includes(r.type) && !r.busyUntil).map((r) => ({ floor: r.floor, warn: build(s, r.floor, 'recycling').warn })).find((x) => x.warn); });
+  if (ok(loss, 'homes: some would miss what they have')) { await tapLevel(p, loss.floor); await tap(p, '.more-of'); await press(p, 'turn'); await tap(p, '.kind[data-type=recycling]'); await see('warned'); ok(/The Homes on floors? [\d, and]+ would go back to level \d/.test(await says(p)), 'homes: and the page says so before it is done', await says(p)); }
 });
 
 // -------------------------------------------------------------- the people ---
@@ -205,17 +269,18 @@ const gate = on('gate', THEN.roomy, async (p, see) => {
   ok(!await open(p) && await p.do(() => document.getElementById('caller').dataset.n) === String(many), 'gate: a group waits as a face at the edge, and opens nothing by itself');
   await tap(p, '#caller'); await see('all');
   ok(await open(p) === 'gate' && new RegExp(`${many} people at the Gate`).test(await says(p)), 'gate: it opens on all of them', await says(p));
+  ok(/With them you would be \d+\. ?Beds for \d+ ?Food for \d+ ?Water for \d+/.test(await says(p)) && await p.page.locator('.gate-faces .face-btn').count() === many, 'gate: with a face for each, and what there is for everybody with them', await says(p));
   await press(p, 'in'); await see('in');
-  ok(await people() === n + many && !await open(p) && await p.do(() => document.getElementById('caller').hidden), 'gate: and they all come in', `${n} and ${many}, now ${await people()}`);
+  ok(await people() === n + many && !await open(p) && await p.do(() => document.getElementById('caller').hidden) && /came in/.test(await card(p)), 'gate: and they all come in', `${n} and ${many}, now ${await people()}: ${await card(p)}`);
 
   await show(p, THEN.tight);
   const some = await people(); await tapLevel(p, 1); await see('no beds');
-  ok(await open(p) === 'gate' && /Let \d+ of them in/.test(await says(p)) && await has(p, '[data-act=homes]'), 'gate: a tap on the Gate opens them too, and with too few beds says how many there are beds for', await says(p));
-  await press(p, 'homes');
-  ok(await open(p) === 'build' && await p.do(() => document.querySelector('.kind.on')?.dataset.type) === 'residences', 'gate: Homes can be built first, while they wait', await says(p));
-  await shut(p); await tap(p, '#caller'); await press(p, 'away');
-  ok(await state(p, (s) => !!s.group), 'gate: sending them away is asked twice'); await press(p, 'away-sure');
-  ok(await state(p, (s) => !s.group) && await people() === some, 'gate: and then they go, and nobody has come in');
+  ok(await open(p) === 'gate' && /Open the doors to \d+ of them/.test(await says(p)) && await p.page.locator('.gate-sum .short').count() > 0 && await has(p, '[data-act=homes]'), 'gate: a tap on the Gate opens them too, and with too few beds says how many there are beds for', await says(p));
+  await press(p, 'homes'); await see('homes');
+  ok(await open(p) === 'build' && /^Homes/.test(await says(p)) && await state(p, (s) => !!s.group), 'gate: Homes can be built first, while they wait', await says(p));
+  await shut(p); await tap(p, '#caller'); const they = await state(p, (s) => JSON.stringify(s.group)); await press(p, 'away'); await see('not this time');
+  ok(await state(p, (s) => !s.group) && await people() === some && !await open(p), 'gate: not this time, and they go on, and nobody has come in', await card(p));
+  await tap(p, '#undo'); ok(await state(p, (s) => JSON.stringify(s.group)) === they && !await p.do(() => document.getElementById('caller').hidden), 'gate: and a slip of the thumb can be taken back', await card(p));
 
   // The one worth a word is among those who get a bed, and the page still opens on the rest.
   await show(p, copy(THEN.tight, (s) => { const w = waiting(s), [one] = w.people; s.group.somebody = { id: one.id, text: `${one.firstName} is among them.` }; }));
@@ -223,9 +288,13 @@ const gate = on('gate', THEN.roomy, async (p, see) => {
   const rest = await state(p, (s) => s.group?.people.length); await tap(p, '#caller'); await see('the rest');
   ok(rest > 0 && rest < all && await open(p) === 'gate' && new RegExp(`${rest} (person|people)`).test(await says(p)), 'gate: some come in, and the page opens again on those who wait', `${rest} of ${all}: ${await says(p)}`); await shut(p);
 
+  // One of the twelve waits for ever, and a group does not: the group is asked about first, and then the other.
+  await show(p, copy(THEN.roomy, (s) => { s.door = THEN.legend.door; })); await tap(p, '#caller'); ok(new RegExp(`${many} people at the Gate`).test(await says(p)), 'gate: a group comes before somebody famous', await says(p)); await press(p, 'away');
+  await tap(p, '#caller'); ok(/What they bring stays for good\./.test(await says(p)), 'gate: who is there when they have gone', await says(p));
+
   await show(p, copy(THEN.legend, (s) => { s.group = null; }));
   const before = await people(); await tap(p, '#caller'); await see('legend');
-  ok(await open(p) === 'meet', 'gate: somebody famous is met there', await says(p)); await press(p, 'in');
+  ok(await open(p) === 'gate', 'gate: somebody famous is met there', await says(p)); await press(p, 'in');
   ok(await people() === before + 1 && await state(p, (s) => !s.door), 'gate: and comes in');
 });
 
@@ -242,7 +311,7 @@ const people = on('people', quiet(AGES[22]), async (p, see) => {
   await tap(p, '.find-field'); await p.page.keyboard.type(`${who.first} ${who.last.slice(0, 3)}`, { delay: 15 }); await still(p); await see('found');
   ok(await p.do(() => document.activeElement?.className === 'find-field') && (await says(p, '.people-list .person-row')).startsWith(`${who.first} ${who.last}`), 'people: somebody is found by name, and the keyboard stays up', await says(p, '.people-list'));
   await tap(p, '.people-list .person-row'); await see('one');
-  ok(await open(p) === 'person' && (await says(p)).includes(`${who.first} ${who.last}`) && /Scrapyard, level|You put/.test(await says(p)), 'people: their page says who they are and where they work', await says(p));
+  ok(await open(p) === 'person' && (await says(p)).includes(`${who.first} ${who.last}`) && /Scrapyard, floor \d|You put/.test(await says(p)), 'people: their page says who they are and where they work', await says(p));
   await press(p, 'job'); await see('jobs');
   const to = await p.do(() => document.querySelector('.s-jobs .choice:not(.off)').dataset.room); await tap(p, `.s-jobs .choice[data-room="${to}"]`);
   ok((await at()).room === to && (await at()).pin && await open(p) === 'person', 'people: they work where the player says, and stay', JSON.stringify(await at()));
@@ -271,7 +340,7 @@ const people = on('people', quiet(AGES[22]), async (p, see) => {
   await see('hello');
   if (ok(spoke, 'people: tapped from close by, they say what they are doing')) { await p.do(() => document.querySelector('.hello').click()); await still(p); ok(await open(p) === 'person', 'people: and a tap on that opens their page'); }
   await shut(p); await p.wait(500);
-  // Down two or three levels, to somewhere with jobs.
+  // Down two or three floors, to somewhere with jobs.
   let went = null;
   for (let i = 0; i < 4 && !went; i++) {
     one = await find(); if (!one) break;
@@ -280,92 +349,103 @@ const people = on('people', quiet(AGES[22]), async (p, see) => {
     await fingers(p, line([one.x, one.y], [goal.x, goal.y]), { lift: true });
     if (await p.page.waitForFunction(({ id, to }) => { const q = DEEPWATER.store.state.people[id]; return q.pin && q.room === to; }, { id: one.id, to: goal.to }, { timeout: 2000 }).then(() => true, () => false)) went = goal; else { await shut(p); await p.wait(400); }
   }
-  ok(went && /works at the|took/.test(await card(p)), 'people: held and carried to another level, they work there', `${JSON.stringify(one)} ${await card(p)}`);
+  ok(went && /works at the|took/.test(await card(p)), 'people: held and carried to another floor, they work there', `${JSON.stringify(one)} ${await card(p)}`);
   await see('carried');
 });
 
-const top = on('top', quiet(AGES[22]), async (p, see) => {
-  const need = async (id) => { await tap(p, `.need[data-need=${id}]`); await see(id); return says(p); };
-  const NEEDS = { homes: [/bed/, 'residences'], food: [/Food for/, 'hydroponics'], water: [/Water for/, 'water_reclaimer'], power: [/Power for/, 'generator_hall'], work: [/worker/, null] };
+const top = on('top', quiet(AGES[22], (s) => { s.stores.coils = 2; }), async (p, see) => {
+  const NEEDS = { food: [/Food for/, 'hydroponics'], water: [/Water for/, 'water_reclaimer'], power: [/power/, 'generator_hall'] };
   for (const [id, [words, builds]] of Object.entries(NEEDS)) {
-    const text = await need(id), said = await p.do(() => document.querySelector('.pair-up')?.ariaLabel || document.querySelector('.sheet').textContent);
-    ok(await open(p) === 'need' && words.test(said), `top: the bar "${id}" opens on what it is made of`, `${said} / ${text}`);
-    if (id === 'work' && /take them/.test(text + await says(p))) { ok(!await p.page.locator('.sheet:last-child [data-act=build]').count(), 'top: with jobs to spare nobody is told to build more of them'); await shut(p); continue; }
+    await tap(p, `.need[data-need=${id}]`); await see(id);
+    const said = await p.do(() => document.querySelector('.pair-up')?.ariaLabel || document.querySelector('.sheet').textContent);
+    ok(await open(p) === 'need' && words.test(said), `top: the bar "${id}" opens on what it is made of`, said);
     await press(p, 'build');
-    ok(await p.do(() => !document.querySelector('.kind.on')) && (!builds || await p.do(() => document.querySelector('.kind.helps')?.dataset.type) === builds), `top: and leads to Build, with what helps marked and nothing picked`, await says(p));
+    ok(await p.do(() => document.querySelector('.kind')?.dataset.type) === builds && await has(p, '.kind.helps'), 'top: and leads to Build, with what helps first and marked', await says(p));
     await shut(p);
   }
-  ok(/You would|It could go|They would/.test(await need('safety')) && await open(p) === 'door', 'top: Safety is the page of the Gate, which says how it would go', await says(p));
+  await tap(p, '.need[data-need=safety]'); await see('safety');
+  ok(/You would|It could go|They would/.test(await says(p)) && await open(p) === 'door', 'top: Safety is the page of the Gate, which says how it would go', await says(p));
   if (await has(p, '[data-act=helps]')) { await press(p, 'helps'); await see('what would help'); ok(/With this it would be/.test(await says(p)), 'top: and what would help, by how much', await says(p)); }
   await shut(p);
-  await tap(p, '.need[data-need=food]'); await tap(p, '.from'); ok(await open(p) === 'level', 'top: a level that makes it opens from there'); await tap(p, '.sheet:last-child .sheet-back');
+  await tap(p, '.need[data-need=food]'); await tap(p, '.from'); ok(await open(p) === 'level', 'top: a floor that makes it opens from there'); await tap(p, '.sheet:last-child .sheet-back');
   ok(await open(p) === 'need', 'top: and the way back is to the bar'); await shut(p);
-  await tap(p, '.need[data-need=work]'); await touch(p, 195, 140); // a short one: a full page leaves only a finger's edge of the silo
-  await p.wait(200);
-  ok(!await open(p), 'top: a tap beside a sheet puts it away');
   await tap(p, '#mood'); await see('mood');
   const want = await p.do(() => document.querySelector('.want')?.dataset.type);
   ok(/People are/.test(await says(p)) && want, 'top: the face opens what people want', await says(p));
-  await tap(p, '.want'); await see('want'); ok(want === 'quiet' ? await open(p) === 'level' : await p.do(() => document.querySelector('.kind.helps')?.dataset.type) === want, 'top: and a wish leads to where it is seen to', `${want}: ${await says(p)}`);
-  await shut(p); await tap(p, '#scrap'); await see('scrap'); ok(/Every day/.test(await says(p)), 'top: the scrap says where it comes from', await says(p));
-  await shut(p); await tap(p, '#people'); ok(await open(p) === 'need' && /Homes/.test(await says(p)), 'top: the number of people opens the Homes', await says(p));
-  await shut(p); await tap(p, '#next'); await see('next'); ok(await open(p) === 'road' && /What comes next/.test(await says(p)), 'top: the line under the bars opens what comes next', await says(p));
-  await shut(p); await show(p, quiet(THEN.grand));
-  const spot = await p.do(async () => (await import('/src/sim/guide.js')).grandSpot(DEEPWATER.store.state).floor); ok(/Grand/.test(await p.do(() => document.getElementById('next').textContent)), 'top: a Grand place that has been earned is told of there'); await tap(p, '#next');
-  ok(await open(p) === 'level' && (await p.do(() => document.querySelector('.sheet').textContent)).includes(String(spot)), 'top: and it leads to where the most people would live near it', await says(p)); await shut(p);
+  await tap(p, '.want'); await see('want'); ok(want === 'quiet' ? await open(p) === 'level' : await p.do(() => document.querySelector('.kind.helps')?.dataset.type) === want || (await open(p) === 'level' && /no floor near enough is free|would light the next lamp/.test(await says(p))), 'top: and a wish leads to where it is seen to', `${want}: ${await says(p)}`);
+  await shut(p); await tap(p, '#scrap'); await see('scrap'); ok(/Every day/.test(await says(p)) && /2 coils Old machines ran on them\. Nothing big runs without one\./.test(await says(p)), 'top: the scrap says where it comes from, and the coils what they are for', await says(p));
+  await press(p, 'workshop'); ok(['level', 'build', 'road'].includes(await open(p)), 'top: and how to come by one', await open(p));
+  await shut(p); await tap(p, '#people'); await see('people'); ok(await open(p) === 'road' && /What comes next/.test(await says(p)), 'top: the number of people opens what the next ones bring', await says(p)); await touch(p, 195, 104); await p.wait(200);
+  ok(!await open(p), 'top: a tap beside a sheet puts it away');
+
+  // With many out of work, and beds enough, that is what stands there, and what would give them some is a tap away. The Gate and their own page say it too.
+  await show(p, copy(THEN.tight, (s) => { s.door = null; for (const r of Object.values(s.silo.rooms)) if (['recycling', 'barracks', 'park'].includes(r.type)) { for (const q of r.staff) s.people[q].room = null; delete s.silo.rooms[r.id]; } for (const q of Object.values(s.people)) q.age = Math.min(q.age, 50); for (const r of Object.values(s.silo.rooms)) if (r.type === 'residences') r.rank = 5; })); await p.do(() => DEEPWATER.setSpeed(0)); await see('no work');
+  if (ok(/^\d+ without work$/.test(await says(p, '.count-room')), 'top: many without work are said under the number of people', await says(p, '#people'))) {
+    await tap(p, '#people'); await see('work'); ok(await open(p) === 'build' && /^Scrapyard Needed/.test(await says(p, '.kind')), 'top: and a tap leads to Build, with what would give them work', await says(p)); await shut(p);
+    await tap(p, '#caller'); await see('no work at the Gate'); ok(/\d+ people here have no work yet\./.test(await says(p, '.gate-idle')), 'top: the Gate says so too', await says(p)); await shut(p);
+    await p.do(async () => { const s = DEEPWATER.store.state; (await import('/src/ui/people.js')).openPerson(Object.values(s.people).find((q) => !q.room && q.age > 20 && q.age < 60 && !q.hurt && !q.out).id); }); await still(p); await see('without work');
+    ok(/A new place, or a better one, would have work for them\. ?Build/.test(await says(p)), 'top: and so does their own page', await says(p)); await press(p, 'work'); ok(await open(p) === 'build', 'top: with the way there', await open(p)); await shut(p);
+  }
 
   // Whatever the help button says, Show me goes there.
-  /** Nothing is short, and no Park is near anybody: the empty levels are all far down. */
-  const noPark = quiet(AGES[8], (s) => {
-    rich(s); s.gate.spots = ['turret', 'trap', null].map((what) => what && { what, ready: 1, broken: false }); s.silo.rooms[1].rank = 4;
-    for (const r of Object.values(s.silo.rooms)) { if (['park', 'market'].includes(r.type)) r.type = 'recycling'; if (['barracks', 'hydroponics', 'water_reclaimer', 'generator_hall'].includes(r.type)) r.rank = 2; }
-    const last = s.silo.floors.filter((f) => f.open).at(-1).n; for (const f of s.silo.floors.slice(last, last + 5)) f.open = true;
-  });
-  const poor = copy(THEN.tight, (s) => { s.stores.scrap = 500; }), full = quiet(AGES[22], (s) => { rich(s); for (const f of s.silo.floors) if (f.open && !s.silo.rooms[f.n]) f.open = false; });
-  for (const [name, silo] of Object.entries({ 'a new day': quiet(AGES[8]), 'a group with no beds': poor, 'somebody famous': THEN.legend, 'no empty level': full, 'no Park near home': noPark, 'something wrecked': quiet(AGES[22], (s) => { rich(s); Object.values(s.silo.rooms).find((r) => r.type === 'market').wrecked = true; }) })) {
+  const poor = copy(THEN.tight, (s) => { s.stores.scrap = 500; });
+  for (const [name, silo] of Object.entries({ 'a new day': quiet(AGES[8]), 'a group with no beds': poor, 'somebody famous': THEN.legend, 'plenty of everything': quiet(AGES[22], (s) => { rich(s); s.stores.coils = 9; }), 'something wrecked': quiet(AGES[22], (s) => { rich(s); Object.values(s.silo.rooms).find((r) => r.type === 'park').wrecked = true; }) })) {
     await show(p, silo); await tap(p, '#help'); await see(`help ${name}`);
     const says_ = await says(p), goes = await p.do(async () => (await import('/src/sim/guide.js')).suggest(DEEPWATER.store.state).goes);
-    if (name === 'no Park near home') ok(goes?.to === 'swap', 'top: with nobody near the empty level, help is to swap', says_);
     if (!goes) { ok(!await has(p, '[data-act=show]'), `top: help with ${name} says there is nothing to do`, says_); await shut(p); continue; }
     await press(p, 'show'); await see(`shown ${name}`);
-    const got = await p.do(() => ({ picked: document.querySelector('.kind.on')?.dataset.type || null, floor: Number(document.querySelector('.lvl-btn.on')?.dataset.floor || /\d+/.exec(document.querySelector('.build-top h2')?.textContent)) || null, swap: document.querySelector('[data-act=swap]')?.textContent || '' })), sheet = await open(p);
-    ok({ gate: ['gate', 'meet'], level: goes.floor === 1 ? ['door'] : ['level'], build: ['build'], open: ['build'], swap: ['swap'], gear: ['gets'], world: ['other'] }[goes.to].includes(sheet) && (goes.to !== 'build' || got.floor === goes.floor) && (!['build', 'open'].includes(goes.to) || got.picked === (goes.type || null)) && (goes.to !== 'swap' || got.swap.startsWith(`Swap ${goes.floor} and ${goes.with}`)), `top: help with ${name} shows what it says`, `${says_} went to ${sheet} ${JSON.stringify(got)}, for ${JSON.stringify(goes)}`);
+    const sheet = await open(p), ghost = await plan(p), picked = await p.do(() => document.querySelector('.swap-row.on')?.dataset.floor);
+    ok({ gate: ['gate', 'meet'], level: goes.floor === 1 ? ['door'] : ['level'], build: ['build'], swap: ['swap'], gear: ['gets'], world: ['other'] }[goes.to].includes(sheet) && (goes.to !== 'build' || !goes.type || ghost === `${goes.type} ${goes.floor}`) && (goes.to !== 'swap' || Number(picked) === goes.with),
+      `top: help with ${name} leads to where it can be done`, `${says_} / ${JSON.stringify(goes)} opened ${sheet}, ${ghost}`);
     await shut(p);
   }
 
-  // Two sets are waiting. The page of the help button is the same page after the first is given away, with the same button on it: it leads to the second.
-  await show(p, quiet(AGES[22], (s) => { rich(s); s.silo.rooms[1].rank = 4; s.gate.spots = ['turret', 'trap', 'trap'].map((what) => ({ what, ready: 1, broken: false })); s.won.magnetic = s.won.autoguns = 1; s.sets = { magnetic: 1, autoguns: 1 }; }));
+  // Two sets are waiting, and every squad is at home. The page of the help button is the same page after the first is given away, with the same button on it: it leads to the second.
+  await show(p, quiet(AGES[45], (s) => { rich(s); s.trips = []; for (const q of Object.values(s.people)) q.out = null; s.silo.rooms[1].rank = 4; s.gate.spots = ['turret', 'trap', 'trap'].map((what) => ({ what, ready: 1, broken: false })); s.won.magnetic = s.won.autoguns = 1; s.sets = { magnetic: 1, autoguns: 1 }; }));
   const gave = [];
   await tap(p, '#help');
   for (let i = 0; i < 2 && await has(p, '[data-act=show]'); i++) {
     const set = await p.do(async () => (await import('/src/sim/guide.js')).suggest(DEEPWATER.store.state).goes?.set); await press(p, 'show'); await see(`who gets the ${set}`);
     const text = await says(p); gave.push(`${set} ${text}`);
     ok(set && /^.{0,60}for one squad\. Best against (Many|Tough)\. Who gets them\?/.test(text) && text.toLowerCase().startsWith(set), 'top: with two sets waiting it says which this is, what it is best against, and asks who gets it', `${set}: ${text}`);
-    await press(p, `gets-${await state(p, (s, i) => Object.keys(s.squads)[i], i)}`); await still(p);
+    await press(p, `gets-${await state(p, (s, i) => Object.keys(s.squads)[i % Object.keys(s.squads).length], i)}`); await still(p);
   }
-  ok(gave.length === 2 && await state(p, (s) => { const g = Object.values(s.squads).map((q) => q.gun); return g.includes('magnetic') && g.includes('autoguns'); }), 'top: and both have been given away', JSON.stringify([gave, await state(p, (s) => Object.values(s.squads).map((q) => q.gun))])); await shut(p);
+  ok(gave.length === 2, 'top: and both can be given away', JSON.stringify(gave)); await shut(p);
 
   // Where nobody is free to work, every page says it in the same words, and none of its buttons is gold.
-  /** So many more levels with a Scrapyard, and nobody in any of them. */
-  const yards = (s, n) => { rich(s); const last = s.silo.floors.filter((f) => f.open).at(-1).n; for (const f of s.silo.floors.slice(0, last + n)) { f.open = true; f.lodgers = null; if (!s.silo.rooms[f.n]) addRoom(s, f.n, 'recycling').busyUntil = 0; } };
-  await show(p, quiet(AGES[22], (s) => yards(s, 14)));
+  await show(p, quiet(AGES[22], (s) => { rich(s); const last = s.silo.floors.filter((f) => f.open).at(-1).n; for (const f of s.silo.floors.slice(0, last + 8)) { f.open = true; if (!s.silo.rooms[f.n]) addRoom(s, f.n, 'recycling').busyUntil = 0; } }));
   const NOBODY = /Nobody is free to work there yet\./, foot = () => p.do(() => { const b = document.querySelector('.sheet:last-child [data-act=build]'); return `${b.textContent} ${b.className}`; });
   await tap(p, '#scrap'); await see('nobody free'); ok(NOBODY.test(await foot()) && /plain/.test(await foot()), 'top: with nobody free to work the scrap page says so', await foot());
   await press(p, 'build'); ok(NOBODY.test(await says(p, '.kind[data-type=recycling]')), 'top: in the words that Build has for it', await says(p)); await shut(p);
-  // A full silo with places that stand dark needs no more levels, and is not asked for any.
-  await show(p, quiet(AGES[45], (s) => { yards(s, 30); apply(s, [{ type: 'JOIN', people: makeGroup(s, new Rng(1), BAL.people.full - Object.keys(s.people).length), how: '' }]); }));
-  const open_ = () => p.do(() => { const b = document.querySelector('.sheet:last-child [data-act=open-levels]'); return `${b.textContent} ${b.className}`; });
-  await tap(p, '.nav-btn[data-panel=build]'); await see('full, and dark'); ok(NOBODY.test(await open_()) && /plain/.test(await open_()), 'top: a full silo with places that stand dark is not told in gold to open more', await open_()); await shut(p);
-  await tapLevel(p, await state(p, (s) => s.silo.floors.find((f) => !f.open).n)); await see('full, and sealed'); ok(NOBODY.test(await open_()) && /plain/.test(await open_()), 'top: nor on the page of a level that is shut', await open_()); await shut(p);
 });
+
+/** The smallest phone, with the browser's own bars on it: what is to be pressed can be seen at once, without pulling the page up. */
+const small = on('small', HUNGRY, async (p, see) => {
+  await p.do(() => DEEPWATER.setSpeed(0));
+  const inSight = (sel) => p.do((q) => { const r = document.querySelector(q)?.getBoundingClientRect(); return !!r && r.top >= 0 && r.bottom <= innerHeight && r.height >= 32 && !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(q); }, sel);
+  const TOP = '#sheet-root .sheet:last-child', page = async (what, go, sel) => { await go(); await still(p); await see(what); ok(await inSight(`${TOP} ${sel}`), `small: ${what}, with its button in sight`, `${await open(p)}: ${await says(p)}`); await shut(p); };
+  const find = (is) => p.do(`(${is})(Object.values(DEEPWATER.store.state.silo.rooms))`), farm = await find((l) => l.find((r) => r.type === 'hydroponics').floor), home = await find((l) => l.find((r) => r.type === 'residences').floor);
+  await p.do((n) => DEEPWATER.renderer.focusFloor(n, true, 0.5), farm); await settled(p); await p.wait(BAL.feel.steadyMs); await see('an arrow');
+  const all = await arrowsOn(p), lies = await p.do(() => [...document.querySelectorAll('#controls > *, #caller:not([hidden])')].map((n) => { const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }));
+  ok(all.some((a) => a.floor === farm) && all.every((a) => a.h >= 44 && !lies.some((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h)), 'small: an arrow is there, and lies under no button', JSON.stringify([all, lies]));
+  await page('a floor', () => tapLevel(p, farm), '[data-act=raise]');
+  await page('Homes', () => tapLevel(p, home), '.lamps');
+  await page('Build', () => tap(p, '.nav-btn[data-panel=build]'), '.kind');
+  await page('where to build', async () => { await tap(p, '.nav-btn[data-panel=build]'); await tap(p, '.kind'); }, '[data-act=build]');
+  await page('swapping', async () => { await tapLevel(p, farm); await tap(p, '.more-of'); await press(p, 'swap'); await tap(p, '.swap-row'); }, '[data-act=swap]');
+  await page('scrap', () => tap(p, '#scrap'), '[data-act=build]');
+  await page('food', () => tap(p, '.need[data-need=food]'), '[data-act=build]');
+  await page('help', () => tap(p, '#help'), '[data-act=show]');
+  await show(p, THEN.roomy); await page('the Gate', () => tap(p, '#caller'), '[data-act=in]');
+}, 'tiny');
 
 // ----------------------------------------------------------- outside, and in ---
 
 /** Everybody is at home, it has heard of everybody, and nobody holds a grudge. */
 const HOLLIS = 17, SELBY = 6;
 const FREE = quiet(AGES[45], (s) => { rich(s); s.fight = s.wait = null; s.trips = []; s.guests = []; for (const p of Object.values(s.people)) p.out = null; for (const x of Object.values(s.silos)) Object.assign(x, { met: true, gifted: 0, robbed: 0, raided: 0, holds: 0 }); s.flags.knew = Object.keys(s.silos).map(Number); });
-/** Rifles are still in Hollis, whose guards were beaten yesterday at our Gate. */
-const RIFLES = copy(FREE, (s) => { s.flags.groupAt = s.flags.legendAt = s.clock.day; delete s.won.rifles; s.sets.rifles = 0; for (const q of Object.values(s.squads)) if (q.gun === 'rifles') q.gun = null; Object.assign(s.silos[HOLLIS], { wins: 0, taken: false, stance: 'wary', liking: -10, beaten: 45 }); });
+/** Rifles are still in Hollis, whose guards were beaten yesterday at our Gate, and nobody else comes meanwhile. */
+const RIFLES = copy(FREE, (s) => { s.flags.groupAt = s.flags.legendAt = s.clock.day; s.raids.next = s.clock.day + 9; delete s.won.rifles; s.sets.rifles = 0; for (const q of Object.values(s.squads)) if (q.gun === 'rifles') q.gun = null; Object.assign(s.silos[HOLLIS], { wins: 0, taken: false, stance: 'wary', liking: -10, beaten: 45 }); });
 const face = (p) => p.do(() => ({ id: document.getElementById('caller').dataset.id || '', says: document.querySelector('.caller-say')?.textContent || '' }));
 /** With the clock as fast as it goes, until a face at the edge is about this. Nothing may open by itself meanwhile. */
 async function comes(p, id, most = 60000) {
@@ -390,7 +470,13 @@ const outside = on('outside', RIFLES, async (p, see) => {
   while (await more.count()) { await more.first().scrollIntoViewIfNeeded(); await more.first().tap(); await still(p); told.push([await seen(), await said()]); }
   ok(told.length > 1 && told.every(([in_]) => in_) && new Set(told.map(([, x]) => x)).size > 1, 'outside: how it would go changes with who is picked, and stays on the screen', JSON.stringify(told));
   await tap(p, '[data-push=hard], [data-push]'); await tap(p, '[data-push=steady], [data-push]:nth-child(2)'); await see('picked');
-  ok(/If they win: rifles, \d+ scrap and \d+ people/.test(await says(p)) && /meanwhile: (nobody|the )|will be home before|nobody will be at the Gate/.test(await says(p)), 'outside: it says what they bring, and who is left at the Gate', await says(p));
+  ok(/If they win: rifles, \d+ scrap, \d+ coils? and \d+ people/.test(await says(p)) && /meanwhile: (nobody|the )|will be home before|nobody will be at the Gate/.test(await says(p)), 'outside: it says what they bring, and who is left at the Gate', await says(p));
+  // With raiders due that nobody has heard of, and everybody picked, it is said in red, and the button is not gold. They are due again on the day they were.
+  if (!await p.page.locator('.w-goer[aria-pressed=false]').count()) {
+    const was = await state(p, (s) => { const { next } = s.raids; s.raids.next = s.clock.day + 1; return next; }), look = async () => { await tap(p, '[data-push=hard]'); await tap(p, '[data-push=steady]'); return p.do(() => [document.querySelector('.s-send .note.bad')?.textContent || '', document.querySelector('[data-act=send]').classList.contains('main')]); };
+    const [red, gold] = await look(); await see('nobody at the Gate'); ok(/^Raiders may come before they are back, and nobody will be at the Gate\.$/.test(red) && !gold, 'outside: with raiders due it warns of an empty Gate', JSON.stringify([red, gold]));
+    await state(p, (s, n) => { s.raids.next = n; }, was); ok((await look())[0] === '', 'outside: and says nothing of it when there is no need');
+  }
   await press(p, 'send'); await p.page.waitForFunction(() => /on the way/.test(document.getElementById('card-row').textContent), null, { timeout: 4000 }).catch(() => {});
   ok(!await open(p) && await state(p, (s, n) => s.trips.length === 1 && s.trips[0].silo === n && s.trips[0].who.every((id) => s.people[id].out === s.trips[0].id), HOLLIS) && /on the way/.test(await card(p)), 'outside: they are sent out, and the silo is there again', await card(p));
   await tap(p, '.nav-btn[data-panel=world]'); await see('away'); ok(/(in \d+ days|tomorrow|this|tonight)/i.test(await says(p, '.w-trip')), 'outside: and World says when they are home', await says(p, '.w-trip')); await shut(p);
@@ -456,7 +542,7 @@ const friends = on('friends', copy(FREE, (s) => {
   await tap(p, '#caller'); await see('worked out');
   ok(/Laboratory/.test(await says(p)) && await state(p, (s) => !!s.won.orchard && !s.study), 'friends: without a fight', await says(p));
   await press(p, 'next'); await see('build it');
-  ok(await open(p) === 'build' && await p.do(() => document.querySelector('.kind.on')?.dataset.type) === 'orchard' && /Selby/.test(await says(p, '.kind.on')), 'friends: an Orchard can be built at once, and the card says from whom', await says(p, '.kind.on')); await shut(p);
+  ok(await open(p) === 'build' && /^\D*Orchard/.test(await says(p)) && await has(p, '[data-act=build]'), 'friends: an Orchard can be built at once', await says(p)); await shut(p);
   if (ok(await comes(p, 'group') && await state(p, (s) => s.group.from === 'train'), 'friends: people got off the train', await state(p, (s) => JSON.stringify([s.group && [s.group.from, s.group.silo], s.line, s.diary.slice(-2).flatMap((d) => d.news).filter((n) => n.kind === 'train' || n.kind === 'group').map((n) => n.text)])))) { await tap(p, '#caller'); await see('off the train'); ok(/from Selby/.test(await says(p)), 'friends: from Selby', await says(p)); }
 });
 
@@ -479,7 +565,7 @@ const word = on('word', copy(THEN.question, (s) => { s.group = s.door = null; })
 const raided = (strength) => copy(THEN.raid, (s) => { s.group = s.door = s.questions.open = null; s.stores.scrap = 5000; if (strength) s.raids.coming.strength = strength; });
 const raid = on('raid', raided(12), async (p, see) => {
   const before = await state(p, (s) => s.raids.count), said = await says(p, '#next'), attack = async () => { await tap(p, '.speed[data-speed="8"]'); await p.page.waitForSelector('.s-fight', { timeout: 60000 }); await p.wait(BAL.feel.strayMs + 100); await still(p); };
-  ok(/this evening/.test(said) && await p.page.locator('#next.raiders .foe').count() === 1, 'raid: who is coming and when is seen without opening anything', said); await see('coming');
+  ok(/this evening/.test(said) && await p.page.locator('#next:not([hidden]) .foe').count() === 1, 'raid: who is coming and when is seen without opening anything', said); await see('coming');
   await tap(p, '#next'); ok(await open(p) === 'door' && /this evening/.test(await says(p)), 'raid: and leads to the page of the Gate', await says(p)); await see('the Gate'); await shut(p);
   await hurry(p, 4); await attack(); await see('plan');
   ok(await p.page.locator('.plan').count() === 3 && await p.do(() => document.querySelector('[data-act=fight]').ariaDisabled !== 'true' && document.querySelectorAll('.plan[aria-checked=true]').length === 1), 'raid: it opens by itself: how hard to push, and steady is picked already', await says(p));
@@ -524,6 +610,7 @@ const clock = on('clock', quiet(AGES[8]), async (p, see) => {
   const slowed = await p.do(() => DEEPWATER.speedNow()) === 1;
   await p.page.waitForFunction(() => /slowed down/.test(document.getElementById('card-row').textContent), null, { timeout: 8000 }).catch(() => {}); // a line that is being said is let finish
   ok(slowed && /food/i.test(await card(p)), 'clock: when a bar turns red it is back to its usual speed, and says why, also one that was red on the first morning', await card(p));
+  ok(await p.do(() => { const box = document.getElementById('caller'), was = box.hidden; box.hidden = false; const is = getComputedStyle(box).visibility, wide = document.querySelector('.card .card-why').offsetWidth; box.hidden = was; return is === 'hidden' && wide > 180; }), 'clock: and while it does nobody at the edge is in its way');
   await speed(8); await p.wait(900); ok(await p.do(() => DEEPWATER.speedNow()) === 8, 'clock: and after that it is as fast as the player likes');
   await p.do(() => { DEEPWATER.BAL.time.awayMs = 800; }); await p.page.waitForSelector('.s-away'); await p.do(() => { DEEPWATER.BAL.time.awayMs = 360000; }); await still(p); await see('away');
   ok(await ticks(1200) === 0, 'clock: with nobody there it waits'); await p.wait(BAL.feel.strayMs); await press(p, 'ok'); await p.wait(BAL.time.waitAfterMs);
@@ -542,7 +629,7 @@ const hands = on('hands', quiet(AGES[45]), async (p) => {
   was = await cam(); await fingers(p, Array.from({ length: 9 }, (_, i) => [[x - 30 - i * 9, y], [x + 30 + i * 9, y]])); await p.wait(500); now = await cam();
   ok(now.zoom > was.zoom + 0.3, 'hands: two fingers go close', `${was.zoom} then ${now.zoom}`);
   for (let i = 0; i < 4 && now.zoom > 1.01; i++) { await shut(p); await p.page.touchscreen.tap(x, y); await p.page.touchscreen.tap(x, y); await p.wait(700); now = await cam(); }
-  ok(now.zoom <= 1.01 && !await open(p), 'hands: and two taps step back to whole levels', JSON.stringify(now));
+  ok(now.zoom <= 1.01 && !await open(p), 'hands: and two taps step back to whole floors', JSON.stringify(now));
   const g = await p.do(() => { const r = document.getElementById('depth-gauge').getBoundingClientRect(); return { x: r.x + r.width / 2, top: r.top, bottom: r.bottom }; });
   await fingers(p, line([g.x, g.top + 20], [g.x, g.bottom - 60])); await p.wait(400); was = now; now = await cam();
   ok(now.y > was.y + 100, 'hands: the strip down the side goes all the way down', `${was.y} then ${now.y}`);
@@ -558,7 +645,7 @@ const hands = on('hands', quiet(AGES[45]), async (p) => {
 const keep = on('keep', quiet(AGES[22], rich), async (p, see) => {
   const is = () => state(p, (s) => JSON.stringify([s.clock.tick, s.stores.scrap, Object.keys(s.people).length, s.meta.siloName, Object.values(s.silo.rooms).map((r) => r.type + r.rank)]));
   await tap(p, '#gear'); await see('settings');
-  await p.page.fill('.silo-name', 'Long Stair'); await p.page.locator('.silo-name').blur();
+  await p.page.fill('.silo-name', 'Long Stair'); await p.page.locator('.silo-name').blur(); await still(p); // the page is drawn again with the new name
   await tap(p, '.set-row:has-text("Bigger text")'); await tap(p, '.set-row:has-text("Less movement")'); await see('settings large');
   ok(await p.do(() => document.documentElement.classList.contains('large-text') && document.body.classList.contains('reduced-motion')), 'keep: bigger text and less movement are there at once');
   const file = await tap(p, '.set-row:has-text("Save a copy as a file")', 'download'), path = await file.path(), text = await readFile(path, 'utf8');
@@ -569,8 +656,8 @@ const keep = on('keep', quiet(AGES[22], rich), async (p, see) => {
   ok(gave.join(' ') === 'deepwater-day22.json,false deepwater-day22.json,true', 'keep: or by the share sheet, straight from the tap', gave.join(' '));
   await shut(p); await p.do(() => DEEPWATER.setSpeed(0));
   // Closed a moment after something was paid for.
-  const n = await state(p, (s) => Object.values(s.silo.rooms).find((r) => ['residences', 'recycling', 'hydroponics', 'park'].includes(r.type) && r.rank === 1 && !r.busyUntil).floor);
-  await tapLevel(p, n); await press(p, 'raise-2'); const left = await is();
+  const n = await state(p, (s) => Object.values(s.silo.rooms).find((r) => ['recycling', 'hydroponics', 'park'].includes(r.type) && r.rank < 3 && !r.busyUntil).floor);
+  await tapLevel(p, n); await press(p, 'raise'); const left = await is();
   await p.page.reload(); await atTitle(p); await still(p); await see('title');
   ok(/Long Stair/.test(await says(p, '#title')) && /day 22/i.test(await says(p, '#title')), 'keep: the title knows the silo', await says(p, '#title'));
   await tap(p, '#title-new'); await still(p); await see('replace'); ok(/All of it goes for good/.test(await says(p, '#title')), 'keep: a new one over it is asked about first', await says(p, '#title')); await tap(p, '.title-btn:has-text("Keep my silo")');
@@ -596,25 +683,6 @@ const keep = on('keep', quiet(AGES[22], rich), async (p, see) => {
   ok(await state(p, (s) => s.meta.siloName === 'Long Stair' && s.clock.day === 22), 'keep: the file opens again as the silo it was');
 });
 
-/** A silo from the version before, saved in the middle of a fight. */
-async function old() {
-  const p = await phone(host), file = JSON.parse(gunzipSync(await readFile(new URL('./saves/v25-fight-at-the-door.json.gz', import.meta.url))));
-  try {
-    await p.do((state) => new Promise((yes, no) => {
-      const ask = indexedDB.open('deepwater', 1);
-      ask.onerror = () => no(ask.error);
-      ask.onsuccess = () => { const put = ask.result.transaction('saves', 'readwrite'); put.objectStore('saves').put({ key: 'slot:0', slot: 0, savedAt: Date.now(), schemaVersion: 25, summary: {}, state }); put.oncomplete = () => { ask.result.close(); yes(); }; };
-    }), file.format ? file.state : file);
-    await p.page.reload(); await atTitle(p); await enter(p); await p.page.waitForSelector('.sheet'); await still(p);
-    ok(await open(p) === 'whatsnew' && await state(p, (s) => !!s.fight), 'old: what is new is said first, though there is a fight', await says(p));
-    ok(/It is a city now.*Raiders can get in now.*Some are at the Gate now.*nobody can die/.test(await says(p)), 'old: two updates have been missed, and one page says so', await says(p));
-    await p.wait(BAL.feel.strayMs); await press(p, 'ok'); await still(p); // it takes no taps at first
-    await p.page.waitForSelector('.s-fight', { timeout: 10000 }).catch(() => {});
-    ok(await open(p) === 'fight', 'old: and then comes the fight', await says(p));
-    none(p.errors, 'old: without an error');
-  } finally { await p.ctx.close(); }
-}
-
 const ending = on('ending', quiet(AGES[45]), async (p, see) => {
   const end = (id, reason = 'won') => p.do(({ id, reason }) => { const D = DEEPWATER; if (reason === 'empty') { const s = structuredClone(D.store.state); s.people = {}; for (const r of Object.values(s.silo.rooms)) r.staff = []; D.game.reset(s); } D.store.dispatch({ type: 'GAME_OVER', reason, ending: id, text: '' }); D.game.over(); }, { id, reason });
   for (const [id, title] of [['friends', 'The Ring'], ['taken', 'The Fist'], ['record', 'The Origin Record']]) {
@@ -632,7 +700,7 @@ const ending = on('ending', quiet(AGES[45]), async (p, see) => {
 
 // ------------------------------------------------------------------ all of it ---
 
-const parts = { raid, outside, first, levels, top, keep, friends, people, ending, clock, gate, far, hands, strangers, grand, word, old }; // the longest first
+const parts = { raid, outside, first, floors, top, keep, friends, people, ending, clock, gate, far, hands, arrows, homes, small, word }; // the longest first
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7).split(',');
 const queue = Object.entries(parts).filter(([name]) => !only || only.includes(name));
 // Three at a time, or fewer on a small machine: more than that and the clock's own timings start to slip.

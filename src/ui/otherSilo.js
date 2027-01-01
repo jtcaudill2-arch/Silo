@@ -130,7 +130,7 @@ function openHelpsThere(id) {
       ...list.map((x) => {
         const go = leads(x.act);
         return el(`div.help${x.short ? '.short' : ''}`, el('p', el('b', x.what), x.text), el(`div.tells.${x.tone}`, bar(x.share, x.tone), el('span', el('b', x.words))),
-          act(go ? 'Show me' : x.act.make ? 'Make them' : 'Do it now', { id: `help-${x.act.kind}`, kind: x.short ? 'plain' : 'main', cost: x.cost, off: x.short && !go ? 'Not enough scrap yet.' : '', onclick: go || (() => choose(carryOut(ui.state, x.act), { title: x.what, line: x.act.make ? 'Ready in the morning.' : '' })) }));
+          act(go ? 'Show me' : x.act.make ? 'Make them' : 'Do it now', { id: `help-${x.act.kind}`, kind: x.short ? 'plain' : 'main', cost: x.cost, coils: x.coils, off: x.short && !go ? 'Not enough scrap yet.' : '', onclick: go || (() => choose(carryOut(ui.state, x.act), { title: x.what, line: x.act.make ? 'Ready in the morning.' : '' })) }));
       }),
     ];
   }, { label: 'What would help' });
@@ -151,7 +151,7 @@ function otherWays(s, x, t, done, said) {
           id: 'gift', kind: 'plain', cost: giftCost(s), off: give.why, sub: kinder(s, x, give.by),
           onclick: () => { const now = friendly(ui.state.silos[id]); if (choose(gift(ui.state, id), now ? { title: `${upper(name)} is your friend now.`, line: FRIENDS, sound: 'crate' } : { title: `A gift went to ${name}.`, line: 'They will remember it.', sound: 'crate' })) done(now ? FRIENDS : 'They will remember it.'); },
         }),
-        act('Ask some of them to come', { id: 'invite', kind: 'plain', off: ask.why, sub: `About ${people(ask.count)} would${ask.noBeds ? ask.beds ? `, and there ${ask.beds === 1 ? 'is a bed' : 'are beds'} for ${ask.beds}` : ask.kept ? ', and the free beds are for others' : ', and there is no free bed' : ''}. ${ask.note}`, onclick: () => { if (choose(invite(ui.state, id), { title: `${people(ask.count)} are on their way.`, line: 'They walk here, with their bags.' })) done(`${people(ask.count)} are on their way.`); } }),
+        act('Ask some of them to come', { id: 'invite', kind: 'plain', off: ask.why, sub: `About ${people(ask.count)} would${ask.noBeds ? ask.beds ? `, and there ${ask.beds === 1 ? 'is a bed' : 'are beds'} for ${ask.beds}` : ask.kept ? ', and the free beds are for others' : ', and there is no free bed' : ''}. ${ask.note}`, onclick: () => { if (choose(invite(ui.state, id), { title: `${people(ask.count)} ${ask.count === 1 ? 'is' : 'are'} on their way.`, line: 'They walk here, with their bags.' })) done(`${people(ask.count)} ${ask.count === 1 ? 'is' : 'are'} on their way.`); } }),
       ] : [note('A Radio Room that reaches them could send a gift, or ask some of them to come.')]),
       lab ? act(at ? 'The Laboratory is on it' : 'Learn how they do it', { id: 'study', kind: lab.ok ? 'main' : 'plain', off: at ? `Ready on day ${s.study.ready}.` : lab.why, sub: `The Laboratory needs ${many(lab.days, 'day')}. Nobody has to go.`, onclick: () => { if (choose(study(ui.state, id), { title: 'The Laboratory is on it.' })) done(''); } }) : null,
       train(s, x, done)),

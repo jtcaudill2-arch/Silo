@@ -4,13 +4,14 @@
  *   drag          the silo goes with it, and coasts when let go
  *   two fingers   pinch and pan
  *   a tap         onSign, or onTap once it is clear that no second one is coming
- *   two taps      close up on whatever was under them, or back out to whole levels
+ *   two taps      close up on whatever was under them, or back out to whole floors
  *   held          on somebody: pick them up and carry them
  *   any tap       while raiders run down the stair: that is enough of it
  */
 import { BAL } from '../config/balance.js';
 import { personAt } from './citizens.js';
 import { signAt, canCarry } from './signs.js';
+import { isSteady } from './tags.js';
 import { walkNow, stopWalk } from './walk.js';
 
 const F = BAL.feel, R = BAL.render, CLICK_MS = 350; // and a click comes no later than this
@@ -33,6 +34,8 @@ export function bindFingers(cam) {
   let holding = 0; // the timer that turns a finger held on somebody into picking them up
   let first = null; // a tap that may turn out to be half of two: {x, y, timer}
   let enough = null; // the finger that has seen enough of the raiders on the stair
+  let caught = false; // it came down to stop a silo that was still running
+  let pressed = null; // the arrow that was pressed last: {x, y, at}
 
   // Live fingers. Two are a pinch, and the drag waits while there is one.
   const points = new Map();
@@ -64,6 +67,7 @@ export function bindFingers(cam) {
     lastX = e.clientX; lastY = e.clientY;
     downAt = lastT = performance.now();
     speedX = speedY = 0;
+    caught = Math.abs(cam.fling) > R.flingMinVelocity || Math.abs(cam.flingX) > R.flingMinVelocity;
     catchIt();
     canvas.setPointerCapture?.(e.pointerId);
     clearTimeout(holding);
@@ -120,17 +124,19 @@ export function bindFingers(cam) {
     // Let go mid-flick and the silo keeps going, like anything else on a phone that scrolls.
     const coast = (v) => (performance.now() - lastT > R.flingStaleMs || Math.abs(v) < R.flingMinVelocity ? 0 : v);
     cam.fling = coast(speedY); cam.flingX = coast(speedX);
-    if (moved < 6 && cam.upAt - downAt < F.tapMs) tapped(e.clientX, e.clientY);
-    else forget(); // it was a drag after all
+    if (moved < 6 && cam.upAt - downAt < F.tapMs && !caught) tapped(e.clientX, e.clientY);
+    else forget(); // it was a drag after all, or the end of one
   }
 
   function tapped(x, y) {
     if (again(x, y)) { forget(); cam.pressed = null; cam.toggleView(x, y); return; }
     forget();
     const box = canvas.getBoundingClientRect(), sign = signAt(cam.signs, x - box.left, y - box.top);
-    if (sign && cam.onSign?.(sign)) return;
+    if (sign?.kind === 'raise' && !isSteady(cam, sign)) return; // it has only just come, or moved, and the thumb was after something else
+    if (pressed && cam.upAt - pressed.at < F.strayMs && Math.hypot(x - pressed.x, y - pressed.y) < F.twicePx) return; // the arrow is gone already, and the floor behind it was not meant
+    if (sign && cam.onSign?.(sign)) { pressed = sign.kind === 'raise' ? { x, y, at: cam.upAt } : null; return; }
     const hit = cam.hitTest(x, y);
-    // The level answers at once, and what it opens waits to see whether this is the first of two.
+    // The floor answers at once, and what it opens waits to see whether this is the first of two.
     if (hit) cam.pressed = { floor: hit.floor, at: cam.time };
     first = { x, y, timer: setTimeout(() => { first = null; if (hit) cam.onTap?.(hit); else cam.onAbove?.(cam.worldAt(x, y)); }, cam.blackout ? 0 : F.doubleMs) };
   }

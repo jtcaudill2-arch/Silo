@@ -4,11 +4,11 @@
  */
 import * as art from './art.js';
 
-const KEEP = 6, headless = typeof document === 'undefined';
+const KEEP = 12, headless = typeof document === 'undefined';
 const made = new Map(); // place and finish -> {c, from}, the last used last
 const PAPER = [36, 88, 150], LINE = [220, 240, 255];
 
-/** A picture to lay over a level, or null until there is one. `chalk`: only the lines, for a level that is there already. */
+/** A picture to lay over a storey, or null until there is one. `chalk`: only the lines, for a place that is there already. */
 export function blueprint(type, rank = 1, chalk = false) {
   if (headless) return null;
   const p = art.roomPic(type, rank, false, true) || art.standIn(type, rank, false, true);

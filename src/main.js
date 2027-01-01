@@ -11,7 +11,7 @@ import { registerCoreReducers } from './core/reducers.js';
 import { createNewGame } from './core/newgame.js';
 import { Game } from './core/game.js';
 import { on, emit } from './core/events.js';
-import { loadGame, loadSince, saveLast, keptSave, hasBeen, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
+import { loadGame, loadSince, saveLast, keptSave, beforeTheChange, leftBefore, exportBefore, hasBeen, readSettings, keepSettings, Autosave, summarise } from './core/save.js';
 import { takeSilo, haveSilo } from './core/onePage.js';
 
 import { nextThings } from './sim/lives.js';
@@ -29,8 +29,9 @@ import { mountTwice } from './ui/twice.js';
 import { openTitle } from './ui/title.js';
 import { runColdOpen } from './ui/coldOpen.js';
 import { showEnding } from './ui/ending.js';
-import { openSettings, saveKept } from './ui/settings.js';
+import { openSettings, saveKept, saveOld } from './ui/settings.js';
 import { toast } from './ui/dom.js';
+import { people } from './ui/words.js';
 import './ui/build.js';
 import './ui/people.js';
 import './ui/squads.js';
@@ -63,6 +64,7 @@ async function main() {
   // ---- the last silo, or a new one ----------------------------------------
   let loaded = null;
   let kept = null; // one that could not be opened, set aside by loadGame
+  let old = null; // the last one from before the rules we play by now, with its file, when there is none to go on with and the player has not been told yet
   let unreached = false; // or the phone would not say what there is
   // "A new silo" on the ending sets this and starts the page again: a silo
   // that is finished must not be opened in the middle of its last day.
@@ -74,10 +76,14 @@ async function main() {
   try {
     if (!startFresh) loaded = await loadGame(0);
     kept = await keptSave(0);
+    if (!loaded) [old = null] = await beforeTheChange(0);
   } catch (err) {
     console.error('[boot] could not load the save:', err);
     unreached = !loaded && hasBeen();
+    if (!loaded) [old = null] = leftBefore(0);
   }
+  if (old && told() >= old.savedAt) old = null;
+  if (old) old.text = await exportBefore(old.key).catch(() => { unreached = true; return null; }); // ready before it is asked for: a share sheet only opens straight from a tap
   let fresh = !loaded;
   const state = loaded ? loaded.state : createNewGame({});
   // What the phone asks for is where it starts, not what it has to be.
@@ -95,8 +101,9 @@ async function main() {
 
   title?.setReducedMotion(state.settings.reducedMotion);
   const now = fresh ? null : fightNow(store.state); // nothing that comes later matters then
-  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : now ? [now] : [...new Set(nextThings(store.state).map((x) => x.text))].slice(0, BAL.screen.titleSoon), !!now);
-  if (unreached) title?.setUnreached(() => location.reload());
+  title?.setSave(fresh ? null : summarise(store.state), fresh ? [] : now ? [now] : [...new Set([...atGate(store.state), ...nextThings(store.state).map((x) => x.text)])].slice(0, BAL.screen.titleSoon), !!now);
+  if (old?.text && !(kept?.savedAt > old.savedAt)) title?.setOld(old, () => saveOld(old, old.text));
+  else if (unreached) title?.setUnreached(() => location.reload());
   else if (kept) title?.setKept(() => saveKept(kept), !!loaded);
 
   // ---- the picture ----------------------------------------------------------
@@ -143,6 +150,7 @@ async function main() {
     warned = true;
   };
   ui.leaving = () => autosave.stop();
+  ui.staying = () => { if (playing) autosave.start(); }; // it came to nothing
   ui.saveNow = () => autosave.saveNow('asked');
 
   // Another tab is at its title and about to open this silo: it gets it as it is
@@ -186,6 +194,7 @@ async function main() {
   if (title) {
     title.ready({ onSettings: () => openSettings() });
     fresh = (await title.choice()) === 'new';
+    if (fresh && old) told(old.savedAt);
     if (!fresh) await askForLast();
     // Every new silo is made here, over whatever was behind the title, so there
     // is one way to start and the difficulty is always the one picked.
@@ -217,6 +226,15 @@ async function main() {
   greet();
 }
 
+/** Whoever waits at the Gate for an answer, for the title. */
+const atGate = ({ group: g }) => (g ? [`${people(g.people.length)} ${g.people.length === 1 ? 'is' : 'are'} at the Gate`] : []);
+
+const TOLD = 'deepwater:told';
+/** Which old silo the title has told the player about: when it was saved. Once a new one has been begun it is for the settings to offer, or it would seem to be the one that was given up last. */
+function told(savedAt) {
+  try { if (savedAt) localStorage.setItem(TOLD, savedAt); return Number(localStorage.getItem(TOLD)); } catch { return 0; } // no storage: then it is said again
+}
+
 const ASKS = 'deepwater:asks', ANSWER_MS = 150;
 /** Whichever other tab is playing this silo leaves it as it is now, before this one looks for the last of it. */
 async function askForLast() {
@@ -244,7 +262,7 @@ function mountSounds(store, renderer) {
   }, { capture: true, passive: true });
 
   const CUES = {
-    'action:BUILT': 'complete', 'action:LEVEL': 'complete', 'action:JOIN': 'birth', 'action:DIE': 'death',
+    'action:BUILT': 'complete', 'action:JOIN': 'birth', 'action:DIE': 'death',
     'action:TRIP': 'depart', 'action:TRIP_HOME': 'ret',
   };
   // In a big silo with the clock running fast all of it happens at once, and that would only be noise.

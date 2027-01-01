@@ -2,6 +2,7 @@
 import math
 import random
 
+import kit
 from kit import *
 
 
@@ -147,3 +148,33 @@ def front(make, *a, **kw):
     was, Room.fg = Room.fg, True
     try: return make(*a, **kw)
     finally: Room.fg = was
+
+
+def best(W, tiles, band='#f8ead0', fringe=None, lamp='#ffdc98', every=1.2):
+    """
+    What tells the best of a kind from across the room: a pale cornice along the glass with a row of
+    lamps in it, and a polished floor of two colours. fringe is the colour of the scallops under it.
+    """
+    y, z = -.1, H - .4; b = mat(band, .4, wear=.08, coat=.4); br = mat('brass', .28, .65); n = round(W / every)
+    box(W / 2, y + .1, z, W, .3, .42, b, .05); cyl(W / 2, y - .06, z, .05, W, br, axis='x', bevel=0); cyl(W / 2, y - .06, H - .05, .03, W, br, axis='x', bevel=0)
+    for i in range(n):
+        x = W * (i + .5) / n; cyl(x, y - .07, z + .2, .125, .06, br, axis='y', bevel=.015); ball(x, y - .13, z + .2, .095, glow(lamp, 9), sy=.8)
+    if fringe:
+        q = W / (n * 2); slab([(0, z + .04), *[(q * (k + .5 - .5 * math.cos(math.pi * t / 8)), z - .3 * math.sin(math.pi * t / 8)) for k in range(n * 2) for t in range(9)], (W, z + .04)][::-1], y + .02, .05, mat(fringe, .8, wear=.1), .01)
+    light(W / 2, .9, H - .5, 26 * W / 6.4, '#ffe6bc', W, aim=(W / 2, 3.2, 1.2), size_y=.4)
+    if not tiles: return
+    m = round(W / .96); pair = [mat(c, .22, wear=.08, coat=.6) for c in tiles]
+    for k in (0, 1):
+        def make(bm):
+            for i in range(m):
+                for j in range(4):
+                    if (i + j) % 2 != k: continue
+                    a, c = W * i / m + .012, W * (i + 1) / m - .012; d, e = DEPTH * j / 4 + .012, DEPTH * (j + 1) / 4 - .012; bm.faces.new([bm.verts.new(v) for v in ((a, d, .016), (c, d, .016), (c, e, .016), (a, e, .016))])
+        kit._add(kit._mesh('best', make), pair[k], smooth=False)
+
+
+def garland(W, colours=('#f2542e', '#ffc53d', '#2fb0a0', '#f58fb0', '#6a8fe8'), y=.3, top=H - .06, sag=.3, n=24, spans=6):
+    """The same for places under the sky, where a cornice would be wrong: big paper lanterns on a line, from wall to wall."""
+    at = lambda x: top - sag * (1 - (2 * ((x / W * spans) % 1) - 1) ** 2) * .9; pipe([(W * i / 96, y, at(W * i / 96)) for i in range(97)], .018, 'rubber')
+    for i in range(n):
+        x = W * (i + .5) / n; z = at(x) - .34; c = colours[i % len(colours)]; ball(x, y, z, .27, glow(c, .9, dark=mixc(c, '#20182a', .5)), sz=.86); [cyl(x, y, z + s * .24 - .03, .1, .06, mat('brass', .3, .6), bevel=.01) for s in (-1, 1)]; cyl(x, y, z + .25, .012, .1, 'rubber', bevel=0)

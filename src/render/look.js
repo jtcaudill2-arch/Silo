@@ -26,7 +26,7 @@ const CASUAL = [
   ['#8a5a8c', '#f0d8b8', '#46505e'], ['#6f8f4a', '#efe2bc', '#5a4433'], ['#e0d2b0', '#b5502b', '#50607a'], ['#a8483f', '#e8c27a', '#3f4a52'],
 ];
 /** One colour that is theirs: the hat band, the neckerchief, the strap of the goggles. */
-const MINE = ['#c8402f', '#e08a2f', '#2f8f86', '#3f6fa8', '#8a5a9c', '#5c8f45', '#d8648a', '#f1e3c0'];
+const MINE = ['#c8402f', '#e08a2f', '#2f8f86', '#b9a53c', '#8a5a9c', '#5c8f45', '#d8648a', '#f1e3c0']; // never blue: that is for the educated
 const cache = new Map();
 const pick = (rnd, list) => list[Math.floor(rnd() * list.length) % list.length];
 
@@ -39,7 +39,7 @@ export const isSmall = (look) => look.stage === 'baby' || look.stage === 'crawle
 export function lookKey(c) {
   const seed = `${c.portraitSeed}:${c.gender}`;
   if (c.legend) return getLegend(c.legend)?.own ? `legend:own:${seed}` : `legend:${c.legend}`;
-  return `${seed}:${stageOf(c)}:${c.age < G.grown ? Math.floor(c.age) : greyOf(c)}`;
+  return `${seed}:${stageOf(c)}:${c.age < G.grown ? Math.floor(c.age) : greyOf(c)}${c.educated ? ':e' : ''}`;
 }
 
 /** What is between two lines of a table of [age, number]. */
@@ -100,7 +100,8 @@ export function lookOf(c) {
     if (age < G.ownHair) { look.style = stage === 'child' ? (f ? 'fringe' : 'mop') : 'tuft'; look.freckles = false; }
     else if (look.style === 'bald') look.style = 'mop';
   }
-  if (legend) Object.assign(look, { hatless: false, scarf: false, stage: 'adult', legend: legend.id, wear: legend.wear }, legend.look);
+  look.learned = !!c.educated; // a blue scarf, whatever else they have on
+  if (legend) Object.assign(look, { learned: false, hatless: false, scarf: false, stage: 'adult', legend: legend.id, wear: legend.wear }, legend.look);
   if (known) look.skin = SKIN[look.tone];
   if (cache.size > 1500) cache.clear();
   cache.set(key, look);

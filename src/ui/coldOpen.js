@@ -2,7 +2,7 @@
  * coldOpen.js: the first minute.
  *
  * The real silo on the real canvas with the power off: three short lines and
- * one button. Then the levels come on, bottom to top, and the player is told
+ * one button. Then the floors come on, bottom to top, and the player is told
  * that the silo is theirs, may give it a name, and hears what comes first. The
  * words are in data/briefing.js.
  */
@@ -46,7 +46,7 @@ export function runColdOpen({ store, renderer }) {
       await audio.start();
       audio.play('breaker');
       await wait(still ? 0 : 520);
-      // From the bottom up: the Generator is on the lowest level that is open.
+      // From the bottom up: the Generator is on the lowest floor that is open.
       for (const n of [...open].reverse()) {
         renderer.lightFloor(n);
         audio.play('restore');

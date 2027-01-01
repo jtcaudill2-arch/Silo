@@ -208,6 +208,7 @@ def telescope(x, tier, y=2.75):
 
 def build(bays, tier):
     W, t = shell(bays, THEME[tier], tier, beams=False); ribs((0, 11.95, 17.4, 20.8, 30.2, W), mat(t['trim'], .6, wear={1: .8, 2: .3, 3: .1}[tier])); wash({1: 30, 2: 30, 3: 36}[tier], '#f6fbff')
+    if tier == 3: best(W, ('#f6fbfa', '#2fb0cc'))
     # what is alive, what hums, and what it all means
     tube_tank(2.0, tier, r=.72); tube_tank(4.35, tier, r=.72, c='#5a9af0', what='jelly') if tier > 1 else (crate(4.3, 3.4, 0, 1.1), crate(4.45, 3.4, 1.1, .8))
     great_ring(8.3, tier); blackboard(14.6, tier); long_bench(14.6, 4.4, tier); glassware(13.6, 3.3, 1.0, 2.0, tier); graph(15.85, 3.35, 1.0, .9, .6, 2, max(tier, 2))

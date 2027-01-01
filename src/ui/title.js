@@ -3,7 +3,7 @@
  *
  * The first thing on screen at every launch, so nothing it needs may sit behind
  * an await. It says what the game is by showing it: evening over the ruins, the
- * bunker with its lamps on, and then a slow drift down past level after level
+ * bunker with its lamps on, and then a slow drift down past floor after floor
  * of people getting on with things.
  *
  * The silo behind the name is made up rather than loaded: a new one with most
@@ -21,7 +21,8 @@ import { addRoom, apply } from '../core/reducers.js';
 import { findHomes } from '../sim/homes.js';
 import { makePerson } from '../sim/people.js';
 import { placesIn } from '../sim/reckon.js';
-import { FLOOR_H, WORLD_W, syncFonts } from '../render/canvas.js';
+import { WORLD_W, syncFonts } from '../render/canvas.js';
+import { inSight, floorAt, middleOf, endOf } from '../render/decks.js';
 import { drawSilo } from '../render/floors.js';
 import { drawCitizens, citizensInView } from '../render/citizens.js';
 import * as scene from '../render/scene.js';
@@ -33,7 +34,7 @@ import { keepNew } from './homeScreen.js';
 
 const TOTAL = BAL.silo.totalFloors;
 
-/** World units a second on the way down: a little over half a level. */
+/** World units a second on the way down: a little over half a storey. */
 const DRIFT = 28;
 /** How long the view rests on the bunker first, and how long it takes to get going. */
 const REST_MS = 2600, SETTLE_MS = 2400;
@@ -45,6 +46,7 @@ const NAME_ART = './assets/pics/title.webp';
 /** The evening the pictures fade up out of. */
 const DUSK = ['#343672', '#8a4c80', '#ea6f4e', '#3a2430'];
 const VEIL_MS = 700, VEIL_WAIT_MS = 1800;
+const SAVED = 'Saved. Save it again';
 
 /**
  * Open the title screen.
@@ -54,6 +56,7 @@ const VEIL_MS = 700, VEIL_WAIT_MS = 1800;
  *
  *   handle.firstPaint      a promise, for anybody measuring
  *   handle.setSave(s, soon, now) what `loadGame` found (or null), and a few lines of what comes next in it, or what goes on `now`
+ *   handle.setOld(old, onExport) a silo from before the rules we play by now is kept
  *   handle.setUnreached(again) there may be a silo on this phone, and the phone does not say
  *   handle.setReducedMotion(b)
  *   handle.ready(opts)     the game is built; wire Settings up
@@ -67,9 +70,9 @@ export function openTitle({ onFirstPaint } = {}) {
   const state = buildSilo();
   const root = el('div.title', { id: 'title', role: 'dialog', 'aria-label': 'Deepwater' });
   const canvas = el('canvas.title-canvas', { 'aria-hidden': 'true' });
-  const level = el('div.title-level', `LEVELS 001–${TOTAL}`);
+  const level = el('div.title-level', `FLOORS 01–${TOTAL}`);
 
-  const line = el('div.title-sub', `${TOTAL} levels, and only ${BAL.silo.startOpen} with the lights on.`);
+  const line = el('div.title-sub', `${TOTAL} floors, and only ${BAL.silo.startOpen} with the lights on.`);
   const soon = el('div.title-soon', { hidden: true }); // what is about to happen to the people in there
   const plate = el('div.title-plate', nameplate(), line, soon);
 
@@ -126,7 +129,9 @@ export function openTitle({ onFirstPaint } = {}) {
     resolveChoice(what);
   };
 
-  primary.addEventListener('click', () => (save ? pick('continue') : pick('new')));
+  /** What the big button does. Whoever has just been told about a silo they had is asked how hard the new one should be on the next page, and not on top of it. */
+  const go = () => { if (save) pick('continue'); else if (kept.hidden) pick('new'); else { kept.hidden = true; restoreMenu(); } };
+  primary.addEventListener('click', go);
   fresh.addEventListener('click', () => confirmReplace());
   settingsBtn.addEventListener('click', () => onSettings?.());
 
@@ -155,17 +160,18 @@ export function openTitle({ onFirstPaint } = {}) {
     replace.focus?.();
   }
 
-  /** A card over the buttons, with one of its own. */
-  function tell(text, button, onclick) {
-    kept.replaceChildren(el('div.title-confirm-a', text), el('button.title-export', { type: 'button', onclick }, button));
+  /** A card over the buttons, with one of its own: it says so once it has done what it says. */
+  function tell(what, text, button, onclick, done) {
+    const b = el('button.title-export', { type: 'button', onclick: async () => { if (await onclick() && done) b.textContent = done; } }, button);
+    kept.replaceChildren(el('div.title-confirm-q', what), el('div.title-confirm-a', text), b);
     kept.hidden = false;
-    root.classList.add('is-full');
+    restoreMenu();
   }
 
   function restoreMenu() {
     root.classList.toggle('is-full', !kept.hidden); // a card over the buttons: the name makes room
     if (save) menu.replaceChildren(kept, primary, fresh, settingsBtn);
-    else menu.replaceChildren(kept, hardness, primary, settingsBtn);
+    else menu.replaceChildren(kept.hidden ? hardness : kept, primary, settingsBtn);
   }
 
   // A tap anywhere that is not a control carries on with the silo there is. A
@@ -183,7 +189,7 @@ export function openTitle({ onFirstPaint } = {}) {
       if (e.target.closest('button')) return;
       e.preventDefault();
       if (settled || save === undefined || menu.querySelector('.title-confirm')) return;
-      pick(save ? 'continue' : 'new');
+      go();
     }
   });
 
@@ -206,12 +212,7 @@ export function openTitle({ onFirstPaint } = {}) {
       return this.h / this.scale;
     },
     visibleFloorRange() {
-      const top = this.camY;
-      const bottom = this.camY + this.viewWorldH();
-      return {
-        from: Math.max(1, Math.floor(top / FLOOR_H)),
-        to: Math.min(TOTAL, Math.ceil(bottom / FLOOR_H) + 1),
-      };
+      return inSight(this.camY, this.camY + this.viewWorldH());
     },
   };
 
@@ -223,7 +224,7 @@ export function openTitle({ onFirstPaint } = {}) {
     cam.h = Math.max(1, Math.round(rect.height));
     canvas.width = Math.round(cam.w * cam.dpr);
     canvas.height = Math.round(cam.h * cam.dpr);
-    // Whole levels from wall to wall, as in the game.
+    // Whole floors from wall to wall, as in the game.
     cam.scale = Math.max(0.9, Math.min(2.4, cam.w / WORLD_W, cam.h / 330));
     // On a wide screen the name and the menu stand to the left of the silo.
     const wide = cam.w >= 900;
@@ -248,10 +249,10 @@ export function openTitle({ onFirstPaint } = {}) {
   let firstPaintResolve;
   const firstPaint = new Promise((res) => (firstPaintResolve = res));
 
-  const bottomY = () => Math.max(0, TOTAL * FLOOR_H - cam.viewWorldH());
+  const bottomY = () => Math.max(0, endOf(TOTAL) - cam.viewWorldH());
   const topY = () => surfaceY;
 
-  const parkedY = () => Math.min(bottomY(), Math.max(topY(), (parked - 1) * FLOOR_H - cam.viewWorldH() / 2 + FLOOR_H / 2));
+  const parkedY = () => Math.min(bottomY(), Math.max(topY(), middleOf(parked) - cam.viewWorldH() / 2));
 
   function step(now) {
     raf = requestAnimationFrame(step);
@@ -352,8 +353,8 @@ export function openTitle({ onFirstPaint } = {}) {
       ctx.restore();
     }
 
-    const { from, to } = levelsInView();
-    const text = `LEVELS ${pad3(from)}–${pad3(to)}`;
+    const { from, to } = floorsInView();
+    const text = `FLOORS ${two(from)}–${two(to)}`;
     if (level.textContent !== text) level.textContent = text;
 
     if (!painted) {
@@ -366,11 +367,10 @@ export function openTitle({ onFirstPaint } = {}) {
     }
   }
 
-  /** Which levels are on the glass, top to bottom. Both ends, because the bottom one is the point. */
-  function levelsInView() {
-    const from = Math.max(1, Math.min(TOTAL, Math.floor(cam.camY / FLOOR_H) + 1));
-    const to = Math.max(from, Math.min(TOTAL, Math.ceil((cam.camY + cam.viewWorldH()) / FLOOR_H)));
-    return { from, to };
+  /** Which floors are on the glass, top to bottom. Both ends, because the bottom one is the point. */
+  function floorsInView() {
+    const at = (y) => Math.max(1, Math.min(TOTAL, floorAt(Math.max(0, y))));
+    return { from: at(cam.camY), to: at(cam.camY + cam.viewWorldH() - 1) };
   }
 
   /** The same sodium flicker the silo uses, off the same balance numbers. */
@@ -419,19 +419,25 @@ export function openTitle({ onFirstPaint } = {}) {
       soon.hidden = !save || lost(save) || !next.length;
       soon.replaceChildren(el('b', now ? 'Now' : 'Soon'), ...next.map((text) => el('span', text)));
       if (!save && keepNew) line.textContent = keepNew;
-      if (save?.levels) line.textContent = `${save.siloName}. You have opened ${save.levels} of its ${TOTAL} levels.`;
+      if (save?.floors) line.textContent = `${save.siloName}. You have opened ${save.floors} of its ${TOTAL} floors.`;
       restoreMenu();
       primary.disabled = false;
       primary.focus?.();
     },
 
+    /** `old`: {day, people, loose} of a silo from before the rules we play by now. It is not played any more, and it is kept; or, `loose`, it is still there, and there was no room to put it in a place of its own. */
+    setOld(old, onExport) {
+      const which = !old.day ? '' : old.people ? `${start(dayOf(old))}. ` : `Day ${old.day}. `, why = 'The silo has been rebuilt with fewer and bigger floors, so the old one cannot go on here.';
+      tell(old.loose ? 'Your old silo is still here.' : 'Your old silo is kept.', `${which}${why}${old.loose ? ' This phone may be full: make some room on it, and save the old one as a file.' : ''}`, 'Save it as a file', onExport, SAVED);
+    },
+
     /** There is a save here this version cannot open. `another` is whether it could open one. */
     setKept(onExport, another) {
-      tell(`${another ? 'An older silo' : 'Your silo'} could not be opened. It is still here, and safe.`, 'Save it as a file', onExport);
+      tell(`${another ? 'An older silo' : 'Your silo'} could not be opened.`, 'It is still here, and safe.', 'Save it as a file', onExport, SAVED);
     },
 
     setUnreached(again) {
-      tell('Your silo cannot be reached right now. Close the game and open it again.', 'Try again', again);
+      tell('Your silo cannot be reached right now.', 'Close the game and open it again.', 'Try again', again);
     },
 
     setReducedMotion(on) {
@@ -441,7 +447,7 @@ export function openTitle({ onFirstPaint } = {}) {
     },
 
     /**
-     * Hold the descent on one level, or `null` to let it fall again. For
+     * Hold the descent on one floor, or `null` to let it fall again. For
      * screenshots and for anything that needs a frame it can compare: the
      * scroll is otherwise a function of the wall clock and never repeats.
      */
@@ -450,8 +456,8 @@ export function openTitle({ onFirstPaint } = {}) {
       dirty = true;
     },
 
-    /** Which levels are on the glass right now, as the counter reads them. */
-    inView: levelsInView,
+    /** Which floors are on the glass right now, as the counter reads them. */
+    inView: floorsInView,
 
     /** The game behind this is built. Settings can be opened for real now. */
     ready(opts = {}) {
@@ -511,7 +517,7 @@ const KINDS = ['residences', 'residences', 'residences', 'hydroponics', 'water_r
 const CLOCK = { day: 1, shift: 2, cycle: 2, tickOfCycle: 33, tick: 153 };
 
 /**
- * A hundred and forty-four levels of somewhere.
+ * Forty floors of somewhere.
  *
  * Built to be read on the way past rather than to be played: the head of the
  * silo is busy and lit, the middle thins out, and the bottom is mostly shut
@@ -530,7 +536,7 @@ function buildSilo() {
     if (n > 8 && n < TOTAL && rng.chance(Math.min(0.5, Math.max(0, deep - 0.08) * 0.62))) continue; // still sealed
     state.silo.floors[n - 1].open = true;
     const type = HEAD[n - 1] || (n % 9 === 0 ? 'generator_hall' : rng.pick(KINDS));
-    addRoom(state, n, type, type === 'generator_hall' ? 3 : 1 + rng.chance(0.5) + rng.chance(0.25));
+    addRoom(state, n, type, type === 'generator_hall' ? 4 : Math.max(1, Math.round(4.3 - deep * 2.8 + rng.float(-0.9, 0.7)))); // better near the top, and some halls nobody has finished further down
   }
   for (const room of Object.values(state.silo.rooms)) crew(state, rng, room);
   // And some who are not at work. A few, or it is a crush.
@@ -558,7 +564,7 @@ function crew(state, rng, room) {
   }
 }
 
-const pad3 = (n) => String(n).padStart(3, '0');
+const two = (n) => String(n).padStart(2, '0');
 
 // The setting itself lives in the save, which is not loaded yet when the first
 // frame goes up. This is a hint, not the truth: it is corrected by

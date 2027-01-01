@@ -1,7 +1,7 @@
 {
-  "name": "Deepwater — Silo 12",
+  "name": "Deepwater: Silo 12",
   "short_name": "Deepwater",
-  "description": "A silo of a hundred and forty-four levels, twenty people, and you decide what goes where.",
+  "description": "A silo of forty floors, twenty people, and you decide what goes where.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

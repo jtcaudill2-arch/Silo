@@ -40,7 +40,7 @@ export const PLACES = {
   // the hall behind the Gate, with the hole the door goes in: middle and radius in dots of the picture, and how high the floor begins
   airlock: { pic: 'airlock', sky: ['#5f5862', '#a39c94'], floor: '#857c7a', light: ['rgba(255,80,40,.16)', 'rgba(255,214,150,.16)'], motes: 'dust', front: 'hall', dust: '#bfa893', beacons: [[0.384, 0.262], [0.488, 0.262], [0.73, 0.262]], hole: [974, 371, 162], ground: 0.692 },
   silo: { pic: 'silo', sky: ['#6d6a66', '#c9bc98'], floor: '#8a8478', light: ['rgba(255,220,160,.10)', 'rgba(40,30,70,.14)'], motes: 'dust', front: 'bags', dust: '#c4b698' },
-  // one of our own levels, before the lights are on
+  // one of our own floors, before the lights are on
   level: { pic: 'silo', dim: 'rgba(14,16,44,.5)', sky: ['#33343f', '#5d5a58'], floor: '#4c4a4a', light: ['rgba(20,24,70,.22)', 'rgba(16,12,40,.34)'], motes: 'mist', front: 'roots', dust: '#8f8796' },
 };
 /**

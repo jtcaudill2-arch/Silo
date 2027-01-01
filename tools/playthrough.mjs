@@ -10,15 +10,15 @@
  *   node tools/playthrough.mjs 90 --table --kind=sensible,sensible.hard --set=raids.times=0.7,outside.haul=3
  *
  * --set tries other numbers of config/ without writing them down. A kind of
- * player may be followed by .calm or .hard. What moves what stands in
- * o/numbers27.md of the build notes, and beside each number in config/.
+ * player may be followed by .calm or .hard. What moves what stands beside each
+ * number in config/.
  */
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { availableParallelism } from 'node:os';
 import { BAL, TIME } from '../src/config/balance.js';
 import { titleOf } from '../src/data/rooms.js';
 import { TREASURES } from '../src/data/treasures.js';
-import { reckon, emptyLevels } from '../src/sim/reckon.js';
+import { reckon, emptyFloors } from '../src/sim/reckon.js';
 import { needs, roomFor } from '../src/sim/needs.js';
 import { moodOf, wants } from '../src/sim/comfort.js';
 import { newSilo, play, measure, wasFor, KINDS } from '../test/sensible.mjs';
@@ -39,7 +39,7 @@ function book(seed, kind) {
   const game = newSilo({ seed, difficulty: flag('dial', 'standard') }), kinds = {};
   const head = (s) => {
     const r = reckon(s), m = moodOf(s);
-    console.log(`\nDay ${s.clock.day}. ${r.people} people, room for ${roomFor(s).room}. ${m.word} (${m.value}: ${m.why.slice(0, 4).map((w) => `${w.n > 0 ? '+' : ''}${w.n} ${w.text}`).join(', ')}). ${Math.floor(s.stores.scrap)} scrap, ${Math.round(r.scrap)} a day. ${s.silo.floors.filter((f) => f.open).length} levels, ${emptyLevels(s).length} empty.`);
+    console.log(`\nDay ${s.clock.day}. ${r.people} people, room for ${roomFor(s).room}. ${m.word} (${m.value}: ${m.why.slice(0, 4).map((w) => `${w.n > 0 ? '+' : ''}${w.n} ${w.text}`).join(', ')}). ${Math.floor(s.stores.scrap)} scrap, ${Math.round(r.scrap)} a day. ${s.silo.floors.filter((f) => f.open).length} floors, ${emptyFloors(s).length} empty.`);
     console.log(`   ${needs(s).filter((n) => n.level !== 'good').map((n) => `${n.name} ${n.level}: ${n.line} ${n.more}`).join(' | ') || 'Nothing is short.'}${wants(s).length ? `  Wants: ${wants(s).slice(0, 2).map((w) => w.text).join(' ')}` : ''}`);
   };
   head(game.state);
@@ -61,7 +61,7 @@ function book(seed, kind) {
 // ------------------------------------------------------------- many of them ---
 
 const [SHOW, MOST] = [[5, 10, 20, 30, 45, 60, 75, 90, 120], ['sensible', 'sensible.calm', 'sensible.hard', 'plain', 'best', 'nice', 'scrap', 'helped', 'daily', 'careless', 'inside', 'blind', 'pretty', 'none']];
-const SEE = SHOW.filter((d) => d <= DAYS), WANTED = { 5: 38, 10: 57, 20: 110, 30: 180, 45: 300, 60: 465 };
+const SEE = SHOW.filter((d) => d <= DAYS), WANTED = { 5: 31, 15: 48, 30: 80, 60: 160, 90: 320, 120: 490 };
 const at = (list, q = 0.5) => { const l = [...list].sort((a, b) => a - b); return l[Math.min(l.length - 1, Math.floor(q * l.length))] ?? 0; };
 const mean = (list) => list.reduce((a, b) => a + b, 0) / Math.max(1, list.length), sum = (list) => list.reduce((a, b) => a + b, 0);
 const pad = (x, n = 5) => String(x).padStart(n), pc = (x) => Math.round(100 * x);
@@ -114,7 +114,7 @@ async function table(names, silos) {
   const s = of(names[0]), title = names[0];
   if (names.length > 1 || s.length > 1) console.log(`\nThe rest is about ${title}.`);
   const spent = sum(s.map((m) => sum(Object.values(m.goes))));
-  console.log(`\nOf 100 scrap: ${['levels', 'better', 'places', 'Gate', 'mending', 'presents'].map((k) => `${k} ${pc(sum(s.map((m) => m.goes[k] || 0)) / spent)}`).join(', ')}. In bed, of 100 people: ${[[1, 10], [11, 20], [21, 30], [31, 45], [46, 60], [61, 90]].filter(([a]) => a < DAYS).map(([a, b]) => `day ${a} to ${Math.min(b, DAYS)} ${mean(s.flatMap((m) => Object.entries(m.bed).filter(([d]) => d >= a && d <= b).map(([, x]) => x * 100))).toFixed(1)}`).join(', ')}.`);
+  console.log(`\nOf 100 scrap: ${['places', 'better', 'coils', 'Gate', 'mending', 'presents'].map((k) => `${k} ${pc(sum(s.map((m) => m.goes[k] || 0)) / spent)}`).join(', ')}. In bed, of 100 people: ${[[1, 10], [11, 20], [21, 30], [31, 45], [46, 60], [61, 90]].filter(([a]) => a < DAYS).map(([a, b]) => `day ${a} to ${Math.min(b, DAYS)} ${mean(s.flatMap((m) => Object.entries(m.bed).filter(([d]) => d >= a && d <= b).map(([, x]) => x * 100))).toFixed(1)}`).join(', ')}.`);
   for (const [won, words] of [[false, 'After a raid that was lost'], [true, 'and one that was held']]) { const l = sting(s, won); if (l.length) console.log(`${words} (${l.length}), scrap made on that day and the next seven, of 100 before: ${Array.from({ length: 8 }, (_, d) => pc(mean(l.map((x) => x[d])))).join(' ')}`); }
   const raids = Array.from({ length: Math.max(...s.map((m) => m.raids.length), 0) }, (_, i) => s.map((m) => m.raids[i]).filter(Boolean));
   console.log(`\nRaid by raid: ${raids.map((l, i) => `${i + 1}. day ${at(l.map((r) => r.day))}, ${pc(mean(l.map((r) => r.risk)))} in 100 lost, ${mean(l.map((r) => r.hurt)).toFixed(0)} of ${mean(l.map((r) => r.fought)).toFixed(0)} hurt`).join(' | ')}`);

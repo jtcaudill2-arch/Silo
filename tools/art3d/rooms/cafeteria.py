@@ -277,6 +277,7 @@ def greens(x, y):
 def build(bays, tier):
     look = dict(wall=('#d9c8a4', '#f3e3c0', '#fbecc9')[tier - 1], dado=('#8a4334', '#b23c2c', '#bd3e2d')[tier - 1], trim=('#55302a', '#65291f', '#6a2a20')[tier - 1], floor=('#bfae8c', '#e2cda2', '#ecd6aa')[tier - 1], plan='tiles', ceil=('#7a6552', '#a5826a', '#b89072')[tier - 1], fill='#ffe0b0')
     W, t = shell(bays, look, tier, dado=1.3, panels=False, beams=False); rnd = random.Random(5); wood = mat('#6a2a20', .5, wear=.3)
+    if tier == 3: best(W, ('#fbeecb', '#c23e2e'))
     for x in (.14, 17.2, 20.9, W - .14): box(x, DEPTH - .14, 0, .28, .28, H, wood, .05)
     # the kitchen half is tiled to the ceiling, the other half has a band
     ct = [mat(('#e6dabd', '#fff3d8', '#fff6e0')[tier - 1], .28, wear=FADE[tier] * .8, coat=.5), mat(('#cdbf9f', '#f0dfb8', '#f5e6c2')[tier - 1], .28, wear=FADE[tier] * .8, coat=.5), mat('brick', .3, wear=.3, coat=.4)]

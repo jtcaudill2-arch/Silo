@@ -27,13 +27,11 @@ export const ENEMIES = {
   warband: { name: 'a Warband', one: 'Warband', kind: 'tough', each: 10, human: true },
   watchmen: { name: 'guards', one: 'guard', kind: 'many', each: 3, human: true },
   garrison: { name: 'guards', one: 'guard', kind: 'tough', each: 8, human: true },
-  squatters: { name: 'Squatters', one: 'Squatter', kind: 'many', each: 3, human: true },
   shamblers: { name: 'Shamblers', one: 'Shambler', kind: 'many', each: 2 },
   rippers: { name: 'Rippers', one: 'Ripper', kind: 'many', each: 3 },
   bloats: { name: 'Bloats', one: 'Bloat', kind: 'tough', each: 10 },
   hulks: { name: 'Hulks', one: 'Hulk', kind: 'tough', each: 20 },
   broodmother: { name: 'the Broodmother', one: 'Broodmother', kind: 'tough', each: 150, unique: true },
-  husks: { name: 'Husks', one: 'Husk', kind: 'many', each: 2 },
 };
 for (const [id, e] of Object.entries(ENEMIES)) e.id = id;
 export const getEnemy = (id) => ENEMIES[id] || ENEMIES.scrappers;
@@ -48,13 +46,3 @@ export const NOBODYS = {
   creatures: { many: ['rippers', 'shamblers'], tough: ['hulks', 'bloats'] },
   strangers: { many: ['dust_runners'], tough: ['slag_crews'] },
 };
-
-/** Who already lives behind a door, and what the squad says about it. */
-export const LODGERS = [
-  ['squatters', 'Cold, hungry, and holding kitchen knives. They have blocked the doors.'],
-  ['husks', 'Gray and quiet and half asleep. They wake up when the lights do.'],
-  ['shamblers', 'There is a hole in the wall, and they have been coming through it for years.'],
-];
-
-/** Where squads went before there was more to be had from other silos: only for whoever was still on the way there. */
-export const PLACES = { near: { name: 'Near ruins' }, waste: { name: 'The Waste' }, scar: { name: 'The Scar' } };

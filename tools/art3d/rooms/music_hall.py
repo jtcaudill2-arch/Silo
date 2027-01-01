@@ -281,6 +281,7 @@ def chandelier(x, y=1.9, z=3.72, r=.62):
 def build(bays, tier):
     look = dict(wall={1: '#8273a0', 2: '#7a55b4', 3: '#8a4fd0'}[tier], dado={1: '#5d5072', 2: '#533488', 3: '#5c2c9c'}[tier], trim={1: '#5d4a4c', 2: '#3a2460', 3: '#3d1c6a'}[tier], floor={1: '#80604c', 2: '#9a5f3c', 3: '#a9643a'}[tier], plan='boards', ceil={1: '#5d5468', 2: '#4a3370', 3: '#55308a'}[tier], fill='#ffe0c0')
     W, _ = shell(bays, look, tier, panels=False, beams=tier == 1); walls(W, tier); x, w, y, h = STAGE
+    if tier == 3: best(W, ('#f6dff2', '#7f45c4'), band='#f7dcf0', fringe='#c23f8e')
     # left: the stage and the band
     stage(tier); sunburst(x, 1.55 if tier > 1 else 0, tier); arch(tier); curtain(tier); piano(5.45, tier); bass(8.85, tier); mic(10.1, tier); drums(11.65, tier); gramophone(16.15, tier)
     if tier > 1: fan_light(2.1, 2.75, tier); fan_light(16.3, 3.2, tier)

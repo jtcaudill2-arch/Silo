@@ -2,17 +2,17 @@
  * canvas.js: the camera, and what is drawn in what order.
  *
  * The silo is a side-on cutaway. World measures are fixed (a bay is SLOT_W
- * wide, a level FLOOR_H tall) and the camera scales them to the glass, so
- * nothing further down has to think about the size of the screen. Zoom 1 is
- * whole levels, wall to wall: that is how the silo is looked at. Two taps or a
- * pinch go close, and back.
+ * wide, a storey FLOOR_H tall, and a floor two of them: decks.js) and the camera
+ * scales them to the glass, so nothing further down has to think about the size
+ * of the screen. Zoom 1 is whole floors, wall to wall: that is how the silo is
+ * looked at. Two taps or a pinch go close, and back.
  *
  * Back to front: sky, rock, places, people, the fronts of places, the stair and
  * whoever is on it, light and dust, signs. Nothing off the glass is drawn.
  *
  * What the rest of the game uses:
  *   focusRoom(room), focusFloor(n), stepBackTo(n), frameLit(), toggleView()   move the camera
- *   plan = {type, floor, rank, grand} or null    a place the player is thinking of, and who would like it: plan.js
+ *   plan = {type, floor, rank} or null    a place the player is thinking of, and who would like it: plan.js
  *   over = [{x, y, w, h}]              what the page lays over the glass, in css pixels: the signs keep clear of it
  *   carry, covered, rushing, blackout, lightFloor(n), reset()
  *   onTap(hit), onSign(sign), onLift(person), onDrop(id, hit, moved)
@@ -20,12 +20,13 @@
  */
 
 import { BAL } from '../config/balance.js';
-import { drawSilo, drawBerths, drawBlackout, lastOpenFloor, stairLeft } from './floors.js';
+import { drawSilo, drawHoneys, drawBlackout, lastOpenFloor, stairLeft } from './floors.js';
 import { drawCitizens, citizensInView, stepComings } from './citizens.js';
 import { joined, happened, drawMoments } from './comings.js';
 import * as scene from './scene.js';
 import * as art from './art.js';
 import * as fx from './fx.js';
+import { inSight, floorAt, yOf, middleOf, endOf } from './decks.js';
 import { bindFingers } from './fingers.js';
 import { finished, startDue, stepCrew, drawDone } from './works.js';
 import { stepPlan, drawPlan, drawPlanMarks } from './plan.js';
@@ -54,7 +55,7 @@ export class SiloRenderer {
     this.fitScale = 1;
     this.zoom = 1;
 
-    // World units down from the top of level 1.
+    // World units down from the top of floor 1.
     this.camY = 0;
     this.targetY = 0;
     this.fling = 0; // world units per ms of coast left after a flick
@@ -66,10 +67,11 @@ export class SiloRenderer {
     this.targetX = null; // where the glass is sliding to, when it has been sent somewhere
     this.glide = null; // stepping back or in: {from, to, t, world, at}
     this.signs = []; // what is drawn over the world for a finger, with the box each takes
-    this.pressed = null; // the level a finger has just come down on: {floor, at}
+    this.pressed = null; // the floor a finger has just come down on: {floor, at}
     this.upAt = 0; // when the last one went up again: performance.now()
-    this.thumb = null; // where a thumb is on the depth strip: {y, n}, css pixels down it and the level
-    this.plan = null; // set by Build: {type, floor, rank, grand}
+    this.thumb = null; // where a thumb is on the depth strip: {y, n}, css pixels down it and the floor
+    this.choosing = false; // set by whatever lets the player choose a floor without a plan for it: the honey lamps of every floor are on
+    this.plan = null; // set by Build: {type, floor, rank}
     this._plan = null; // and what is drawn of it: see plan.js
     this.carry = null; // somebody held under a finger: {id, clientX, clientY}
     this.blackout = null; // the opening only: a Set of the floors that have light
@@ -79,8 +81,9 @@ export class SiloRenderer {
     this.over = []; // the buttons of the page that lie on the glass
     this.litAt = new Map(); // room id -> {at, big}: a lamp catching
     this.wasLit = new Map(); // room id -> 0 dark, 1 lamps on and nobody in, 2 running, when last drawn
-    this.due = new Map(); // level -> what has been finished there and not been seen yet: see works.js
-    this.done = new Map(); // level -> the same, while it is being shown
+    this.due = new Map(); // floor -> what has been finished there and not been seen yet: see works.js
+    this.done = new Map(); // floor -> the same, while it is being shown
+    this.ranks = { rev: null, of: {} }; // how good every place was when last looked at: what goes back down is nothing to be proud of
     this._rooms = []; // the places on the glass
     this.people = []; // and everybody on it
     this.moments = []; // and what is going up over whose head
@@ -88,7 +91,7 @@ export class SiloRenderer {
     this.resize();
     // The stage changes height when the order card does; window 'resize' never fires for that.
     new ResizeObserver(() => this.resize()).observe(this.canvas);
-    for (const type of ['BUILT', 'ROOM', 'LEVEL', 'SWAP']) on(`action:${type}`, (a) => finished(this, a));
+    for (const type of ['BUILT', 'ROOM', 'DUG', 'SWAP']) on(`action:${type}`, (a) => finished(this, a));
     on('action:JOIN', (a) => joined(this, a));
     on('news', (item) => happened(this, item));
     on('sheet', (name) => { this.under = !!name; });
@@ -106,7 +109,7 @@ export class SiloRenderer {
     this._rooms = [];
     this.signs = [];
     this.fling = this.flingX = 0;
-    this.targetX = this.glide = this.carry = this.blackout = this.plan = this._plan = this.pressed = this.thumb = null;
+    this.targetX = this.glide = this.carry = this.blackout = this.plan = this._plan = this.pressed = this.thumb = null; this.choosing = false;
     this.frameLit();
   }
 
@@ -142,7 +145,7 @@ export class SiloRenderer {
     this.h = h;
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
-    // Wall to wall, and then the least bit more, so that a level is a whole number
+    // Wall to wall, and then the least bit more, so that a storey is a whole number
     // of dots tall. The zoom multiplies this, so a rotation keeps it.
     const tall = FLOOR_H * dpr, fit = Math.max(BAL.render.leastScale, Math.min(BAL.render.mostScale, w / WORLD_W));
     this.fitScale = Math.ceil(fit * tall - 0.02) / tall;
@@ -182,7 +185,7 @@ export class SiloRenderer {
 
   /**
    * Zoom about a point on the glass, so what is under the fingers stays there.
-   * With no point, about the middle of the screen, or the nearest dug level
+   * With no point, about the middle of the screen, or the nearest open floor
    * when the middle is over rock: zooming in must never end on a blank view.
    */
   setZoom(next, clientY = null, clientX = null) {
@@ -192,8 +195,7 @@ export class SiloRenderer {
     const cy = clientY ?? rect.top + this.h / 2;
     const world = this.worldAt(cx, cy);
     if (clientY == null) {
-      const dug = this.deepest() * FLOOR_H - FLOOR_H / 2;
-      world.y = Math.max(FLOOR_H / 2, Math.min(Math.max(FLOOR_H / 2, dug), world.y));
+      world.y = this.onFloor(world.y);
     }
     this.zoom = next;
     this.applyZoom();
@@ -211,14 +213,19 @@ export class SiloRenderer {
   }
 
   /**
-   * Stand close, or step back to whole levels. What is at (clientX, clientY)
+   * Stand close, or step back to whole floors. What is at (clientX, clientY)
    * stays there; with no point, the middle of the glass.
    */
   toggleView(clientX, clientY) {
     const at = clientX == null ? this.middle() : [clientX, clientY], world = this.worldAt(...at), to = this.zoom > 1 ? 1 : this.closeZoom();
-    // Going in must never end on a blank view, so the nearest level that is open.
-    if (to > 1) { world.y = Math.max(FLOOR_H / 2, Math.min(this.deepest() * FLOOR_H - FLOOR_H / 2, world.y)); world.x = Math.max(0, Math.min(WORLD_W, world.x)); }
+    // Going in must never end on a blank view, so the nearest floor that is open.
+    if (to > 1) { world.y = this.onFloor(world.y); world.x = Math.max(0, Math.min(WORLD_W, world.x)); }
     this.zoomTo(to, world, at);
+  }
+
+  /** The nearest height to this one that is on a floor there is. */
+  onFloor(y) {
+    return Math.max(FLOOR_H / 2, Math.min(endOf(this.deepest()) - FLOOR_H / 2, y));
   }
 
   zoomTo(to, world, at) {
@@ -226,14 +233,14 @@ export class SiloRenderer {
     this.fling = this.flingX = 0;
   }
 
-  /** Step back until levels reach from wall to wall, with level `n` at `at` of the way down the glass. */
+  /** Step back until floors reach from wall to wall, with the middle of floor `n` at `at` of the way down the glass. */
   stepBackTo(n, at = BAL.feel.levelAt) {
     if (this.zoom <= 1.01) { this.focusFloor(n, false, at); return; }
     const { left, top, width, height } = this.canvas.getBoundingClientRect();
-    this.zoomTo(1, { x: WORLD_W / 2, y: (n - 0.5) * FLOOR_H }, [left + width / 2, top + height * at]);
+    this.zoomTo(1, { x: WORLD_W / 2, y: middleOf(n) }, [left + width / 2, top + height * at]);
   }
 
-  /** Fingers off after a pinch: nearly whole levels is whole levels. */
+  /** Fingers off after a pinch: nearly whole floors is whole floors. */
   settleZoom() {
     if (this.zoom > 1 && this.zoom < BAL.feel.nearlyWhole) this.zoomTo(1, this.worldAt(...this.middle()), this.middle());
   }
@@ -260,19 +267,19 @@ export class SiloRenderer {
     this.glide = null;
   }
 
-  /** The lowest level that is open, for a camera asked about it between frames. */
+  /** The lowest floor that is open, for a camera asked about it between frames. */
   deepest() {
     return Math.max(1, lastOpenFloor(this.state));
   }
 
-  /** How the silo is first seen: whole levels from the top, with as much sky over them as there is room for. */
+  /** How the silo is first seen: whole floors from the top, with as much sky over them as there is room for. */
   frameLit() {
     this.zoom = 1;
     this.applyZoom();
     this.camX = WORLD_W / 2;
     this.targetX = null;
     this.fling = this.flingX = 0;
-    const spare = (this.deepest() + 2) * FLOOR_H - this.viewWorldH(); // with two sealed levels showing at the bottom
+    const spare = endOf(this.deepest() + 1) - this.viewWorldH(); // with one sealed floor showing at the bottom
     this.camY = this.targetY = Math.max(-scene.SKY_H, Math.min(-BAL.feel.peek, spare));
   }
 
@@ -294,12 +301,13 @@ export class SiloRenderer {
   }
 
   /**
-   * Bring a level to `at` of the way down the glass: high up, because a sheet
-   * may cover the lower half of it. `n` can be a fraction, from a finger on the gauge.
+   * Bring the middle of a floor to `at` of the way down the glass: high up, because
+   * a sheet may cover the lower half of it. `n` can be a fraction, from a finger on
+   * the gauge: so far between one floor and the next.
    */
   focusFloor(n, immediate = false, at = BAL.feel.focusAt) {
     this.endGlide();
-    this.targetY = this.clampCamera((n - 1) * FLOOR_H - this.viewWorldH() * at + FLOOR_H / 2, true);
+    this.targetY = this.clampCamera(middleOf(n) - this.viewWorldH() * at, true);
     this.fling = this.flingX = 0; // or a coast still running would slide it off again
     this.targetX = null;
     if (immediate) this.camY = this.targetY;
@@ -316,25 +324,20 @@ export class SiloRenderer {
   }
 
   /**
-   * As far up as the sky, and as far down as a few levels under the last one
+   * As far up as the sky, and as far down as a few floors under the last one
    * that is open. While something is over the lower part of the glass the last
-   * level can come up clear of it (`loose`), and goes back when it is gone.
+   * floor can come up clear of it (`loose`), and goes back when it is gone.
    */
   clampCamera(y, loose = this.loose) {
-    const last = Math.max(this.deepest(), this.state.silo.digging?.to || 0), view = this.viewWorldH();
-    const max = loose ? last * FLOOR_H - view * BAL.feel.lastAt : Math.min(BAL.silo.totalFloors + 1, last + BAL.feel.below) * FLOOR_H - view;
+    const last = Math.max(this.deepest(), this.state.silo.digging?.floor || 0), view = this.viewWorldH();
+    const max = loose ? endOf(last) - view * BAL.feel.lastAt : Math.min(endOf(BAL.silo.totalFloors) + FLOOR_H, endOf(last + BAL.feel.below)) - view;
     return Math.max(-scene.SKY_H, Math.min(max, y));
   }
   get loose() { return this.under || !!this.plan; }
 
-  /** Which floors are on screen right now. */
+  /** Which floors are on screen right now, `from` and `to`, and which storeys, `first` and `last`: see inSight in decks.js. */
   visibleFloorRange() {
-    const top = this.camY;
-    const bottom = this.camY + this.viewWorldH();
-    return {
-      from: Math.max(1, Math.floor(top / FLOOR_H)),
-      to: Math.min(BAL.silo.totalFloors, Math.ceil(bottom / FLOOR_H) + 1),
-    };
+    return inSight(this.camY, this.camY + this.viewWorldH());
   }
 
   // ------------------------------------------------------------- render ---
@@ -422,18 +425,17 @@ export class SiloRenderer {
     stepComings(state, this); // seen from the next frame on
     startDue(state, this, range);
     const rooms = (this._rooms = drawSilo(ctx, state, this, range, { flicker: this.flicker(state), people: walk ? (...a) => { drawCitizens(...a); drawWalk(...a); } : drawCitizens, onRoom: (room) => this.watchLight(room) }));
-    drawBerths(ctx, state, range, this);
     this.wash(ctx, state, range);
     if (walk) drawWalkOver(ctx, state, this);
     // Things that glow or move over the top of it.
     scene.drawRaiders(ctx, state, this);
-    scene.drawLodgers(ctx, state, range, this);
     fx.stepAmbient(state, rooms, dt, this);
     stepCrew(state, this, range, dt);
-    drawDone(ctx, state, this);
+    drawDone(ctx, state, this, dt);
     if (this.blackout) drawBlackout(ctx, state, range, this);
     fx.drawParticles(ctx, dt);
     drawPlan(ctx, state, this, range);
+    if (!this.blackout) drawHoneys(ctx, state, this, range);
 
     // Signs are in screen pixels: a price is one size however far back you stand.
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -448,9 +450,9 @@ export class SiloRenderer {
     ctx.restore();
   }
 
-  /** The air of each depth, and the light of the hour, over every open level. */
+  /** The air of each depth, and the light of the hour, over every open floor. */
   wash(ctx, state, range) {
-    const last = Math.min(range.to, lastOpenFloor(state)), over = (fill, from, to) => { ctx.fillStyle = fill; ctx.fillRect(0, (from - 1) * FLOOR_H, WORLD_W, (to - from + 1) * FLOOR_H); };
+    const last = Math.min(range.to, lastOpenFloor(state)), over = (fill, from, to) => { ctx.fillStyle = fill; ctx.fillRect(0, yOf(from), WORLD_W, endOf(to) - yOf(from)); };
     BAL.silo.tiers.forEach((t, i) => { const from = Math.max(range.from, t.from), to = Math.min(last, t.to); if (i && from <= to) over(scene.tierTone(from), from, to); });
     const air = this.blackout ? null : scene.airNow(state);
     if (air && last >= range.from) { ctx.globalCompositeOperation = 'multiply'; over(air, range.from, last); ctx.globalCompositeOperation = 'source-over'; }
@@ -480,7 +482,7 @@ export class SiloRenderer {
   hitTest(clientX, clientY) {
     const { x: worldX, y: worldY } = this.worldAt(clientX, clientY);
     if (worldX < 0 || worldX > WORLD_W) return null;
-    const n = Math.floor(worldY / FLOOR_H) + 1, floor = this.state.silo.floors[n - 1];
+    const n = worldY < 0 ? 0 : floorAt(worldY), floor = this.state.silo.floors[n - 1];
     if (!floor) return null;
     const left = stairLeft();
     return { floor: n, roomId: roomOn(this.state, n)?.id ?? null, worldX, worldY, onStair: !!floor.open && worldX >= left && worldX <= left + BAL.render.stairWidth, door: !!(this.state.door || this.state.group) && n === 1 && Math.abs(worldX - BAL.render.door.at) <= BAL.render.door.tap };

@@ -357,6 +357,7 @@ def build(bays, tier):
     if tier == 3:
         palm(.95, 3.45, G, .95, seed=1); palm(24.45, 3.85, G, .95, 'white', seed=20, z=TOP + .2); palm(34.75, 3.85, G, .95, 'white', seed=21, z=TOP + .2); palm(8.75, 3.75, G, 1.05, SUN[3], seed=8); palm(17.6, 3.7, G, 1.0, CORAL[3], seed=12); swim_ring(24.9, 2.2, .3, SUN[3], '#fffaf0'); duck(27.7, 2.4, TOP, .8); duck(28.5, 2.7, TOP, .5)
         bulbs(.6, 9.4, 2.3, 4.25, 14, .32, ('#ffd27a', '#ffe9b8')); bulbs(9.4, 17.4, 2.3, 4.25, 13, .32, ('#ffd27a', '#ffe9b8')); bulbs(21.4, 36.6, 2.0, 4.3, 24, .22, ('#ffd27a', '#ffe9b8'))
+    if tier == 3: garland(W)
     G.done()
     from rooms.things import bulb, globe_lamp
     for x in (1.6, 7.6, 13.4, 19.2, 24.6, 31.0, 36.9) if tier < 3 else (3.2, 7.6, 14.6, 19.2, 25.1, 31.1): bulb(x, 1.8, .55, 74) if tier == 1 else bell_lamp(x, 1.7, .55, '#ffeccc', 54, SUN[2], .4) if tier == 2 else globe_lamp(x, 1.7, .55, .26, 46, '#ffeccb')

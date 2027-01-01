@@ -7,7 +7,6 @@
  *
  *   crowd(id, groups, {h, from, silo, picked, onPick})
  *   whoWaits(group, n)   "14 people from Hollis"
- *   fromLine(group)      how they came, and what they left behind; '' for people from nowhere in particular
  */
 import { theSilo } from '../data/silos.js';
 import * as art from '../render/art.js';
@@ -24,28 +23,18 @@ const W = 390, WALK = 1.7; // seconds it takes them to come up to the door, the 
 const BAGS = ['#8a5a3c', '#4f7f94', '#a8534a', '#6f7a45', '#7a4a5c'];
 const seen = new Set(); // groups that have walked up already
 
-/** Which part of which painting they stand in: outside, in the hall for those who were asleep below, or on the platform for those off the train. */
-const PLACE = { outside: { img: 'battle_approach', x: 0.02, y: 0.1, w: 0.7, ground: [0.735, 0.955] }, asleep: { img: 'battle_airlock', x: 0, y: 0.03, w: 0.75, ground: [0.76, 0.96] }, train: { station: true, ground: [0.83, 0.965] } };
+/** Which part of which painting they stand in: outside, or on the platform for those off the train. */
+const PLACE = { outside: { img: 'battle_approach', x: 0.02, y: 0.1, w: 0.7, ground: [0.735, 0.955] }, train: { station: true, ground: [0.83, 0.965] } };
 
-/** What people of each silo left behind them. */
-const LEFT = {
-  6: 'They left the best food anybody ever ate.', 17: 'They left two mayors who would not speak to each other.', 4: 'They left because of the water. It was up to their knees.',
-  18: 'They left a wall of questions nobody had answered.', 19: 'They left the forges, and still talk a little too loudly.', 8: 'They left without telling anybody, and then told everybody.',
-  2: 'They left a promise for every day of the year.', 11: 'They left while the vote on it was still going on.', 10: 'They left so that nobody could send them up to the surface again.',
-  3: 'They left, and nobody there had noticed by evening.', 14: 'They left a house without a roof, and do not miss it.', 15: 'They left in step, and stopped in step.',
-  16: 'They left a place where nobody asked them to stay.', 9: 'They left a form behind, filled in three times.', 5: 'They left a list with their own names on it.',
-};
-const CAME = { raid: 'They walked here behind your squads.', radio: 'You asked them, and they came.', train: 'They got off the train, and it went on without them.' };
 /** Who is waiting, in a few words. */
-export const whoWaits = (g, n) => (g.silo ? `${people(n)} from ${theSilo(g.silo)}` : g.from === 'asleep' ? `${people(n)} from level ${g.floor}` : `${people(n)} at the Gate`);
-export const fromLine = (g) => (g.silo ? [CAME[g.from], LEFT[g.silo]].filter(Boolean).join(' ') : '');
+export const whoWaits = (g, n) => `${people(n)} ${g.silo ? `from ${theSilo(g.silo)}` : 'at the Gate'}`;
 
 /** How tall somebody is in the front row, by how many there are, and how many rows. */
 const plan = (n) => (n <= 3 ? [126, 1] : n <= 6 ? [112, 1] : n <= 12 ? [98, 2] : n <= 20 ? [86, 3] : [78, 3]);
 
 /** Everybody's place: families side by side with a little air between them, the back row first. [{p, x, y, size, flip, i}] */
 function places(groups, h, ground) {
-  const n = groups.reduce((k, g) => k + g.length, 0), [tall, rows] = plan(n), list = inOrder(groups), lines = Array.from({ length: rows }, () => []), wide = (p) => (isChild(p) ? 0.3 : 0.4);
+  const n = groups.reduce((k, g) => k + g.length, 0), [full, rows] = plan(n), tall = full * Math.min(1, h / 205), list = inOrder(groups), lines = Array.from({ length: rows }, () => []), wide = (p) => (isChild(p) ? 0.3 : 0.4);
   const long = (line) => line.reduce((k, g) => k + g.reduce((a, p) => a + wide(p), 0) + 0.24, 0);
   for (const g of list) lines.sort((a, b) => long(a) - long(b))[0].push(g);
   lines.sort((a, b) => long(b) - long(a)); // the longest at the back, where people are smaller
@@ -84,7 +73,7 @@ function behind(ctx, h, place) {
   const cut = img.width * w; ctx.drawImage(img, img.width * x, img.height * y, cut, cut * (h / W), 0, 0, W, h);
   return true;
 }
-/** The platform with the train in, and more floor in front of it than a level has. The numbers are world units, as in render/. */
+/** The platform with the train in, and more room in front of it than a storey has. The numbers are world units, as in render/. */
 function platform(ctx, h) {
   const rank = Math.max(1, ...Object.values(ui.state.silo.rooms).filter((r) => r.type === 'station').map((r) => r.rank)), room = art.roomPic('station', rank), train = art.pic('train'), front = art.pic(`station_front_${Math.min(3, rank)}`);
   ctx.fillStyle = '#26305e'; ctx.fillRect(0, 0, W, h);

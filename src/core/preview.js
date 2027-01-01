@@ -34,6 +34,7 @@ export function preview(state, actions, { finish = true } = {}) {
   apply(copy, structuredClone(actions)); // somebody who joins is in the action itself, and must not go to work before they are here
   find();
   if (finish) {
+    if (copy.silo.digging && !state.silo.digging) apply(copy, [{ type: 'DUG' }]);
     for (const r of Object.values(copy.silo.rooms)) if (isBusy(copy, r) && !(state.silo.rooms[r.id]?.busyUntil === r.busyUntil)) apply(copy, [{ type: 'BUILT', id: r.id }]);
     find();
   }

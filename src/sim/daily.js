@@ -1,6 +1,7 @@
 /**
  * daily.js: what the night does to people. Who went without, who is better and
- * who has had enough. Every step answers {actions, news}: sim/index.js.
+ * who has had enough. Every step answers {actions, news}: sim/index.js. On news of
+ * people who leave `n` is how many they are.
  */
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
@@ -9,7 +10,7 @@ import { moodOf } from './comfort.js';
 import { households, called } from './homes.js';
 import { everybody, count, childrenOf, hurtPeople, isChild, nameOf } from './people.js';
 
-const P = BAL.people;
+const P = BAL.people, EVENING = 2;
 const dice = (state, what) => streamFor(state.meta.seed, what, state.clock.day);
 const patience = (state) => (BAL.difficulty[state.meta.difficulty] || BAL.difficulty.standard).short;
 const KINDS = [['water', 'Died of thirst', 'thirsty'], ['food', 'Starved', 'hungry']];
@@ -51,7 +52,7 @@ export function hunger(state) {
     const most = Math.max(1, Math.min(goShort(state, key), Math.round(count(state) * P.leaveShare))), go = [];
     for (const family of packing(state, rng)) if (go.flat().length < most && !family.some((p) => gone.has(p.id))) go.push(family);
     for (const p of go.flat()) { gone.add(p.id); actions.push({ type: 'LEAVE', who: p.id }); }
-    if (go.length) news.push({ kind: 'left', tone: 'bad', who: [], text: go.length === 1 ? `${called(go[0], nameOf(go[0][0]))} ${go[0].length === 1 ? 'was' : 'were'} ${word}, and left.` : `${go.flat().length} people were ${word}, and left.` });
+    if (go.length) news.push({ kind: 'left', tone: 'bad', who: [], n: go.flat().length, text: go.length === 1 ? `${called(go[0], nameOf(go[0][0]))} ${go[0].length === 1 ? 'was' : 'were'} ${word}, and left.` : `${go.flat().length} people were ${word}, and left.` });
   }
   return { actions, news };
 }
@@ -62,16 +63,22 @@ export function heal(state) {
   for (const p of hurtPeople(state)) {
     const by = Math.max(1, p.hurt - days + 1);
     actions.push({ type: 'HEAL', who: p.id, by });
-    if (p.hurt <= by) news.push({ kind: 'well', tone: 'good', who: [p.id], text: `${p.firstName} is well again.` });
+    if (p.hurt <= by) news.push(well(p));
   }
   return { actions, news };
+}
+const well = (p) => ({ kind: 'well', tone: 'good', who: [p.id], text: `${p.firstName} is well again.` });
+/** Half a day ends in the evening, in time for raiders. */
+export function upToday(state) {
+  const list = state.clock.shift === EVENING ? hurtPeople(state).filter((p) => p.hurt < 1) : [];
+  return list.length ? { actions: list.map((p) => ({ type: 'HEAL', who: p.id })), news: list.map(well) } : null;
 }
 
 /** An unhappy silo loses somebody every morning. While there is not enough to eat or drink, `hunger` says who goes. */
 export function leaving(state) {
   if (moodOf(state).word !== 'Unhappy' || count(state) < P.leavesFrom || goShort(state, 'food') || goShort(state, 'water')) return null;
   const who = packing(state, dice(state, 'leaves'))[0];
-  return who ? { actions: who.map((p) => ({ type: 'LEAVE', who: p.id })), news: [{ kind: 'left', tone: 'bad', who: [], text: `${called(who, nameOf(who[0]))} packed ${who.length === 1 ? 'a bag' : 'their bags'} and left. People are unhappy here.` }] } : null;
+  return who ? { actions: who.map((p) => ({ type: 'LEAVE', who: p.id })), news: [{ kind: 'left', tone: 'bad', who: [], n: who.length, text: `${called(who, nameOf(who[0]))} packed ${who.length === 1 ? 'a bag' : 'their bags'} and left. People are unhappy here.` }] } : null;
 }
 
 export const fade = () => ({ actions: [{ type: 'MOODS_FADE' }] });
