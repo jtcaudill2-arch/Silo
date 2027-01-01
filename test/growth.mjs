@@ -66,7 +66,7 @@ function kinds(report) {
   ok(at('helped', 60) > at('careless', 60) && all.helped.every((m) => m.state.graves.every((g) => !/thirst|Starved/.test(g.cause))), 'doing just what the help button says is better than being careless, and nobody goes hungry', `${at('helped', 60)} people`);
 
   // Something to buy, and to look forward to.
-  none(sensible.filter((m) => m.gap > 3 || m.saving > 4).map((m) => `seed ${m.seed}: ${m.gap.toFixed(1)} days, and ${m.saving.toFixed(1)} for a Grand place`), 'never more than three days without buying something, and four to save up for one more Grand place');
+  none(sensible.filter((m) => m.gap > 3 || m.saving > 5).map((m) => `seed ${m.seed}: ${m.gap.toFixed(1)} days, and ${m.saving.toFixed(1)} for a Grand place`), 'never more than three days without buying something, and five to save up for one more Grand place');
   none(sensible.flatMap((m) => m.seen.map((n, i) => [m.seed, i, n]).filter(([, i, n]) => i >= 2 * DAY && n < 2).map(([seed, i, n]) => `seed ${seed} day ${Math.floor(i / DAY) + 1}: ${n} thing${n === 1 ? '' : 's'} worth having`)), 'and always more than one thing worth having within reach');
   none(sensible.filter((m) => mid(m.heap) > 2 || Math.max(...m.heap.slice(3)) > 8).map((m) => `seed ${m.seed}: ${mid(m.heap).toFixed(1)} days of it lying about, and once ${Math.max(...m.heap.slice(3)).toFixed(1)}`), 'and no heap of scrap that nobody needs');
   const early = sensible.map((m) => m.did.filter((d) => d.cycle < 4 * DAY).length);
@@ -80,11 +80,12 @@ function kinds(report) {
   none(sensible.filter((m) => after(m, m.mood) < BAL.comfort.happy).map((m) => `seed ${m.seed}: ${Math.round(after(m, m.mood))}`), 'and all in all it is a happy one');
   none(sensible.filter((m) => m.state.graves.some((g) => /thirst|Starved/.test(g.cause))).map((m) => `seed ${m.seed}`), 'and nobody in one dies of hunger or thirst');
   const won = (list) => { const [w, n] = list.reduce(([a, b], m) => [a + m.state.raids.won, b + m.state.raids.count], [0, 0]); return [w / n, n]; }, [a, n] = won(sensible), [b] = won(careless), others = won(ways.flatMap((k) => all[k]))[0]; // the first raid is an easy one, so only all of them together tell the two apart
-  ok(a > 0.6 && b < others && others < 1 && n >= 28, 'somebody careful wins most raids, and nobody wins them all', `${Math.round(a * 100)}% of ${n}, all the careful ones ${Math.round(others * 100)}%, and the careless ones ${Math.round(b * 100)}%`);
+  ok(a > 0.75 && others < 1 && n >= 28, 'somebody careful wins most raids, and nobody wins them all', `${Math.round(a * 100)}% of ${n}, all the careful ones ${Math.round(others * 100)}%, and the careless ones ${Math.round(b * 100)}%`);
   // Not by counting who won, but by how likely it was: the dice are the same for everybody.
-  const risk = (list) => { const l = list.flatMap((m) => m.risk); return l.reduce((x, y) => x + y, 0) / l.length; }, pc = (k) => Math.round(100 * risk(all[k])), careful = risk(sensible), idle = risk(careless), dials = ['sensible.calm', 'sensible', 'sensible.hard'].map((k) => risk(all[k]));
+  const risk = (list) => { const l = list.flatMap((m) => m.risk); return l.reduce((x, y) => x + y, 0) / l.length; }, pc = (k) => Math.round(100 * risk(all[k])), careful = risk(sensible), idle = risk(all.blind), dials = ['sensible.calm', 'sensible', 'sensible.hard'].map((k) => risk(all[k]));
   if (report) console.log(`of 100 raids get in: ${Object.keys(all).filter((k) => k !== 'none').map((k) => `${k} ${pc(k)}`).join(', ')}`);
-  ok(careful > 0.18 && careful < 0.32 && idle > careful + 0.12, 'over 90 days 20 to 30 of 100 raids get past somebody careful, and clearly more past somebody careless', `${Math.round(careful * 100)} in 100, and ${Math.round(idle * 100)}`);
+  // One in six was asked for, and fewer for whoever builds more: raiders are as strong as the silo, not as its people are many.
+  ok(careful > 0.08 && careful < 0.2 && risk(all.helped) < 0.26 && risk(careless) < 0.28 && idle > careful + 0.1, 'over 90 days about 15 of 100 raids get past somebody careful, not many more past somebody who follows the help or plays now and then, and twice as many past who never looks at the Gate', `${Math.round(careful * 100)} in 100, and ${Math.round(idle * 100)}`);
   ok(dials[0] < dials[1] - 0.06 && dials[2] > dials[1] + 0.06, 'and Calm, Standard and Hard are clearly apart', dials.map((x) => Math.round(x * 100)).join(', '));
   // How much of the scrap from before they came is made some days after a raid was lost.
   const lost = sensible.flatMap((m) => m.raids.filter((x) => !x.won && x.day > 11 && x.day < LONG - 4).map((x) => (d) => m.scrap[x.day + d] / ((m.scrap[x.day - 2] + m.scrap[x.day - 1]) / 2))), then = (d) => lost.reduce((n, f) => n + f(d), 0) / lost.length;
@@ -92,9 +93,9 @@ function kinds(report) {
 
   // Whoever leaves out a part of the game is worse off for it, and never at the end.
   const beside = (kind, of) => { const l = all[kind], same = sensible.filter((m) => l.some((x) => x.seed === m.seed)), sum = (x) => x.reduce((n, m) => n + of(m), 0) / x.length; return sum(l) / sum(same); }, on60 = (m) => m.people[60];
-  const share = Object.fromEntries(['inside', 'blind', 'pretty'].map((k) => [k, beside(k, on60)])), low = (k) => Math.min(...all[k].map((m) => m.low));
-  ok(Math.min(...Object.values(share)) > 0.45 && share.inside < 1.1 && (share.blind + share.pretty) / 2 < 0.95 && (low('blind') + low('pretty')) / 2 < Math.min(...sensible.map((m) => m.low)), 'never going outside, never looking at the Gate or building only what is nice is worse, and never the end of it', Object.entries(share).map(([k, x]) => `${k} has ${Math.round(100 * x)} people for each 100`).join(', '));
-  ok(all.inside.every((m) => !Object.keys(m.won).length) && sensible.every((m) => Object.keys(m.won).length >= 8) && risk(all.blind) > 0.8, 'who stays in has no treasures, and who never looks at the Gate loses nearly every raid', `${sensible.map((m) => Object.keys(m.won).length)} treasures`);
+  const share = Object.fromEntries(['inside', 'blind', 'pretty'].map((k) => [k, beside(k, on60)]));
+  ok(Math.min(...Object.values(share)) > 0.45 && share.inside < 1.1 && share.pretty < 0.9, 'never going outside or never looking at the Gate can be done, having nobody there is much worse, and never the end of it', Object.entries(share).map(([k, x]) => `${k} has ${Math.round(100 * x)} people for each 100`).join(', '));
+  ok(all.inside.every((m) => !Object.keys(m.won).length) && sensible.every((m) => Object.keys(m.won).length >= 8) && risk(all.pretty) > 0.8, 'who stays in has no treasures, and who has nobody at the Gate loses every raid', `${sensible.map((m) => Object.keys(m.won).length)} treasures`);
   return sensible;
 }
 

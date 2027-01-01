@@ -33,7 +33,7 @@ export const ROOMS = {
     line: 'Beds. People move in where it is nicest.', better: 'More beds, and nicer to live in.',
   },
   hydroponics: {
-    name: 'Farm', makes: 'food', each: 3, star: 1, rank: 1, jobs: 'many', talent: 'growing', wall: 'life', price: 40, at: 0, color: '#6cbf4b',
+    name: 'Farm', makes: 'food', each: 5, star: 1, rank: 1, jobs: 'many', talent: 'growing', wall: 'life', price: 40, at: 0, color: '#6cbf4b',
     line: 'Feeds people.', better: 'More jobs, and everybody grows more.',
   },
   water_reclaimer: {
@@ -94,7 +94,7 @@ export const ROOMS = {
     line: 'People swim here. It makes Homes nicer twice as far away.', better: 'Homes near it are nicer still.',
   },
   orchard: {
-    name: 'Orchard', makes: 'food', each: 3, star: 1, rank: 1, share: NEW.orchard.share, nice: [10, 15, 20], jobs: 'many', talent: 'growing', meet: true, wall: 'life', price: NEW.orchard.price, at: NEVER, opens: 'orchard', color: '#e58a5c',
+    name: 'Orchard', makes: 'food', each: 5, star: 1, rank: 1, share: NEW.orchard.share, nice: [10, 15, 20], jobs: 'many', talent: 'growing', meet: true, wall: 'life', price: NEW.orchard.price, at: NEVER, opens: 'orchard', color: '#e58a5c',
     line: 'Feeds people, a little less than a Farm. Homes near it are nicer.', better: 'More fruit, and nicer still.',
   },
   laboratory: {

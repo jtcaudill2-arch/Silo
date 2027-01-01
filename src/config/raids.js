@@ -23,9 +23,9 @@ export const RAIDS = {
     // with more of them in bed than this it makes less scrap for a week after each raid, won or lost, and nothing gets built between days 20 and 35.
     // And half of the most of a lost one is no more than the most of a won one: in cover never more are hurt than without.
     hurtWon: [0.15, 0.3], hurtLost: [0.35, 0.6], spareMost: 0.8, // armor and Sandbags spare people, added up, and never more of them than this
-    diesWon: 0.01, diesLost: 0.08, // each hurt person
+    diesWon: 0.01, diesLost: 0.12, // each hurt person
     mayDie: 0.1, // from so many won fights in which somebody would die it is said before; and where it is not said, nobody does
-    dead: { won: [0, 1], little: [0, 1], badly: [1, 3] }, // the fewest and the most in one fight: won, lost by a little, lost badly
+    dead: { won: [0, 1], little: [0, 2], badly: [1, 3] }, // raiders get in seldom, and then it is meant to hurt: the fewest and the most in one fight: won, lost by a little, lost badly
     little: 0.8, // lost by a little: we had at least this share of their strength
     pullOutHurt: 0.35, // of those who would still have been hurt, when they are pulled back
     countMost: 60, // more of them than this are never counted or named: they are tougher ones then
@@ -65,10 +65,13 @@ export const RAIDS = {
   raids: {
     firstWarning: 7, notice: 4, // the first are heard of this morning at the soonest, and this many days after a Barracks has been on offer; they come on the evening of the next day
     every: 6, rest: 9, // days from one to the next, and after they got in (if somebody stood there)
-    // How strong: this share of the people here, a step more for each raid beaten in a row, and at most so much. Above `whole` each of them counts for only `half`.
-    base: 0.55, step: 0.1, most: 1.6, whole: 200, half: 0.6, least: 10,
+    // How strong: the middle between what the Gate of this silo is worth with everybody well and at home, and what such a silo has coming to it: `start`, so much
+    // for every raid it has beaten, and the guards of the hardest silo it has beaten, as far as they are more than `over`: an easy win changes little. How many people live here counts for nothing: whoever grows fast is not
+    // punished for it, and whoever builds more round the Gate than they have to loses less often. `match`: how much of it is the first of the two.
+    match: 0.42, start: 25, beaten: 8, hardest: { times: 1.1, over: 35 }, most: 400, times: 0.88, least: 10,
+    eased: 0.8, // times that, right after they got in
     spread: 0.2, first: 0.75, // more or less by so much; and the very first ones are this strong
-    angry: 1, angryDays: 10, // a robbed silo counts like one more raid beaten, for so long
+    angry: 1.1, angryDays: 10, // times as strong while a robbed silo has not forgotten it, for so long
     from: { near: 2, far: 4 }, // raids beaten in all before the harder silos start to come: `raids` 2 and 3 in data/silos.js
     many: 0.5, enemy: 3, // how often they are Many once everybody has been here; and an enemy is so much likelier to be the one who comes
     creatures: { from: 4, every: 3 }, // the fourth attack, and every third one after it

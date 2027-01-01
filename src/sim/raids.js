@@ -7,6 +7,7 @@
  *   raidToday(state)   the raid of today, or null. What waits for raiders to be gone asks this and not
  *                      `raids.coming`: with a Watch post they are known of a day before, and life goes on until then
  *   isAngry(state, id) whether a silo has not forgotten that it was robbed: then whoever comes is stronger
+ *   bringsMore(state, id)  whether a win at that silo brings stronger raiders from then on
  *   senders(state)     the silos that would send somebody now, as in data/silos.js
  *   warning(state)     what there is to say about those who are coming, the same words everywhere, or null:
  *                      {who, kind: 'many' | 'tough', name: 'Many', line: 'Many weak ones.', when: 'this evening', away: 'The Bells will not be back by then.' or '', text: all of it}
@@ -16,26 +17,48 @@
  */
 import { BAL } from '../config/balance.js';
 import { streamFor } from '../core/rng.js';
-import { SILOS, theSilo } from '../data/silos.js';
+import { SILOS, getSilo, theSilo } from '../data/silos.js';
 import { getEnemy, kindOf, lineOf, KINDS, NOBODYS } from '../data/enemies.js';
 import { headcount, doorStrength, ourSide, getIn, forecast, squads, squadsBy, squadName, upper } from './fights.js';
 import { livesIn } from './guests.js';
 import { notice } from './gate.js';
 import { answer } from './build.js';
 import { reckon } from './reckon.js';
-import { count, named } from './people.js';
+import { named } from './people.js';
 
-const R = BAL.raids;
+const R = BAL.raids, theGuard = (id) => getSilo(id).guard;
 const dial = (state) => BAL.difficulty[state.meta.difficulty] || BAL.difficulty.standard;
 
 export const isFirst = (state) => !state.raids.count || !!state.flags.soft27; // core/reducers.js takes the flag away once it is over
 /** Was this silo robbed lately, or did somebody try, and has it not been sent a present since? */
 export const isAngry = (state, id) => { const s = state.silos[id]; return !!s.robbed && !s.taken && s.gifted < s.robbed && state.clock.day - s.robbed < R.angryDays; };
 
-/** Raiders come for what a silo has, so a bigger one draws more of them, and so does every raid beaten in a row. */
-export function usual(state) {
-  const n = count(state), weight = Math.min(n, R.whole) + Math.max(0, n - R.whole) * R.half, steps = state.raids.row + (SILOS.some((s) => state.silos[s.id] && isAngry(state, s.id)) ? R.angry : 0);
-  return Math.max(R.least, weight * Math.min(R.most, R.base + R.step * steps)) * dial(state).raid * (isFirst(state) ? R.first : 1);
+/** As if weapons and armor that lie there were carried, where somebody has none: putting them away for a night brings no weaker raiders. */
+function armed(state) {
+  const all = Object.values(state.squads), left = (set) => (state.sets[set] || 0) - all.filter((q) => q.gun === set || q.wear === set).length, lie = Object.fromEntries(['magnetic', 'autoguns', 'rifles', 'armor', 'bag'].map((set) => [set, left(set)]));
+  const take = (...sets) => { const set = sets.find((x) => lie[x] > 0); if (set) lie[set]--; return set || null; };
+  return { ...state, rev: null, squads: Object.fromEntries(Object.entries(state.squads).map(([id, q]) => [id, { ...q, gun: q.gun || take('magnetic', 'autoguns', 'rifles'), wear: q.wear || take('armor', 'bag') }])) };
+}
+/**
+ * What the Gate is worth on a good day: everybody up from bed and home again, all
+ * they own in their hands, and what was ordered in its place. Sending squads away
+ * brings no weaker raiders. `from`: those who would be there, and then the rest.
+ */
+function atBest(state, from = []) {
+  const there = new Set(from.flatMap((q) => q.who)), rest = squadsBy(state, Infinity).map((q) => ({ ...q, who: q.who.filter((id) => !there.has(id)) })).filter((q) => q.who.length);
+  const as = armed(state); return Math.min(...Object.keys(KINDS).map((kind) => doorStrength(as, kind, Infinity, [...from, ...rest]).strength)); // against whichever it is worse at, or a Trap would bring more of those it is no use against
+}
+/** The guards of the hardest silo it has beaten. */
+const hardest = (state) => Math.max(0, ...SILOS.filter((s) => state.silos[s.id]?.wins || state.silos[s.id]?.taken).map((s) => s.guard));
+/** Would a win at this silo bring stronger raiders than there are now? It is said before, or the bar that falls after a win looks like a mistake. */
+export const bringsMore = (state, id) => theGuard(id) > Math.max(hardest(state), R.hardest.over);
+/** What such a silo has coming to it: more for each raid it has beaten, and for the hardest of the silos it has. */
+const comingTo = (state) => Math.min(R.most, R.start + R.beaten * state.raids.won + R.hardest.times * Math.max(0, hardest(state) - R.hardest.over));
+/** They are as strong as the silo they come to, and as what it has taken on. Somebody who loses gets a gentler one next. `from`: the squads there would be, for helps.js. */
+export function usual(state, from = undefined) {
+  const angry = SILOS.some((s) => state.silos[s.id] && isAngry(state, s.id)), lost = state.raids.count > state.raids.won && !state.raids.row;
+  const n = R.times * atBest(state, from) ** R.match * comingTo(state) ** (1 - R.match) * (angry ? R.angry : 1) * (lost ? R.eased : 1);
+  return Math.max(R.least, n) * dial(state).raid * (isFirst(state) ? R.first : 1);
 }
 export const nextRaid = (state) => state.raids.coming?.strength ?? usual(state);
 export const raidToday = (state) => (state.raids.coming && state.raids.coming.day <= state.clock.day ? state.raids.coming : null);

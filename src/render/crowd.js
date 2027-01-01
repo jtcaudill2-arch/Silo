@@ -14,7 +14,7 @@ import { everybody, isChild, canWork } from '../sim/people.js';
 import { roomOn, isBusy } from '../sim/reckon.js';
 import { shiftFraction, isLit } from './lit.js';
 import { isLoaded } from './art.js';
-import { placesIn, asPlace, FEET, clearOfStair } from './spots.js';
+import { placesIn, asPlace, FEET, clearOfStair, WATER } from './spots.js';
 import { TRAIN, nextIn } from './train.js';
 import { walkNow, timetable } from './walk.js';
 import { planNow, planLeg, bedsOf, litLevel, cutting, own } from './dayplan.js';
@@ -561,7 +561,7 @@ class Crowd {
     const at = stop?.place || w.place;
     if (!at) { this.arrive(state, w); return; }
     if (this.held.get(at) !== w) { if (stop) w.stop = null; else this.arrive(state, w); return; }
-    if (at.wet) w.wet = true; // they change before they wade in
+    if (at.wet || (w.goal.why === 'visit' && state.silo.rooms[w.n]?.type === 'pool' && Math.min(w.x, at.x) < WATER.to && Math.max(w.x, at.x) > WATER.from)) w.wet = true; // they change before they wade in, and whoever worked at one end before they cross to the other
     if (this.walk(w, at.x, at.y, far)) {
       if (this.fast && w.legEnds === Infinity) w.legEnds = this.now + within(C.legs[w.leg], own(w.id + w.turns, 23));
       w.still = true; w.climbs = false; w.since = this.now; w.flip = at.flip; w.until = this.now + (stop ? C.word.waits : this.stays(w));

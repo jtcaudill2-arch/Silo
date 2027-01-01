@@ -13,7 +13,7 @@ import { QUESTIONS, getQuestion } from '../src/data/questions.js';
 import { SILOS } from '../src/data/silos.js';
 import { streamFor } from '../src/core/rng.js';
 import { apply } from '../src/core/reducers.js';
-import { reckon, roomOn, placesIn, bedsIn, bedsComing, byRank, inUse, isBusy, isNear, isFull, starsAt, goShort, bedDays, emptyLevels, canCome } from '../src/sim/reckon.js';
+import { reckon, roomOn, placesIn, bedsIn, bedsComing, byRank, inUse, isBusy, isNear, isFull, starsAt, goShort, bedDays, emptyLevels, canCome, canBeBorn } from '../src/sim/reckon.js';
 import { comforts, moodOf } from '../src/sim/comfort.js';
 import { everybody, isChild, canWork, makePerson, makeGroup, partnerOf, childrenOf, related, apart } from '../src/sim/people.js';
 import { needs } from '../src/sim/needs.js';
@@ -190,7 +190,7 @@ function families() {
         must(!sameBlood(x, y) && !partnerOf(s, x) && !partnerOf(s, y) && !isChild(x) && !isChild(y), `${at(s)}: ${x.firstName} and ${y.firstName} fell for each other`);
       }
       if (a.type === 'JOIN') {
-        const free = canCome(s), baby = a.people[0]?.born, legend = a.people[0]?.legend;
+        const baby = a.people[0]?.born, free = baby ? canBeBorn(s) : canCome(s), legend = a.people[0]?.legend;
         must(legend || a.people.length <= free, `${at(s)}: ${a.people.length} came, and there were beds for ${free}`);
         if (baby) { seen.born++; born.set(a.people[0].id, s.clock.cycle); }
       }
@@ -491,7 +491,7 @@ function theyWait(olds) {
       for (i = 0; i < 40 && t.group; i++) step(t); must(i === G.waits, `for Homes that will be Rough they waited ${i} parts of a day`);
     }
     { // Whoever was worth a name is in, and no longer named among those who still wait.
-      const s = stand(fill(fresh(), 3), 8), [one] = s.group.people, last = s.group.people.at(-1);
+      const s = stand(fill(fresh(), 3), 8), { who } = welcome(s), one = who[0] || s.group.people[0], last = s.group.people.findLast((q) => !who.includes(q)); // families come in whole, so it need not be whoever stands first
       for (const [p, is] of [[one, false], [last, true]]) { const t = structuredClone(s); t.group.somebody = { id: p.id, text: 'x' }; t.group.kin = { id: p.id, of: everybody(t)[0].id }; t.group.silo = 17; touch(t); const a = welcome(t); if (!a.ok || a.who.some((q) => q.id === last.id)) continue; apply(t, a.actions); must(!!t.group.somebody === is && !!t.group.kin === is && t.group.people.every((q) => !t.people[q.id]), `${p.firstName} is ${is ? 'still there' : 'in'}, and the page says ${JSON.stringify(t.group.somebody)}`); }
     }
   }
@@ -502,7 +502,7 @@ function theyWait(olds) {
 /** What Today says comes soon, and the jobs of people who are outside. */
 function soon(old) {
   const { wrong, must } = list(), s = calm(again(old.state).state), next = (kind) => lives.nextThings(touch(s)).filter((x) => x.kind === kind);
-  for (const f of s.silo.floors.slice(70, 73)) { f.open = true; f.lodgers = null; } put(s, 71, 'barracks'); put(s, 72, 'armory');
+  for (const f of s.silo.floors.slice(70, 73)) { f.open = true; f.lodgers = null; } put(s, 71, 'barracks'); put(s, 72, 'armory'); for (const r of Object.values(s.silo.rooms)) if (r.type === 'generator_hall') r.rank = 3; // with power for both
   const who = everybody(s).filter((p) => canWork(p) && !p.pin && !p.legend).slice(0, 7); apply(s, [...who.slice(0, 6).map((p) => ({ type: 'PLACE', who: p.id, room: '71' })), { type: 'PLACE', who: who[6].id, room: '72' }]); touch(s);
   s.making = { set: 'rifles', ready: s.clock.day + 1 }; must(/^The Armory has made .*rifles$/.test(next('gear')[0]?.text), `the Armory: ${next('gear')[0]?.text}`);
   s.making.for = 71; must(new RegExp(`^Rifles for .+$`).test(next('gear')[0]?.text), `for a squad: ${next('gear')[0]?.text}`);

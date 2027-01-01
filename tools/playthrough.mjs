@@ -7,7 +7,7 @@
  *   node tools/playthrough.mjs 60 --seed=7 --kind=plain
  *   node tools/playthrough.mjs 90 --table           everything there is to say about the numbers, in under a minute
  *   node tools/playthrough.mjs 60 --table --kind=sensible,none --silos=12
- *   node tools/playthrough.mjs 90 --table --kind=sensible,sensible.hard --set=raids.base=0.5,outside.haul=3
+ *   node tools/playthrough.mjs 90 --table --kind=sensible,sensible.hard --set=raids.times=0.7,outside.haul=3
  *
  * --set tries other numbers of config/ without writing them down. A kind of
  * player may be followed by .calm or .hard. What moves what stands in
@@ -26,7 +26,7 @@ import { newSilo, play, measure, wasFor, KINDS } from '../test/sensible.mjs';
 const args = isMainThread ? process.argv.slice(2) : workerData.args, flag = (name, or) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? or;
 const DAYS = Number(args.find((a) => /^\d+$/.test(a)) || 30), P = TIME.cyclesPerDay, PARTS = ['morning  ', 'midday   ', 'evening  ', 'night    '];
 
-/** --set=raids.base=0.5: the rules read BAL each time they are asked, so it counts from now on. (data/ has read its own already.) */
+/** --set=raids.times=0.7: the rules read BAL each time they are asked, so it counts from now on. (data/ has read its own already.) */
 for (const x of (flag('set', '') || '').split(',').filter(Boolean)) {
   const [path, value] = x.split('='), keys = path.split('.'), last = keys.pop(), at = keys.reduce((o, k) => o?.[k], BAL);
   if (!at || !(last in at)) throw new Error(`There is no number called ${path}.`);

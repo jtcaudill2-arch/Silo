@@ -94,6 +94,7 @@ export const KINDS = {
   // Three who leave out a part of the game. It has to be worse for them, and never the end of the silo.
   inside: { trips: 'never' }, // nobody ever goes to another silo
   blind: { guard: false }, // never looks at the Gate
+  fort: { fort: true }, // goes on building round the Gate when it would hold already
   pretty: { first: NICE, never: USEFUL }, // builds what is nice to live near, and nothing to defend it with
   // Odd ones, to see what breaks.
   joyless: { never: NICE },
@@ -251,8 +252,8 @@ function defend(game, kind) {
   if (kind.guard === false || !squads().length) return false;
   for (let i = 0; i < 6; i++) {
     const { share } = gate.hold(s), { likely, sure } = BAL.fight.words;
-    if (share >= sure) return false;
-    const { what, a } = stronger(s)[0] || {}, most = s.stores.scrap * (share < likely ? 1 : 0.4);
+    if (share >= sure && !kind.fort) return false;
+    const { what, a } = stronger(s)[0] || {}, most = s.stores.scrap * (share < likely ? 1 : kind.fort ? 0.7 : 0.4);
     if (!a) return false;
     if (a.cost > most || !buy(game, a, what)) return share < likely && s.raids.count > 0;
   }

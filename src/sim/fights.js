@@ -41,7 +41,7 @@ import { reckon, inUse, isRunning, mendable, bedDays, placesIn } from './reckon.
 import { apart, canWork, everybody, nameOf, named } from './people.js';
 import { adds, spotsOf, standing } from './gate.js';
 import { gearOf, gearName } from './gear.js';
-import { whoText } from './raids.js';
+import { whoText, bringsMore } from './raids.js';
 import { homeAt, watching } from './outside.js';
 import { whyLost, whyWon } from './whys.js';
 import { word } from './film.js';
@@ -257,7 +257,8 @@ export function settle(state, fight, res) {
     actions.push({ type: 'TRIP_SET', id: fight.trip, patch: res.won ? { fought: true, won: true } : { fought: true, won: false, treasure: null, guests: 0, scrap: 0 } });
     if (res.won && fight.take) { actions.push({ type: 'SILO', id: silo.id, patch: { taken: true, stance: 'taken' } }); say('good', `${silo.name} is yours. It sends you scrap every day.`); }
     if (res.won && trip) say('good', trip.treasure ? `They are bringing it home: ${low(getTreasure(trip.treasure).name)}.` : trip.scrap ? `They are bringing home ${trip.scrap} scrap.` : 'They are on their way home.');
-    else if (!res.won) { say('bad', 'They are coming home with nothing.'); if (silo && trip?.treasure) wish = `${silo.name} still has ${low(getTreasure(trip.treasure).name)}.`; }
+    if (res.won && silo && bringsMore(state, silo.id)) say('close', 'From now on stronger raiders come to your Gate.');
+    if (!res.won) { say('bad', 'They are coming home with nothing.'); if (silo && trip?.treasure) wish = `${silo.name} still has ${low(getTreasure(trip.treasure).name)}.`; }
   }
   const names = (ids) => named(apart(ids.map((id) => state.people[id])), F.named), full = (ids) => named(ids.map((id) => nameOf(state.people[id])), F.named), days = only.length ? Math.max(...only.map(bed)) : 0;
   say('good', good, 'good');

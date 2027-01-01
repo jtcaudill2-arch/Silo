@@ -191,7 +191,7 @@ export const BAL = {
   difficulty: {
     calm: { raid: 0.7, stores: 1.4, dies: 0, levels: 1, short: 2 }, // levels: raiders wreck no more than this
     standard: { raid: 1, stores: 1, dies: 1, short: 1 },
-    hard: { raid: 1.3, stores: 0.8, dies: 1.3, short: 1 }, // so that they get in about 13, 23 and 34 times in 100, if somebody sees to the Gate: on Calm they stop spending on it sooner
+    hard: { raid: 1.3, stores: 0.8, dies: 1.3, short: 1 }, // so that they get in about 3, 15 and 25 times in 100, if somebody sees to the Gate
   },
 
   // ------------------------------------------------- what is on the glass ---

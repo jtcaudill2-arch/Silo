@@ -14,6 +14,7 @@ import { gearOf } from '../sim/gear.js';
 import { mood } from '../sim/guests.js';
 import { send, odds, fits, loses, weak, whichSquads, wouldSend } from '../sim/outside.js';
 import { has, brings } from '../sim/treasure.js';
+import { bringsMore } from '../sim/raids.js';
 import { el, openSheet, closeSheets, act, note, label, emblem, framed } from './kit.js';
 import { squadPicture } from './pictures.js';
 import { ui, choose } from './ctx.js';
@@ -71,7 +72,8 @@ function prize(s, silo, take) {
   return el('div.w-prize', t ? small() ? treasureCard(t.id, 84, 60) : treasureCard(t.id, 104, 74) : el('span.w-pic', emblem(take ? 'flag' : 'scrap', 44)),
     el('div', el('b', take ? `If they win, it is yours, and sends you about ${wouldSend(s)} scrap every day.` : `If they win: ${b.words}.`),
       beds ? el('span.close', beds) : null,
-      m.stance !== 'enemy' ? el('span.bad', loses(s, silo) || (take ? 'If you lose, they are your enemy.' : 'They will be your enemy after this.')) : null));
+      m.stance !== 'enemy' ? el('span.bad', loses(s, silo) || (take ? 'If you lose, they are your enemy.' : 'They will be your enemy after this.')) : null,
+      bringsMore(s, silo) ? el('span.close', 'After that, stronger raiders come to your Gate.') : null));
 }
 
 /** A squad as it would walk out of the door, and what it carries. `off`: there is no room for it among those who can fight. */

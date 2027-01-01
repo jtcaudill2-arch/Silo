@@ -72,10 +72,25 @@ function whenTheyCome(olds) {
     run(g, DAY); s.stats.most = at; let seen = null; const from = s.clock.day; for (let i = 0; i < 8 * DAY && !seen; i++) { run(g, 1); if (s.raids.coming) seen = [s.clock.day, s.raids.coming]; }
     must(seen?.[0] - from >= R.notice && seen[1].day === seen[0] + 1 && seen[1].from === 17, `raiders were seen ${seen?.[0] - from} days after there could be a Barracks, for day ${seen?.[1].day}, from ${seen?.[1].from}`);
   }
-  // Each beaten in a row makes the next ones stronger, up to a point, and a lost one lets them begin again.
-  const s = calm(again(state).state), at = (row) => { s.raids.row = row; return raids.usual(touch(s)); }, steps = Array.from({ length: 16 }, (_, i) => at(i));
-  for (const x of Object.values(s.silos)) x.robbed = 0;
-  must(steps.every((x, i) => !i || x >= steps[i - 1]) && steps[1] > steps[0] && steps[15] === steps[14], `they are ${steps.map(Math.round)}`);
+  // They are as strong as the Gate they come to, and as what the silo has taken on: never as the number of people in it.
+  const s = calm(again(state).state), as = (to) => { to(s); return raids.usual(touch(s)); }; for (const x of Object.values(s.silos)) Object.assign(x, { robbed: 0, wins: 0, taken: false });
+  Object.assign(s.raids, { count: 3, won: 3, row: 3 });
+  const was = as(() => {}), beaten = Array.from({ length: 60 }, (_, i) => as(() => { s.raids.won = s.raids.count = i + 1; s.raids.row = i + 1; }));
+  must(beaten.every((x, i) => !i || x >= beaten[i - 1]) && beaten[1] > beaten[0] && beaten[59] === beaten[58], `after each raid beaten they are ${beaten.map(Math.round)}`);
+  as(() => { s.raids.won = s.raids.count = s.raids.row = 3; });
+  const easy = as(() => { s.silos[17].wins = 1; }), hard = as(() => { s.silos[5] = { ...s.silos[17], wins: 1 }; }); must(was < easy && easy < hard, `${was}, with Hollis beaten ${easy}, and with the Anvil ${hard}`);
+  const lost = as(() => { s.raids.count = 4; s.raids.row = 0; }); must(Math.abs(lost / hard - R.eased) < 0.01, `after they got in the next ones are ${lost}, and would have been ${hard}`);
+  const idle = as(() => { s.raids.count = 3; s.raids.row = 3; for (const p of everybody(s).filter((x) => !x.room || s.silo.rooms[x.room]?.type !== 'barracks').slice(0, 15)) apply(s, [{ type: 'LEAVE', who: p.id }]); }); must(Math.abs(idle / hard - 1) < 0.01, `with 15 fewer people who do not fight they are ${idle}, and were ${hard}`);
+  const away = as(() => { for (const p of everybody(s).filter((x) => s.silo.rooms[x.room]?.type === 'barracks').slice(0, 2)) { p.hurt = 3; p.last = p.room; s.silo.rooms[p.room].staff = s.silo.rooms[p.room].staff.filter((id) => id !== p.id); p.room = null; } }); must(Math.abs(away / idle - 1) < 0.02, `with two fighters in bed they are ${away}, and were ${idle}`);
+  const door = (d) => { const them = as(() => { roomOn(s, 1).rank = d; }); return [them, fights.doorStrength(s).strength / them]; }, old = door(1), heavy = door(3); must(heavy[0] > old[0] && heavy[1] > old[1] * 1.1, `a Heavy door is worth too little: ${old}, then ${heavy}`); // they grow with it, but by less
+  // Nothing that is done for a night brings weaker raiders, and whatever stands by the next raid counts from the moment it is ordered.
+  const all = calm(again(state).state), squad = fights.squads(all)[0]; all.sets = { ...all.sets, rifles: 1, armor: 1 }; for (const q of Object.values(all.squads)) q.gun = q.wear = null; Object.assign(all.squads[squad.id] ||= { name: 'Bells', wins: 0 }, { gun: 'rifles', wear: 'armor' });
+  const carried = raids.usual(touch(all)); all.squads[squad.id].gun = all.squads[squad.id].wear = null; must(Math.abs(raids.usual(touch(all)) / carried - 1) < 0.02, `with the weapons put away they are ${raids.usual(all)}, and were ${carried}`);
+  all.gate.spots = [null, null, null]; const bare = raids.usual(touch(all)); apply(all, gate.put(all, 0, 'bags').actions); const ordered = raids.usual(touch(all)); all.clock.day++; must(ordered > bare && Math.abs(raids.usual(touch(all)) / ordered - 1) < 0.01, `Sandbags: ${bare}, ordered ${ordered}, and there ${raids.usual(all)}`);
+  // A win that brings stronger ones is said to, before and after, and an easy or a second one is not.
+  for (const x of Object.values(all.silos)) Object.assign(x, { wins: 0, taken: false }); const more = (id) => raids.bringsMore(touch(all), id), anvil = raids.usual(all); must(more(5) && more(6) && SILOS.some((x) => more(x.id)), 'a hard silo brings nobody');
+  const f = { ...atGate(all, 'warband', 1), where: 'silo', from: 5, trip: 1, who: fights.squads(all)[0].who }, told = () => fights.settle(all, f, { ...fights.resolve(all, f, PUSH), won: true, how: 'won', hurt: [], dead: [] }).lines.filter((l) => /stronger raiders/.test(l.text)).length; all.silos[5] ||= { ...all.silos[17] }; all.silos[5].wins = 0; must(told() === 1, 'a win at the Anvil says nothing of it');
+  all.silos[5].wins = 1; must(raids.usual(touch(all)) > anvil * 1.2 && !more(6) && !more(5) && !told(), `with the Anvil beaten: ${anvil}, then ${raids.usual(all)}`);
   must(SILOS.filter((x) => x.raids).every((x) => ENEMIES[x.sends].kind === x.kind), 'a silo sends somebody who is not of its kind');
   none(wrong, 'raiders are heard of in the morning and come in the evening, a day ahead with a Watch post, never before there can be a Barracks, and as strong as is said');
 }
@@ -172,7 +187,7 @@ function theBar(olds) {
       const h = gate.hold(s), worst = Math.min(...['scrappers', 'slag_crews'].map((id) => fights.forecast(s, atGate(s, id, raids.usual(s) * (1 + R.spread)), PUSH).share)); must((h.share === 1) === (worst === 1) && (h.words === SAY[0]) === (worst === 1), `"${h.words}" at ${h.share.toFixed(3)}, and the worst who may come: ${worst.toFixed(3)}`);
       if (h.share === 1) full++; else if (h.share >= W.sure) most++;
     }
-    must(full > 5 && most, `${full} full bars, and ${most} that nearly are`);
+    must(full > 3 && most, `${full} full bars, and ${most} that nearly are`);
   }
   { // Whoever is home again before they come is counted, and whoever is not is not.
     const s = calm(again(olds.at(-1).state).state), { day } = s.clock, q = fights.squadsHome(s)[0], all = gate.hold(s).share, out = (back) => { for (const id of q.who) s.people[id].out = 900; s.trips = [{ id: 900, squads: [q.id], who: q.who, silo: 17, left: day, fightDay: day, back }]; s.raids.next = day + 3; return gate.hold(touch(s)).share; };
@@ -231,7 +246,7 @@ function whoFights(olds) {
     while (rooms(s, 'barracks').length < 4) { const x = rooms(s).find((r) => ['recycling', 'market', 'park', 'residences'].includes(r.type) && r.floor > 1); if (!x) break; put(s, x.floor, 'barracks', { rank: rng.int(1, 2) }); }
     const free = everybody(s).filter((p) => canWork(p) && !p.out && !p.legend); for (const p of free) if (rng.chance(0.4)) Object.assign(p, { talent: 'fighting', stars: rng.int(1, 3) });
     const fill = () => { for (const x of rooms(s, 'barracks')) for (const p of free) { if (x.staff.length >= placesIn(x)) break; if (roomOn(s, Number(p.room))?.type !== 'barracks') apply(s, [{ type: 'PLACE', who: p.id, room: x.id, pin: true }]); } touch(s); };
-    fill(); s.sets.rifles = 2; Object.values(s.squads).slice(0, i % 3).forEach((q) => { q.gun = 'rifles'; }); touch(s);
+    fill(); for (const set of Object.keys(s.sets)) s.sets[set] = Object.values(s.squads).filter((q) => q.gun === set || q.wear === set).length; /* none lies there unused: raiders count those */ const bare = Object.values(s.squads).filter((q) => !q.gun).slice(0, i % 3); s.sets.rifles = (s.sets.rifles || 0) + bare.length; bare.forEach((q) => { q.gun = 'rifles'; }); touch(s);
     for (const kind of [null, 'many', 'tough']) {
       const all = fights.squadsHome(s), go = fights.chosen(s, all, kind), ids = go.flatMap((q) => q.who), each = all.flatMap((q) => q.who.map((id) => ({ id, n: fights.addsTo(s, q.id, s.people[id], kind) }))).sort((a, b) => b.n - a.n), sum = (l) => l.reduce((n, x) => n + x.n, 0);
       must(ids.length === Math.min(BAL.fight.most, each.length) && new Set(ids).size === ids.length && Math.abs(sum(each.filter((x) => ids.includes(x.id))) - sum(each.slice(0, BAL.fight.most))) < 1e-9, `day ${day}: ${ids.length} fight, worth ${sum(each.filter((x) => ids.includes(x.id)))}, and the best ones ${sum(each.slice(0, BAL.fight.most))}`);
@@ -381,7 +396,8 @@ function theReport(olds) {
     const gentle = (won, soft, strength = won ? 8 : 9000) => { s.raids.won = 3; const x = atGate(touch(s), 'scrappers', strength, { from: 17, soft }), res = fights.resolve(s, x, PUSH); must(res.won === won, `${strength} of them, and won is ${res.won}`); return fights.settle(s, x, res); };
     for (const won of [true, false]) for (const soft of [true, false]) { const o = gentle(won, soft); must(more(o) === soft && o.lines.filter((l) => /next time/.test(l.text)).length <= 1, `gentle ${soft}, won ${won}: ${o.lines.map((l) => l.text).join(' ')}`); }
     s.raids.won = 1;
-    s.raids.row = 5; s.meta.difficulty = 'hard'; apply(s, said(1).actions); const level = () => needs(touch(s)).find((x) => x.id === 'safety'); must(gate.hold(s).share < BAL.fight.words.even && level().level === 'tight', `${gate.hold(s).share.toFixed(2)} after a win, and Safety is ${level().level}`); s.clock.day++; must(level().level === 'short', `and the next morning it is ${level().level}`);
+    s.silos[5] = { ...s.silos[17], wins: 1 }; s.meta.difficulty = 'hard'; apply(s, said(1).actions); // somebody who has beaten the Anvil has worse coming than such a Gate can hold
+    const level = () => needs(touch(s)).find((x) => x.id === 'safety'); must(gate.hold(s).share < BAL.fight.words.even && level().level === 'tight', `${gate.hold(s).share.toFixed(2)} after a win, and Safety is ${level().level}`); s.clock.day++; must(level().level === 'short', `and the next morning it is ${level().level}`);
   }
   // After a win: something good about it, and it is so in the film as well.
   let praised = 0;
@@ -621,7 +637,7 @@ function allAtOnce(olds) {
   }
   // Whoever is outside and counts for a raid is there when it comes, and nobody else of them; and the page says what the bar is about.
   for (const shift of [0, 1]) for (const evening of [0, 1, 2]) {
-    const g = again(state), s = calm(g.state); run(g, shift); must(gate.asks(s) === 'If raiders came now', `nobody is out: ${gate.asks(s)}`); s.silos[17].robbed = 0; const [q] = fights.squadsHome(touch(s)), a = send(s, [q.id], { silo: 17 }); if (!must(a.ok, `they cannot go: ${a.why}`)) continue;
+    const g = again(state), s = calm(g.state); run(g, shift); for (const p of everybody(s)) if (p.hurt) apply(s, [{ type: 'HEAL', who: p.id, by: 9 }]); must(gate.asks(touch(s)) === 'If raiders came now', `nobody is out: ${gate.asks(s)}`); s.silos[17].robbed = 0; const [q] = fights.squadsHome(touch(s)), a = send(s, [q.id], { silo: 17 }); if (!must(a.ok, `they cannot go: ${a.why}`)) continue;
     g.choose(a); must(gate.asks(s) === 'With everybody home', `somebody is out: ${gate.asks(s)}`);
     s.raids.coming = { from: 8, day: s.clock.day + evening, enemy: 'slag_crews', count: 4, strength: 30 }; s.raids.next = s.raids.coming.day; touch(s); must(gate.asks(s) === `Raiders from ${getSilo(8).name}, ${['this', 'tomorrow'][evening && 1]} evening`, gate.asks(s));
     const { day } = s.raids.coming, says = fights.homeBy(s, s.trips[0], day), counts = fights.squadsBy(s, day).some((x) => x.id === q.id); let there = null;

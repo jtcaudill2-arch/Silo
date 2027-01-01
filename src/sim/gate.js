@@ -127,7 +127,7 @@ function brings(state, rooms, spots) {
  * there, if it is not those.
  */
 export function hold(state, raid = state.raids.coming, from = undefined) {
-  const them = raid ? raid.strength : usual(state), by = Math.max(state.clock.day, raid ? raid.day : state.raids.next ?? Infinity), side = (kind) => doorStrength(state, kind, by, from), chance = (us, k = 1) => winChance(us.who.length ? us.strength : 0, them * k);
+  const them = raid ? raid.strength : usual(state, from), by = Math.max(state.clock.day, raid ? raid.day : state.raids.next ?? Infinity), side = (kind) => doorStrength(state, kind, by, from), chance = (us, k = 1) => winChance(us.who.length ? us.strength : 0, them * k);
   const foes = raid ? against('door', raid.enemy, raid.from, them) : { n: -Math.round(them), text: 'Raiders, as they usually are' }, say = (k, us) => told(k, 'door', us.who.length ? [...us.parts, foes] : [{ ...foes, text: NOBODY }]);
   if (raid) { const us = side(kindOf(raid.enemy)); return say(chance(us), us); }
   // Before anybody knows who comes it is the middle of all who may: either kind, and some more or some fewer than usual. So the bar is only full when none of them would get in.

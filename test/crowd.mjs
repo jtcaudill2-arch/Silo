@@ -175,7 +175,7 @@ ok(seen.cut, 'the crew goes down into the levels it is cutting', `${seen.cut}`);
 // ---- the places of the raids update --------------------------------------------------------
 {
   cam = glass(); last = new Map();
-  const rooms = Object.values(state.silo.rooms), used = rooms.filter((r) => !['residences', 'airlock', 'cafeteria', 'park'].includes(r.type) && inUse(state, r)).slice(-7).sort((a, b) => b.staff.length - a.staff.length), at = {};
+  const rooms = Object.values(state.silo.rooms), used = rooms.filter((r) => !['residences', 'airlock', 'cafeteria', 'park', 'generator_hall'].includes(r.type) && inUse(state, r)).slice(-7).sort((a, b) => b.staff.length - a.staff.length), at = {};
   ['station', 'pool', 'barracks', 'orchard', 'armory', 'laboratory', 'sheriff'].forEach((type, i) => { if (used[i]) Object.assign(used[i], { type, rank: 3, name: null }), (at[type] = used[i].floor); });
   rooms[0].rank = 4; // the best door, and one of each thing beside it
   state.gate.spots = ['turret', 'trap', 'bags'].map((what) => ({ what, broken: false, ready: 0 })); state.raids.coming = null;

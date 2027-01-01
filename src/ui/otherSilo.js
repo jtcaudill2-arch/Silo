@@ -88,7 +88,7 @@ export function openSilo(id) {
       top(s, x, feel), who, el('p.w-line-of', x.wins ? `“${x.after}”` : x.line),
       there ? note(there) : null,
       x.holds ? note(holding(x), x.stance === 'friend' ? 'good' : 'bad') : null,
-      isAngry(s, id) && !there ? note(`They are angry, so stronger raiders come to your Gate.${talks(s, id) ? ' A gift ends that.' : ''}`, 'bad') : null,
+      isAngry(s, id) && !there ? note(`They are angry, so a few more raiders come to your Gate.${talks(s, id) ? ' A gift ends that.' : ''}`, 'bad') : null,
       t ? el('figure.w-treasure', treasureCard(t.id, 358, 168), el('figcaption', el('b', t.name), el('span', t.line))) : el('p.w-had', emblem('check', 24), `You have what they had: ${low(treasureOf(id).name)}.`),
       ...fighting(s, x),
       ...otherWays(s, x, t, done, said),

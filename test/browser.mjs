@@ -438,7 +438,7 @@ const far = on('far', THEN.far, async (p, see) => {
 const friends = on('friends', copy(FREE, (s) => {
   const spare = Object.values(s.silo.rooms).filter((r) => ['recycling', 'market', 'clinic', 'music_hall', 'schoolhouse'].includes(r.type) && r.staff.length >= 3), is = (type) => Object.values(s.silo.rooms).some((r) => r.type === type && r.staff.length);
   for (const type of ['radio_room', 'station', 'laboratory']) if (!is(type)) { const r = spare.pop(); r.type = type; r.name = null; r.busyUntil = null; }
-  Object.assign(s.won, { station: 1, laboratory: 1 }); delete s.won.orchard; s.study = s.line = null; s.guests = []; s.group = null; s.flags.groupAt = s.flags.legendAt = s.clock.day; // nobody else at the Gate meanwhile
+  Object.assign(s.won, { station: 1, laboratory: 1 }); delete s.won.orchard; s.study = s.line = null; s.guests = []; s.group = null; s.flags.groupAt = s.flags.legendAt = s.clock.day; s.raids.coming = null; s.raids.next = s.clock.day + 9; // nobody else at the Gate meanwhile
   Object.assign(s.silos[SELBY], { stance: 'friend', liking: 60, wins: 0, taken: false }); Object.assign(s.silos[HOLLIS], { stance: 'wary', liking: 0, asked: 0, taken: false });
 }), async (p, see) => {
   const page = async (n) => { await shut(p); await tap(p, '.nav-btn[data-panel=world]'); await tap(p, `.choice[data-silo="${n}"]`); };
@@ -450,14 +450,14 @@ const friends = on('friends', copy(FREE, (s) => {
   await press(p, 'line'); ok(await state(p, (s, n) => s.line?.silo === n, SELBY), 'friends: and the train goes there', await says(p)); await see('all of it');
   await page(HOLLIS); await press(p, 'invite'); ok(await state(p, (s, n) => s.guests.some((g) => g.silo === n), HOLLIS), 'friends: people of an unhappy silo come when they are asked', await says(p));
   await tap(p, '.sheet:last-child .sheet-back'); await see('on their way'); ok(/people from Hollis At the Gate (tomorrow|on day \d+)/.test(await says(p)), 'friends: and World says that they are coming', await says(p)); await shut(p);
-  // The study is done tomorrow, and the train is due.
-  await p.do(() => { const s = DEEPWATER.store.state; s.study.ready = s.clock.day + 1; s.line.next = s.clock.day + 1; s.guests = []; }); await hurry(p, 6);
+  // The study is done tomorrow, and the train is due the day after: where beds are free nobody who gets off it waits at the Gate for long.
+  await p.do(() => { const s = DEEPWATER.store.state; s.study.ready = s.clock.day + 1; s.line.next = s.clock.day + 2; s.guests = []; }); await hurry(p, 6);
   ok(await comes(p, 'home'), 'friends: the Laboratory has done it, and a face says so', `${await open(p)} ${JSON.stringify(await face(p))}`);
   await tap(p, '#caller'); await see('worked out');
   ok(/Laboratory/.test(await says(p)) && await state(p, (s) => !!s.won.orchard && !s.study), 'friends: without a fight', await says(p));
   await press(p, 'next'); await see('build it');
   ok(await open(p) === 'build' && await p.do(() => document.querySelector('.kind.on')?.dataset.type) === 'orchard' && /Selby/.test(await says(p, '.kind.on')), 'friends: an Orchard can be built at once, and the card says from whom', await says(p, '.kind.on')); await shut(p);
-  if (ok(await comes(p, 'group') && await state(p, (s) => s.group.from === 'train'), 'friends: people got off the train', await state(p, (s) => JSON.stringify([s.group && [s.group.from, s.group.silo], s.line])))) { await tap(p, '#caller'); await see('off the train'); ok(/from Selby/.test(await says(p)), 'friends: from Selby', await says(p)); }
+  if (ok(await comes(p, 'group') && await state(p, (s) => s.group.from === 'train'), 'friends: people got off the train', await state(p, (s) => JSON.stringify([s.group && [s.group.from, s.group.silo], s.line, s.diary.slice(-2).flatMap((d) => d.news).filter((n) => n.kind === 'train' || n.kind === 'group').map((n) => n.text)])))) { await tap(p, '#caller'); await see('off the train'); ok(/from Selby/.test(await says(p)), 'friends: from Selby', await says(p)); }
 });
 
 const word = on('word', copy(THEN.question, (s) => { s.group = s.door = null; }), async (p, see) => {
